@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::human_input::{self, When};
-use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
+use crate::limit::{DISK_FLOOR_GB, WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS};
 use crate::model::{TaskKind, TaskSummary};
 use crate::repository;
 
@@ -77,10 +77,10 @@ pub struct WorkerReport {
     pub max_slots: u32,
     /// How much pressure the memory is under.
     pub memory_pressure: MemoryPressure,
-    /// What the machine is called, unique among the account's workers
-    /// whatever the letter case.
+    /// What the machine is called, as [`is_name`] allows, unique among the
+    /// account's workers whatever the letter case.
     pub name: String,
-    /// The pool the machine belongs to.
+    /// The pool the machine belongs to, as [`is_name`] allows.
     pub pool: String,
     /// The repositories checked out on the machine, as `owner/name`, at most
     /// [`PROJECT_REPOSITORIES_MAX`](crate::limit::PROJECT_REPOSITORIES_MAX).
@@ -95,6 +95,19 @@ impl WorkerReport {
     pub fn floor_gb(&self) -> u64 {
         self.disk_floor_gb.unwrap_or(DISK_FLOOR_GB)
     }
+}
+
+/// Returns whether `text` may name a worker or a pool: 1 to
+/// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`, not
+/// made only of dots. Names made only of dots are refused so that `.` and
+/// `..`, which a URL path resolves away, never become names.
+#[must_use]
+pub fn is_name(text: &str) -> bool {
+    let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
+
+    (1..=WORKER_NAME_MAX_CHARS).contains(&text.len())
+        && text.chars().all(allowed)
+        && !text.chars().all(|character| character == '.')
 }
 
 /// A worker as Sync answers it: its latest report and what follows from it.

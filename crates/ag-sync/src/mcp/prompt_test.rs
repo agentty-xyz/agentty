@@ -757,6 +757,7 @@ fn a_worker_or_pool_that_is_missing_or_no_name_is_an_invalid_params_error() {
         ("pool", json!({ "worker": "studio" })),
         ("pool", json!({ "worker": "studio", "pool": "home/lab" })),
         ("pool", json!({ "worker": "studio", "pool": ".." })),
+        ("worker", json!({ "worker": "...", "pool": "home" })),
     ];
 
     for (field, fields) in attempts {
@@ -776,7 +777,7 @@ fn a_worker_or_pool_that_is_missing_or_no_name_is_an_invalid_params_error() {
             error.message,
             format!(
                 "The argument {field} is required: 1 to 64 ASCII letters, digits, '.', '_', and \
-                 '-', other than '.' and '..'."
+                 '-', not only dots."
             ),
             "{fields}"
         );

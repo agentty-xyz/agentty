@@ -1083,7 +1083,7 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "f619141c437fc0b18e16f9b5b22191b5695b592f9452aefac98ecc1d61a2587d"
+sha256 = "de285dfad45e66123d73483f987a09a5468e4b5d9adbd526603b3d5deb905448"
 cases = ["sync-run-worker-runs-the-loop"]
 
 [[instruction]]
@@ -1446,7 +1446,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "4bccf61b3526f5c770b1738e25aa2576f95a0fd073a8b007844664edae340b8c"
+sha256 = "f26cc65e6660ac469f1eb3a5a592656f971a5c982d457c795d99d844af940882"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",

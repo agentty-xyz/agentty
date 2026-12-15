@@ -58,6 +58,7 @@ fn a_name_and_a_pool_are_plain_ascii_of_a_bounded_length() {
         "tab\t",
         ".",
         "..",
+        "...",
         long.as_str(),
     ];
 

@@ -306,9 +306,9 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 - An account keeps one worker per `name`, whatever its letter case, and a new report of
   a name replaces the old one, spelling included. A `name` and a `pool` are 1 to
   64<!--=WORKER_NAME_MAX_CHARS--> characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-`,
-  other than `.` and `..`, which a URL path cannot carry. An account keeps up to
-  50<!--=WORKERS_MAX--> workers, and the 51st name is refused. Pool names that differ
-  only in letter case name one pool.
+  and not only dots, so that `.` and `..`, which a URL path resolves away, never become
+  names. An account keeps up to 50<!--=WORKERS_MAX--> workers, and the 51st name is
+  refused. Pool names that differ only in letter case name one pool.
 - A report states what the machine has and uses: `cores`, 1 to
   4,096<!--=WORKER_CORES_MAX-->; `load_1m`, `load_5m`, and `load_15m`, the load
   averages, 0 to 100,000<!--=WORKER_LOAD_MAX-->; `memory_pressure`, `normal`, `warn`, or

@@ -186,10 +186,7 @@ fn import(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> 
 /// Returns what a worker's or a pool's name is made of, as
 /// [`worker::identifier`] checks it.
 fn name_rule() -> String {
-    format!(
-        "1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and '-', other than '.' \
-         and '..'"
-    )
+    format!("1 to {WORKER_NAME_MAX_CHARS} ASCII letters, digits, '.', '_', and '-', not only dots")
 }
 
 /// Returns the worker prompt for the `worker`, `pool`, and optional

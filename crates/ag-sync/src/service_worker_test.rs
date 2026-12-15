@@ -93,7 +93,7 @@ async fn a_malformed_report_is_refused_naming_its_field_and_stores_nothing() -> 
 }
 
 #[tokio::test]
-async fn a_dot_segment_name_is_refused_naming_its_field() -> TestResult {
+async fn a_name_of_dots_alone_is_refused_naming_its_field() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
     let service = &harness.service;
@@ -102,6 +102,7 @@ async fn a_dot_segment_name_is_refused_naming_its_field() -> TestResult {
     for (name, pool, field) in [
         (".", "home", "name "),
         ("..", "home", "name "),
+        ("...", "home", "name "),
         ("laptop", "..", "pool "),
     ] {
         // Act
