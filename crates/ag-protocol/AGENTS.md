@@ -25,4 +25,5 @@ contracts.
 
 Keep models, schema generation, parser behavior, and prompt instructions synchronized
 when the wire contract changes. Update
-`docs/site/content/docs/architecture/runtime-flow.md` for protocol delivery changes.
+`docs/site/content/docs/architecture/runtime-flow.md` only for a new channel, owner, or
+ordering or recovery guarantee.

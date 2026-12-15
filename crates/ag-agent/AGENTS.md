@@ -27,5 +27,6 @@ External-agent discovery and transport adapters implementing `ag-contracts` cont
 ## Documentation
 
 Follow `docs/site/content/docs/architecture/change-recipes.md` for provider and utility
-prompt changes. Keep `docs/site/content/docs/architecture/runtime-flow.md` aligned with
-transport lifecycle changes and prompt templates synchronized with their renderers.
+prompt changes. Keep prompt templates synchronized with their renderers. Update
+`docs/site/content/docs/architecture/runtime-flow.md` only for a new channel, owner, or
+ordering or recovery guarantee.

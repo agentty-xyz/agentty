@@ -51,8 +51,7 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   them from the `ag-sync`, `ag-sync-types`, and `sync-server` sources, and keep only
   what a self-hosted operator or agent uses.
 - Update `usage/workflow.md` and `usage/keybindings.md` for UI flow and controls.
-- Update `architecture/module-map.md` for ownership, `architecture/runtime-flow.md` for
-  orchestration or visibility, and `architecture/testability-boundaries.md` for external
-  traits.
+- Update `architecture/runtime-flow.md` only for a new channel, owner, or ordering or
+  recovery guarantee; what a component does goes on its component page.
 - Keep forge documentation aligned with every supported forge family and CLI.
 - When a product surface is removed, remove its navigation entry with its page.

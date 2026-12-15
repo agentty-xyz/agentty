@@ -18,6 +18,6 @@ Main Ratatui application for managing agent sessions.
 ## Documentation
 
 Use `docs/site/content/docs/architecture/module-map.md` to route changes to the owning
-layer and `docs/site/content/docs/architecture/runtime-flow.md` for composition and
-channel wiring. Keep `README.md` and `docs/site/content/docs/usage/` aligned with public
-application behavior.
+layer. Update `docs/site/content/docs/architecture/runtime-flow.md` only for a new
+channel, owner, or ordering or recovery guarantee. Keep `README.md` and
+`docs/site/content/docs/usage/` aligned with public application behavior.
