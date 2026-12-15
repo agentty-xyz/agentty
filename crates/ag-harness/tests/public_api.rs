@@ -92,7 +92,7 @@ mod run_budget_test;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io::{self, Cursor};
-use std::num::{NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 #[cfg(feature = "sqlite")]
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
@@ -804,6 +804,107 @@ fn external_consumer_turn_options_offer_their_latest_tool_set() {
         &host_only,
         "a later set replaces an earlier one"
     );
+}
+
+/// Delegates the question about `name.txt`, answers it as the child by
+/// reading the file, and returns the child's answer as the run's output.
+struct DelegatingModel;
+
+#[async_trait]
+impl Model for DelegatingModel {
+    fn supports_text_output(&self) -> bool {
+        true
+    }
+
+    async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
+        let delegates = request.tools().iter().any(|tool| tool.name() == "delegate");
+        let response = match (delegates, request.messages().last()) {
+            (true, Some(ModelMessage::ToolResult { content, .. })) => {
+                ModelResponse::Output(json!({"answer": content}))
+            }
+            (true, _) => ModelResponse::ToolCall(ToolCall::from_json(
+                "call_delegate".to_string(),
+                "delegate",
+                r#"{"question":"Whose name is in name.txt?"}"#,
+                None,
+            )?),
+            (false, Some(ModelMessage::ToolResult { content, .. })) => {
+                let found = if content.contains("Ada") {
+                    "Ada"
+                } else {
+                    "nobody"
+                };
+
+                ModelResponse::Text(format!("{found} (name.txt:1)"))
+            }
+            (false, _) => ModelResponse::ToolCall(ToolCall::from_json(
+                "call_read".to_string(),
+                "read",
+                r#"{"action":"file","path":"name.txt"}"#,
+                None,
+            )?),
+        };
+
+        Ok(ModelCompletion::from_response(response))
+    }
+}
+
+#[tokio::test]
+async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result<(), Box<dyn Error>>
+{
+    // Arrange
+    let delegation = ag_harness::Delegation::new()
+        .with_max_model_requests(NonZeroU32::MIN.saturating_add(3))
+        .with_max_answer_bytes(NonZeroUsize::MIN.saturating_add(255));
+    let schema = OutputSchema::new(json!({"type": "object"}))?;
+    let options = TurnOptions::from_output(schema.clone()).with_delegation(delegation);
+    let directory = tempfile::tempdir()?;
+    let harness = Harness::builder()
+        .model(Arc::new(DelegatingModel))
+        .context_budget(unbounded_context_budget())
+        .repository(repository_fixture::repository_with_host_git(
+            directory.path(),
+        ))
+        .file_system(NameFileSystem)
+        .build()?;
+
+    // Act
+    let outcome = harness
+        .run(
+            RunRequest::new("Whose name is it?")
+                .output(schema.clone())
+                .delegation(delegation),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(delegation.max_model_requests().get(), 4);
+    assert_eq!(delegation.max_answer_bytes().get(), 256);
+    assert_eq!(options.delegation(), Some(delegation));
+    assert_eq!(TurnOptions::from_output(schema).delegation(), None);
+    assert_eq!(
+        outcome.result?,
+        RunOutput::Json(json!({"answer": "Ada (name.txt:1)"}))
+    );
+    let delegated = outcome
+        .report
+        .model_requests()
+        .iter()
+        .filter(|request| {
+            request.purpose() == ag_harness::turn::ModelRequestPurpose::Delegated
+                && request.delegate_call_id() == Some("call_delegate")
+        })
+        .count();
+    assert_eq!((delegated, outcome.report.model_requests().len()), (2, 4));
+    assert!(matches!(
+        outcome.report.tool_calls(),
+        [ag_harness::turn::ToolActivity::Delegate {
+            outcome: ag_harness::turn::DelegateOutcome::Answered,
+            ..
+        }]
+    ));
+
+    Ok(())
 }
 
 #[test]
