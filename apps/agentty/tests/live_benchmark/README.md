@@ -38,18 +38,18 @@ Each entry lists its texts as `distinctive`, which occur in no other file of the
 repository, or `common`, such as an ordinary word. An entry may also list `items`,
 declarations the answer must name together with the file that holds each; an item's file
 counts as a distinctive text and its name as a common one. Keep distinctive text out of
-every other file, including this one and `case.rs`. The `live_benchmark_clone` test,
-which runs with the ordinary tests and calls no model, fails when another file contains
-one distinctive text or when no file contains a common one, and checks that a prepared
-clone holds no object of a left-out file. A case whose prompt already states what is
-scored, such as `edit_and_test`, needs no entry.
+every other file, including this one and `case.rs`. The `live_benchmark::clone_test`
+tests, which run with the ordinary tests and call no model, fail when another file
+contains one distinctive text or when no file contains a common one, and check that a
+prepared clone holds no object of a left-out file. A case whose prompt already states
+what is scored, such as `edit_and_test`, needs no entry.
 
 `turn_trace` is the search-heavy case: the items are declared in five crates, the trace
 also passes through `ag-runtime`, and each item is found from the one before it. A file
 path matches when the answer contains it relative to the repository, so an absolute path
 passes too. Before scoring an answer, the check looks for each item's declaration in the
 clone, and fails every run with `the case is stale` and the missing declarations when
-the revision has renamed or moved one. The `live_benchmark_case` test target runs the
+the revision has renamed or moved one. The `live_benchmark::case_test` tests run the
 same check on the current checkout without a model, so CI fails when a change makes the
 case stale; update the case's `items` in the answers file then.
 

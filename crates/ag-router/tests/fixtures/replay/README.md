@@ -9,9 +9,9 @@ format exchange recording writes and scrubbed for committing:
 - `expected.json`: the `source`, what the case `covers`, and what each router call
   decodes.
 
-`crates/ag-router/tests/replay.rs` replays every case through the router, and the stream
-decoder's unit test in `crates/ag-router/src/stream_test.rs` reads the same bodies cut
-at every byte.
+`crates/ag-router/tests/integration/replay.rs` replays every case through the router,
+and the stream decoder's unit test in `crates/ag-router/src/stream_test.rs` reads the
+same bodies cut at every byte.
 
 ## Sources
 
@@ -32,7 +32,7 @@ a regression case:
 
    ```sh
    REPLAY_CAPTURE=/path/to/run REPLAY_CASE=chat_completions/short-name \
-     cargo test -p ag-router --test replay -- --ignored scrub_a_capture_into_a_fixture
+     cargo test -p ag-router --test integration -- --ignored replay::scrub_a_capture_into_a_fixture
    ```
 
    This drops request bodies and every response header but the content type, drops the

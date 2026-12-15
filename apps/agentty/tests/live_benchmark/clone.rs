@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
-use crate::answer::{self, ANSWERS_PATH, Answer};
+use super::answer::{self, ANSWERS_PATH, Answer};
 
 pub(crate) type DynError = Box<dyn std::error::Error + Send + Sync>;
 

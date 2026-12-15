@@ -2,11 +2,6 @@
 //! Responses API: stateless streamed requests, parallel calls, reasoning
 //! replay, usage, and failure classification.
 
-#[path = "support/delivery.rs"]
-mod delivery;
-#[path = "support/mock.rs"]
-mod mock;
-
 use std::fmt::Write as _;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
@@ -21,6 +16,8 @@ use ag_router::{
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, method, path};
 use wiremock::{Mock, MockServer};
+
+use crate::{delivery, mock};
 
 /// Message the Responses API gives an input over the window, as recorded in
 /// Codex CLI's own stream fixtures.

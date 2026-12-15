@@ -14,7 +14,7 @@ use std::io::{self, Write};
 
 use serde_json::Value;
 
-use crate::summary::Tally;
+use super::summary::Tally;
 
 /// Variable that sets the spend limit in US dollars, or `none` to run
 /// without one.

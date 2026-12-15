@@ -3,13 +3,6 @@
 //! byte-identical preset requests, response parsing, structured-output
 //! modes, error mapping, and specification validation.
 
-#[path = "support/conformance.rs"]
-mod conformance;
-#[path = "support/delivery.rs"]
-mod delivery;
-#[path = "support/mock.rs"]
-mod mock;
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -26,8 +19,11 @@ use sha2::{Digest as _, Sha256};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-const COMPLETION: &str = include_str!("fixtures/conformance/chat_completions/completion.json");
-const RATE_LIMITED: &str = include_str!("fixtures/conformance/chat_completions/rate-limited.json");
+use crate::{conformance, delivery, mock};
+
+const COMPLETION: &str = include_str!("../fixtures/conformance/chat_completions/completion.json");
+const RATE_LIMITED: &str =
+    include_str!("../fixtures/conformance/chat_completions/rate-limited.json");
 
 /// Starts a server answering every Chat Completions request with `status`
 /// and `body`.

@@ -51,7 +51,7 @@ within the user's scope; they cannot expand permissions or override application 
    instruction delivery, evidence round trips, bootstrap invalidation, permission
    boundaries, and preservation of user-owned content. Line coverage and prompt string
    assertions establish these contracts; they do not establish model quality.
-1. Evaluate behavior. Cases in `apps/agentty/tests/prompt_evaluation_grader.rs` exercise
+1. Evaluate behavior. Cases in `apps/agentty/tests/prompt_evaluation/grader.rs` exercise
    the production Run Worker → Agent Runtime → Harness → LLM path, in committed Git
    fixtures. Deterministic fixtures test graders and transport boundaries; they are the
    scripted cases a change lands on. Live cases run from
@@ -85,7 +85,7 @@ which stand in for the descriptions that are Rust constants, and the texts of
 An `inventory_test.rs` of the crate that builds the text checks the entries whose
 `source` is one of its Rust files: it runs the code and knows that crate's cases. The
 test `every_instruction_is_listed_in_the_inventory_with_its_cases` in
-`prompt_evaluation_grader.rs` checks every other entry, against the cases that
+`prompt_evaluation/grader.rs` checks every other entry, against the cases that
 `cases()`, `bash_cases()`, and `harness_cases()` return. Each fails on:
 
 - an instruction without an entry, or an entry whose source is not an instruction;

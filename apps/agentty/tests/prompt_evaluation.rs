@@ -49,7 +49,7 @@
 //! answers the `cargo nextest` listing protocol with its one ignored test
 //! and runs it only when ignored tests are selected; see
 //! [`Invocation::parse`]. The cases, graders, and their deterministic tests
-//! live in `prompt_evaluation_grader.rs`.
+//! live in `prompt_evaluation/grader.rs`.
 
 use std::error::Error;
 use std::io::{self, Write as _};
@@ -67,7 +67,7 @@ use ag_worker::test_support::instruction_bootstrap_key;
 use ag_worker::{HeartbeatClock, RunClient, RunWorker, RuntimeConfig, dispatch_sandbox_helper};
 use tempfile::TempDir;
 
-#[path = "prompt_evaluation_grader.rs"]
+#[path = "prompt_evaluation/grader.rs"]
 #[expect(
     dead_code,
     unused_imports,

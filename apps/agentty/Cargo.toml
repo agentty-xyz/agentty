@@ -18,6 +18,10 @@ pkg-fmt = "tgz"
 name = "agentty"
 path = "src/main.rs"
 
+# Every other suite under `tests/` is a module of the one `integration` binary,
+# `tests/integration`. The targets below stay separate, each for the reason it
+# states.
+
 # PTY suites run only through `test-agentty-e2e`, which names them. Keeping
 # them out of `--tests` stops other test and coverage runs from compiling them.
 [[test]]
@@ -26,6 +30,8 @@ path = "tests/e2e/main.rs"
 test = false
 bench = false
 
+# Live provider compliance: also run only through `test-agentty-e2e`, and given
+# the same nextest limits as `e2e` by `binary(protocol_compliance_e2e)`.
 [[test]]
 name = "protocol_compliance_e2e"
 test = false

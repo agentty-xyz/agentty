@@ -8,11 +8,6 @@
 //! same bodies cut at every byte. `fixtures/replay/README.md` lists where
 //! the fixtures come from and how to turn a capture into one.
 
-#[path = "support/replay_scrub.rs"]
-mod replay_scrub;
-#[path = "support/replay_server.rs"]
-mod replay_server;
-
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};

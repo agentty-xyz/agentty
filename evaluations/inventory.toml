@@ -165,7 +165,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "e4661554d5e2cdd004be90c68495b2972817b51cf20a9181f7644e3cc45d2d26"
+sha256 = "cb19be598d1584feec668a345581c155aac69ffef11f29952b331c4842f89d8d"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -2129,7 +2129,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "cda071eeb4ec94cb363ba1b57b6ed2a1ec60811836a7a25687b8b241054ae0cc"
+sha256 = "303aac40f1bdc3ab89836cd339285e240754b3a5163ea41b314a2c65b1e59ede"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
