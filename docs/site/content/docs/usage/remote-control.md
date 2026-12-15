@@ -9,18 +9,18 @@ sessions and reply to them while Agentty runs. A paired device can list sessions
 transcripts, send messages, answer questions, and cancel a session. Canceling a session
 stops its agent and deletes its worktree and branch, so changes that are not merged or
 published are lost; the device asks before it cancels. Its
-[standalone worktrees](@/docs/usage/workflow.md#generated-graph-proposals) go only when
-they hold nothing: those with uncommitted changes or commits stay, and the chat says how
-many, for you to discard with `d` in the session's graph view in the terminal. While an
-execution graph waits for you, a message replies to it as a terminal reply would; see
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals). A
-paired device can also stop a running turn, sync a session branch with its base branch,
-change a session's settings, create sessions, merge a session into its base branch,
-publish its branch, sync a project's branch with its remote, ask for a graph proposal
-with `/graph`, and act on an execution graph as the terminal's graph inspector does; the
-web page offers each of these. This Agentty also lets a device merge a session's ready
-GitHub pull request, as `m` does in the terminal, once the page offers it. A device
-reaches every project in `Projects` and picks the one it shows with the
+[standalone worktrees](@/docs/usage/graph-proposals.md#standalone-worktrees-and-pull-requests)
+go only when they hold nothing: those with uncommitted changes or commits stay, and the
+chat says how many, for you to discard with `d` in the session's graph view in the
+terminal. While an execution graph waits for you, a message replies to it as a terminal
+reply would; see [Graph Proposals](@/docs/usage/graph-proposals.md). A paired device can
+also stop a running turn, sync a session branch with its base branch, change a session's
+settings, create sessions, merge a session into its base branch, publish its branch,
+sync a project's branch with its remote, ask for a graph proposal with `/graph`, and act
+on an execution graph as the terminal's graph inspector does; the web page offers each
+of these. This Agentty also lets a device merge a session's ready GitHub pull request,
+as `m` does in the terminal, once the page offers it. A device reaches every project in
+`Projects` and picks the one it shows with the
 [project menu](#usage-remote-control-project).
 
 Remote control is a preview feature that runs through an
@@ -205,10 +205,9 @@ toggles the speed at once.
 When this Agentty lets devices ask for graph proposals, the `/` list in an open session
 also offers `/graph`, except while the session runs a turn or a sync, as in the
 terminal. It turns the box into a `Graph` request: describe the task and send it, and
-Agentty starts generating a
-[graph proposal](@/docs/usage/workflow.md#generated-graph-proposals), which the graph
-summary then shows. As in the terminal, generation starts a new graph or
-[adds work to one of the session's graphs](@/docs/usage/workflow.md#several-graphs-in-a-session);
+Agentty starts generating a [graph proposal](@/docs/usage/graph-proposals.md), which the
+graph summary then shows. As in the terminal, generation starts a new graph or
+[adds work to one of the session's graphs](@/docs/usage/graph-proposals.md#several-graphs-in-a-session);
 the graph summary shows the latest proposal and the graph it launched or extended, or,
 once that proposal was canceled, the newest approved proposal and its graph. `Esc` or
 the `×` beside `Graph` returns to chat and keeps your text; a refused request says why
@@ -229,12 +228,12 @@ letter and changed lines. Open a file to read its patch; press `Diff` again to r
 the chat. A very large file list or patch shows only its beginning.
 
 When this Agentty lets devices read graphs, a session with a
-[generated graph proposal](@/docs/usage/workflow.md#generated-graph-proposals) shows a
-summary above the message box, as the terminal's sidebar does: `Execution graph · v2`,
-how many nodes are done, the proposal or graph status, and each output that awaits your
-approval. Tap it, or `Graphs` in the header or the `⋯` sheet, to open the graphs in
-place of the chat, like the terminal's
-[inspector](@/docs/usage/workflow.md#execution-graph-inspector). Step through the
+[generated graph proposal](@/docs/usage/graph-proposals.md) shows a summary above the
+message box, as the terminal's sidebar does: `Execution graph · v2`, how many nodes are
+done, the proposal or graph status, and each output that awaits your approval. Tap it,
+or `Graphs` in the header or the `⋯` sheet, to open the graphs in place of the chat,
+like the terminal's
+[inspector](@/docs/usage/graph-proposals.md#execution-graph-inspector). Step through the
 proposal and each graph with `‹` and `›`; the proposal shows its preview, and a graph
 lists its nodes with their status, model, objective, and dependencies. Tap a node for
 its details and outputs, which render like an answer; a very large preview or output

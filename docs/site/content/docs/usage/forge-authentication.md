@@ -14,9 +14,9 @@ For the session-view publish flow, see [Workflow](@/docs/usage/workflow.md).
 
 <a id="usage-forge-authentication-node-publishing"></a> Publishing a session's node
 branches, which Agentty asks you to
-[allow once per session](@/docs/usage/workflow.md#usage-node-publishing), uses the same
-two CLIs: `gh` signed in to the remote's host for GitHub, `glab` for GitLab. Node calls
-on GitLab are refused below the
+[allow once per session](@/docs/usage/graph-proposals.md#usage-node-publishing), uses
+the same two CLIs: `gh` signed in to the remote's host for GitHub, `glab` for GitLab.
+Node calls on GitLab are refused below the
 [minimum versions](#usage-forge-authentication-gitlab-versions) of GitLab 15.6.0 and
 `glab` 1.133.0; `gh` has no minimum Agentty checks.
 
@@ -43,7 +43,7 @@ bypass merge also needs the right to bypass its branch protections.
 
 <a id="usage-forge-authentication-gh-stack"></a> Linking the pull requests of nodes
 built on one another into a
-[GitHub stack](@/docs/usage/workflow.md#usage-node-pull-request-stacks) needs the
+[GitHub stack](@/docs/usage/graph-proposals.md#usage-node-pull-request-stacks) needs the
 optional `gh-stack` extension: `gh extension install github/gh-stack`. Without it, they
 keep the bases Agentty set by hand.
 

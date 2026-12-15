@@ -133,8 +133,8 @@ claim either precedes the removal or finds the worktree being removed.
 After nodes settle, a background walk measures each ready worktree with its nodes'
 attempt directories, stopping at 250,000<!--=SIZE_WALK_ENTRY_LIMIT--> entries per
 directory, and harness directories of superseded attempts go. Freeing space always asks
-the user; see [the graph inspector](@/docs/usage/workflow.md#execution-graph-inspector)
-for `d` and `f`, and
+the user; see [Worktree Space](@/docs/usage/graph-proposals.md#worktree-space) for `d`
+and `f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the

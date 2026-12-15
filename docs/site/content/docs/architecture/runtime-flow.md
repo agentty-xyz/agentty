@@ -627,8 +627,8 @@ labeled rather than inferred. The exporter shuts down after worker cleanup and t
 restoration. Its export failure subscription reaches the terminal UI through a task that
 forwards each first failure of a signal and reason as an `AppEvent` for the status bar,
 and ends when the subscription ends after shutdown; a headless run writes them to
-standard error instead. See [Session Traces](@/docs/usage/workflow.md#session-traces)
-and [Local Usage Events](@/docs/usage/workflow.md#local-usage-events).
+standard error instead. See [Session Traces](@/docs/usage/telemetry.md#session-traces)
+and [Local Usage Events](@/docs/usage/telemetry.md#local-usage-events).
 
 Host work outside turns has its own independent roots: startup, each sync orchestrator
 pass and each viewed project's pass, manual project sync, and foreground cycles slow

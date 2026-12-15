@@ -173,7 +173,7 @@ id = "guide-crates-ag-forge"
 kind = "guide"
 source = "crates/ag-forge/AGENTS.md"
 owner = "ag-forge"
-sha256 = "5699ad04fdc9cef5d68a18f68d7a6cce47cbd654250bec2a585505f7862b0781"
+sha256 = "ed96d777cc418dec3cd3c2a43d515dda95014242bd7c2a5b8418faa5d5c3bd88"
 cases = ["guide-crates-ag-forge-every-cli-command-names-its-repository-and-host"]
 
 [[instruction]]
@@ -2069,7 +2069,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "878fd350a10781b6261218df029dab0b1d5a38753611d426bbe9207b01b216f5"
+sha256 = "5e4bb8912a99a01897b8c49e8380e94bcd3cf8727cec5fc2ba09a9c1c0bb6705"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

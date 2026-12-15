@@ -9,7 +9,7 @@ handoff, and focused-review contracts that have no component page of their own. 
 other facts live on the component pages that
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) lists, the
 crate split in the [Module Map](@/docs/architecture/module-map.md), and what the user
-sees in [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals).
+sees in [the proposal workflow](@/docs/usage/graph-proposals.md).
 
 ## Graph and Node Identity
 

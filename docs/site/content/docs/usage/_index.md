@@ -20,3 +20,11 @@ sort_by = "weight"
   platform offers.
 - [Headless Runs](@/docs/usage/headless-runs.md) - Run one session from a script with
   `agentty run` and read its outcome.
+- [Graph Proposals](@/docs/usage/graph-proposals.md) - Generate, approve, and follow a
+  graph of nodes in a session, with standalone worktrees and pull requests.
+- [Agent Definitions](@/docs/usage/agent-definitions.md) - Add or override the planner
+  and implementer agents of graph proposals.
+- [Updates](@/docs/usage/updates.md) - How Agentty updates itself and restarts into a
+  new version.
+- [Telemetry](@/docs/usage/telemetry.md) - What Agentty sends to PostHog and how to
+  export traces to your own collector.
