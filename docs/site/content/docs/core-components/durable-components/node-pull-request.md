@@ -4,7 +4,7 @@ description = "Stored records, pure decisions, and the background check behind t
 weight = 13
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-git/src/history.rs", "crates/ag-git/src/publish.rs", "crates/ag-session/src/forge_text.rs", "crates/ag-store/src/node_pull_request.rs", "apps/agentty/src/app/node_follow_up.rs", "apps/agentty/src/app/node_pull_request_sync.rs"]
+api_constants = [ "crates/ag-git/src/history.rs", "crates/ag-git/src/publish.rs", "crates/ag-session/src/node_restack.rs", "crates/ag-session/src/forge_text.rs", "crates/ag-store/src/node_pull_request.rs", "apps/agentty/src/app/node_follow_up.rs", "apps/agentty/src/app/node_pull_request_sync.rs"]
 +++
 
 Node pull request records and the decisions around them hold the draft pull request of
@@ -260,15 +260,15 @@ request after each push.
 
 - Each pass reads its targets from the store, the latest generation of each worktree
   that is open on a forge, and visits each once per round in a fixed order, at most
-  4<!--=NODE_PULL_REQUEST_POLLS_PER_PASS--> forge reads per pass, so five open drafts
-  are read four, then one.
+  4<!--=NODE_PULL_REQUEST_POLLS_PER_PASS--> forge reads per pass.
 - A read takes the pull request's state and, while it is open on the commit the host
   pushed last, its checks and conflicts for that commit; another head, or checks of a
   commit pushed between the two reads, is said as such.
 - A target whose reading repeats three times is read every fifth pass unless its checks
-  are running, a failing one backs off exponentially, its third failure in a row is said
-  once, and a forge CLI that is missing or signed out, or a second failed read, ends the
-  pass.
+  are running, and a failing one backs off exponentially; after
+  3<!--=FAILURE_NOTICE_THRESHOLD--> failures in a row it is said once, and a forge CLI
+  that is missing or signed out, or 2<!--=FAILURES_ENDING_A_PASS--> failed reads in a
+  row, ends the pass.
 - The reducer drops a reading taken under an earlier sync context and stores the rest by
   compare-and-set, dated when the read began: an open reading only while its generation
   is the latest, open, on the commit the poll compared, and not older than what is
@@ -432,10 +432,10 @@ are one commit, and never about review threads.
   attempt is spent. A paused graph instead gets one notice asking to resume it, and its
   checks wait for the fix.
 - `fixer_node` builds the fixer, a child of the node that owns the worktree, named
-  `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first 8
-  characters, which waits for its owner alone. It refuses a fixer the graph already
-  holds, so one started before a crash is not added twice, and an identity another
-  owner's node uses.
+  `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first
+  8<!--=FIXER_WORKTREE_CHARS--> characters, which waits for its owner alone. It refuses
+  a fixer the graph already holds, so one started before a crash is not added twice, and
+  an identity another owner's node uses.
 - A draft whose checks all finished, with no failure, no conflict the plan heeds, and no
   fixer still to commit, is green when a check succeeded and none is held, cancelled or
   waiting for a person; skipped and neutral checks beside a success change nothing. A
