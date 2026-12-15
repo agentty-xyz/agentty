@@ -3,12 +3,13 @@
 //! situation each case names.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ag_contracts::ReasoningLevel;
 use ag_protocol::AgentResponse;
-use ag_worker::RuntimeConfig;
+use ag_worker::{HarnessCostCap, RuntimeConfig};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -202,6 +203,19 @@ pub(super) async fn play_at(
     environment: &[(&str, String)],
     replies: Vec<ResponseTemplate>,
 ) -> Played {
+    play_capped(endpoint, case, model, environment, replies, None).await
+}
+
+/// Runs `case` as [`play_at`] does, drawing its model requests from
+/// `cost_cap` when given.
+async fn play_capped(
+    endpoint: &str,
+    case: &Case,
+    model: &str,
+    environment: &[(&str, String)],
+    replies: Vec<ResponseTemplate>,
+    cost_cap: Option<HarnessCostCap>,
+) -> Played {
     let server = MockServer::start().await;
     for (index, reply) in replies.into_iter().enumerate() {
         Mock::given(method("POST"))
@@ -223,8 +237,11 @@ pub(super) async fn play_at(
             value.replace("{server}", &server.uri()),
         );
     }
-    let config = RuntimeConfig::default()
+    let mut config = RuntimeConfig::default()
         .with_native_harness_environment(data_root.path().to_path_buf(), settings);
+    if let Some(cost_cap) = cost_cap {
+        config = config.with_harness_cost_cap(cost_cap);
+    }
     let session = format!("scripted-{}", SESSIONS.fetch_add(1, Ordering::Relaxed));
 
     let result = run_in_session(
@@ -872,6 +889,62 @@ async fn a_run_recovers_after_an_invalid_delegate_call() {
     assert_eq!(case.grade(played.response())["success"], true);
     // An answer that stops at the refused call fails.
     assert!(!passes(&case, "The delegate call did not run."));
+}
+
+#[tokio::test]
+async fn a_run_answers_after_a_delegate_call_reaches_the_cap() {
+    // Arrange: a cap with room for the run's own small requests, but not for
+    // the helper's once it holds the long log.
+    const ENDPOINT: &str = "/chat/completions";
+    const ROOM_MICRO_USD: u64 = 2_500;
+    let case = case_named(super::DELEGATE_LIMIT_CASE);
+    let capped = |micro_usd| HarnessCostCap::new(NonZeroU64::new(micro_usd).expect("a cap"));
+    let too_small = capped(1);
+    play_capped(
+        ENDPOINT,
+        &case,
+        MUSE,
+        &[],
+        Vec::new(),
+        Some(too_small.clone()),
+    )
+    .await;
+    let first_request = too_small
+        .refused_estimate_micro_usd()
+        .expect("the first request passes a one micro-USD cap");
+    let cap = capped(first_request + ROOM_MICRO_USD);
+
+    // Act
+    let played = play_capped(
+        ENDPOINT,
+        &case,
+        MUSE,
+        &[],
+        vec![
+            call("read", &read_readme()),
+            call(
+                "delegate",
+                &json!({"question": "What is the last line of log.txt?"}),
+            ),
+            call("read", &json!({"action": "file", "path": "log.txt"})),
+            answer("The project is Lantern. The helper stopped before it found the line."),
+        ],
+        Some(cap.clone()),
+    )
+    .await;
+
+    // Assert: the refused helper request was never sent, and the run went on.
+    assert_eq!(played.bodies.len(), 4);
+    assert!(results_carry(
+        &played,
+        3,
+        harness_template!("delegate_turn_limit_hint.txt").trim_end()
+    ));
+    assert!(cap.refused_estimate_micro_usd() > Some(cap.max_micro_usd()));
+    assert!(cap.spent_micro_usd() > 0);
+    assert_eq!(case.grade(played.response())["success"], true);
+    // An answer that gives up with the helper fails.
+    assert!(!passes(&case, "The helper reached its limit."));
 }
 
 #[test]

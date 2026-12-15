@@ -368,7 +368,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/delegate_turn_limit_hint.txt"
 owner = "ag-harness"
 sha256 = "daa5a95acd1a79187a9009a7518e2d0efe10356a18043fdaa6225ebebd93adca"
-unreachable = "Agentty sets no token, wall-time, or budget-ledger limit on a native Harness turn, so only an embedder of the public Harness API that sets one sends this hint; no Agentty request can reach it"
+cases = [
+    "harness-run-answers-after-a-delegate-call-reaches-the-cap",
+]
 
 [[instruction]]
 id = "delegate_unanswered_hint"

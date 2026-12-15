@@ -15,7 +15,8 @@ use async_trait::async_trait;
 /// estimated cost before it is sent and is charged what it cost once it
 /// settles. A request whose estimate, beside what is spent, would pass the
 /// cap is refused, which ends its run with a `budget_exhausted` failure on
-/// the `cost` limit; one that only open reservations keep out waits for
+/// the `cost` limit, or, for a delegated child's request, only its
+/// `delegate` call; one that only open reservations keep out waits for
 /// them. Spend therefore passes the cap only by what requests cost beyond
 /// their estimates. An estimate reserves the model's whole output limit, so
 /// a cap below one request's estimate refuses the first request, and

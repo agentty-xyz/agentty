@@ -23,9 +23,8 @@ pub(crate) struct ProviderModels {
 /// announced it retires, that makes tool calls and costs less by list price
 /// than the default model.
 ///
-/// Muse's other tier is the same model on terms that train on prompts, and
-/// Kimi's only other model, `kimi-k2.6`, is retired by the end of 2026, so
-/// neither has a smaller model.
+/// Muse's other tier is the same model on terms that train on prompts, so it
+/// has no smaller model.
 pub(crate) const PROVIDER_MODELS: [ProviderModels; 6] = [
     ProviderModels {
         default: "claude-sonnet-5-5",
@@ -50,7 +49,7 @@ pub(crate) const PROVIDER_MODELS: [ProviderModels; 6] = [
     ProviderModels {
         default: "kimi-k3",
         provider: "kimi",
-        smaller: None,
+        smaller: Some("kimi-k3.1-pro"),
     },
     ProviderModels {
         default: "qwen-plus",

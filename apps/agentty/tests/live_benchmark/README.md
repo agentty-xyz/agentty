@@ -132,10 +132,11 @@ Before it starts each run, the benchmark adds up the `cost` of the finished runs
 CLI's subscription paid for. Once that reaches the limit, it starts no further run.
 While a limit is set, each harness run gets what is left of it as its `--max-cost-usd`
 cap, so the harness stops the session before a model request that would pass the limit;
-a run stopped there (`outcome` `cost_cap`) also starts no further run. The last request
-may still cost more than the harness estimated and take the total past the limit. An
-agent CLI reports its cost only when the session ends, so it is never stopped for its
-cost, and its run may take the total past the limit.
+a delegated helper's request that would pass it ends only that `delegate` call. A run
+stopped this way (`outcome` `cost_cap`) also starts no further run. The last request may
+still cost more than the harness estimated and take the total past the limit. An agent
+CLI reports its cost only when the session ends, so it is never stopped for its cost,
+and its run may take the total past the limit.
 
 A run whose summary holds neither figure, or that wrote no summary, has an unknown cost,
 never zero. It prints `WARN` and, while a limit is set, the benchmark starts no further
@@ -164,15 +165,15 @@ mode and repetition, so one case on one commit compares:
 | `anthropic` | `claude-haiku-5-5`   |
 | `openai`    | `gpt-6-luna`         |
 | `chatgpt`   | `chatgpt/gpt-6-luna` |
+| `kimi`      | `kimi-k3.1-pro`      |
 | `qwen`      | `qwen3.8-flash`      |
 
 A smaller model must be a current entry of the provider's harness catalog that makes
 tool calls and costs less by list price than the provider's default model; a test in
 `ag-agent` checks the table in `crates/ag-agent/tests/support/benchmark_models.rs`
-against the catalog. `muse`, `kimi`, and `openai-compatible` have no such model (Kimi's
-`kimi-k2.6` is retired by the end of 2026), a run whose model already is the smaller one
-has none either, and an agent CLI never delegates; each prints `SKIP` for the modes it
-cannot run and still runs the others.
+against the catalog. `muse` and `openai-compatible` have no such model, a run whose
+model already is the smaller one has none either, and an agent CLI never delegates; each
+prints `SKIP` for the modes it cannot run and still runs the others.
 
 With the variable unset, the output and the records are as without delegation. With it
 set, each `RUN` line ends with `delegation=<mode>`, and each record holds the mode as

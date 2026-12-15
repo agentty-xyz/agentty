@@ -122,7 +122,10 @@ once it is answered, the reservation is replaced by what it cost. A request is s
 while what is spent, what other requests reserved, and its own estimate stay within the
 cap, and waits while only open reservations keep it out. A request whose estimate passes
 the cap beside what is spent is not sent: its turn stops with the
-`budget_exhausted:cost` failure, and other work, such as a review, fails.
+`budget_exhausted:cost` failure, and other work, such as a review, fails. A delegated
+helper's request that the cap refuses ends only that `delegate` call, with the status
+`limit_reached` in `delegate_calls`; the turn goes on while its own requests fit the
+cap.
 
 When a turn stops that way, the run sends no later follow-up, writes a `[Cost Cap]` line
 with the cap, the spend, and what the refused request was estimated at, and exits with
