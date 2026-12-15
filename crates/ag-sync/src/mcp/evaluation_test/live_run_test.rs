@@ -386,7 +386,9 @@ async fn runs_against_a_local_endpoint_named_by_the_environment_without_a_key() 
 
 #[tokio::test]
 async fn runs_a_session_again_that_stopped_at_its_wall_time_limit() {
-    // Arrange: the first request of the first session hangs past the limit.
+    // Arrange: the first request of the first session hangs past that
+    // session's short limit; every later session keeps the full limit, so
+    // how long a scripted session takes cannot stop it.
     let name = case::READS_BEFORE_CLAIMING;
     let all = variables(name);
     let mut replies = vec![ScriptedReply::text("too late", 10, 0).after(Duration::from_secs(5))];
@@ -397,7 +399,7 @@ async fn runs_a_session_again_that_stopped_at_its_wall_time_limit() {
     let settings = settings(&all).expect("test operation should succeed");
     let agent = agent(&settings, Some(&base_url), environment(&all))
         .expect("test operation should succeed")
-        .with_wall_time(Duration::from_millis(300));
+        .with_first_wall_time(Duration::from_millis(300));
 
     // Act
     let records = evaluate(&settings, &agent, &mut Vec::new())
