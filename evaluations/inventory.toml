@@ -2162,7 +2162,7 @@ id = "skill-manage-worktrees"
 kind = "skill"
 source = "skills/manage-worktrees/SKILL.md"
 owner = "skills"
-sha256 = "e83e89f83e15146acea0dcd1d14f95164cfc2799a1251415187228278e3b2954"
+sha256 = "9a5c957a426328483f1698056512934615fb0942d823fb69f2bcc9cbb691381a"
 cases = [
     "skill-manage-worktrees-starting-parallel-agents-loads-it",
     "skill-manage-worktrees-a-shared-build-directory-is-refused",
@@ -2195,7 +2195,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "9f37bd857394cb85546f04d61259ceaa18f43727864a56f8b7d44ef4be7b30cc"
+sha256 = "47094abd3c8a76e20238ae71bbec5d8d1fc71888026835b89adced7acc75064b"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",

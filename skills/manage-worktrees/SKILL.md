@@ -43,8 +43,9 @@ Agentty sessions manage their own worktrees and skip this skill.
   to put it outside the worktree: Cargo can then reuse one worktree's artifacts for
   another's sources, so tests pass or fail on code the branch does not hold. Where the
   repository configures a compiler cache, that cache is what worktrees share.
-- The session gives each building agent its `CARGO_BUILD_JOBS`: the core count divided
-  by the number of agents building at once, and at least 2.
+- The session gives each building agent its `CARGO_BUILD_JOBS` and
+  `NEXTEST_TEST_THREADS`, both the core count divided by the number of agents building
+  at once, and at least 2. Without the second, each agent's tests run one per core.
 
 ## Disk
 
