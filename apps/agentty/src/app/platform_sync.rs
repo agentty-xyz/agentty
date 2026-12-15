@@ -26,9 +26,8 @@
 //! The first message records a `checking` row and sends its start request in
 //! the background, beside workspace preparation. Every start of a first
 //! turn, direct or through a prepared prompt, checks that row and holds the
-//! prompt until `PlatformTaskUpdated` resolves it: a held task or a failure
-//! starts the session, and a conflict waits for the user, whether or not Sync
-//! is on by then. Forks reply instead of starting, so they take no task. An
+//! prompt until `PlatformTaskUpdated` resolves it, whether or not Sync is on
+//! by then. Forks reply instead of starting, so they take no task. An
 //! answer stores its claim only while the sign-in it was sent under lasts,
 //! and the session then starts from its workspace preparation, which takes
 //! over the kept prompt and keeps it with its images when the start fails.

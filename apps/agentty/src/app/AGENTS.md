@@ -35,7 +35,7 @@ presentation-state refreshes.
 
 - Update `docs/site/content/docs/usage/workflow.md` for lifecycle behavior and
   `docs/site/content/docs/usage/keybindings.md` for visible actions.
-- Update `docs/site/content/docs/architecture/runtime-flow.md` when orchestration,
-  reducer, worker, or channel flow changes.
+- Update `docs/site/content/docs/architecture/runtime-flow.md` only for a new channel,
+  owner, or ordering or recovery guarantee.
 - Keep `docs/site/content/docs/core-components/execution-components/` aligned with
   changes to model execution ownership.

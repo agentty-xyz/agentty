@@ -1646,7 +1646,7 @@ id = "guide-crates-agentty"
 kind = "guide"
 source = "apps/agentty/AGENTS.md"
 owner = "agentty"
-sha256 = "dc66b7721e9757c7ebe8df09bad9bbde4f29eea7b763a236cfa1e3135dc958ab"
+sha256 = "bcaa3321850d75986481b3f9079ef1043b04d4325e2d3df56d9ad13788cd6e7a"
 cases = ["guide-crates-agentty-reusable-repositories-and-migrations-belong-in-the-store"]
 
 [[instruction]]
@@ -1662,7 +1662,7 @@ id = "guide-crates-agentty-src-app"
 kind = "guide"
 source = "apps/agentty/src/app/AGENTS.md"
 owner = "agentty"
-sha256 = "f45f3ee5be176e75095d5f074ba34f38b0867564802c9447a938fbf6f9c27101"
+sha256 = "09d9ed5366906a126993f75690738b21893c3491a8f22aa6fd1dece40000505e"
 cases = ["guide-crates-agentty-app-background-work-emits-events-to-the-foreground-reducer"]
 
 [[instruction]]

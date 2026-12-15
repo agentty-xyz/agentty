@@ -69,8 +69,8 @@ session through the session API. It treats a message as settled only when the st
 status is Review or Question, no progress line or queued work remains, and no focused
 review is preparing or running. It stops waiting for a running operation only when that
 operation [stopped reporting](@/docs/usage/headless-runs.md#stalled-work): the store
-judges its heartbeat on the clock that writes heartbeats, so a long turn or a clock jump
-does not end a run.
+judges its heartbeat on the clock that writes heartbeats, so a clock jump does not end a
+run.
 
 <a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` and
 `agentty auth logout` build no `App`: they take the Agentty root, open the database, and
@@ -95,12 +95,12 @@ not execution ownership.
 
 <a id="architecture-runtime-flow-project-pages"></a> The host holds the session page of
 the terminal's project and, beside it, a leased viewed page for each other listed
-project that the project switcher offers, a session-API caller names, or a paired device
+project (one the project switcher offers) that a session-API caller or a paired device
 names. A request that names such a project, or a session on its page, loads the page in
-the turn that serves it and renews its lease. A page is dropped once its lease is idle,
-when more than a fixed number are held, when its project leaves the list, or when the
-last paired device disconnects; a terminal switch promotes the target's viewed page and
-keeps the previous page loaded while its lease is live. Lookups by session id reach
+the turn that serves it and renews its lease. A viewed page is dropped once its lease is
+idle, when more than a fixed number are held, when its project leaves the list, or when
+the last paired device disconnects; a terminal switch promotes the target's viewed page
+and keeps the previous page loaded while its lease is live. Lookups by session id reach
 every loaded page, while the terminal's list, selection, and automation that applies the
 active project's settings stay on the active page. Sessions that a viewed project's
 callers create, and syncs they request, start from that project's own checkout and
@@ -135,8 +135,8 @@ state. It calls the session API through the mailbox like any programmatic caller
 the remote initiator: the foreground turn that serves each of its requests answers a
 project the host does not list, or a session that no listed project's page holds, as
 missing, and refuses any operation remote control does not serve. A device's request
-loads and leases the page of the listed project it names, as a session-API caller's
-does.
+loads and leases the page of the listed project it names, or of a listed session's
+project, as a session-API caller's does.
 
 While a device is connected, the session-change revision follows a fingerprint of what
 the session API reports from memory. Each foreground cycle, and each step of a
@@ -358,23 +358,21 @@ never reused for read-only work. Provider-specific limits are described in
 
 <a id="architecture-agent-interaction-protocol"></a> `ag-protocol` defines shared
 response schemas, parsing, diagnostics, prompt envelopes, and repair requests. Session
-turns return `answer`, `questions`, `review_comment_outcomes`, `notes`, and
-`graph_directives`; utilities, reviews, and graph proposals use narrower
-request-specific schemas. The transport schema offers each of the three optional fields
-only to the `SessionTurnKind` that uses it, and the parser still accepts and defaults
-every field. The host picks the kind from the turn's setup, never from its content, so
-every turn of one kind sends the same schema bytes and keeps the prompt cache. Switching
-kind within one conversation costs the cached prefix and, on Antigravity, a runtime
-restart, so the review kind follows the session's review request rather than each turn's
-threads.
+turns return a structured response; utilities, reviews, and graph proposals use narrower
+request-specific schemas. The transport schema offers each optional field only to the
+`SessionTurnKind` that uses it, and the parser still accepts and defaults every field.
+The host picks the kind from the turn's setup, never from its content, so every turn of
+one kind sends the same schema bytes and keeps the prompt cache. Switching kind within
+one conversation costs the cached prefix and, on Antigravity, a runtime restart, so the
+review kind follows the session's review request rather than each turn's threads.
 
 `graph_directives` are actions on the session's execution graphs that only a turn
-orchestrating them may request. Such a turn carries `TurnRequest::orchestrator_brief`,
-which every channel prepends as fenced untrusted data; `SessionRunClient` clears the
-directives of every turn without one, and hosts read directives only from a briefed
-turn's live result, never from a stored response. A malformed directive never fails the
-parse or makes the parser ask for a repair: it becomes one invalid item. The session
-worker sets a brief on user chat turns of
+orchestrating them may request. Such a turn carries an orchestrator brief, which every
+channel prepends as fenced untrusted data; `SessionRunClient` clears the directives of
+every turn without one, and hosts read directives only from a briefed turn's live
+result, never from a stored response. A malformed directive never fails the parse or
+makes the parser ask for a repair: it becomes one invalid item. The session worker sets
+a brief on user chat turns of
 [orchestrated sessions](@/docs/core-components/execution-components/orchestrator.md).
 
 Policy is delivered separately from user input and evidence. Workspace paths, history,
@@ -423,8 +421,7 @@ user. Each request runs in the background and reports through
 `AppEvent::PlatformTaskUpdated`, none repeats after a failure, and none delays or fails
 the user's action. Startup marks unanswered starts `interrupted` instead of repeating
 them. The row also keeps the milestone of the task the session holds, which every
-session, task-agent, and graph-node turn carries as `TurnRequest::task_milestone`,
-fenced as reference data.
+session, task-agent, and graph-node turn carries fenced as reference data.
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
