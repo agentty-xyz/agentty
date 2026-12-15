@@ -227,7 +227,10 @@ and system configuration still apply.
   names it for the check, as it does a worktree whose common Git directory is not the
   recorded one. No alternate directory from the host's environment reaches them.
 - `remote_refusal` refuses a remote that is missing, a mirror, has several addresses,
-  pushes elsewhere, names a remote helper, or is at another kind of address.
+  pushes elsewhere, names a remote helper, or is at another kind of address. It reads
+  the remote's configuration fresh for each check, in one Git call unless an address
+  rewrite, a reset list, or a line break in an address makes Git name the addresses, and
+  keeps nothing between checks.
 
 ## Pull Request
 

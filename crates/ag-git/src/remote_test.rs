@@ -5,7 +5,7 @@ use std::process::Command;
 
 use tempfile::tempdir;
 
-use super::{RemoteAddresses, check_recorded_address, origin_addresses};
+use super::{RemoteAddresses, RemoteConfig, check_recorded_address, origin_addresses};
 use crate::GitError;
 
 fn git(repo: &Path, arguments: &[&str]) {
@@ -416,4 +416,90 @@ fn a_displayed_address_hides_credentials_and_control_characters() {
         shown[4],
         "https://example.com/\\u{202e}gpj.\\u{200b}r\\u{feff}.git"
     );
+}
+
+#[test]
+fn a_boolean_is_true_as_git_reads_one() {
+    // Arrange: an entry without a value is true, as Git lists it.
+    let listed = |value: Option<&str>| {
+        let entry = value.map_or_else(
+            || "remote.origin.mirror\0".to_string(),
+            |value| format!("remote.origin.mirror\n{value}\0"),
+        );
+
+        RemoteConfig::parse(&entry).mirror
+    };
+
+    // Act
+    let truthy = [
+        None,
+        Some("true"),
+        Some("Yes"),
+        Some("on"),
+        Some("2"),
+        Some(" 1 "),
+        Some("1k"),
+        Some("2M"),
+    ]
+    .map(listed);
+    let falsy = [
+        Some("false"),
+        Some("no"),
+        Some("off"),
+        Some("0"),
+        Some("0g"),
+        Some(""),
+        Some("maybe"),
+    ]
+    .map(listed);
+
+    // Assert
+    assert_eq!(truthy, [true; 8]);
+    assert_eq!(falsy, [false; 7]);
+}
+
+#[test]
+fn the_last_mirror_entry_decides_and_any_vcs_entry_names_a_helper() {
+    // Arrange
+    let listing = "remote.origin.mirror\ntrue\0remote.origin.mirror\nfalse\0remote.origin.vcs\n\0";
+
+    // Act
+    let config = RemoteConfig::parse(listing);
+
+    // Assert
+    assert!(!config.mirror);
+    assert!(config.helper);
+    assert!(!config.is_configured());
+}
+
+#[tokio::test]
+async fn origin_addresses_follow_insteadof_and_a_change_between_two_reads() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    git(directory.path(), &["init", "-q"]);
+    git(directory.path(), &["remote", "add", "origin", "ex:o/r.git"]);
+    let read = || origin_addresses(directory.path().to_path_buf());
+    let plain = read().await.expect("read").expect("origin");
+
+    // Act
+    git(
+        directory.path(),
+        &["config", "url.https://example.com/.insteadOf", "ex:"],
+    );
+    let rewritten = read().await.expect("read").expect("origin");
+    git(
+        directory.path(),
+        &[
+            "config",
+            "remote.origin.pushurl",
+            "ssh://git@example.com/p.git",
+        ],
+    );
+    let pushed_elsewhere = read().await.expect("read").expect("origin");
+
+    // Assert
+    assert_eq!(plain.fetch_url, "ex:o/r.git");
+    assert_eq!(rewritten.fetch_url, "https://example.com/o/r.git");
+    assert_eq!(rewritten.push_urls, ["https://example.com/o/r.git"]);
+    assert_eq!(pushed_elsewhere.push_urls, ["ssh://git@example.com/p.git"]);
 }
