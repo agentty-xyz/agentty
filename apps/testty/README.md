@@ -39,9 +39,9 @@ testty run <scenario.yaml> [--bin <BIN>]
 ```
 
 `run` executes a YAML scenario against a binary and reports pass/fail through the exit
-code; see [YAML scenarios](docs/scenarios-yaml.md). The `--proof` flag of `run` and the
-`schema`, `proof open`, `proof gallery`, and `update` commands are reserved: the
-commands print a "not yet implemented" notice and exit non-zero.
+code; see [YAML scenarios](docs/scenarios-yaml.md), which also says what `--proof` does.
+The `schema`, `proof open`, `proof gallery`, and `update` commands print a notice and
+exit non-zero.
 
 ## Capabilities
 
