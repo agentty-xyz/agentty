@@ -26,9 +26,7 @@ sync-server --version
 ```
 
 The package installs one binary, `sync-server`, into Cargo's `bin` directory, which must
-be on your `PATH`. Once a release carries the server, you can install it without the
-checkout, with Homebrew, `cargo install`, `cargo binstall`, or the release's shell
-installer; each method is listed in the `sync-server` package's `README.md`.
+be on your `PATH`.
 
 ## Fetch the Embedding Model
 

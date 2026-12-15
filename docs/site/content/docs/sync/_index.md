@@ -48,37 +48,11 @@ flowchart LR
 
 ## Start a Server
 
-Build and install the server from a checkout of the repository, then serve an empty
-record from a SQLite file:
-
-```bash
-git clone https://github.com/agentty-xyz/agentty.git
-cd agentty
-cargo install --locked --path apps/sync
-sync-server model fetch
-sync-server serve --sqlite sync.db
-```
-
-`sync-server model fetch` downloads the local embedding model that search uses by
-default; run the server with `--embedding-model off` to skip it. In a second terminal,
-add a member, create a project, and issue a token for the member's agents:
-
-```bash
-sync-server member add alice --sqlite sync.db
-sync-server project create acme --name "Acme" --owner alice --repository acme/app --sqlite sync.db
-sync-server token create alice --name laptop --sqlite sync.db
-```
-
-The last command prints the token once. Give it to an agent client as a bearer
-credential for `http://127.0.0.1:8788/mcp`, as
-[Connect an Agent](@/docs/sync/mcp.md#sync-mcp-connect) describes.
+[Run Sync on Your Machine](@/docs/sync/local.md) takes you from installing `sync-server`
+to an agent calling its tools, and [Deploy Sync to Fly.io](@/docs/sync/fly.md) hosts it.
 
 ## Where to Read Next
 
-- [Run Sync on Your Machine](@/docs/sync/local.md): a guide from install to an agent
-  calling the tools.
-- [Deploy Sync to Fly.io](@/docs/sync/fly.md): a guide to hosting the self-host image,
-  on SQLite or Postgres.
 - [Projects, Milestones, and Tasks](@/docs/sync/model.md): the record's model and rules.
 - [Human Input and Standing Decisions](@/docs/sync/human-input.md): how a task asks a
   person and how an owner answers in advance.
