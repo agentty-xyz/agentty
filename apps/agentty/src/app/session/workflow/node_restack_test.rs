@@ -68,9 +68,10 @@ async fn a_publishing_run_restacks_the_top_of_a_chain_and_pushes_it_in_one_more_
     write_commit(&fixture, &api, "api.txt", "more\n", "Extend the api");
     let new_api = head_of(&fixture, &api);
 
-    // Act
+    // Act: the run has no deadline, as the shutdown's would cut it off on a
+    // loaded machine between the restack and its push.
     fixture.services.check_node_publishing(SESSION);
-    fixture.services.wait_for_cleanup_tasks(None).await;
+    fixture.services.wait_for_cleanup_tasks_to_finish().await;
 
     // Assert
     assert_eq!(remote_head(&fixture, &api), Some(new_api.clone()));

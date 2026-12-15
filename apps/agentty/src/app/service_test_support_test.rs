@@ -133,6 +133,26 @@ pub(crate) fn accepting_session_commands() -> Arc<dyn SessionCommandClient> {
 }
 
 impl AppServices {
+    /// Waits until every tracked background task has finished, including the
+    /// ones a task tracks while it runs, with no deadline, so a slow machine
+    /// cannot cut a task off the way the shutdown's deadline does.
+    pub(crate) async fn wait_for_cleanup_tasks_to_finish(&self) {
+        loop {
+            let handles = std::mem::take(
+                &mut *self
+                    .cleanup_task_handles
+                    .lock()
+                    .expect("cleanup task handles"),
+            );
+            if handles.is_empty() {
+                return;
+            }
+            for handle in handles {
+                handle.await.expect("cleanup task");
+            }
+        }
+    }
+
     /// Aborts every tracked background task, such as graph drivers, as a
     /// shutdown past its deadline does, and waits until each has stopped.
     pub(crate) async fn abort_cleanup_tasks(&self) {
