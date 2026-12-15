@@ -99,9 +99,8 @@ impl WorkerReport {
 
 /// Returns whether `text` may name a worker or a pool: 1 to
 /// [`WORKER_NAME_MAX_CHARS`] ASCII letters, digits, `.`, `_`, and `-`, not
-/// made only of dots. A worker's name is a segment of the path that removes
-/// it, and a URL path resolves `.` and `..` away, so a name of dots alone
-/// could never be removed by its path.
+/// made only of dots. Names made only of dots are refused so that `.` and
+/// `..`, which a URL path resolves away, never become names.
 #[must_use]
 pub fn is_name(text: &str) -> bool {
     let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
