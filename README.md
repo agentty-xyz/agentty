@@ -83,7 +83,8 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 - [Usage](https://agentty.xyz/docs/usage/): workflow, keybindings, headless runs, and
   remote control.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
-  authentication, and models.
+  authentication, and models, with the built-in
+  [harness agent](https://agentty.xyz/docs/agents/harness/).
 - [Agentty Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and
   configuration, with guides to running it locally and on Fly.io.
 - [Architecture](https://agentty.xyz/docs/architecture/) and

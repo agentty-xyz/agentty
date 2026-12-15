@@ -23,8 +23,9 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - Keep the clean-machine path executable: document Git and installation plus
   authentication of at least one supported agent CLI before first launch.
 - Keep provider prerequisites, authentication, invocation surfaces, and account caveats
-  aligned among `README.md`, `getting-started/installation.md`, and
-  `agents/backends.md`. `README.md` is the concise public source of truth.
+  aligned among `README.md`, `getting-started/installation.md`, `agents/backends.md`,
+  and, for harness providers, `agents/harness.md`. `README.md` is the concise public
+  source of truth.
 - Keep protocol and transport internals out of user pages unless users need them to
   operate Agentty.
 
@@ -44,7 +45,9 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 ## Change Routing
 
 - Use `getting-started/overview.md` only for concepts and first-run flow.
-- Update `agents/backends.md` for visible backend or model behavior.
+- Update `agents/backends.md` for visible backend or model behavior and the model lists,
+  and `agents/harness.md` for the `ag-harness` agent's providers, keys, sandbox, caches,
+  and turn behavior.
 - Update the `sync/` pages for Sync's model, MCP tools and prompts, stores, search,
   planner, tokens, or settings: `configuration.md` for each `sync-server` flag and
   variable, `administration.md` for operator commands, and `mcp.md` for tools. Write
