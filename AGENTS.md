@@ -189,6 +189,11 @@ collector here is `cargo run -q --locked -p xtask -- worktree-gc`, with `--dry-r
 `--build-output` while free disk is below the budget, and `--offline`, which skips
 asking GitHub whether a branch's pull request merged.
 
+A standalone harness with a connected Sync MCP server
+(`docs/site/content/docs/sync/mcp.md`) reads its project context before changing code
+and follows its instructions and tool answers. Its task numbers, names, and links stay
+out of public text, as "Git and Releases" says.
+
 ## Instruction Files
 
 ### Writing Instructions
