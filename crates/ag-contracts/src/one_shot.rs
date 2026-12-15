@@ -58,7 +58,7 @@ pub struct OneShotRequest {
 
 impl OneShotRequest {
     /// Text between `prompt` and `instruction` in [`Self::joined_prompt`].
-    pub const INSTRUCTION_SEPARATOR: &'static str = "\n\n";
+    pub const INSTRUCTION_SEPARATOR: &str = "\n\n";
 
     /// Returns the whole request text: `prompt`, then the `instruction`
     /// after a blank line when there is one.
