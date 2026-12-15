@@ -326,7 +326,7 @@ separately. `v` opens the stored address only when it equals
 `ForgeRemote::review_request_url` for the repository's `origin` remote and the stored
 display identifier; the record is not trusted on its own. Discarding a worktree or
 canceling a node leaves its open pull request open; see
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
+[Graph Proposals](@/docs/usage/graph-proposals.md#standalone-worktrees-and-pull-requests).
 
 ## Pull Request Stacks
 

@@ -92,8 +92,7 @@ reply per item is decided at a time. After a restart the host decides or applies
 reply whose action was not attempted, resuming a paused graph first; a reply to an
 output that was accepted or replaced meanwhile is not recovered.
 
-See [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for what
-the user sees, and
+See [the proposal workflow](@/docs/usage/graph-proposals.md) for what the user sees, and
 [Execution Graphs](@/docs/architecture/execution-graphs.md#lifecycle-and-explicit-recovery)
 for the design reasons.
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the

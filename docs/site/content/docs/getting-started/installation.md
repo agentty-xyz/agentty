@@ -26,9 +26,9 @@ and launch your first session.
 - Prebuilt Linux binaries run on glibc 2.35 or newer. On older distributions and on musl
   systems such as Alpine, the installers pick the statically linked musl build.
 
-[Auto-Update](@/docs/usage/workflow.md#auto-update) says how each installation updates
-itself, and [`agentty self update`](@/docs/usage/workflow.md#update-on-demand) runs the
-same update on demand. To update manually, use your original method:
+[Auto-Update](@/docs/usage/updates.md) says how each installation updates itself, and
+[`agentty self update`](@/docs/usage/updates.md#update-on-demand) runs the same update
+on demand. To update manually, use your original method:
 
 | Method         | Update command                        |
 | -------------- | ------------------------------------- |
@@ -112,10 +112,9 @@ agentty --help               # Show supported command-line options
 agentty --version            # Show the installed Agentty version
 ```
 
-See [Auto-Update](@/docs/usage/workflow.md#auto-update) and
-[Telemetry](@/docs/usage/workflow.md#telemetry) for what each option changes, and
-[Headless Runs](@/docs/usage/headless-runs.md) to run one session without the terminal
-UI.
+See [Auto-Update](@/docs/usage/updates.md) and [Telemetry](@/docs/usage/telemetry.md)
+for what each option changes, and [Headless Runs](@/docs/usage/headless-runs.md) to run
+one session without the terminal UI.
 
 ## Next Steps
 

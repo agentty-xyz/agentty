@@ -60,7 +60,11 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   and `configuration.md` for each action input and `agentty-vision review` setting.
   Write them from `actions/vision/action.yml` and the `agentty-vision` and `ag-vision`
   sources, and keep only what someone running Vision on their repository uses.
-- Update `usage/workflow.md` and `usage/keybindings.md` for UI flow and controls.
+- Update `usage/workflow.md` for session lifecycle, `usage/graph-proposals.md` for
+  graphs, their worktrees and pull requests, and `usage/keybindings.md` for UI flow and
+  controls. Update `usage/agent-definitions.md` for agent definition files,
+  `usage/updates.md` for updating and restarting, and `usage/telemetry.md` for what is
+  sent or exported.
 - Update `architecture/runtime-flow.md` only for a new channel, owner, or ordering or
   recovery guarantee; what a component does goes on its component page.
 - Keep forge documentation aligned with every supported forge family and CLI.

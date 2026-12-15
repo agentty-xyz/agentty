@@ -74,7 +74,7 @@ outside a node, such as removing a task worktree, takes both of its gates throug
 Graph progress shows each wait on its pending node. A graph reads `Blocked` once every
 pending node has a blocking wait and nothing runs, which releases the session's
 automatic review hold; user wording of the waits is in
-[the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals). See
+[the proposal workflow](@/docs/usage/graph-proposals.md). See
 [budgets](@/docs/core-components/execution-components/run-worker.md#admission-and-budgets)
 and [task worktree records](@/docs/core-components/durable-components/task-worktree.md),
 which hold the worktree limit.

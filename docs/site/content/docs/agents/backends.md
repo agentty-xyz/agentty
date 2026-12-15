@@ -193,10 +193,10 @@ are per-session provider limits, not host-wide CPU or memory limits.
 
 ## Build Job Caps
 
-A [graph](@/docs/usage/workflow.md#generated-graph-proposals) node that changes files
-runs its commands with parallel build and test work capped at your cores divided by the
-global `Graph Writers` setting, and at least one. The caps only ever lower what the
-environment you started Agentty with asks for:
+A [graph](@/docs/usage/graph-proposals.md) node that changes files runs its commands
+with parallel build and test work capped at your cores divided by the global
+`Graph Writers` setting, and at least one. The caps only ever lower what the environment
+you started Agentty with asks for:
 
 - `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`, and
   `AGENTTY_BUILD_JOBS` get the cap when they are unset or set to a larger whole number.

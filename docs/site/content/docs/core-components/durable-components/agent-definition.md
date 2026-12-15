@@ -26,7 +26,7 @@ Agentty bundles `planner` and `implementer` definitions. A repository adds or ov
 definitions under `.agents/agents/<id>/agent.md`; both sources use the same format and
 parser, and global definitions are not loaded. A definition inherits the selected
 provider and model; tool lists and model overrides are unsupported. See
-[the workflow guide](@/docs/usage/workflow.md) for the file format.
+[Agent Definitions](@/docs/usage/agent-definitions.md) for the file format.
 
 ## Capture and Enforcement
 

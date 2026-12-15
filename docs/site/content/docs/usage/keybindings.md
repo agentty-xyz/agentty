@@ -170,8 +170,8 @@ State-specific differences:
 - **Question**: Answer through the question panel; `r` is hidden.
 - **Several graph items waiting for a reply**: `n` moves the reply the composer title
   names to the next waiting item, wrapping around; see
-  [Several Graphs](@/docs/usage/workflow.md#several-graphs-in-a-session). After a Sync
-  conflict, `n` starts separate work instead.
+  [Several Graphs](@/docs/usage/graph-proposals.md#several-graphs-in-a-session). After a
+  Sync conflict, `n` starts separate work instead.
 - **Linked review request**: `c` opens comments. `m` merges the pull request instead of
   adding the session to the local merge queue, only while it shows `[ready]` or
   `[ready (bypass)]`; see
@@ -210,7 +210,7 @@ Press `u` from session view or run `/usage` in the composer; see
 ## Session Notes Panel
 
 Press `N` from session view or the execution graph inspector; see
-[Session Notes](@/docs/usage/workflow.md#session-notes).
+[Session Notes](@/docs/usage/graph-proposals.md#session-notes).
 
 | Key             | Action                                           |
 | --------------- | ------------------------------------------------ |
@@ -243,7 +243,7 @@ Press `T` from session view; see
 ## Execution Graph Inspector
 
 Press `w` from session view. Actions appear only when the displayed snapshot supports
-them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
+them; see [Graph Proposals](@/docs/usage/graph-proposals.md#execution-graph-inspector).
 
 | Key                              | Action                                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -276,8 +276,8 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 
 `d`, `v`, `P`, and `f` act on standalone nodes, their pull requests, and their
 worktrees; see
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals) and
-[Publishing node branches](@/docs/usage/workflow.md#usage-node-publishing).
+[Standalone Worktrees and Pull Requests](@/docs/usage/graph-proposals.md#standalone-worktrees-and-pull-requests)
+and [Publishing node branches](@/docs/usage/graph-proposals.md#usage-node-publishing).
 
 ## Review Comments in Diff Mode
 
@@ -430,8 +430,7 @@ Prompt input also supports
 | `j` / `k` / `Up` / `Down`           | Navigate and wrap slash menu            |
 
 `/graph` arms the composer: `Enter` submits your task and `Esc` disarms it, keeping the
-draft. See
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
+draft. See [Graph Proposals](@/docs/usage/graph-proposals.md).
 
 With chat focused, scroll with `j` / `k` or arrows, jump with `g` / `G`, or move half a
 page with `Ctrl+D` / `Ctrl+U`. `d` previews changes, `Tab` returns to input, and `q`

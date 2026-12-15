@@ -24,18 +24,18 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
   --json-out run.json
 ```
 
-| Option                                | Purpose                                                                                     |
-| ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `--project PATH`                      | Required. Checkout of the project to run in.                                                |
-| `--model ID`                          | Required. Model id the backend offers, from `/model`.                                       |
-| `--agent KIND`                        | Backend: `harness` (default), `claude`, `codex`, or `antigravity`.                          |
-| `--prompt TEXT`, `--prompt-file FILE` | First message; give exactly one.                                                            |
-| `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                             |
-| `--effort LEVEL`                      | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`.                               |
-| `--answer-questions first\|fail`      | Answer each question with its first option, keeping the sandbox, or stop (default).         |
-| `--max-cost-usd USD`                  | Stop the run before its model work costs more; see [Cost Cap](#cost-cap).                   |
-| `--json-out FILE`                     | Write a JSON summary of the run.                                                            |
-| `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/workflow.md#telemetry). |
+| Option                                | Purpose                                                                             |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| `--project PATH`                      | Required. Checkout of the project to run in.                                        |
+| `--model ID`                          | Required. Model id the backend offers, from `/model`.                               |
+| `--agent KIND`                        | Backend: `harness` (default), `claude`, `codex`, or `antigravity`.                  |
+| `--prompt TEXT`, `--prompt-file FILE` | First message; give exactly one.                                                    |
+| `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                     |
+| `--effort LEVEL`                      | Reasoning effort: `low`, `medium`, `high`, `xhigh`, or `max`.                       |
+| `--answer-questions first\|fail`      | Answer each question with its first option, keeping the sandbox, or stop (default). |
+| `--max-cost-usd USD`                  | Stop the run before its model work costs more; see [Cost Cap](#cost-cap).           |
+| `--json-out FILE`                     | Write a JSON summary of the run.                                                    |
+| `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/telemetry.md).  |
 
 The model must be available to the harness, so set its provider's key first; see
 [Harness API keys](@/docs/agents/harness.md#backends-harness-api-keys). To run the

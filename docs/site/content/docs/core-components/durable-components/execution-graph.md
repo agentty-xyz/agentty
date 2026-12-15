@@ -140,5 +140,4 @@ Hosts act on these records through `SessionService`; see
 for each method.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md) for the design reasons
-and [the proposal workflow](@/docs/usage/workflow.md#generated-graph-proposals) for
-`/graph`.
+and [the proposal workflow](@/docs/usage/graph-proposals.md) for `/graph`.
