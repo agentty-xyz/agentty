@@ -11,9 +11,11 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::support::{model, object_schema, response_without_metadata};
+use crate::auxiliary_model::AuxiliaryModel;
 use crate::calibration::Calibration;
 use crate::catalog::{
-    Capabilities, CatalogError, ModelCatalog, ModelId, ModelSelector, ModelSpec, Pricing, Role,
+    Capabilities, CatalogError, ModelCatalog, ModelHandle, ModelId, ModelSelector, ModelSpec,
+    Pricing, Role,
 };
 use crate::context::{
     ContextBudget, ContextBudgetError, ContextEstimator, ContextSummaryPolicy,
@@ -25,16 +27,19 @@ use crate::file_system::MockFileSystem;
 use crate::harness::{DEFAULT_MAX_HISTORY_BYTES, Harness, HarnessBuildError, HistoryBudget};
 use crate::lifecycle::LifecycleEvent;
 use crate::memory_store::MemoryStore;
+#[cfg(feature = "providers-compat")]
+use crate::model::ModelClient;
 use crate::model::{
     MockModel, Model, ModelError, ModelMetadata, ModelProfile, ModelResponse, ReasoningEffort,
 };
 use crate::model_registry::{ModelCapabilities, ModelRegistry};
 #[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
 use crate::provider::ModelProvider;
+#[cfg(feature = "providers-compat")]
+use crate::provider::{KimiConfig, OpenAiCompatibleConfig};
 use crate::recovery::ExecutionIdentity;
 use crate::repository::Repository;
 use crate::store::{SessionStore, StoreBackend as _};
-use crate::summary_model::SummaryModel;
 use crate::tool::{
     ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler, ToolOutput, ToolSet,
 };
@@ -789,13 +794,29 @@ fn session_spec() -> ModelSpec {
     ModelSpec::new("host/smart").with_profile(ModelProfile::new(SESSION_WINDOW))
 }
 
+/// Endpoint every [`hosted_model`] with a provider reports.
+const HOST_ENDPOINT: &str = "https://host.test/v1";
+
 /// Returns a host model reporting `provider` in its metadata, when set,
-/// that accepts every output schema unless `rejects_schemas` is set.
+/// with [`HOST_ENDPOINT`], that accepts every output schema unless
+/// `rejects_schemas` is set.
 fn hosted_model(provider: Option<&'static str>, rejects_schemas: bool) -> Arc<dyn Model> {
+    located_model(provider, provider.map(|_| HOST_ENDPOINT), rejects_schemas)
+}
+
+/// Returns a [`hosted_model`] that reports `endpoint`, when set.
+fn located_model(
+    provider: Option<&'static str>,
+    endpoint: Option<&'static str>,
+    rejects_schemas: bool,
+) -> Arc<dyn Model> {
     let mut model = MockModel::new();
     model.expect_metadata().return_const(
         provider.map(|provider| ModelMetadata::new(provider, "model").expect("metadata")),
     );
+    model
+        .expect_endpoint()
+        .return_const(endpoint.map(str::to_string));
     model.expect_profile().return_const(None);
     model.expect_validate_input().returning(|_| Ok(()));
     model.expect_validate_schema().returning(move |_| {
@@ -881,7 +902,7 @@ fn summary_catalog(cheap_spec: ModelSpec) -> SummaryModels {
 }
 
 /// Returns the configured summary model of `harness`.
-fn summary_model(harness: &Harness) -> &SummaryModel {
+fn summary_model(harness: &Harness) -> &AuxiliaryModel {
     harness.inner.summary_model.as_ref().expect("summary model")
 }
 
@@ -1182,7 +1203,7 @@ fn compaction_selectors_reuse_the_configured_summary_model_calibration() {
     configured.context_calibration.observe_overflow(1);
 
     // Assert
-    let learned = |summary: &SummaryModel| {
+    let learned = |summary: &AuxiliaryModel| {
         summary
             .context_calibration
             .effective_budget(summary.context_budget)
@@ -1279,5 +1300,438 @@ fn build_reports_summary_selectors_it_cannot_resolve() {
     assert_eq!(
         message(&with_model).as_deref(),
         Some("set either `model` or a model selector, not both")
+    );
+}
+
+/// Returns `host/cheap` under the declared profile, which reasons and
+/// makes tool calls but has no native structured output.
+fn tool_calling_cheap_spec() -> ModelSpec {
+    ModelSpec::new("host/cheap")
+        .with_profile(declared_profile())
+        .with_capabilities(
+            Capabilities::NONE
+                .with_reasoning(true)
+                .with_tool_calls(true),
+        )
+}
+
+/// Returns the entry `host/cheap` of `catalog`.
+fn cheap_entry(catalog: &ModelCatalog) -> ModelHandle {
+    catalog
+        .resolve(&ModelId::new("host/cheap").into())
+        .expect("cataloged model")
+}
+
+/// Returns the model `harness` names for delegated children.
+fn delegate_model(harness: &Harness) -> &AuxiliaryModel {
+    &harness
+        .inner
+        .delegate_model
+        .as_ref()
+        .expect("delegate model")
+        .model
+}
+
+#[test]
+fn build_names_the_delegate_model_under_its_profile_at_the_providers_reasoning_depth() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+    let build = |selector: Option<Role>| {
+        let builder = Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .model_reasoning_effort(ReasoningEffort::High);
+
+        match selector {
+            Some(selector) => builder.delegate_model_selector(selector),
+            None => builder,
+        }
+        .build()
+        .expect("cataloged model should build")
+    };
+
+    // Act
+    let named = build(Some(Role::CHEAP));
+    let own = build(Some(Role::SMART));
+    let unnamed = build(None);
+
+    // Assert
+    let delegate = delegate_model(&named);
+    assert!(Arc::ptr_eq(&delegate.model, &models.cheap));
+    assert_eq!(
+        named.delegate_model().map(ModelId::as_str),
+        Some("host/cheap")
+    );
+    assert_eq!(
+        delegate.context_budget,
+        declared_profile().context_budget().expect("valid profile")
+    );
+    assert_eq!(
+        delegate
+            .context_estimator
+            .request_weight(Some(&object_schema())),
+        PROFILE_REQUEST_TOKENS
+    );
+    assert_eq!(
+        delegate.reasoning_effort, None,
+        "children take neither the session's effort nor a summary's"
+    );
+    assert_eq!(own.delegate_model(), None);
+    assert_eq!(unnamed.delegate_model(), None, "there is no default");
+}
+
+#[test]
+fn delegate_models_that_cannot_run_a_child_are_refused_when_built_and_when_set() {
+    // Arrange
+    let hosted = |cheap_spec: ModelSpec, provider: Option<&'static str>| {
+        candidate_catalog(Some("host"), session_spec(), vec![(cheap_spec, provider)])
+    };
+    let located = |endpoint: Option<&'static str>, rejects_schemas: bool| {
+        let catalog = ModelCatalog::builder()
+            .model(session_spec(), hosted_model(Some("host"), false))
+            .model(
+                tool_calling_cheap_spec(),
+                located_model(Some("host"), endpoint, rejects_schemas),
+            )
+            .assign(Role::SMART, ["host/smart"])
+            .assign(Role::CHEAP, ["host/cheap"])
+            .build()
+            .expect("catalog should build");
+
+        Arc::new(catalog)
+    };
+    let cases = [
+        (
+            "the same provider on another endpoint",
+            located(Some("https://elsewhere.test/v1"), false),
+        ),
+        ("an endpoint it does not report", located(None, false)),
+        (
+            "another host provider",
+            hosted(tool_calling_cheap_spec(), Some("other")),
+        ),
+        (
+            "a provider it does not report",
+            hosted(tool_calling_cheap_spec(), None),
+        ),
+        (
+            "no tool calls",
+            hosted(structured_cheap_spec(), Some("host")),
+        ),
+        (
+            "an answer schema it rejects",
+            located(Some(HOST_ENDPOINT), true),
+        ),
+    ];
+
+    for (name, catalog) in cases {
+        let mut harness = Harness::builder()
+            .catalog(Arc::clone(&catalog))
+            .build()
+            .expect("cataloged model should build");
+
+        // Act
+        let built = build_error(
+            Harness::builder()
+                .catalog(Arc::clone(&catalog))
+                .delegate_model_selector(Role::CHEAP)
+                .build(),
+        );
+        let set = harness
+            .set_delegate_model(&cheap_entry(&catalog))
+            .expect_err(name);
+
+        // Assert
+        for error in [&built, &set] {
+            assert_eq!(error.kind(), ErrorKind::Config, "{name}");
+            assert!(
+                matches!(
+                    error.get_ref().downcast_ref::<HarnessBuildError>(),
+                    Some(HarnessBuildError::DelegateModelUnsupported { id })
+                        if id.as_str() == "host/cheap"
+                ),
+                "{name}: {error}"
+            );
+        }
+        assert_eq!(harness.delegate_model(), None, "{name}");
+        assert_eq!(
+            built.get_ref().to_string(),
+            "delegate model `host/cheap` cannot answer delegated questions: the session model's \
+             provider and endpoint must serve it, it must make tool calls and accept the answer \
+             schema, and under a session model with prices it needs prices or an endpoint that \
+             reports its cost"
+        );
+    }
+}
+
+/// Returns the specification of the OpenAI-compatible or Kimi model `id`
+/// that makes tool calls under the declared profile.
+#[cfg(feature = "providers-compat")]
+fn served_spec(id: &str, provider: ModelProvider) -> ModelSpec {
+    ModelSpec::new(id)
+        .with_provider(provider)
+        .with_profile(declared_profile())
+        .with_capabilities(Capabilities::NONE.with_tool_calls(true))
+}
+
+/// Returns a client of the OpenAI-compatible server at `base_url`.
+#[cfg(feature = "providers-compat")]
+fn compatible_client(base_url: &str) -> ModelClient {
+    ModelClient::openai_compatible(OpenAiCompatibleConfig {
+        api_key: None,
+        base_url: base_url.to_string(),
+        model: "served".to_string(),
+    })
+    .expect("valid configuration")
+}
+
+/// Returns a client of the Kimi API at `base_url`.
+#[cfg(feature = "providers-compat")]
+fn kimi_client(base_url: &str) -> ModelClient {
+    ModelClient::kimi(KimiConfig {
+        api_key: "test-key".to_string(),
+        base_url: base_url.to_string(),
+        model: "kimi-served".to_string(),
+    })
+    .expect("valid configuration")
+}
+
+#[cfg(feature = "providers-compat")]
+#[test]
+fn delegate_models_stay_on_the_session_models_server() {
+    // Arrange
+    let local = "http://127.0.0.1:11434/v1";
+    let compatible = ModelProvider::OpenAiCompatible;
+    let catalog = ModelCatalog::builder()
+        .model(
+            served_spec("local/smart", compatible),
+            Arc::new(compatible_client(local)),
+        )
+        .model(
+            served_spec("local/small", compatible),
+            Arc::new(compatible_client("http://127.0.0.1:11434/v1/")),
+        )
+        .model(
+            served_spec("gateway/small", compatible),
+            Arc::new(compatible_client("https://gateway.test/v1")),
+        )
+        .model(
+            served_spec("kimi/smart", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi.test/v1")),
+        )
+        .model(
+            served_spec("kimi/small", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi.test/v1")),
+        )
+        .model(
+            served_spec("kimi/mirror", ModelProvider::Kimi),
+            Arc::new(kimi_client("https://kimi-mirror.test/v1")),
+        )
+        .assign(Role::SMART, ["local/smart"])
+        .build()
+        .expect("catalog should build");
+    let catalog = Arc::new(catalog);
+    let entry = |id: &str| {
+        catalog
+            .resolve(&ModelId::new(id).into())
+            .expect("cataloged model")
+    };
+    let named = |session: &str, delegate: &str| {
+        Harness::builder()
+            .catalog(Arc::clone(&catalog))
+            .model_selector(ModelId::new(session))
+            .delegate_model_selector(ModelId::new(delegate))
+            .build()
+            .map(|harness| harness.delegate_model().cloned())
+            .map_err(|error| error.get_ref().to_string())
+    };
+    // A session model registered without a catalog entry is known only by
+    // its metadata and endpoint.
+    let mut registry = ModelRegistry::new();
+    registry
+        .register(
+            ExecutionIdentity::new("local", "1").expect("identity"),
+            compatible_client(local),
+            ModelCapabilities::new(declared_profile()).with_tool_calls(true),
+        )
+        .expect("model registers");
+    let mut registered = Harness::from_registry(&registry, "local").expect("registration");
+
+    // Act
+    let same_endpoint = named("local/smart", "local/small");
+    let other_endpoint = named("local/smart", "gateway/small");
+    let built_in_same = named("kimi/smart", "kimi/small");
+    let built_in_other = named("kimi/smart", "kimi/mirror");
+    let other_provider = named("kimi/smart", "local/small");
+    let registered_same = registered.set_delegate_model(&entry("local/small"));
+    let registered_other = registered.set_delegate_model(&entry("gateway/small"));
+
+    // Assert
+    assert_eq!(same_endpoint, Ok(Some(ModelId::new("local/small"))));
+    assert!(other_endpoint.is_err_and(|error| error.starts_with("delegate model `gateway/small`")));
+    // One built-in provider on two base URLs is two servers as well.
+    assert_eq!(built_in_same, Ok(Some(ModelId::new("kimi/small"))));
+    assert!(built_in_other.is_err_and(|error| error.starts_with("delegate model `kimi/mirror`")));
+    assert!(other_provider.is_err());
+    assert!(registered_same.is_ok());
+    assert!(registered_other.is_err());
+    assert_eq!(
+        registered.delegate_model().map(ModelId::as_str),
+        Some("local/small")
+    );
+}
+
+#[cfg(feature = "providers-compat")]
+#[tokio::test]
+async fn a_built_in_delegate_model_on_another_base_url_is_refused_when_set_and_after_a_switch() {
+    // Arrange
+    let kimi = |id: &str, base_url: &str| {
+        (
+            served_spec(id, ModelProvider::Kimi),
+            Arc::new(kimi_client(base_url)) as Arc<dyn Model>,
+        )
+    };
+    let catalog = [
+        kimi("kimi/smart", "https://kimi.test/v1"),
+        kimi("kimi/small", "https://kimi.test/v1"),
+        kimi("kimi/mirror", "https://kimi-mirror.test/v1"),
+        kimi("kimi/moved", "https://kimi-mirror.test/v1"),
+    ]
+    .into_iter()
+    .fold(ModelCatalog::builder(), |builder, (spec, model)| {
+        builder.model(spec, model)
+    })
+    .assign(Role::SMART, ["kimi/smart"])
+    .build()
+    .expect("catalog should build");
+    let catalog = Arc::new(catalog);
+    let entry = |id: &str| {
+        catalog
+            .resolve(&ModelId::new(id).into())
+            .expect("cataloged model")
+    };
+    let mut registry = ModelRegistry::new();
+    registry
+        .register_catalog_entry(&entry("kimi/moved"), "1")
+        .expect("entry registers");
+    let mut harness = Harness::builder()
+        .catalog(Arc::clone(&catalog))
+        .delegate_model_selector(ModelId::new("kimi/small"))
+        .store(Arc::new(MemoryStore::new()))
+        .build()
+        .expect("a delegate model on the session model's base URL");
+    let mut session = harness
+        .session("moving", object_schema())
+        .create()
+        .await
+        .expect("session");
+
+    // Act
+    let set = harness.set_delegate_model(&entry("kimi/mirror"));
+    session
+        .switch_model(&registry, "kimi/moved")
+        .await
+        .expect("switch to another base URL");
+
+    // Assert
+    assert!(matches!(
+        set.expect_err("another base URL")
+            .get_ref()
+            .downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::DelegateModelUnsupported { id }) if id.as_str() == "kimi/mirror"
+    ));
+    assert_eq!(
+        harness.delegate_model().map(ModelId::as_str),
+        Some("kimi/small")
+    );
+    assert_eq!(session.delegate_model(), None);
+}
+
+#[cfg(any(feature = "providers-compat", feature = "providers-openai"))]
+#[test]
+fn delegate_models_never_cross_built_in_providers() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec().with_provider(ModelProvider::Kimi));
+
+    // Act
+    let error = build_error(
+        Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .delegate_model_selector(Role::CHEAP)
+            .build(),
+    );
+
+    // Assert
+    assert!(matches!(
+        error.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::DelegateModelUnsupported { .. })
+    ));
+}
+
+#[test]
+fn build_reports_delegate_selectors_it_cannot_resolve() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+
+    // Act
+    let with_model = build_error(
+        Harness::builder()
+            .model(Arc::clone(&models.smart))
+            .catalog(Arc::clone(&models.catalog))
+            .context_budget(unbounded_context_budget())
+            .delegate_model_selector(Role::CHEAP)
+            .build(),
+    );
+    let unknown = build_error(
+        Harness::builder()
+            .catalog(Arc::clone(&models.catalog))
+            .delegate_model_selector(ModelId::new("host/missing"))
+            .build(),
+    );
+
+    // Assert
+    assert!(matches!(
+        with_model.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::ConflictingModelSelection)
+    ));
+    assert!(matches!(
+        unknown.get_ref().downcast_ref::<HarnessBuildError>(),
+        Some(HarnessBuildError::Catalog(CatalogError::UnknownModel { id }))
+            if id.as_str() == "host/missing"
+    ));
+}
+
+#[test]
+fn a_delegate_model_set_on_a_harness_built_from_a_model_is_resized_with_its_estimator() {
+    // Arrange
+    let models = summary_catalog(tool_calling_cheap_spec());
+    let mut harness = Harness::builder()
+        .model(Arc::clone(&models.smart))
+        .context_budget(unbounded_context_budget())
+        .build()
+        .expect("explicit model should build");
+
+    // Act
+    harness
+        .set_delegate_model(&cheap_entry(&models.catalog))
+        .expect("a model of the same host provider");
+    delegate_model(&harness)
+        .context_calibration
+        .observe_overflow(1);
+    let harness = harness.context_estimator(HeuristicContextEstimator::DEFAULT);
+
+    // Assert
+    let delegate = delegate_model(&harness);
+    assert!(Arc::ptr_eq(&delegate.model, &models.cheap));
+    assert!(Arc::ptr_eq(
+        &delegate.context_estimator,
+        &harness.inner.context_estimator
+    ));
+    assert_eq!(
+        delegate
+            .context_calibration
+            .effective_budget(delegate.context_budget)
+            .1,
+        Calibration::default(),
+        "the previous estimator's calibration is discarded"
     );
 }

@@ -27,6 +27,7 @@ use tokio::sync::{Mutex, mpsc};
 use crate::approval::ApprovalRequest;
 use crate::bash::CommandExit;
 use crate::catalog::ModelId;
+use crate::delegation::DelegateModelWarning;
 use crate::error::{ErrorKind, ErrorKindName, ErrorKindWireError, RunError};
 use crate::limit::LimitKind;
 use crate::run::{RunOutcome, RunOutput, Usage};
@@ -350,6 +351,12 @@ pub enum RunEventKind {
     /// [`crate::sandbox::SandboxUnavailableReason::UnixSocketsUnsupported`]
     /// the commands still run inside the sandbox, without the socket grants.
     SandboxUnavailable(SandboxWarning),
+    /// The model named for delegated children was dropped when the
+    /// session's model was switched to one its server does not answer, so
+    /// children run on the session's model. It is emitted once, by the
+    /// first run after that switch, before its first turn request, as that
+    /// turn's [`crate::TurnReport::delegate_model_warning`] reports.
+    DelegateModelDropped(DelegateModelWarning),
     /// The run finished; always the last event. It follows the run's
     /// settlement, so once it arrives the session transcript holds the
     /// turn of a run that emitted [`Self::Started`] with its terminal
