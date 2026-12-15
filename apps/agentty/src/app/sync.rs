@@ -714,8 +714,9 @@ impl SyncOrchestrator {
     /// a requested refresh follows local changes, so their passes compare
     /// against the refs fetched last. The active project's pass skips
     /// entirely, without a trace, when the project has no git branch. The
-    /// trace fails when any phase failed and is canceled when newer polling
-    /// targets superseded the pass.
+    /// phases are `git.fetch`, `sync.branch_status`, `sync.review_requests`,
+    /// and `sync.node_pull_requests`. The trace fails when any phase failed
+    /// and is canceled when newer polling targets superseded the pass.
     async fn run_refresh_pass(&mut self, review_pass: ReviewPass) {
         let fetch_pass_index = self.fetch_pass_index;
         self.fetch_pass_index = self.fetch_pass_index.wrapping_add(1);
@@ -1685,8 +1686,9 @@ pub(super) async fn repo_root(context: &SyncContext) -> PathBuf {
 /// One skipped for want of a confirmed remote completes its `git.fetch` phase
 /// and marks the trace with `agentty.sync.fetch_unconfirmed`. A failed fetch
 /// ends its `git.fetch` phase with the
-/// bounded [`ag_git::GitError::failure_class`] as `error.type` plus the
-/// consecutive failure count it reaches.
+/// bounded [`ag_git::GitError::failure_class`] (`auth`, `network`, `timeout`,
+/// or `other`) as `error.type` plus the consecutive failure count it reaches,
+/// and further fetches for that project back off exponentially.
 async fn run_fetch_plan(
     context: &SyncContext,
     db: &AppRepositories,

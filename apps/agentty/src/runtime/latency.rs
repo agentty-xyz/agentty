@@ -53,8 +53,11 @@ impl CycleTiming {
 
     /// Ends the measured cycle: when its busy time reaches
     /// [`SLOW_CYCLE_THRESHOLD`], exports one independent `ui.slow_cycle`
-    /// trace starting when the cycle's work began. Resets the measurement
-    /// either way.
+    /// trace starting when the cycle's work began, with per-phase
+    /// milliseconds, the handled event count, and the dominant
+    /// `agentty.ui.phase`. Busy time runs from the wake-up through the
+    /// following draw on the injected clock. Resets the measurement either
+    /// way.
     pub(crate) fn report(&mut self, clock: &dyn Clock) {
         let timing = std::mem::take(self);
         let busy = timing

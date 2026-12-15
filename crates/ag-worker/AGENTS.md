@@ -31,5 +31,6 @@ Headless serial scheduling, cancellation, heartbeat coordination, and restart re
 
 Use `crates/ag-worker/tests/headless.rs` as a host-integration example and consult the
 contracts in `crates/ag-worker/src/scheduler.rs` and
-`crates/ag-worker/src/lifecycle.rs`. Keep
-`docs/site/content/docs/architecture/runtime-flow.md` aligned with scheduling changes.
+`crates/ag-worker/src/lifecycle.rs`. Update
+`docs/site/content/docs/architecture/runtime-flow.md` only for a new channel, owner, or
+ordering or recovery guarantee.

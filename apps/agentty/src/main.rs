@@ -557,7 +557,10 @@ async fn run_with_analytics<Output>(
 /// assembly, failing when assembly fails; the runtime runs outside it. Export
 /// only starts after the database opens, so the root is backdated to the
 /// launch and records the database open time as `agentty.db.open_ms`;
-/// failures before export starts are not traced.
+/// failures before export starts are not traced. Its phases are
+/// `project.load`, `agents.detect`, `runs.recover`, `sessions.load`, and
+/// `review_watch.resume`, and it ends once the `App` is assembled, before the
+/// runtime loop.
 ///
 /// A headless run works in its `--project` instead of the launch directory,
 /// and neither updates the application nor connects to the platform.

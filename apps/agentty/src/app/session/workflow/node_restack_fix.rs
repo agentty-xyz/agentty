@@ -2,17 +2,22 @@
 //! host would stop and tell the user, it hands the conflicts to a fixer.
 //!
 //! The restack stays stored. The branch moves to the new base with the old
-//! changes applied there uncommitted, conflict markers included, the
-//! pull request's ledger counts the fixer and keeps the `restack-fix` key of
-//! the new base, and a fixer node joins the graph: it works in the node's
-//! worktree, and Agentty commits what it leaves. Each later publishing run
-//! asks [`settle_restack_fix`] how the restack goes on: it waits while the
-//! fixer works, finishes when the fixer left a commit on the new base with no
-//! conflict markers, and otherwise puts the branch back on its old commit and
-//! says so. The ledger is stored before the worktree changes, so a crash
-//! before the fixer joined the graph leaves a restack that settles as
-//! abandoned, with the attempt spent; one while the fixer is to run waits for
-//! it as any restack does.
+//! changes applied there uncommitted, conflict markers included
+//! (`GitClient::apply_commit_uncommitted`), the pull request's ledger counts
+//! the fixer, up to [`MAX_FIX_ATTEMPTS`], and keeps the
+//! `restack-fix:<onto commit>` key of the new base, and a fixer node joins
+//! the graph with `expand_graph`; the host then sends
+//! [`AppEvent::NodeRestackFixerAdded`], whose reducer step runs the graph.
+//! The fixer works in the node's worktree, nothing is published from it
+//! while the restack is stored, and Agentty commits what it leaves. Each
+//! later publishing run asks [`settle_restack_fix`] how the restack goes on:
+//! it waits while the fixer works, finishes when the fixer left a commit on
+//! the new base with no conflict markers
+//! (`GitClient::list_conflict_marker_files`), and otherwise puts the branch
+//! back on its old commit, restores the old base, and says so. The ledger is
+//! stored before the worktree changes, so a crash before the fixer joined the
+//! graph leaves a restack that settles as abandoned, with the attempt spent;
+//! one while the fixer is to run waits for it as any restack does.
 
 use std::path::Path;
 

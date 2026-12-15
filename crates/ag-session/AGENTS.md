@@ -23,5 +23,6 @@ Frontend-neutral session models and programmatic lifecycle API.
 
 ## Documentation
 
-Keep `docs/site/content/docs/architecture/runtime-flow.md` aligned with host/service
-wiring and `docs/site/content/docs/usage/workflow.md` aligned with lifecycle behavior.
+Keep `docs/site/content/docs/usage/workflow.md` aligned with lifecycle behavior. Update
+`docs/site/content/docs/architecture/runtime-flow.md` only for a new channel, owner, or
+ordering or recovery guarantee.

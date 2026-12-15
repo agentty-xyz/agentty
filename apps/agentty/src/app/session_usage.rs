@@ -4,6 +4,17 @@
 //!
 //! The panel only reads the store and the live usage the turn-event
 //! consumer reports; it never starts model work.
+//!
+//! The consumer forwards each update as [`AppEvent::SessionUsageUpdated`],
+//! keyed by the running turn (a session turn, a rebase assist, or a task or
+//! graph attempt), so concurrent attempts stay separate. Each turn sends
+//! [`AppEvent::SessionUsageRecorded`] once its usage is stored, or when it ends
+//! without it, and the reducer drops that turn's live usage; utility runs
+//! report their stored usage the same way through the Run Worker's run
+//! repository. The panel folds live usage into the recorded rows and reloads
+//! them on every `SessionUsageRecorded` for its session; the runtime loop
+//! loads a session's recorded usage the first time the session is visible,
+//! which restores session totals after a restart.
 
 use std::collections::HashSet;
 use std::sync::Arc;

@@ -23,7 +23,7 @@ id = "guide-crates-ag-agent"
 kind = "guide"
 source = "crates/ag-agent/AGENTS.md"
 owner = "ag-agent"
-sha256 = "700dafc7cc62646adf8fbb128bd8141b45093b3ea15a4494b22682d16a5464ec"
+sha256 = "0b32d4631731f3fbfbefc1b4919bec00f255bde36758c377743f9929928ab398"
 cases = ["guide-crates-ag-agent-only-the-runtime-composes-adapters"]
 
 [[instruction]]
@@ -485,7 +485,7 @@ id = "guide-crates-ag-protocol"
 kind = "guide"
 source = "crates/ag-protocol/AGENTS.md"
 owner = "ag-protocol"
-sha256 = "d687795bbe68a5a3e5777c4df9d25d72378d26ee0fb9110b9f9bf62c6d2a30cc"
+sha256 = "2a85df43a783caaddfe23d524e7223942ffe69e084950c8ff2bf1e6d75ba0393"
 cases = ["guide-crates-ag-protocol-schema-and-parser-share-one-request-profile"]
 
 [[instruction]]
@@ -745,7 +745,7 @@ id = "guide-crates-ag-runtime"
 kind = "guide"
 source = "crates/ag-runtime/AGENTS.md"
 owner = "ag-runtime"
-sha256 = "ed0e9ec01c201e7cc562fc0c08bb5e229eeef0e05c22fc2bb5dc477eba2eb39d"
+sha256 = "2dfbf721acb832835190275b27a876ddc6f40b3f80cbace7d339dbdca5c5d1de"
 cases = ["guide-crates-ag-runtime-provider-transports-are-never-returned"]
 
 [[instruction]]
@@ -753,7 +753,7 @@ id = "guide-crates-ag-session"
 kind = "guide"
 source = "crates/ag-session/AGENTS.md"
 owner = "ag-session"
-sha256 = "3f04f66a058d5bdadf12359109882a50657f793f4ee10ac19043f14a0d350a14"
+sha256 = "6fb4d4f2c65391ffe35253210a853188cb4f6d2cbdb6f413d1aa9f76a3bc1428"
 cases = ["guide-crates-ag-session-one-lifecycle-graph-owns-the-transitions"]
 
 [[instruction]]
@@ -1608,7 +1608,7 @@ id = "guide-crates-ag-worker"
 kind = "guide"
 source = "crates/ag-worker/AGENTS.md"
 owner = "ag-worker"
-sha256 = "ed2cf064b563866e55e844405a8a02e48f48d03bab4efbc90ac13258c0c8e7ef"
+sha256 = "1284b94e264132a815b8c9ab46dbaa7f79c01280b30476d8c3a7cfa230355516"
 cases = ["guide-crates-ag-worker-heartbeat-timing-comes-from-an-injected-clock"]
 
 [[instruction]]
@@ -2063,7 +2063,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "ddf85be89e2cbacc03756a23500cdcc786b0722a4bcfa373174f8e8aa9f3ff02"
+sha256 = "8a4d47a7a9dc451ac8b483498229f56cecd9f90edb9f89a3bdac4f49dbbf2cf5"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

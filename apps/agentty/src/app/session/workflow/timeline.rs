@@ -1,5 +1,12 @@
 //! One running turn's live timeline, reduced by the turn producer and
 //! grouped by the foreground at most once per frame.
+//!
+//! The producer stamps each event with the injected clock and reduces them in
+//! arrival order. [`AppEvent::SessionTurnCleared`] removes the timeline once
+//! the saved answer or failure notice replaces it. The foreground keeps one
+//! timeline slot per run, a chat turn or a graph-node attempt, and the session
+//! view shows the first run that has steps. A timeline is never persisted or
+//! replayed.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

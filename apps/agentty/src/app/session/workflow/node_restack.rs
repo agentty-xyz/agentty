@@ -11,10 +11,15 @@
 //! [`ag_session::recover_restack`] how a stored restack ends. Each restack
 //! holds its worktree's Env gate for writing from the check before it until
 //! the restack is finished, abandoned, or found stuck, and the store records
-//! it before the rebase, so a crash at any step leaves what startup needs
-//! to end it. A rebase that stops for conflicts is aborted, the branch
-//! stays where it was, and the onto commit goes into the pull request's
-//! follow-up ledger, so the same move is not tried again.
+//! it before the rebase (`GitClient::rebase_onto_start`), so a crash at any
+//! step leaves what startup needs to end it: startup ends it before it
+//! reconciles the worktrees, and a stuck one stays stored, which keeps its
+//! worktree, and says so once. A finished rebase makes the publishing run go
+//! once more, which pushes the branch. A rebase that stops for conflicts is
+//! aborted and handed to a fixer node while one can be added
+//! (`node_restack_fix`); otherwise the branch stays where it was, the onto
+//! commit goes into the pull request's follow-up ledger, so the same move is
+//! not tried again, and the chat and the record say so once.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
