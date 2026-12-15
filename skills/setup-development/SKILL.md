@@ -130,15 +130,18 @@ hook checks the file; run it with
 ## Build Cache and Parallelism
 
 Worktrees keep separate `target/` directories and share compiled crates through
-`sccache`, which Cargo reaches through `.cargo/rustc-wrapper.sh`. A fresh worktree takes
-its dependencies and unchanged workspace crates from the cache and compiles only what
-`sccache` never stores: procedural macros, build scripts, and linked binaries. The
-comments in the wrapper and in `.cargo/config.toml` say how a result becomes reusable
-from another checkout.
+`sccache`, which Cargo reaches through `.cargo/rustc-wrapper.sh`, and which
+`.cargo/cc-wrapper.sh` also gives the C and assembly compiles of native build scripts,
+such as `aws-lc-sys`'s, as `HOST_CC`. A fresh worktree takes its dependencies, unchanged
+workspace crates, and those C objects from the cache and compiles only what `sccache`
+never stores: procedural macros, build scripts, and linked binaries. The comments in the
+wrappers and in `.cargo/config.toml` say when a result is reusable from another
+checkout.
 
-- Keep the wrapper enabled for routine and agent sessions; set `RUSTC_WRAPPER=` only to
-  diagnose the cache itself.
-- Leave `SCCACHE_BASEDIRS` to the wrapper, which registers each checkout itself.
+- Keep the wrappers enabled for routine and agent sessions; set `RUSTC_WRAPPER=` and
+  `HOST_CC=cc` only to diagnose the cache itself.
+- Leave `SCCACHE_BASEDIRS` to `.cargo/rustc-wrapper.sh`, which registers each checkout
+  itself.
 - Set the cache location or size in the `sccache` configuration file, not in one
   session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`: any checkout's wrapper can restart
   the server, which then runs with that session's environment. The 10 GiB default fills
@@ -150,16 +153,16 @@ from another checkout.
   `max_cache_size`.
 - Run Cargo through `mise exec --` or a shell where mise is activated, which puts the
   pinned `sccache` ahead of any other on `PATH`. A server started outside it, such as a
-  Homebrew one, keeps its version until a new checkout registers and restarts it; the
-  wrapper never restarts a server only because its version differs.
+  Homebrew one, keeps its version until a new checkout registers and restarts it;
+  `.cargo/rustc-wrapper.sh` never restarts a server only because its version differs.
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
   compiler flags differ, so it shares results only with other worktrees nested the same
   way. The worktrees that `skills/manage-worktrees/SKILL.md` places all live there, so
   they share with one another.
-- After upgrading `sccache`, or changing the wrapper or these settings, build identical
-  sources from two checkout roots and confirm with `sccache --show-stats` that the
-  second build reports cache hits and both roots as base directories.
+- After upgrading `sccache`, or changing either wrapper or these settings, build
+  identical sources from two checkout roots and confirm with `sccache --show-stats` that
+  the second build reports cache hits and both roots as base directories.
 
 Cargo and nextest default to one job or test per CPU. When several sessions build or
 test at once, `skills/manage-worktrees/SKILL.md` gives the share of the cores that

@@ -6,6 +6,7 @@
 
 mod affected_clippy;
 mod api_doc;
+mod cc_wrapper;
 mod check_coverage;
 mod check_execution_boundary;
 mod check_instruction;
