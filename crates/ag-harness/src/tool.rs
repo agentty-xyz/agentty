@@ -422,10 +422,10 @@ impl ToolDefinition {
     /// its options enable delegation ([`crate::Delegation`]); it is no
     /// [`Builtin`], so no [`ToolSet`] holds it.
     pub(crate) fn delegate() -> Self {
-        Self {
-            description: DELEGATE_DESCRIPTION.to_string(),
-            name: Cow::Borrowed(DELEGATE_NAME),
-            parameters: json!({
+        Self::builtin(
+            DELEGATE_NAME,
+            DELEGATE_DESCRIPTION.to_string(),
+            json!({
                 "type": "object",
                 "properties": {
                     "question": {
@@ -437,7 +437,7 @@ impl ToolDefinition {
                 "required": ["question"],
                 "additionalProperties": false
             }),
-        }
+        )
     }
 
     /// Returns the description sent with the native function definition.

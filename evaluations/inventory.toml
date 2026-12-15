@@ -219,7 +219,7 @@ id = "harness-delegate-tool"
 kind = "tool-definitions"
 source = "crates/ag-harness/src/harness_test/delegate_definition.json"
 owner = "ag-harness"
-sha256 = "5f8f823ce16ee6439113854e3a542d79d1ef08039b991134a5cce17e37e06cc5"
+sha256 = "5deadfe290621677ac7096de0ba6d9b651562ea30f23ef1f3bbef98fdca4903f"
 unreachable = "the experimental delegate tool is off by default and Agentty's native channel never turns it on, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
 
 [[instruction]]
