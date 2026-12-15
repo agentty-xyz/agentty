@@ -23,7 +23,7 @@ use crate::repo::{
     main_checkout_working_tree_sync, main_repo_root, normalize_repo_url, parse_git_directory_paths,
     parse_repo_root, pin_transport_programs, repo_root_from_git_dir_async, resolve_git_dir,
     run_git_command_output_with_env_sync, run_git_command_sync, run_git_command_with_timeout,
-    unread_listing,
+    unread_files, unread_listing,
 };
 use crate::telemetry_support::{SpanCapture, attribute, attribute_keys};
 
@@ -378,6 +378,51 @@ async fn files_conditional_includes_name_are_listed_even_when_git_skips_them() {
     assert!(command.expect("command").status.success());
 }
 
+/// Writes a global configuration in `directory` whose conditional
+/// includes, neither of which holds, name `a.cfg` and `b.cfg`, where
+/// `a.cfg` includes `b.cfg` and `b.cfg` defines a hook, and returns the
+/// overrides that make it the only configuration Git reads.
+fn included_by_a_file_of_its_round(directory: &Path) -> Vec<(OsString, OsString)> {
+    fs::write(directory.join("a.cfg"), "[include]\n\tpath = b.cfg\n").expect("a.cfg");
+    fs::write(
+        directory.join("b.cfg"),
+        "[hook \"b\"]\n\tevent = post-commit\n\tcommand = true\n",
+    )
+    .expect("b.cfg");
+    let global = directory.join("global");
+    fs::write(
+        &global,
+        "[includeIf \"gitdir:/nowhere-a/\"]\n\tpath = a.cfg\n[includeIf \
+         \"gitdir:/nowhere-b/\"]\n\tpath = b.cfg\n",
+    )
+    .expect("global configuration");
+
+    vec![
+        ("GIT_CONFIG_GLOBAL".into(), global.into_os_string()),
+        ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+    ]
+}
+
+#[tokio::test]
+async fn a_file_another_unread_file_includes_is_read_with_it() {
+    // Arrange: separate directories, so neither call reuses the other's
+    // listing.
+    let sync_directory = tempdir().expect("sync directory");
+    let async_directory = tempdir().expect("async directory");
+    let sync_overrides = included_by_a_file_of_its_round(sync_directory.path());
+    let async_overrides = included_by_a_file_of_its_round(async_directory.path());
+
+    // Act
+    let sync = configured_hook_event_keys_sync(sync_directory.path(), &sync_overrides);
+    let asynchronous =
+        configured_hook_event_keys_async(async_directory.path(), &async_overrides).await;
+
+    // Assert
+    let expected = vec![OsString::from("hook.b.event")];
+    assert_eq!(sync, Ok(expected.clone()));
+    assert_eq!(asynchronous, Ok(expected));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_git_did_not_read_is_skipped_only_when_git_refuses_it() {
@@ -392,19 +437,62 @@ fn a_file_git_did_not_read_is_skipped_only_when_git_refuses_it() {
         stderr: Vec::new(),
         stdout: Vec::new(),
     };
-    let none = BTreeSet::new();
 
     // Act
-    let listed = unread_listing(Ok(exited(0)), &none);
-    let refused = unread_listing(Ok(exited(128)), &none);
-    let stopped = unread_listing(Ok(killed), &none);
-    let unstarted = unread_listing(Err(std::io::Error::other("no process")), &none);
+    let listed = unread_listing(Ok(exited(0)));
+    let refused = unread_listing(Ok(exited(128)));
+    let stopped = unread_listing(Ok(killed));
+    let unstarted = unread_listing(Err(std::io::Error::other("no process")));
 
     // Assert
     assert_eq!(listed, Ok(Some(b"listing".to_vec())));
     assert_eq!(refused, Ok(None));
     assert!(stopped.is_err(), "{stopped:?}");
     assert_eq!(unstarted, Err("no process".to_string()));
+}
+
+#[test]
+fn the_limit_counts_listed_files_and_the_unread_files_of_a_round() {
+    // Arrange
+    let directory = tempdir().expect("directory");
+    let global = directory.path().join("global");
+    let listing = |count: usize| {
+        let mut bytes = Vec::new();
+        for index in 0..count {
+            let name = directory.path().join(format!("include-{index}.cfg"));
+            fs::write(&name, "").expect("included file");
+            let entry = format!(
+                "file:{}\0includeif.gitdir:/nowhere-{index}/.path\n{}\0",
+                global.display(),
+                name.display()
+            );
+            bytes.extend_from_slice(entry.as_bytes());
+        }
+
+        bytes
+    };
+    let key = ListingKey::new(directory.path(), Vec::new());
+    let at_limit = listing(MAX_UNREAD_INCLUDES);
+    let over_limit = listing(MAX_UNREAD_INCLUDES + 1);
+    let one_listed = BTreeSet::from([directory.path().join("include-0.cfg")]);
+
+    // Act
+    let within = unread_files(std::slice::from_ref(&at_limit), &key, &BTreeSet::new());
+    let past = unread_files(std::slice::from_ref(&over_limit), &key, &BTreeSet::new());
+    let listed_counts = unread_files(&[at_limit], &key, &one_listed);
+    let listed_past = unread_files(&[over_limit], &key, &one_listed);
+
+    // Assert
+    assert_eq!(within.expect("within the limit").len(), MAX_UNREAD_INCLUDES);
+    assert!(
+        past.expect_err("past the limit")
+            .contains(&format!("includes more than {MAX_UNREAD_INCLUDES} files"))
+    );
+    assert_eq!(
+        listed_counts.expect("one listed, the rest within").len(),
+        MAX_UNREAD_INCLUDES - 1
+    );
+    assert!(listed_past.is_err(), "{listed_past:?}");
 }
 
 #[tokio::test]

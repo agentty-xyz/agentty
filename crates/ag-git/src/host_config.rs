@@ -256,16 +256,16 @@ struct ConfigurationEntry {
     value: Option<Vec<u8>>,
 }
 
-/// Returns a file that an include of `listings` names, that Git did not
-/// read, and that is not in `listed`: the target of a conditional include
+/// Returns every file that an include of `listings` names, that Git did not
+/// read, and that is not in `listed`: the targets of conditional includes
 /// whose condition does not hold in this directory. It can hold for a Git
 /// process the command starts elsewhere, such as the checkout `git worktree
 /// add` runs in the new worktree, so the host lists such files as well.
-pub(super) fn next_unread_include(
+pub(super) fn unread_includes(
     listings: &[Vec<u8>],
     key: &ListingKey,
     listed: &BTreeSet<PathBuf>,
-) -> Option<PathBuf> {
+) -> BTreeSet<PathBuf> {
     let entries = parse_listings(listings, &key.directory);
     let home = key.variable("HOME").map(PathBuf::from);
     let read = entries
@@ -283,7 +283,16 @@ pub(super) fn next_unread_include(
                 home.as_deref(),
             )
         })
-        .find(|target| !read.contains(target) && !listed.contains(target) && target.is_file())
+        .filter(|target| !read.contains(target) && !listed.contains(target) && target.is_file())
+        .collect()
+}
+
+/// Returns whether Git read `file` while making one of `listings`: whether
+/// an entry of them comes from it.
+pub(super) fn is_read(listings: &[Vec<u8>], key: &ListingKey, file: &Path) -> bool {
+    parse_listings(listings, &key.directory)
+        .iter()
+        .any(|entry| entry.origin.as_deref() == Some(file))
 }
 
 /// Parses every listing of one command.
