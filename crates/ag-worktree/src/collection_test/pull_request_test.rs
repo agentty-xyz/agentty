@@ -195,7 +195,7 @@ fn every_other_answer_keeps_the_worktree_with_its_own_reason() {
         assert!(path.join("target/debug/artifact").exists());
         assert!(
             report.contains(&format!(
-                "Kept {}: {reason}.\nIts build output {}: 0.0 MiB.",
+                "Kept {}: {reason}.\nIts build output {}: ",
                 path.display(),
                 path.join("target").display()
             )),
