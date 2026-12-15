@@ -32,7 +32,7 @@ use std::error::Error;
 use std::io::{self, Write};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ag_evaluation::{Record, fingerprint};
@@ -105,9 +105,10 @@ pub(crate) struct ClientAgent {
     catalog: Arc<ModelCatalog>,
     /// The reasoning depth of every request, or the model's default.
     effort: Option<ReasoningEffort>,
+    /// How long the next session to start may take, once, instead of
+    /// [`WALL_TIME`].
+    first_wall_time: Mutex<Option<Duration>>,
     model: ModelId,
-    /// How long one session may take.
-    wall_time: Duration,
 }
 
 impl ClientAgent {
@@ -130,14 +131,16 @@ impl ClientAgent {
         Ok(Self {
             catalog: Arc::new(catalog),
             effort,
+            first_wall_time: Mutex::new(None),
             model,
-            wall_time: WALL_TIME,
         })
     }
 
-    /// Returns the agent with `wall_time` as the limit of one session.
-    pub(crate) fn with_wall_time(mut self, wall_time: Duration) -> Self {
-        self.wall_time = wall_time;
+    /// Returns the agent with `wall_time` as the limit of the first session
+    /// it starts; every later session, a run again included, keeps
+    /// [`WALL_TIME`].
+    pub(crate) fn with_first_wall_time(mut self, wall_time: Duration) -> Self {
+        self.first_wall_time = Mutex::new(Some(wall_time));
 
         self
     }
@@ -163,6 +166,12 @@ impl ClientAgent {
             builder = builder.model_reasoning_effort(effort);
         }
         let harness = builder.build().map_err(|error| error.to_string())?;
+        let wall_time = self
+            .first_wall_time
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .unwrap_or(WALL_TIME);
         let outcome = harness
             .run(
                 RunRequest::new(setup.prompt.as_str())
@@ -173,7 +182,7 @@ impl ClientAgent {
                             .with_max_model_requests(
                                 NonZeroU32::new(MAX_TURNS).ok_or("no model turns")?,
                             )
-                            .with_max_wall_time(self.wall_time),
+                            .with_max_wall_time(wall_time),
                     )
                     .generation(GenerationParams::default().with_max_output_tokens(
                         NonZeroU32::new(MAX_OUTPUT_TOKENS).ok_or("no output tokens")?,

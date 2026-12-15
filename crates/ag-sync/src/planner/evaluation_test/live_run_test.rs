@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::env::VarError;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
@@ -351,22 +352,31 @@ fn prices_each_request_at_the_list_prices_of_the_model() {
 
 #[tokio::test]
 async fn plans_again_a_run_that_stopped_at_its_time_limit() -> Result<(), BoxError> {
-    // Arrange: the first request of the first run hangs past the limit.
+    // Arrange: the first request of the first run hangs past that run's
+    // short limit; every later run keeps the full limit, so how long a
+    // scripted run takes cannot stop it.
     let mut replies = vec![ScriptedReply::text("too late", 10, 0).after(Duration::from_secs(5))];
     replies.extend(twice(NOTICES, true));
     let (_model, base_url) = ScriptedModel::serve(replies).await?;
     let all = variables(NOTICES);
     let settings = settings(&all).map_err(BoxError::from)?;
     let choice: ModelChoice = "muse/muse-spark-1.3-contributor".parse()?;
-    let limits = Limits {
-        wall_time: Duration::from_millis(300),
-        ..limits()
+    let started = AtomicBool::new(false);
+    let run_limits = || {
+        if started.swap(true, Ordering::Relaxed) {
+            limits()
+        } else {
+            Limits {
+                wall_time: Duration::from_millis(300),
+                ..limits()
+            }
+        }
     };
 
     // Act
     let records = evaluate(
         &settings,
-        (&choice, "model-key", &base_url, limits),
+        (&choice, "model-key", &base_url, &run_limits),
         &mut Vec::new(),
     )
     .await

@@ -271,10 +271,11 @@ struct Run {
 }
 
 /// Plans `case`'s idea on `choice` through the model API at `upstream`, in a
-/// project seeded for the case.
+/// project seeded for the case, under the limits `limits` gives as the run
+/// starts.
 async fn plan(
     case: &Case,
-    (choice, key, upstream, limits): (&ModelChoice, &str, &str, Limits),
+    (choice, key, upstream, limits): (&ModelChoice, &str, &str, &dyn Fn() -> Limits),
 ) -> Result<Run, BoxError> {
     let scene = scene(case).await?;
     let (proxy, base_url) = Proxy::serve(upstream).await?;
@@ -283,7 +284,7 @@ async fn plan(
         Some(&base_url),
         choice,
         Arc::clone(&scene.harness.service),
-        limits,
+        limits(),
     )?;
     // A case with trees plans with the repository tools and the prompt that
     // names them, over the adapter that serves the trees.
@@ -366,7 +367,7 @@ async fn repeat(
     settings: &Settings,
     case: &Case,
     repetition: usize,
-    model: (&ModelChoice, &str, &str, Limits),
+    model: (&ModelChoice, &str, &str, &dyn Fn() -> Limits),
 ) -> Record {
     let mut attempts = 0;
     let (started, planned) = loop {
@@ -441,13 +442,14 @@ pub(crate) fn cost(usage: &[Usage], pricing: Pricing) -> u64 {
 /// `key` against the model API at `upstream`, `settings.parallel` repetitions
 /// of a case side by side, writing their records to `out` as they finish, and
 /// returns them in the order of the cases and repetitions. Every repetition
-/// has a project of its own.
+/// has a project of its own, and every run, a run again included, the limits
+/// the last element of `model` gives as it starts.
 ///
 /// # Errors
 /// Returns the error that stops the writing of a record.
 pub(crate) async fn evaluate(
     settings: &Settings,
-    model: (&ModelChoice, &str, &str, Limits),
+    model: (&ModelChoice, &str, &str, &dyn Fn() -> Limits),
     out: &mut impl Write,
 ) -> Result<Vec<Record>, Box<dyn Error>> {
     let mut records = Vec::new();
@@ -505,7 +507,7 @@ pub(crate) async fn run_evaluation(
         .or_else(|| settings.provider.default_base_url().map(str::to_owned))
         .ok_or("the provider has no endpoint of its own: set its base-URL variable")?;
 
-    let records = evaluate(&settings, (&choice, &key, &upstream, limits()), out).await?;
+    let records = evaluate(&settings, (&choice, &key, &upstream, &limits), out).await?;
 
     finish(&settings, &records, err)
 }
