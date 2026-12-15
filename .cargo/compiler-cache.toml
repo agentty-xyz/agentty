@@ -1,5 +1,5 @@
 # Cargo settings that build through the optional compiler cache, shared with `rustc-wrapper.sh`
-# beside it. A workspace includes this file from its own `.cargo/config.toml` with
+# and `cc-wrapper.sh` beside it. A workspace includes this file from its own `.cargo/config.toml` with
 # `include = ["compiler-cache.toml"]`, so that settings of its own, such as `[resolver]`, stay there.
 [build]
 # Use the optional compiler cache when sccache is installed.

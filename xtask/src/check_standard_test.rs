@@ -1110,8 +1110,8 @@ fn exported_cargo_settings_set_only_an_exported_wrapper_and_profiles() {
         errors,
         [
             ".cargo/cache.toml: [build] sets only rustc-wrapper, to an exported file",
-            ".cargo/cache.toml: [resolver] is the consumer's own to set; export only [build] and \
-             [profile]",
+            ".cargo/cache.toml: [resolver] is the consumer's own to set; export only [build], \
+             [env], and [profile]",
         ]
     );
 }
@@ -1137,6 +1137,52 @@ fn a_build_table_without_a_wrapper_or_of_another_type_is_reported() {
             [".cargo/cache.toml: [build] sets only rustc-wrapper, to an exported file"]
         );
     }
+}
+
+#[test]
+fn exported_environment_variables_name_only_exported_files_relatively() {
+    for environment in [
+        "env = 1\n",
+        "[env]\nHOST_CC = \".cargo/wrapper.sh\"\n",
+        "[env]\nHOST_CC = { value = \".cargo/wrapper.sh\" }\n",
+        "[env]\nHOST_CC = { value = \".cargo/wrapper.sh\", relative = false }\n",
+        "[env]\nHOST_CC = { value = \".cargo/other.sh\", relative = true }\n",
+        "[env]\nHOST_CC = { value = 1, relative = true }\n",
+        "[env]\nHOST_CC = { value = \".cargo/wrapper.sh\", relative = true, force = true }\n",
+    ] {
+        // Arrange
+        let mut fixture = Fixture::new();
+        fixture.write(".cargo/cache.toml", environment);
+
+        // Act
+        let errors = fixture.errors();
+
+        // Assert
+        assert_eq!(
+            errors,
+            [
+                ".cargo/cache.toml: [env] sets each variable only to an exported file, with \
+                 relative = true"
+            ],
+            "{environment}"
+        );
+    }
+}
+
+#[test]
+fn an_exported_environment_variable_may_name_an_exported_file() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.write(
+        ".cargo/cache.toml",
+        "[env]\nHOST_CC = { value = \".cargo/wrapper.sh\", relative = true }\n",
+    );
+
+    // Act
+    let checked = fixture.check();
+
+    // Assert
+    assert_eq!(checked, Ok(15));
 }
 
 #[test]

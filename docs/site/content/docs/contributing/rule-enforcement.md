@@ -116,15 +116,16 @@ Its `[design]` table lets another workspace's pages share the same look, and its
 The manifest's comments say what each key holds.
 
 <a id="rule-enforcement-compiler-cache"></a> A consumer that builds through the shared
-compiler cache receives two files: `.cargo/rustc-wrapper.sh`, which runs `sccache` when
-it is installed, and `.cargo/compiler-cache.toml`, which sets `build.rustc-wrapper` and
-the `trim-paths` profile entries that let a workspace crate's result be reused in
-another checkout. The second file is not a whole `.cargo/config.toml`: the consumer
-keeps its own and includes the export with `include = ["compiler-cache.toml"]`, so
-tables such as `[resolver]` stay there, and its own values win over the exported ones.
-Cargo reads the wrapper path relative to the directory above `.cargo/`, and the consumer
-keeps the script executable. The nested-worktree caveat in
-`skills/setup-development/SKILL.md` applies to a consumer too.
+compiler cache receives three files: `.cargo/rustc-wrapper.sh` and
+`.cargo/cc-wrapper.sh`, which run Rust and build-script C compiles through `sccache`
+when it is installed, and `.cargo/compiler-cache.toml`, which sets
+`build.rustc-wrapper`, `env.HOST_CC`, and the `trim-paths` profile entries that let a
+workspace crate's result be reused in another checkout. The last file is not a whole
+`.cargo/config.toml`: the consumer keeps its own and includes the export with
+`include = ["compiler-cache.toml"]`, so tables such as `[resolver]` stay there, and its
+own values win over the exported ones. Cargo reads the wrapper paths relative to the
+directory above `.cargo/`, and the consumer keeps the scripts executable. The
+nested-worktree caveat in `skills/setup-development/SKILL.md` applies to a consumer too.
 
 Exported means portable. An exported section, skill, rule, guide, stylesheet, token
 file, or text asset names no crate, hook, or repository path that only this workspace
@@ -133,5 +134,6 @@ such as `**/src/**/*.rs`, rather than by one of this workspace's directories. A 
 export loads nothing from the network or from outside the export. The `check-standards`
 hook enforces this, names the offending export, and checks that every path, skill, and
 heading the manifest names exists, that every tool is pinned and locked, and that an
-exported `.cargo/*.toml` sets only `build.rustc-wrapper`, to an exported file, and
-`[profile]` entries, and that this workspace's own `.cargo/config.toml` includes it.
+exported `.cargo/*.toml` sets only `build.rustc-wrapper` and `[env]` variables, each to
+an exported file, and `[profile]` entries, and that this workspace's own
+`.cargo/config.toml` includes it.

@@ -907,9 +907,30 @@ impl<'host> StandardCheck<'host> {
                             ));
                         }
                     }
+                    "env" => {
+                        let exported = |entry: &toml::Value| {
+                            entry.as_table().is_some_and(|entry| {
+                                entry.len() == 2
+                                    && entry.get("relative") == Some(&toml::Value::Boolean(true))
+                                    && entry
+                                        .get("value")
+                                        .and_then(toml::Value::as_str)
+                                        .is_some_and(|path| exports.contains(&PathBuf::from(path)))
+                            })
+                        };
+                        if !value
+                            .as_table()
+                            .is_some_and(|variables| variables.values().all(exported))
+                        {
+                            errors.push(format!(
+                                "{file}: [env] sets each variable only to an exported file, with \
+                                 relative = true"
+                            ));
+                        }
+                    }
                     _ => errors.push(format!(
-                        "{file}: [{name}] is the consumer's own to set; export only [build] and \
-                         [profile]"
+                        "{file}: [{name}] is the consumer's own to set; export only [build], \
+                         [env], and [profile]"
                     )),
                 }
             }
