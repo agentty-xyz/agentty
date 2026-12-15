@@ -6,13 +6,11 @@ use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
 use ag_harness::catalog::ModelSpec;
+pub use ag_harness::provider::InvalidModelChoice;
 use ag_harness::provider::{
     AnthropicConfig, DeepSeekConfig, GeminiConfig, KimiConfig, MiniMaxConfig,
     ModelChoice as Choice, ModelProvider, MuseConfig, OpenAiCompatibleConfig, OpenAiConfig,
     ProviderSpec, QwenConfig, TencentConfig, ZaiConfig,
-};
-pub use ag_harness::provider::{
-    InvalidBaseUrl, InvalidModelChoice, checked_base_url, is_loopback_host,
 };
 
 use crate::BoxError;

@@ -25,6 +25,10 @@ pub mod service;
 pub mod snapshot;
 pub mod store;
 
+/// The check of a model or embedding endpoint's base URL, shared with the
+/// other programs that call a model through `ag-harness`.
+pub use ag_harness::provider::{InvalidBaseUrl, checked_base_url, is_loopback_host};
+
 /// A failure the service only logs and reports as internal.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 

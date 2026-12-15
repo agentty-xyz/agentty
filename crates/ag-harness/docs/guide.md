@@ -891,11 +891,9 @@ fn kimi() -> Result<ModelClient, Box<dyn std::error::Error>> {
 }
 ```
 
-A host that reads the model from a setting parses `provider/model` text with
-`provider::ModelChoice`, which refuses a provider that signs a person in and answers
-whether the provider needs a key or has an endpoint of its own, and checks the setting's
-base URL with `provider::checked_base_url`, which refuses credentials, a query, a
-fragment, and a key over plain `http` beyond loopback.
+A host that reads the model from a setting parses its `provider/model` text with
+`provider::ModelChoice` and checks the setting's base URL with
+`provider::checked_base_url`; their rustdoc states what each accepts and refuses.
 
 For diagnosis, `ModelClient::with_exchange_recording(directory)` writes each provider
 request and response to numbered files in a per-process directory inside `directory`,

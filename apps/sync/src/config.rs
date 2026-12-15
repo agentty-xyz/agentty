@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_router::{ModelError, OpenAiEmbeddings};
-use ag_sync::BoxError;
-use ag_sync::planner::choice::{InvalidBaseUrl, InvalidModelChoice, ModelChoice, checked_base_url};
+use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
 use ag_sync::planner::model::{Limits, ReasoningEffort};
+use ag_sync::{BoxError, InvalidBaseUrl, checked_base_url};
 use ag_sync_types::repository;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;

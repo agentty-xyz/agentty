@@ -8,8 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use ag_router::{LocalOnnxFiles, LocalOnnxProvider};
-use ag_sync::BoxError;
-use ag_sync::planner::choice::is_loopback_host;
+use ag_sync::{BoxError, is_loopback_host};
 use axum::http::Uri;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
