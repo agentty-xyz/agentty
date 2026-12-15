@@ -2,13 +2,16 @@
 title = "Env"
 description = "The session-owned workspace where turns execute."
 weight = 9
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/env.rs"]
 +++
 
 An Env is the workspace where model work executes. Turns run in a session's local
 worktree, isolated from the main repository checkout. A session can also keep
 [task worktrees](@/docs/core-components/durable-components/task-worktree.md), each on
 its own branch, where standalone execution graph nodes run beside the session's own
-work. Remote execution is not implemented.
+work.
 
 ## Connections
 
@@ -26,8 +29,8 @@ flowchart LR
 
 `EnvId::SessionWorktree` identifies the session Env by the full persisted
 [session](@/docs/core-components/durable-components/session.md) ID, which
-`Session::env_id()` returns. The session's existing ownership supplies this binding;
-there is no separate record for it. A graph node's Env is the one its snapshot names.
+`Session::env_id()` returns. The session's ownership supplies this binding; there is no
+separate record for it. A graph node's Env is the one its snapshot names.
 
 `EnvId::TaskWorktree` identifies a task worktree by its session and a worktree ID that
 is unique within that session. `EnvId::session_id()` names the owning session for both
@@ -35,19 +38,18 @@ kinds. A task worktree has its own branch, `wt/<session>-<worktree>`, and a dire
 the same name beside the session worktree. Both use the first eight characters of each
 ID, so a session cannot reserve two worktree IDs that share that prefix.
 `TaskWorktreeId::for_node` derives a graph node's worktree ID from a hash of its graph
-and node identities. Graph validation also refuses any other ID that is not 1 to 64
-ASCII letters, digits, or `-`, as a graph started through the session API could name
-one.
+and node identities. Graph validation also refuses any other ID that is not 1 to
+64<!--=TASK_WORKTREE_ID_MAX_LEN--> ASCII letters, digits, or `-`, as a graph started
+through the session API could name one.
 
 ## Resolution
 
 Before a turn executes, the host resolves a `ResolvedEnv` with the validated branch,
 working directory, and protected main checkout. Bare repositories have no main checkout
-to protect. Identity alone does not mean a workspace is ready: draft setup,
-missing-directory failures, and isolation checks retain their existing behavior. The
-session's project and base-branch metadata remain authoritative; resolution does not
-freeze a base revision or move a branch. A task worktree must be on its own branch and
-apart from the main checkout.
+to protect. Identity alone does not mean a workspace is ready: resolution fails when the
+folder is missing, is on another branch, or is the main checkout. The session's project
+and base-branch metadata remain authoritative; resolution does not freeze a base
+revision or move a branch.
 
 ## Ownership
 
@@ -59,8 +61,5 @@ grant permissions. Execution graph nodes share an Env as readers or hold it excl
 as writers; see
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md#workspace-access).
 
-Deleting or canceling a session settles its task worktrees as
-[Task Worktree](@/docs/core-components/durable-components/task-worktree.md#removal)
-describes: only deletion and a cancel the terminal confirmed remove every one. A node's
-task worktree also goes, with its branch, once its pull request merged at the commit the
-branch points at and the folder is clean; any other state keeps it.
+[Task Worktree](@/docs/core-components/durable-components/task-worktree.md#removal) says
+when a task worktree and its branch are removed.

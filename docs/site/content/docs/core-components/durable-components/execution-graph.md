@@ -2,6 +2,9 @@
 title = "Execution Graph"
 description = "Validated node snapshots, their executions, and exact results."
 weight = 7
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/execution_graph/graph.rs"]
 +++
 
 An Execution Graph is a validated set of nodes owned by one
@@ -27,9 +30,9 @@ flowchart TD
 
 ## Identity
 
-- A session can hold several graphs. Each may have a purpose label of at most 48
-  characters, cleaned by `ExecutionGraph::clean_label` and kept on the graph's row
-  beside its snapshots.
+- A session can hold several graphs. Each may have a purpose label of at most
+  48<!--=ExecutionGraph::MAX_LABEL_CHARS--> characters, cleaned by
+  `ExecutionGraph::clean_label` and kept on the graph's row beside its snapshots.
 - Graphs a proposal launched take one ordinal each for the life of the session, from 1
   in creation order, canceled ones included. `ExecutionGraph::display_name` names such a
   graph by its label, with the ordinal beside a label another graph shares, or

@@ -2,6 +2,9 @@
 title = "Graph Proposals and Replies"
 description = "How a /graph request becomes an approved graph, and how each chat reply reaches the proposal, question, or output that waits for it."
 weight = 6
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-protocol/src/model.rs", "crates/ag-session/src/execution_graph/proposal.rs", "apps/agentty/src/app/graph_proposal.rs"]
 +++
 
 Graph proposals turn a `/graph` request into an
@@ -31,21 +34,25 @@ flowchart TD
 ## Generation
 
 - The host captures the request, the agent catalog, the model, the permission ceiling,
-  and `GraphProposalLimits`: 16 nodes, 32 edges, 65,536 bytes, 3 generations of 3
-  provider calls each, and 48 calls for the graph.
-- A generation run answers with 1 to 5 clarification questions or one complete proposal.
-  Host resolution, not the model, rejects unsupported profiles and permission
-  escalation, allocates identities, binds Envs, and validates the graph.
+  and `GraphProposalLimits`: 16<!--=GraphProposalLimits::default().nodes--> nodes,
+  32<!--=GraphProposalLimits::default().edges--> edges,
+  65,536<!--=GraphProposalLimits::default().bytes--> bytes,
+  3<!--=GraphProposalLimits::default().generations--> generations of
+  3<!--=GraphProposalLimits::default().generation_provider_calls--> provider calls each,
+  and 48<!--=GraphProposalLimits::default().provider_calls--> calls for the graph.
+- A generation run answers with 1 to 5<!--=MAX_QUESTIONS--> clarification questions or
+  one complete proposal. Host resolution, not the model, rejects unsupported profiles
+  and permission escalation, allocates identities, binds Envs, and validates the graph.
 - Approving an exact version publishes its resolved snapshot and limits in one
   transaction before dispatch; restoring a proposal or repeating an approval never
   replenishes limits or starts execution.
-- The generation run sees at most eight candidate graphs to extend: graphs an approved
-  proposal launched that can still be resumed, completed ones included, the newest that
-  can still run first, each under a handle such as `graph-2` with its revision and
-  withdrawn nodes marked. A proposal names a `target`, a new labeled graph or one
-  candidate at the revision it was shown. The host never guesses: an unknown graph,
-  another revision, or a missing target while candidates exist becomes a clarification
-  question, and approval re-resolves the same target.
+- The generation run sees at most 8<!--=MAX_PROPOSAL_CANDIDATES--> candidate graphs to
+  extend: graphs an approved proposal launched that can still be resumed, completed ones
+  included, the newest that can still run first, each under a handle such as `graph-2`
+  with its revision and withdrawn nodes marked. A proposal names a `target`, a new
+  labeled graph or one candidate at the revision it was shown. The host never guesses:
+  an unknown graph, another revision, or a missing target while candidates exist becomes
+  a clarification question, and approval re-resolves the same target.
 
 ## Reply Order
 

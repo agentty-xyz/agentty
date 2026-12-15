@@ -26,6 +26,6 @@ and activity summaries remain separate from the conversation used for replay.
 ## Durability and Submission
 
 The [Command Gateway](@/docs/core-components/control-plane/command-gateway.md) admits
-requests; messages record history. Input waiting in memory is not yet durable. Saved
-history survives restarts, but does not automatically resume interrupted
+requests; messages record history. Input waiting in memory is not durable. Saved history
+survives restarts, but does not automatically resume interrupted
 [execution](@/docs/core-components/execution-components/execution-boundary.md).
