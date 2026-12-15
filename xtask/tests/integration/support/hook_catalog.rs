@@ -7,8 +7,9 @@ use serde_yaml_ng::Value;
 
 /// Returns the `entry` command of the hook with `id` in
 /// `.pre-commit-config.yaml`.
-pub(super) fn entry(id: &str) -> Result<String, Box<dyn Error>> {
-    let catalog: Value = serde_yaml_ng::from_str(include_str!("../../../.pre-commit-config.yaml"))?;
+pub(crate) fn entry(id: &str) -> Result<String, Box<dyn Error>> {
+    let catalog: Value =
+        serde_yaml_ng::from_str(include_str!("../../../../.pre-commit-config.yaml"))?;
     let hook = catalog["repos"]
         .as_sequence()
         .ok_or_else(|| io::Error::other("hook catalog has no repository list"))?

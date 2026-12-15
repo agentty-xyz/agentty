@@ -9,7 +9,7 @@ use crate::timing::{
     MockReader, Options, compare, load, number, parse_reports, statistics, write_report,
 };
 
-#[path = "../tests/support/timing.rs"]
+#[path = "../tests/integration/support/timing.rs"]
 mod support;
 
 fn options() -> Options {

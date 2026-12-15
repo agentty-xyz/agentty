@@ -13,7 +13,7 @@ use serde_yaml_ng::Value;
 fn source_loop_records_each_outcome_without_stale_results() -> Result<(), Box<dyn Error>> {
     // Arrange
     let workflow: Value =
-        serde_yaml_ng::from_str(include_str!("../../.github/workflows/postsubmit.yml"))?;
+        serde_yaml_ng::from_str(include_str!("../../../.github/workflows/postsubmit.yml"))?;
     let step = workflow["jobs"]["source-tests"]["steps"]
         .as_sequence()
         .ok_or("steps")?

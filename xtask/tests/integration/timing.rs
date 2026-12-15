@@ -6,14 +6,13 @@ use std::process::Command;
 
 use serde_json::Value;
 
-#[path = "support/timing.rs"]
-mod support;
+use crate::support::timing::files;
 
 #[test]
 fn compares_real_artifacts_and_fails_on_unreadable_input() -> Result<(), Box<dyn Error>> {
     // Arrange
     let directory = tempfile::tempdir()?;
-    for (path, contents) in support::files() {
+    for (path, contents) in files() {
         let destination = directory.path().join(path);
         fs::create_dir_all(destination.parent().ok_or("missing parent")?)?;
         fs::write(destination, contents)?;

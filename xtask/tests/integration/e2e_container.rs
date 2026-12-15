@@ -11,8 +11,7 @@ use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
-#[path = "support/hook_catalog.rs"]
-mod hook_catalog;
+use crate::support::hook_catalog;
 
 /// Workspace with stub `id` and `podman` executables and an isolated cache.
 struct Fixture {

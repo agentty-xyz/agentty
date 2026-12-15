@@ -22,8 +22,9 @@ fn pull_request_filter_names_every_ag_harness_workspace_crate() -> Result<(), Bo
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .canonicalize()?;
-    let workflow: Yaml =
-        serde_yaml_ng::from_str(include_str!("../../.github/workflows/harness-sandbox.yml"))?;
+    let workflow: Yaml = serde_yaml_ng::from_str(include_str!(
+        "../../../.github/workflows/harness-sandbox.yml"
+    ))?;
     let filtered_crates = workflow["on"]["pull_request"]["paths"]
         .as_sequence()
         .ok_or("pull_request paths")?

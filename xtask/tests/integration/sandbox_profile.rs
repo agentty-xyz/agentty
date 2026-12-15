@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
-const NEXTEST_CONFIGURATION: &str = include_str!("../../.config/nextest.toml");
+const NEXTEST_CONFIGURATION: &str = include_str!("../../../.config/nextest.toml");
 
 /// What one line of the profile's default filter leaves out of a test
 /// binary.

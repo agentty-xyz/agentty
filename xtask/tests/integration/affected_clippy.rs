@@ -10,8 +10,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-#[path = "support/hook_catalog.rs"]
-mod hook_catalog;
+use crate::support::hook_catalog;
 
 struct Fixture {
     directory: TempDir,

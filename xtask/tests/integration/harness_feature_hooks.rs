@@ -10,8 +10,7 @@ use std::{fs, io};
 
 use tempfile::TempDir;
 
-#[path = "support/hook_catalog.rs"]
-mod hook_catalog;
+use crate::support::hook_catalog;
 
 /// Logs each Cargo invocation with the settings that select its features
 /// and coverage build, writes a fresh report on request, and exits with the
