@@ -43,16 +43,11 @@ Bare-repository projects are also supported.
 <a id="overview-worktree-cleanup"></a> Worktrees are stored under `~/.agentty/wt/` and
 removed when a session reaches `Done` or `Canceled`, or when you delete it.
 
-## Auto-Update
-
-<a id="overview-auto-update"></a> Agentty checks for its own updates at startup and
-hourly, and refreshes installed agent CLIs at startup. See
-[Auto-Update](@/docs/usage/workflow.md#auto-update).
-
 ## Key Concepts
 
-- **Agent**: An external AI CLI backend (Antigravity, Claude, or Codex) that performs
-  coding work. See [Agents & Models](@/docs/agents/backends.md).
+- **Agent**: The backend that performs coding work: an external AI CLI (Antigravity,
+  Claude, or Codex) or the built-in `ag-harness` agent. See
+  [Agents & Models](@/docs/agents/backends.md).
 - **Session**: An isolated unit of work: a conversation, a worktree branch, and a
   reviewable diff. See [Workflow](@/docs/usage/workflow.md) and
   [Keybindings](@/docs/usage/keybindings.md).

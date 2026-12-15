@@ -21,7 +21,8 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - Use checked Zola `@/...` links for internal Markdown targets; do not use relative
   `.md` or browser-relative links.
 - Keep the clean-machine path executable: document Git and installation plus
-  authentication of at least one supported agent CLI before first launch.
+  authentication of at least one supported agent CLI, or a ready harness model, before
+  first launch.
 - Keep provider prerequisites, authentication, invocation surfaces, and account caveats
   aligned among `README.md`, `getting-started/installation.md`, `agents/backends.md`,
   and, for harness providers, `agents/harness.md`. `README.md` is the concise public
