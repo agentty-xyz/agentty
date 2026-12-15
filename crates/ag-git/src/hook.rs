@@ -29,6 +29,15 @@ use super::error::GitError;
 /// variables, so a tool that runs Git in another repository, such as one
 /// cloning hook repositories, must clear them first, as pre-commit and prek
 /// do.
+///
+/// The index is a copy because the sandbox keeps the repository's Git metadata
+/// read-only, and a hook manager must still write an index to set unstaged
+/// changes aside and restore them; a copy lets it, and keeps whatever the
+/// hook stages from reaching the repository. The object directory is empty
+/// for the same reason: the objects such a hook writes land in the throwaway
+/// directory. Tools the hook starts keep their caches in the sandbox's
+/// temporary directory, which the sandbox resets when it is prepared again, so
+/// a hook manager sets its environments up again after a reset.
 pub const PRE_COMMIT_HOOK_COMMAND: &str = r#"unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 quarantine=$(mktemp -d "${TMPDIR:-/tmp}/agentty-hook.XXXXXX") || exit 1
 trap 'rm -rf "$quarantine"' EXIT

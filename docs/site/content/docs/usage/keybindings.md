@@ -274,23 +274,10 @@ them; see [Workflow](@/docs/usage/workflow.md#execution-graph-inspector).
 | `Esc`                            | Cancel graph input, or return to session view                                             |
 | `q`                              | Return to session view while outside graph input                                          |
 
-On a stopped standalone node, or on any standalone node once its session has merged or
-been canceled, `d` discards its worktree and branch instead, asking you to type
-`discard` first when it holds commits or uncommitted changes.
-
-`v` opens the pull request of the selected standalone node, or its merge request on
-GitLab, only at the address your repository's own remote gives that number; any other
-stored address is refused with a notice. See
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
-
-`P` opens the question about publishing the session's node branches while its worktrees
-wait for your answer, or after you answered no or the remote changed; see
+`d`, `v`, `P`, and `f` act on standalone nodes, their pull requests, and their
+worktrees; see
+[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals) and
 [Publishing node branches](@/docs/usage/workflow.md#usage-node-publishing).
-
-`f` lists the ignored directories your committed `.gitignore` files name in the
-session's parked worktrees, with their sizes, and deletes them only once you type
-`reclaim`; see
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals).
 
 ## Review Comments in Diff Mode
 

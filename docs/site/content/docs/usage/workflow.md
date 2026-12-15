@@ -200,13 +200,13 @@ Agentty reviews a changed diff automatically when a session enters **Review**; u
 diffs and stopped turns are skipped. While an approved
 [graph](@/docs/usage/workflow.md#generated-graph-proposals) is running or waiting on
 you, the review waits until the graph finishes, fails, runs out of provider calls, is
-canceled, or pauses. When a turn, such as an automatic orchestrator turn, starts while
-the review prepares, the review waits until the turn ends. Press `f` to show the review,
-request one, or bring a running review's progress into view. Results stay visible until
-the next prompt. A conflict-free sync keeps them, and so does an automatic orchestrator
-turn, which changes no files, whether the review finished before the turn started or
-while it ran: the review shows again once the turn ends. A graph node that changes the
-session's files ends it.
+canceled, pauses, or only waits for a worktree or disk space. When a turn, such as an
+automatic orchestrator turn, starts while the review prepares, the review waits until
+the turn ends. Press `f` to show the review, request one, or bring a running review's
+progress into view. Results stay visible until the next prompt. A conflict-free sync
+keeps them, and so does an automatic orchestrator turn, which changes no files, whether
+the review finished before the turn started or while it ran: the review shows again once
+the turn ends. A graph node that changes the session's files ends it.
 
 Reviews read the diff, conversation, files, and history and may browse, but recommend
 checks instead of running them. Each finding is verified against source; findings whose
@@ -300,36 +300,31 @@ warns you: continue with `Enter` or cancel with `Esc` / `q`, and install the hoo
 `[Commit Warning]`; failing hooks stop commits.
 
 Session commits and session sync run the pre-commit hook inside Agentty's native sandbox
-for the session's worktree, with the grants of Harness session commands, because the
-hook or its configuration can come from files the session wrote. Where the sandbox
-cannot run, the hook runs without it and the session shows the sandbox warning. The
-squash merge (`m`) and conflict resolution during project sync (`s`) run the hook in a
-sandbox scoped to your checkout instead, and fail where the sandbox cannot run.
+for the session's worktree, with the grants of Harness session commands. Where the
+sandbox cannot run, the hook runs without it and the session shows the sandbox warning.
+The squash merge (`m`) and conflict resolution during project sync (`s`) run the hook in
+a sandbox scoped to your checkout instead, and fail where the sandbox cannot run. Hook
+tools keep their caches in the sandbox's temporary directory, so a session's first
+commit and each squash merge set up hook environments again.
+
+The hook sees a throwaway copy of the index, so hook managers such as prek and
+pre-commit can set unstaged changes aside and restore them; whatever the hook stages is
+discarded. A session commit stages the worktree again after the hook passes, so files
+the hook rewrote are part of it; the squash merge commits only what was staged before
+the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
+hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
+another repository.
+
 Agentty's own Git commands run no other hooks, neither from the hooks directory nor
 defined in Git configuration (`hook.<name>.command`): `commit-msg`,
 `prepare-commit-msg`, and `post-commit` hooks are skipped, and pushes skip `pre-push`
 hooks, so run `git lfs push <remote> <branch>` yourself if the project stores files with
-Git LFS. Hook tools keep their caches in the sandbox's temporary directory, so a
-session's first commit and each squash merge set up hook environments again. Both
-sandboxes keep the repository's Git metadata read-only and give the hook a throwaway
-copy of the index and an empty object directory instead, so hook managers such as prek
-and pre-commit can set unstaged changes aside and restore them. Whatever the hook stages
-goes to that copy and is discarded. A session commit stages the worktree again after the
-hook passes, so files the hook rewrote are part of it; the squash merge commits only
-what was staged before the hook ran. Hooks that write references, such as `git stash`,
-still fail, and tools a hook starts must clear `GIT_INDEX_FILE` and
-`GIT_OBJECT_DIRECTORY` before running Git in another repository.
-
-Agentty's Git commands also ignore some programs configuration names: fetches and pushes
-run Git's own `git-upload-pack` and `git-receive-pack` whatever
-`remote.<name>.uploadpack` or `remote.<name>.receivepack` say, a fetch without a remote
-fetches only the default one even with `fetch.all`, the squash merge's diffs use no
-external diff or text conversion, and logs check no signatures. With Git 2.45.0 or
-later, or a patch release of 2.39 to 2.44 from 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4,
-or 2.44.1 on, no command fetches a missing object, including the native harness's `read`
-tool and, unless a command overrides the variable, its `bash` tool, so a partial clone
-(`git clone --filter`) cannot start sessions until it has every object they need. Older
-Git still fetches it.
+Git LFS. Agentty's Git also ignores `remote.<name>.uploadpack` and
+`remote.<name>.receivepack`, `fetch.all`, external diff and text-conversion programs,
+and signature checks in logs. With Git 2.45.0 or later, or 2.39.4, 2.40.2, 2.41.1,
+2.42.2, 2.43.4, 2.44.1 or a later patch release of those series, Agentty's Git never
+fetches a missing object, so a partial clone (`git clone --filter`) cannot start
+sessions until it has every object they need.
 
 For an unlinked session, `m` queues a local squash merge using the session commit
 message, followed by the titles of any commits added after publishing. The target
@@ -365,13 +360,6 @@ Unavailable types are shown muted.
 
 Any session can switch to Agentty's built-in agent loop by choosing `ag-harness` in
 `/model`; see [Harness Agent](@/docs/agents/backends.md#backends-harness).
-
-The orchestrator session type is retired. Former controllers and their children remain
-independent sessions with transcripts and workspaces intact; pending campaign work is
-stopped, and former controllers and research sessions stay read-only.
-
-Stacked sessions are retired. Existing stacked sessions become independent sessions;
-unfinished ones target their root session's base branch.
 
 ## Branch Publish Flow
 
@@ -573,9 +561,8 @@ such as `→ rerun exit 0` or `→ retried after re-reading`, or `✗` when it d
 `Explored` counts reads, searches, and commands, and `Used` counts MCP, skill, and other
 tool calls. A `─ Worked` rule ends it with the turn's time, steps, tool calls, and
 failures. A Codex patch that changes several files is listed under its first file with
-the whole patch's line counts. Older sessions keep their `Tools`, `MCP`, and `Skills`
-lines. Codex, Claude, Antigravity, and Harness report this activity. Provider failures
-show a short error and captured output where available.
+the whole patch's line counts. Codex, Claude, Antigravity, and Harness report this
+activity. Provider failures show a short error and captured output where available.
 
 ## Session Sizes
 
@@ -637,11 +624,10 @@ the failed turn's usage is not counted twice.
 The panel sums the estimated cost, tokens, turns, and requests, shows the latest and
 largest context fill, and lists one row per model and purpose. Utility work such as
 titles, commit messages, reviews, rebases, pull-request text, execution graph runs, and
-graph chat appears dimmed after the model; anything else reads `other`. Earlier versions
-recorded commit, title, rebase, pull-request, and graph work under `other`, so a quiet
-note under the table says so whenever an `other` row appears. `Input` includes cached
-tokens and `Output` includes reasoning. Narrow terminals drop the cache-write,
-reasoning, context, and cached columns first; the cost column stays.
+graph chat appears dimmed after the model; anything else reads `other`, with a note
+under the table. `Input` includes cached tokens and `Output` includes reasoning. Narrow
+terminals drop the cache-write, reasoning, context, and cached columns first; the cost
+column stays.
 
 Figures carry a mark when they are not exact, and a note under the table names the
 cause:
@@ -818,18 +804,18 @@ the session's, so standalone nodes run at the same time as each other and as you
 Each is created when its node starts, which the chat reports, such as
 `[Worktree] Created wt/1a2b3c4d-5e6f7a8b for node api from main (2 of 10 worktrees in use)`;
 it starts from the branch of the work its node depends on, or from your base branch. The
-node commits there, on its own branch, which is never pushed and does not reach the
-session's branch; the chat names the node and branch of each such commit. When a node
-works in its own worktree, Agentty writes each mention and issue reference in that
-commit's message with a space after its sign, such as `@ alice`, `# 12`, `! 12`, and
-`GL- 12`, so the message is meant to notify nobody and close nothing once the branch is
-published. The message also loses leading draft markers such as `Draft:` and `[WIP]`
-from its subject, reads `fixup !` for a `fixup!` or `squash!` there, shows a CI skip
-marker such as `[skip ci]` as `[ skip ci]`, and escapes a body line that starts with
-`/`, such as `\/usr/bin`, so a forge runs no quick action from it. A session keeps at
-most 10 worktrees; the inspector header shows the use and the space they take, such as
-`Worktrees 2/10, 3.4 GiB`, and a node that would need another shows
-`Waiting for a worktree (10 of 10 in use)`.
+node commits there, on its own branch, which does not reach the session's branch and is
+pushed only once you [allow publishing](#usage-node-publishing); the chat names the node
+and branch of each such commit. When a node works in its own worktree, Agentty writes
+each mention and issue reference in that commit's message with a space after its sign,
+such as `@ alice`, `# 12`, `! 12`, and `GL- 12`, so the message is meant to notify
+nobody and close nothing once the branch is published. The message also loses leading
+draft markers such as `Draft:` and `[WIP]` from its subject, reads `fixup !` for a
+`fixup!` or `squash!` there, shows a CI skip marker such as `[skip ci]` as `[ skip ci]`,
+and escapes a body line that starts with `/`, such as `\/usr/bin`, so a forge runs no
+quick action from it. A session keeps at most 10 worktrees; the inspector header shows
+the use and the space they take, such as `Worktrees 2/10, 3.4 GiB`, and a node that
+would need another shows `Waiting for a worktree (10 of 10 in use)`.
 
 Once Agentty has recorded a pull request for a standalone node's branch, the inspector
 shows it in a row under the node, in the forge's words: `PR #12 draft` or `MR !12`, then
@@ -988,9 +974,6 @@ Agentty keeps the space these worktrees take in check:
 - An attempt's harness directory goes once a later attempt of the same node finishes,
   and with the worktree its node worked in.
 
-A graph whose node waits for a worktree or for disk space no longer holds the session's
-automatic review, as one out of provider calls does.
-
 Agentty never drops a worktree's uncommitted changes or commits unless a confirmation
 said so. A worktree gives its place back when:
 
@@ -1023,15 +1006,11 @@ A removal that keeps failing, for example because Git keeps the worktree's recor
 locked, is reported in chat once; fix the cause, then press `d` on its node to try
 again, or delete the session.
 
-These worktrees have limits for now:
-
-- A standalone node's work stays on its own unpushed branch: Agentty has no way yet to
-  merge or publish it.
-- Canceling the session in the terminal removes its worktrees and their branches, and
-  with them that work; its confirmation says how many it keeps. A cancel from anywhere
-  else, such as a paired device or a closed pull request, removes only the worktrees
-  that hold nothing and says in chat how many it kept; press `d` on their owners' nodes
-  in the session's graph view (`w`) to discard them.
+Canceling the session in the terminal removes its worktrees and their branches, and with
+them any work on them that was not published; its confirmation says how many it keeps. A
+cancel from anywhere else, such as a paired device or a closed pull request, removes
+only the worktrees that hold nothing and says in chat how many it kept; press `d` on
+their owners' nodes in the session's graph view (`w`) to discard them.
 
 Reply in chat to act on a pending proposal. The session model decides what your reply
 means:
