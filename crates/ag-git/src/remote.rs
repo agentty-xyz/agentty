@@ -15,7 +15,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use crate::GitError;
-use crate::repo::run_git_command;
+use crate::repo::{
+    AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
+    run_git_command_with_runner,
+};
 
 /// The remote whose recorded addresses a session pushes to and reads from.
 pub const SESSION_REMOTE: &str = "origin";
@@ -111,13 +114,17 @@ impl RemoteAddresses {
 pub(crate) async fn origin_addresses(
     repo_path: PathBuf,
 ) -> Result<Option<RemoteAddresses>, GitError> {
-    let key = format!("remote.{SESSION_REMOTE}.url");
-    if crate::sync::config_value(&repo_path, &key).await?.is_none() {
+    let runner = &ProcessAsyncGitCommandRunner;
+    let config = RemoteConfig::read(&repo_path, SESSION_REMOTE, runner).await?;
+    if !config.is_configured() {
         return Ok(None);
     }
-    let fetch_url = crate::repo::remote_url(repo_path.clone(), SESSION_REMOTE.to_string()).await?;
+    let fetch_urls = config
+        .urls(&repo_path, SESSION_REMOTE, false, runner)
+        .await?;
+    let fetch_url = fetch_urls.into_iter().next().unwrap_or_default();
     let fetch_url = spoken_address(&repo_path, SESSION_REMOTE, fetch_url)?;
-    let push_urls = push_urls(&repo_path, SESSION_REMOTE).await?;
+    let push_urls = push_urls(&repo_path, SESSION_REMOTE, &config, runner).await?;
 
     Ok(Some(RemoteAddresses {
         fetch_url,
@@ -132,22 +139,174 @@ pub(crate) async fn origin_addresses(
 /// # Errors
 /// Returns an error when Git cannot name them or one is not HTTPS, SSH, or
 /// a local path.
-pub(crate) async fn push_urls(repo_path: &Path, remote: &str) -> Result<Vec<String>, GitError> {
-    crate::publish::check_name("remote", remote)?;
-    let listed = run_git_command(
-        repo_path.to_path_buf(),
-        ["remote", "get-url", "--push", "--all", remote]
-            .map(String::from)
-            .to_vec(),
-        format!("Git could not name where remote `{remote}` pushes to"),
-    )
-    .await?;
-
-    listed
-        .lines()
-        .map(str::trim)
+async fn push_urls(
+    repo_path: &Path,
+    remote: &str,
+    config: &RemoteConfig,
+    runner: &dyn AsyncGitCommandRunner,
+) -> Result<Vec<String>, GitError> {
+    config
+        .urls(repo_path, remote, true, runner)
+        .await?
+        .into_iter()
+        .map(|url| url.trim().to_string())
         .filter(|url| !url.is_empty())
-        .map(|url| spoken_address(repo_path, remote, url.to_string()))
+        .map(|url| spoken_address(repo_path, remote, url))
+        .collect()
+}
+
+/// What the configuration says about one remote, read by one Git call at the
+/// moment it is needed and never kept: a later change to the configuration
+/// shows in the next read.
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(crate) struct RemoteConfig {
+    /// Whether `remote.<name>.vcs` names a remote helper.
+    pub(crate) helper: bool,
+    /// Whether `remote.<name>.mirror` is set, as Git reads a Boolean.
+    pub(crate) mirror: bool,
+    /// Whether an address cannot be read from the entries alone: a
+    /// `url.<base>.insteadOf` or `pushInsteadOf` rewrites addresses, an
+    /// empty value resets a list, or a value holds a line break that Git
+    /// names as several addresses, so Git itself names the addresses.
+    needs_git: bool,
+    /// The `remote.<name>.pushurl` values, in order.
+    push_urls: Vec<String>,
+    /// The `remote.<name>.url` values, in order.
+    urls: Vec<String>,
+}
+
+impl RemoteConfig {
+    /// Reads what the configuration of `repo_path` says about `remote`,
+    /// with the rewriting entries that decide how its addresses read, in one
+    /// `git config --get-regexp`.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot read the configuration.
+    pub(crate) async fn read(
+        repo_path: &Path,
+        remote: &str,
+        runner: &dyn AsyncGitCommandRunner,
+    ) -> Result<Self, GitError> {
+        crate::publish::check_name("remote", remote)?;
+        let pattern = format!(
+            r"^(remote\.{}\.(url|pushurl|mirror|vcs)|url\..*\.(insteadof|pushinsteadof))$",
+            escaped_for_regex(remote)
+        );
+        let arguments = ["config", "--get-regexp", "-z", &pattern]
+            .map(String::from)
+            .to_vec();
+        let output = runner
+            .run(AsyncGitCommand::new(repo_path.to_path_buf(), arguments))
+            .await?;
+        if output.exit_code == Some(1) {
+            return Ok(Self::default());
+        }
+        if !output.success() {
+            return Err(GitError::CommandFailed {
+                command: "git config --get-regexp".to_string(),
+                stderr: format!(
+                    "Git could not read the configuration of remote `{remote}`: {}",
+                    crate::repo::command_output_detail(&output.stdout, &output.stderr)
+                ),
+            });
+        }
+
+        Ok(Self::parse(&String::from_utf8_lossy(&output.stdout)))
+    }
+
+    /// Whether the remote has an address configured.
+    pub(crate) fn is_configured(&self) -> bool {
+        !self.urls.is_empty()
+    }
+
+    /// Parses the NUL-separated `key\nvalue` entries of `git config
+    /// --get-regexp -z`: an entry without a value is a Boolean set to true.
+    fn parse(listing: &str) -> Self {
+        let mut config = Self::default();
+        for entry in listing.split('\0').filter(|entry| !entry.is_empty()) {
+            let (key, value) = entry
+                .split_once('\n')
+                .map_or((entry, None), |(key, value)| (key, Some(value)));
+            let variable = key.rsplit_once('.').map_or(key, |(_, variable)| variable);
+            if key.starts_with("url.") {
+                config.needs_git = true;
+                continue;
+            }
+            let text = value.unwrap_or_default();
+            match variable {
+                "url" => config.urls.push(text.to_string()),
+                "pushurl" => config.push_urls.push(text.to_string()),
+                "mirror" => config.mirror = value.is_none_or(is_true),
+                _ => config.helper = true,
+            }
+            config.needs_git |=
+                (text.is_empty() || text.contains('\n')) && matches!(variable, "url" | "pushurl");
+        }
+
+        config
+    }
+
+    /// The addresses a fetch or, with `push`, a push to `remote` reaches,
+    /// in order: the configured ones when nothing rewrites them, otherwise
+    /// what `git remote get-url --all` names.
+    ///
+    /// # Errors
+    /// Returns an error when Git cannot name them.
+    pub(crate) async fn urls(
+        &self,
+        repo_path: &Path,
+        remote: &str,
+        push: bool,
+        runner: &dyn AsyncGitCommandRunner,
+    ) -> Result<Vec<String>, GitError> {
+        if !self.needs_git {
+            let configured = if push && !self.push_urls.is_empty() {
+                &self.push_urls
+            } else {
+                &self.urls
+            };
+
+            return Ok(configured.clone());
+        }
+        let mut arguments = ["remote", "get-url", "--all"].map(String::from).to_vec();
+        if push {
+            arguments.push("--push".to_string());
+        }
+        arguments.push(remote.to_string());
+        let listed = run_git_command_with_runner(
+            AsyncGitCommand::new(repo_path.to_path_buf(), arguments),
+            &format!("Git could not read the addresses of remote `{remote}`"),
+            runner,
+        )
+        .await?;
+
+        Ok(listed.trim().lines().map(String::from).collect())
+    }
+}
+
+/// Whether `value` is a Boolean Git reads as true: `true`, `yes`, `on`, or a
+/// number other than zero, with or without a `k`, `m`, or `g` unit suffix.
+fn is_true(value: &str) -> bool {
+    let value = value.trim();
+    let number = value
+        .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
+        .unwrap_or(value);
+
+    ["true", "yes", "on"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word))
+        || number.parse::<i64>().is_ok_and(|number| number != 0)
+}
+
+/// `text` with every character a POSIX extended regular expression reads as
+/// an operator written out literally.
+fn escaped_for_regex(text: &str) -> String {
+    text.chars()
+        .flat_map(|character| {
+            let escaped = "\\.[]{}()*+?^$|".contains(character).then_some('\\');
+
+            escaped.into_iter().chain(std::iter::once(character))
+        })
         .collect()
 }
 

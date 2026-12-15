@@ -10,7 +10,8 @@ use tempfile::{TempDir, tempdir};
 use super::{
     CommitPushOutcome, REMOTE_LINES_MAX_CHARS, RemoteRefusal, is_ancestor, is_shallow_repository,
     parse_shallow_answer, push_answer, push_commit_with_lease, remote_branch_head, remote_lines,
-    remote_refusal, tracks_lfs_files, tracks_lfs_files_with_environment,
+    remote_refusal, remote_refusal_with_runner, tracks_lfs_files,
+    tracks_lfs_files_with_environment,
 };
 use crate::{GitClient, GitError, RealGitClient};
 
@@ -900,4 +901,235 @@ async fn lfs_is_judged_from_a_linked_worktree_with_the_repository_objects() {
 
     // Assert
     assert!(matches!(tracks, Ok(true)));
+}
+
+/// A runner whose every command succeeds with `stdout` and counts the
+/// commands it was given in `calls`.
+fn answering(
+    stdout: &'static str,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+) -> crate::repo::MockAsyncGitCommandRunner {
+    let mut runner = crate::repo::MockAsyncGitCommandRunner::new();
+    runner.expect_run().returning(move |_| {
+        calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+        Box::pin(async move {
+            Ok(crate::repo::AsyncGitCommandOutput {
+                exit_code: Some(0),
+                stderr: Vec::new(),
+                stdout: stdout.as_bytes().to_vec(),
+            })
+        })
+    });
+
+    runner
+}
+
+#[tokio::test]
+async fn a_remote_without_rewriting_is_checked_by_one_git_command() {
+    // Arrange
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let runner = answering(
+        "remote.origin.url\nssh://git@example.com/o/r.git\0",
+        calls.clone(),
+    );
+
+    // Act
+    let refusal = remote_refusal_with_runner(Path::new("repository"), "origin", &runner).await;
+
+    // Assert
+    assert_eq!(refusal.expect("read"), None);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_rewriting_entry_makes_git_name_the_fetch_and_the_push_address() {
+    // Arrange: the listing holds an `insteadOf` entry, so the check asks Git
+    // for the two addresses, which `git remote get-url` answers rewritten.
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = calls.clone();
+    let mut runner = crate::repo::MockAsyncGitCommandRunner::new();
+    runner.expect_run().returning(move |command| {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let stdout = if command
+            .arguments
+            .iter()
+            .any(|argument| argument == "get-url")
+        {
+            "ssh://git@example.com/o/r.git\n"
+        } else {
+            "remote.origin.url\nex:o/r.git\0url.ssh://git@example.com/.insteadof\nex:\0"
+        };
+
+        Box::pin(async move {
+            Ok(crate::repo::AsyncGitCommandOutput {
+                exit_code: Some(0),
+                stderr: Vec::new(),
+                stdout: stdout.as_bytes().to_vec(),
+            })
+        })
+    });
+
+    // Act
+    let refusal = remote_refusal_with_runner(Path::new("repository"), "origin", &runner).await;
+
+    // Assert
+    assert_eq!(refusal.expect("read"), None);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_configuration_change_between_two_checks_is_seen_by_the_second() {
+    // Arrange
+    let remote = Remote::new();
+    let check = || remote_refusal(remote.local.clone(), "origin".to_string());
+    let usable = check().await.expect("read");
+
+    // Act: each change lands between two checks, with no wait between them.
+    git(&remote.local, &["config", "remote.origin.vcs", "helper"]);
+    let helper = check().await.expect("read");
+    git(&remote.local, &["config", "--unset", "remote.origin.vcs"]);
+    let removed = check().await.expect("read");
+    git(&remote.local, &["config", "remote.origin.mirror", "yes"]);
+    let mirror = check().await.expect("read");
+    git(
+        &remote.local,
+        &["config", "--unset", "remote.origin.mirror"],
+    );
+    git(
+        &remote.local,
+        &[
+            "config",
+            "remote.origin.pushurl",
+            "https://example.com/o/r.git",
+        ],
+    );
+    let push_url = check().await.expect("read");
+
+    // Assert
+    assert_eq!(
+        (usable, helper, removed, mirror, push_url),
+        (
+            None,
+            Some(RemoteRefusal::RemoteHelper),
+            None,
+            Some(RemoteRefusal::Mirror),
+            Some(RemoteRefusal::PushUrlDiffers)
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_address_rewritten_by_insteadof_is_the_one_checked() {
+    // Arrange: `ex:o/r.git` is an SSH address by itself and `http` once
+    // rewritten.
+    let remote = Remote::new();
+    git(
+        &remote.local,
+        &["remote", "set-url", "origin", "ex:o/r.git"],
+    );
+    let plain = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+    git(
+        &remote.local,
+        &["config", "url.http://example.com/.insteadOf", "ex:"],
+    );
+
+    // Act
+    let rewritten = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+    git(
+        &remote.local,
+        &["config", "url.ssh://git@example.com/.pushInsteadOf", "ex:"],
+    );
+    let push_rewritten = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+
+    // Assert
+    assert_eq!(plain.expect("read"), None);
+    assert_eq!(rewritten.expect("read"), Some(RemoteRefusal::UnsafeAddress));
+    assert_eq!(
+        push_rewritten.expect("read"),
+        Some(RemoteRefusal::PushUrlDiffers)
+    );
+}
+
+#[tokio::test]
+async fn an_empty_push_address_resets_the_list_as_git_reads_it() {
+    // Arrange: an empty `pushurl` clears the ones before it, so the push goes
+    // to the fetch address.
+    let remote = Remote::new();
+    git(
+        &remote.local,
+        &["config", "remote.origin.pushurl", "ssh://a/r.git"],
+    );
+    git(
+        &remote.local,
+        &["config", "--add", "remote.origin.pushurl", ""],
+    );
+
+    // Act
+    let refusal = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+
+    // Assert
+    assert_eq!(refusal.expect("read"), None);
+}
+
+#[tokio::test]
+async fn an_address_holding_a_line_break_counts_as_several_addresses() {
+    // Arrange: a quoted `\n` puts two addresses in one `url` value, which Git
+    // names as two lines.
+    let remote = Remote::new();
+    git(
+        &remote.local,
+        &[
+            "config",
+            "remote.origin.url",
+            "https://a/r.git\nssh://b/r.git",
+        ],
+    );
+
+    // Act
+    let refusal = remote_refusal(remote.local.clone(), "origin".to_string()).await;
+
+    // Assert
+    assert_eq!(refusal.expect("read"), Some(RemoteRefusal::SeveralUrls));
+}
+
+#[tokio::test]
+async fn a_remote_named_with_regular_expression_characters_is_read_by_its_own_name() {
+    // Arrange: `a.b+c` is also what `a.b+c` as a pattern would not match.
+    let remote = Remote::new();
+    git(&remote.local, &["remote", "add", "a.b+c", &remote.origin]);
+    git(&remote.local, &["config", "remote.a.b+c.mirror", "true"]);
+    git(&remote.local, &["remote", "add", "aab", &remote.origin]);
+
+    // Act
+    let named = remote_refusal(remote.local.clone(), "a.b+c".to_string()).await;
+    let other = remote_refusal(remote.local.clone(), "aab".to_string()).await;
+
+    // Assert
+    assert_eq!(named.expect("read"), Some(RemoteRefusal::Mirror));
+    assert_eq!(other.expect("read"), None);
+}
+
+#[tokio::test]
+async fn a_configuration_git_cannot_read_is_an_error_not_a_missing_remote() {
+    // Arrange: every command fails with status 128.
+    let mut runner = crate::repo::MockAsyncGitCommandRunner::new();
+    runner.expect_run().returning(|_| {
+        Box::pin(async {
+            Ok(crate::repo::AsyncGitCommandOutput {
+                exit_code: Some(128),
+                stderr: b"fatal: bad config line 1".to_vec(),
+                stdout: Vec::new(),
+            })
+        })
+    });
+
+    // Act
+    let refusal = remote_refusal_with_runner(Path::new("repository"), "origin", &runner).await;
+
+    // Assert
+    assert!(
+        matches!(&refusal, Err(GitError::CommandFailed { stderr, .. }) if stderr.contains("bad config line")),
+        "{refusal:?}"
+    );
 }

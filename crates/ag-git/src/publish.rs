@@ -38,9 +38,9 @@ use crate::GitError;
 use crate::network::{
     NETWORK_REMOTE, NetworkRepository, repository_common_dir, write_host_repository,
 };
+use crate::remote::RemoteConfig;
 use crate::repo::{
-    AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner,
-    run_git_command_with_runner, run_history_git_command,
+    AsyncGitCommand, AsyncGitCommandRunner, ProcessAsyncGitCommandRunner, run_history_git_command,
 };
 
 /// What a push of one exact commit under an explicit lease did.
@@ -231,63 +231,27 @@ async fn remote_refusal_with_runner(
     remote: &str,
     command_runner: &dyn AsyncGitCommandRunner,
 ) -> Result<Option<RemoteRefusal>, GitError> {
-    let read = |arguments: Vec<String>| {
-        command_runner.run(AsyncGitCommand::new(repo_path.to_path_buf(), arguments))
-    };
-    let configured = read(vec![
-        "config".to_string(),
-        "--get".to_string(),
-        format!("remote.{remote}.url"),
-    ])
-    .await?;
-    if !configured.success() {
+    let config = RemoteConfig::read(repo_path, remote, command_runner).await?;
+    if !config.is_configured() {
         return Ok(Some(RemoteRefusal::NotConfigured));
     }
-    let mirror = read(vec![
-        "config".to_string(),
-        "--type=bool".to_string(),
-        "--get".to_string(),
-        format!("remote.{remote}.mirror"),
-    ])
-    .await?;
-    if String::from_utf8_lossy(&mirror.stdout).trim() == "true" {
+    if config.mirror {
         return Ok(Some(RemoteRefusal::Mirror));
     }
-    let helper = read(vec![
-        "config".to_string(),
-        "--get".to_string(),
-        format!("remote.{remote}.vcs"),
-    ])
-    .await?;
-    if helper.success() {
+    if config.helper {
         return Ok(Some(RemoteRefusal::RemoteHelper));
     }
-    let url = |push: bool| {
-        let mut arguments = vec![
-            "remote".to_string(),
-            "get-url".to_string(),
-            "--all".to_string(),
-        ];
-        if push {
-            arguments.push("--push".to_string());
-        }
-        arguments.push(remote.to_string());
-
-        run_git_command_with_runner(
-            AsyncGitCommand::new(repo_path.to_path_buf(), arguments),
-            "Git could not read the remote's URL",
-            command_runner,
-        )
-    };
-    let fetch_urls = url(false).await?;
-    let push_urls = url(true).await?;
-    if fetch_urls.trim().lines().count() != 1 || push_urls.trim().lines().count() != 1 {
+    let fetch_urls = config
+        .urls(repo_path, remote, false, command_runner)
+        .await?;
+    let push_urls = config.urls(repo_path, remote, true, command_runner).await?;
+    let ([fetch_url], [push_url]) = (fetch_urls.as_slice(), push_urls.as_slice()) else {
         return Ok(Some(RemoteRefusal::SeveralUrls));
-    }
-    if fetch_urls.trim() != push_urls.trim() {
+    };
+    if fetch_url.trim() != push_url.trim() {
         return Ok(Some(RemoteRefusal::PushUrlDiffers));
     }
-    if !is_spoken_address(fetch_urls.trim()) {
+    if !is_spoken_address(fetch_url.trim()) {
         return Ok(Some(RemoteRefusal::UnsafeAddress));
     }
 
