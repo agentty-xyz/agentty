@@ -135,6 +135,12 @@ impl TurnActivity {
                     "Could not summarize earlier turns ({reason}); the oldest no longer fit and \
                      were dropped from the context."
                 )),
+            TurnNotice::DelegateModelDropped { model } => {
+                TranscriptNotice::ContextWarning.format(format_args!(
+                    "Delegate model `{model}` does not qualify for the session's new model, so \
+                     the session's model answers delegated questions."
+                ))
+            }
             TurnNotice::ExchangeRecordingOff { reason } => {
                 TranscriptNotice::DiagnosticsWarning.format(reason)
             }
