@@ -108,17 +108,18 @@ project and named `#12`.
 - A `title` of up to 200<!--=TITLE_MAX_CHARS--> characters and a `brief` of up to
   4,000<!--=BRIEF_MAX_CHARS--> characters. The brief holds the goal, what done means,
   and the decisions made so far.
-- Up to 10 `acceptance_criteria`, kept apart from the brief: what must be true for the
-  task to count as done. Over MCP a task or a bug needs at least one, and a checkpoint
-  may have none.
+- Up to 10<!--=ACCEPTANCE_CRITERIA_MAX--> `acceptance_criteria`, kept apart from the
+  brief: what must be true for the task to count as done. Over MCP a task or a bug needs
+  at least one, and a checkpoint may have none.
 - A `milestone`, which must be open when the task is filed under it. A task stays under
   its milestone when the milestone closes, and can move to another open one.
 - A `repository`, as above, and a `kind`: `task` for ordinary work, `bug` for the fix of
   a defect found in merged code, in CI, or by a user (it may name where it was found),
   or `checkpoint`, described [below](#sync-model-checkpoints).
-- Up to 5<!--=LINKS_MAX--> links, each a `target` of up to 500 characters (a pull
-  request, a branch, a plan entry) with an optional label. A task links at most one pull
-  request, whose address Sync recognizes as GitHub, GitLab, or Bitbucket spells it.
+- Up to 5<!--=LINKS_MAX--> links, each a `target` of up to
+  500<!--=LINK_TARGET_MAX_CHARS--> characters (a pull request, a branch, a plan entry)
+  with an optional label. A task links at most one pull request, whose address Sync
+  recognizes as GitHub, GitLab, or Bitbucket spells it.
 - A `human_input` forecast, described in [Human Input](@/docs/sync/human-input.md).
 
 A task is created behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard),
@@ -148,14 +149,14 @@ follows it up. The threshold for `stale` is
 
 <a id="sync-model-dependencies"></a>
 
-A task depends on up to 20 tasks of its project: the tasks that must be done before it
-can land. A task depends on another only when its idea needs what the other adds, such
-as a model, a rule, or an interface, or conflicts with it because both decide the same
-behavior differently; the dependency orders them so the later one builds on the earlier.
-Touching the same files is never a reason, since a rebase settles that, and tasks that
-do not depend on one another may run in parallel. Before filing a task, check the open
-tasks, including those `Possibly related` lists, for an idea that conflicts with it, and
-depend on that task or reconcile the two.
+A task depends on up to 20<!--=DEPENDENCIES_MAX--> tasks of its project: the tasks that
+must be done before it can land. A task depends on another only when its idea needs what
+the other adds, such as a model, a rule, or an interface, or conflicts with it because
+both decide the same behavior differently; the dependency orders them so the later one
+builds on the earlier. Touching the same files is never a reason, since a rebase settles
+that, and tasks that do not depend on one another may run in parallel. Before filing a
+task, check the open tasks, including those `Possibly related` lists, for an idea that
+conflicts with it, and depend on that task or reconcile the two.
 
 A dependency on a done task is met, one on an open task is unmet, and one on a canceled
 task is broken until someone removes it. A change of dependencies is applied whole or
@@ -336,8 +337,8 @@ what it measures with `report_worker`, and Sync keeps the latest report.
   nothing ready in the projects it scanned. Without a free slot, Sync reads no project.
 - Each report with a free slot costs one read of each project it scans and, when a
   project has tasks that wait on others, one roadmap read to order its ready tasks.
-  Projects are taken in key order, not by urgency, and a project past the first 10 that
-  the worker serves is never scanned.
+  Projects are taken in key order, not by urgency, and a project past the first
+  10<!--=WORKER_PROJECTS_READ_MAX--> that the worker serves is never scanned.
 - Two workers that report at once can be answered the same task. The first claim takes
   it, and the other's claim is refused because another session holds the task; that
   worker reports again and is answered another task. It never takes the task over, even

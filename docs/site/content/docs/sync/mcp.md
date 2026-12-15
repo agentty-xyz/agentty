@@ -4,7 +4,7 @@ description = "The address and credentials an agent client uses to reach Sync ov
 weight = 4
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-sync-types/src/limit.rs"]
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/service.rs"]
 +++
 
 <a id="sync-mcp"></a> Agents reach Sync over the Model Context Protocol on Streamable
@@ -114,41 +114,41 @@ The instructions end with the keys of the projects the caller can reach.
 Prompts are texts a person starts and a session follows. They point to the tool
 descriptions for the rules of filing, so no rule lives in two places.
 
-| Prompt             | Argument                                                                                            | What the session does                                                                                                                                                                                                                                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                            | Interviews the user, files the milestone and tasks of the goal, and collects the answers to every forecast above `none` in the conversation.                                                                                                                                                                                      |
-| `setup_repository` | none                                                                                                | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.                                                                                                                                                                            |
-| `import_issues`    | `repository`, optional                                                                              | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                                                                                                                                                     |
-| `run_worker`       | `worker` and `pool`, names; `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, optional, 1 when left out | Runs the machine as a worker of the pool: measures and reports it, claims each task the report answers with the worker's name, hands each claim to one subagent that notes at least hourly and finishes at green with the pull request as `result_url` without merging, and keeps the loop going on the harness's recurring wake. |
+| Prompt             | Argument                                                                                           | What the session does                                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, files the milestone and tasks of the goal, and collects the answers to every forecast above `none` in the conversation.                  |
+| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.        |
+| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link. |
+| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                              |
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
 the worker reports once and goes offline after the time
 [Workers and Pools](@/docs/sync/model.md#sync-model-workers) gives, until someone starts
-it again.
+it again. Each subagent finishes its task once the checks of its pull request are green,
+with the pull request as `result_url`, and leaves the merge to you.
 
 ## Tools
 
 <a id="sync-mcp-tools"></a>
 
-Sync serves 31 tools. A tool that only reads is marked read-only, and none is marked
-destructive: every change to a project is an event appended to its log. A tool answers
-in Markdown text for the agent, and a refusal comes back as a tool error that names the
-field or rule and what to do next, so an agent can correct the call and repeat it.
-`project` and `working_repository` are optional arguments of every tool but
-`report_worker`, which works on the caller's account and no project, and are not
-repeated below.
+A tool that only reads is marked read-only, and none is marked destructive: every change
+to a project is an event appended to its log. A tool answers in Markdown text for the
+agent, and a refusal comes back as a tool error that names the field or rule and what to
+do next, so an agent can correct the call and repeat it. `project` and
+`working_repository` are optional arguments of every tool but `report_worker`, which
+works on the caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, "Ready to take", blocked tasks, and the latest event `seq`.                             |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20 events. |
-| `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20 events.                                                                 |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                   |
-| `list_changes`    | The events after a `seq`, oldest first, 50 by default and at most 200 at a time.                                                                                                |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                             |
+| Tool              | Reads                                                                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, "Ready to take", blocked tasks, and the latest event `seq`.                                                |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events. |
+| `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                      |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                         |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                |
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:
@@ -172,7 +172,7 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | Tool           | Does                                                                                                                                                                                       |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `create_task`  | Files one task under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
-| `create_tasks` | Files 1 to 25 tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                |
+| `create_tasks` | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                        |
 
 ### Holding and Finishing a Task
 
@@ -211,13 +211,9 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                               |
 | `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.                        |
 
-Sync closes a milestone itself when its last open task finishes or is canceled, and the
-answer says so; see
-[Projects, Milestones, and Tasks](@/docs/sync/model.md#sync-model-milestones).
-
-A project's members do all of this except `edit_project_repositories`, which is the
-owner's. Every limit the arguments state, such as a title of 200 characters or a plan of
-25 tasks, is in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
+Every limit the arguments state, such as a title of 200<!--=TITLE_MAX_CHARS-->
+characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in
+[Projects, Milestones, and Tasks](@/docs/sync/model.md).
 
 ### Reporting a Worker
 
@@ -225,5 +221,4 @@ owner's. Every limit the arguments state, such as a title of 200 characters or a
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
-`report_worker` works on every address, takes neither `project` nor
-`working_repository`, and is refused for a token limited to one project.
+`report_worker` works on every address.
