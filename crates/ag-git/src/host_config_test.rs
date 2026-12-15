@@ -11,7 +11,7 @@ use tempfile::tempdir;
 
 use super::{
     ConfigurationEntry, ListingCache, ListingKey, MAX_LISTINGS, Stamp, hook_event_keys,
-    include_target, is_configuration_variable, is_include, next_unread_include, parse_listing,
+    include_target, is_configuration_variable, is_include, parse_listing, unread_includes,
     watched_files,
 };
 
@@ -42,12 +42,12 @@ fn files_that_includes_name_but_git_did_not_read_are_listed_once_each() {
     let key = key(root.path(), &[("HOME", &home)]);
 
     // Act
-    let first = next_unread_include(std::slice::from_ref(&listing), &key, &BTreeSet::new());
-    let after_listing = next_unread_include(&[listing], &key, &BTreeSet::from([unread.clone()]));
+    let first = unread_includes(std::slice::from_ref(&listing), &key, &BTreeSet::new());
+    let after_listing = unread_includes(&[listing], &key, &BTreeSet::from([unread.clone()]));
 
     // Assert
-    assert_eq!(first, Some(unread));
-    assert_eq!(after_listing, None);
+    assert_eq!(first, BTreeSet::from([unread]));
+    assert_eq!(after_listing, BTreeSet::new());
 }
 
 /// A start time after every fixture file changed, so listings are kept.

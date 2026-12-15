@@ -868,10 +868,20 @@ fn configured_hook_event_keys_sync(
         repo_path, overrides, None,
     ))?];
     let mut listed = BTreeSet::new();
-    while let Some(file) = host_config::next_unread_include(&listings, &key, &listed) {
-        let unread = list_configuration_sync(repo_path, overrides, Some(&file));
-        listings.extend(unread_listing(unread, &listed)?);
-        listed.insert(file);
+    loop {
+        let files = unread_files(&listings, &key, &listed)?;
+        if files.is_empty() {
+            break;
+        }
+        let round = listings.len();
+        for file in files {
+            if host_config::is_read(&listings[round..], &key, &file) {
+                continue;
+            }
+            let unread = list_configuration_sync(repo_path, overrides, Some(&file));
+            listings.extend(unread_listing(unread)?);
+            listed.insert(file);
+        }
     }
 
     Ok(host_config::LISTINGS.remember(key, started, &listings))
@@ -919,10 +929,20 @@ async fn configured_hook_event_keys_async(
         list_configuration_async(repo_path, overrides, None).await,
     )?];
     let mut listed = BTreeSet::new();
-    while let Some(file) = host_config::next_unread_include(&listings, &key, &listed) {
-        let unread = list_configuration_async(repo_path, overrides, Some(&file)).await;
-        listings.extend(unread_listing(unread, &listed)?);
-        listed.insert(file);
+    loop {
+        let files = unread_files(&listings, &key, &listed)?;
+        if files.is_empty() {
+            break;
+        }
+        let round = listings.len();
+        for file in files {
+            if host_config::is_read(&listings[round..], &key, &file) {
+                continue;
+            }
+            let unread = list_configuration_async(repo_path, overrides, Some(&file)).await;
+            listings.extend(unread_listing(unread)?);
+            listed.insert(file);
+        }
     }
 
     Ok(host_config::LISTINGS.remember(key, started, &listings))
@@ -969,19 +989,24 @@ fn listing_stdout(output: std::io::Result<Output>) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-/// Returns the standard output of the listing of a file Git did not read,
-/// after the files already `listed`; nothing when Git exits with an error,
-/// such as for a file it cannot parse, from which a later Git process would
-/// run no hook either, since it would stop on that file too.
+/// Returns the files `listings` include that Git did not read and the host
+/// has not `listed`, before any is read.
+///
+/// The host lists them in turn and skips one that a listing of an earlier
+/// one read, so each file is read once.
 ///
 /// # Errors
-/// Returns an error past [`host_config::MAX_UNREAD_INCLUDES`] files, and
-/// when the listing did not run to an exit, so its file stays unknown.
-fn unread_listing(
-    output: std::io::Result<Output>,
+/// Returns an error when `listed` and the returned files would pass
+/// [`host_config::MAX_UNREAD_INCLUDES`] files; a returned file that another
+/// one includes counts as well, since it is not known until that one is
+/// read.
+fn unread_files(
+    listings: &[Vec<u8>],
+    key: &ListingKey,
     listed: &BTreeSet<PathBuf>,
-) -> Result<Option<Vec<u8>>, String> {
-    if listed.len() >= host_config::MAX_UNREAD_INCLUDES {
+) -> Result<BTreeSet<PathBuf>, String> {
+    let files = host_config::unread_includes(listings, key, listed);
+    if listed.len() + files.len() > host_config::MAX_UNREAD_INCLUDES {
         return Err(format!(
             "Git configuration includes more than {} files it does not read here; remove \
              conditional includes (`includeIf`) that never match so Agentty can check them for \
@@ -990,6 +1015,18 @@ fn unread_listing(
         ));
     }
 
+    Ok(files)
+}
+
+/// Returns the standard output of the listing of a file Git did not read;
+/// nothing when Git exits with an error, such as for a file it cannot parse,
+/// from which a later Git process would run no hook either, since it would
+/// stop on that file too.
+///
+/// # Errors
+/// Returns an error when the listing did not run to an exit, so its file
+/// stays unknown.
+fn unread_listing(output: std::io::Result<Output>) -> Result<Option<Vec<u8>>, String> {
     let output = output.map_err(|error| error.to_string())?;
     match output.status.code() {
         Some(0) => Ok(Some(output.stdout)),
