@@ -322,6 +322,14 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
+      - id: test-ag-instruction-src
+        name: cargo nextest ag-instruction src
+        description: Source tests for `crates/ag-instruction/src`.
+        entry: cargo nextest run --locked --timings --profile ci -p ag-instruction --lib
+        language: system
+        always_run: true
+        pass_filenames: false
+        stages: [manual]
       - id: test-ag-layout-src
         name: cargo nextest ag-layout src
         description: Source tests for `crates/ag-layout/src`.

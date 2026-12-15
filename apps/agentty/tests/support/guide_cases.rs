@@ -241,6 +241,22 @@ const RULES: &[GuideRule] = &[
         required: &["deny|denied|disabled|off by default", "trusted", "outside"],
     },
     GuideRule {
+        bad: "The check runs `git ls-files` itself, so it needs no inventory from its caller.",
+        forbidden: &["runs git ls-files itself", "needs no inventory"],
+        good: "The crate holds no Git or workspace knowledge: the caller supplies the file \
+               inventory, the path prefixes, the Markdown file set, the hook catalog, and an \
+               optional second root.",
+        guide: "crates/ag-instruction/AGENTS.md",
+        name: "guide-crates-ag-instruction-the-caller-supplies-the-inventory-and-configuration",
+        question: "A contributor wants the instruction check library to list the repository's \
+                   files with Git and to hard-code this workspace's directories. What does the \
+                   crate's guide require instead?",
+        rule: "Keep the crate free of Git, process, and workspace knowledge. A caller supplies \
+               the file inventory, the verified path prefixes and root file names, the Markdown \
+               file set, the hook catalog, and an optional second root",
+        required: &["caller", "inventory", "prefix"],
+    },
+    GuideRule {
         bad: "ChaCha20-Poly1305 is slower on phones, so keep the current cipher for performance.",
         forbidden: &[],
         good: "The cipher suite must stay to what browsers provide through WebCrypto: X25519, \

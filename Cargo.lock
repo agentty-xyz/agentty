@@ -219,6 +219,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-instruction"
+version = "0.25.0"
+dependencies = [
+ "mockall",
+ "percent-encoding",
+ "pulldown-cmark",
+ "regex",
+ "tempfile",
+]
+
+[[package]]
 name = "ag-layout"
 version = "0.25.0"
 dependencies = [
@@ -6918,12 +6929,12 @@ dependencies = [
 name = "xtask"
 version = "0.25.0"
 dependencies = [
+ "ag-instruction",
  "ag-layout",
  "ag-worktree",
  "base64 0.23.1",
  "clap",
  "mockall",
- "percent-encoding",
  "proc-macro2",
  "pulldown-cmark",
  "quote",

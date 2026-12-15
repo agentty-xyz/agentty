@@ -82,6 +82,11 @@ directory. A caller that already holds `cargo metadata --no-deps --format-versio
 output passes it to `ag_layout::check_metadata` instead. The rules are the first two of
 the "Repository Layout" standard.
 
+`xtask check-instructions` shares the instruction check of `ag-instruction` the same
+way: `ag_instruction::check` takes the file inventory and a `Policy` with the verified
+path prefixes and root file names, the Markdown file set, the hook catalog, and an
+optional second root for paths of a companion checkout.
+
 `xtask worktree-gc` shares the worktree collector of `ag-worktree` the same way; the
 crate's documentation states what it removes and how a consumer tests its own caller.
 

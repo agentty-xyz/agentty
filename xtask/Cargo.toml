@@ -9,11 +9,11 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+ag-instruction.workspace = true
 ag-layout.workspace = true
 ag-worktree.workspace = true
 base64.workspace = true
 clap.workspace = true
-percent-encoding.workspace = true
 proc-macro2.workspace = true
 pulldown-cmark.workspace = true
 quote.workspace = true

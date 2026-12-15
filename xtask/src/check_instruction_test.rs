@@ -1,190 +1,76 @@
-//! Instruction reference, alias, inventory, and catalog check unit tests.
+//! Instruction check composition tests: this repository's configuration and
+//! its inputs. The policy itself is tested in `ag-instruction`.
 
-use std::collections::BTreeSet;
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-#[cfg(windows)]
-use std::os::windows::fs::symlink_file as symlink;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::process::Command;
 
-use mockall::predicate::eq;
 use tempfile::{TempDir, tempdir};
 
-use crate::check_instruction::{Entry, Host, InstructionCheck, MockHost, RealHost, run};
+use crate::check_instruction::{check, policy, run};
 
 const CATALOG: &str = "repos:\n- repo: local\n  hooks:\n  - id: check\n";
 
-struct Fixture {
-    directory: TempDir,
+fn checkout() -> TempDir {
+    let directory = tempdir().expect("instruction fixture");
+    let status = Command::new("git")
+        .arg("init")
+        .arg("--quiet")
+        .arg(directory.path())
+        .status()
+        .expect("git init");
+    assert!(status.success());
+    write(directory.path(), ".pre-commit-config.yaml", CATALOG);
+    write(directory.path(), "AGENTS.md", "# Instructions\n");
+    write(directory.path(), "docs/guide.md", "# Guide\n");
+
+    directory
 }
 
-impl Fixture {
-    fn new() -> Self {
-        let fixture = Self {
-            directory: tempdir().expect("instruction fixture"),
-        };
-        fixture.write("AGENTS.md", "# Instructions\n");
-        fixture.write(".pre-commit-config.yaml", CATALOG);
-        fixture.aliases("");
+fn write(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().expect("parent")).expect("fixture directory");
+    fs::write(path, text).expect("fixture file");
+}
 
-        fixture
-    }
-
-    fn root(&self) -> &Path {
-        self.directory.path()
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.root().join(name);
-        fs::create_dir_all(path.parent().expect("parent")).expect("fixture directory");
-        fs::write(path, text).expect("fixture file");
-    }
-
-    fn aliases(&self, directory: &str) {
-        symlink("AGENTS.md", self.root().join(directory).join("CLAUDE.md"))
-            .expect("instruction alias");
-    }
-
-    fn host(&self, documents: &[&str]) -> MockHost {
-        let mut host = MockHost::new();
-        let paths: Vec<_> = documents.iter().map(PathBuf::from).collect();
-        host.expect_inventory()
-            .with(eq(self.root().to_owned()))
-            .once()
-            .return_once(|_| Ok(paths));
-        host.expect_read()
-            .returning(|path| fs::read_to_string(path));
-        host.expect_inspect().returning(|path| {
-            RealHost {
-                git: PathBuf::from("git"),
-            }
-            .inspect(path)
-        });
-        host.expect_canonicalize()
-            .returning(|path| fs::canonicalize(path));
-
-        host
-    }
-
-    fn check(&self, documents: &[&str]) -> Result<usize, String> {
-        let host = self.host(documents);
-
-        InstructionCheck::new(&host)
-            .expect("patterns")
-            .run(self.root())
-    }
+fn alias(root: &Path, directory: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("AGENTS.md", root.join(directory).join("CLAUDE.md"))
+        .expect("instruction alias");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file("AGENTS.md", root.join(directory).join("CLAUDE.md"))
+        .expect("instruction alias");
 }
 
 #[test]
-fn valid_paths_links_and_local_and_remote_hooks_pass() {
+fn the_checkout_inventory_and_catalog_feed_the_shared_check() {
     // Arrange
-    let fixture = Fixture::new();
-    fixture.write("docs/guide.md", "# Guide\n");
-    fixture.write("skills/example/references/usage notes.md", "# Notes\n");
-    fixture.write(
-        ".pre-commit-config.yaml",
-        &format!("{CATALOG}- repo: https://example.test/hooks\n  hooks:\n  - id: remote-check\n"),
+    let directory = checkout();
+    let root = directory.path();
+    alias(root, "");
+    write(root, "CONTRIBUTING.md", "[Guide](docs/guide.md)\n");
+    write(
+        root,
+        "skills/example/SKILL.md",
+        "`docs/guide.md` and `prek run check --all-files`\n",
     );
-    fixture.write("skills/example/SKILL.md", "# Example\n\
-`docs/guide.md` and `docs/` and `.pre-commit-config.yaml`.\n\
-[Notes](references/usage%20notes.md?view=1#details)\n\
-[External](https://example.test/absent) [Remote](//example.test/path)\n\
-[Email](mailto:contributor@example.test) [Section](#example) [Query](?view=1)\n\
-`prek run check --all-files` and `prek run remote-check`\n\
-```sh\nprek run check --all-files\nprek run --all-files\n```\n");
-
-    // Act
-    let result = fixture.check(&["AGENTS.md", "skills/example/SKILL.md"]);
-
-    // Assert
-    assert_eq!(result, Ok(2));
-}
-
-#[test]
-fn markdown_destinations_with_titles_spaces_and_parentheses_are_checked() {
-    // Arrange
-    for (markdown, destination) in [
-        (r#"[Guide](docs/guide.md "Guide")"#, "docs/guide.md"),
-        ("[Guide](docs/guide.md 'Guide')", "docs/guide.md"),
-        ("[Guide](docs/guide.md (Guide))", "docs/guide.md"),
-        ("[Guide](<docs/guide file.md>)", "docs/guide file.md"),
-        (
-            r#"[Guide](<docs/guide file.md> "Guide")"#,
-            "docs/guide file.md",
-        ),
-        ("[Guide](docs/guide(part(1)).md)", "docs/guide(part(1)).md"),
-        (r"[Guide](docs/guide\(part\).md)", "docs/guide(part).md"),
-        (
-            "[Guide][usage]\n\n[usage]: <docs/guide file.md> 'Guide'",
-            "docs/guide file.md",
-        ),
-        (
-            r#"![Guide](<docs/guide file.md> "Guide")"#,
-            "docs/guide file.md",
-        ),
-        ("[Guide](\n docs/guide.md\n \"Guide\"\n)", "docs/guide.md"),
-    ] {
-        let fixture = Fixture::new();
-        fixture.write(destination, "# Guide\n");
-        fixture.write("AGENTS.md", &format!("# Instructions\n\n{markdown}\n"));
-
-        // Act
-        let valid = fixture.check(&["AGENTS.md"]);
-        fs::remove_file(fixture.root().join(destination)).expect("remove link target");
-        let missing = fixture.check(&["AGENTS.md"]);
-
-        // Assert
-        assert_eq!(valid, Ok(1), "{markdown}");
-        assert!(
-            missing
-                .expect_err(markdown)
-                .starts_with("AGENTS.md:3: invalid local link "),
-            "{markdown}"
-        );
-    }
-}
-
-#[test]
-fn external_links_and_literal_markdown_examples_are_not_local_targets() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.write(
-        "AGENTS.md",
-        "# Instructions\n\n[External](https://example.test/absent \
-         \"External\")\n[Remote](<//example.test/absent path> \
-         'Remote')\n[Email](mailto:author@example.test \"Email\") [Anchor](#instructions \
-         \"Anchor\")\n\n`[Example](docs/missing-inline.md)`\n\n```md\n[Example](docs/\
-         missing-fenced.md)\n```\n",
+    let valid = check(Path::new("git"), root);
+    write(
+        root,
+        "skills/example/SKILL.md",
+        "`docs/removed.md` and `prek run removed --all-files`\n",
     );
 
     // Act
-    let result = fixture.check(&["AGENTS.md"]);
+    let broken = check(Path::new("git"), root);
 
     // Assert
-    assert_eq!(result, Ok(1));
-}
-
-#[test]
-fn missing_references_are_aggregated_with_source_lines() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.write(
-        "AGENTS.md",
-        "# Instructions\n\nRead `docs/removed.md`.\n```sh\nprek run removed-check \
-         --all-files\n```\n",
-    );
-    fixture.write("CONTRIBUTING.md", "[Architecture](docs/removed.md)\n");
-
-    // Act
-    let result = fixture.check(&["CONTRIBUTING.md", "AGENTS.md"]);
-
-    // Assert
+    assert_eq!(valid, Ok(3));
     assert_eq!(
-        result,
+        broken,
         Err(
-            "AGENTS.md:3: missing path docs/removed.md\nAGENTS.md:5: unknown hook \
-             removed-check\nCONTRIBUTING.md:1: invalid local link docs/removed.md"
+            "skills/example/SKILL.md:1: missing path docs/removed.md\nskills/example/SKILL.md:1: \
+             unknown hook removed"
                 .to_owned()
         )
     );
@@ -193,21 +79,25 @@ fn missing_references_are_aggregated_with_source_lines() {
 #[test]
 fn design_and_evaluation_paths_must_exist() {
     // Arrange
-    let fixture = Fixture::new();
-    fixture.write("design/DESIGN.md", "# Design\n");
-    fixture.write("evaluations/inventory.toml", "");
-    fixture.write(
+    let directory = checkout();
+    let root = directory.path();
+    alias(root, "");
+    write(root, "design/DESIGN.md", "# Design\n");
+    write(root, "evaluations/inventory.toml", "");
+    write(
+        root,
         "AGENTS.md",
         "# Instructions\n\nRead `design/DESIGN.md` and `evaluations/inventory.toml`.\n",
     );
-
-    // Act
-    let valid = fixture.check(&["AGENTS.md"]);
-    fixture.write(
+    let valid = check(Path::new("git"), root);
+    write(
+        root,
         "AGENTS.md",
         "# Instructions\n\nRead `design/removed.css`.\nList it in `evaluations/removed.toml`.\n",
     );
-    let missing = fixture.check(&["AGENTS.md"]);
+
+    // Act
+    let missing = check(Path::new("git"), root);
 
     // Assert
     assert_eq!(valid, Ok(1));
@@ -222,349 +112,62 @@ fn design_and_evaluation_paths_must_exist() {
 }
 
 #[test]
-fn placeholders_identifiers_and_multiple_backticks_are_ignored() {
+fn the_policy_names_this_repositorys_root_files_and_documents() {
     // Arrange
-    let fixture = Fixture::new();
-    fixture.write(
-        "AGENTS.md",
-        "# Instructions\n`crates/<name>/src/lib.rs` `crates/example/{module}.rs` \
-         `crates/*/Cargo.toml` \
-         `apps/<name>/src/main.rs`\n`crates/ag-store/migrations/NNN_description.sql` \
-         `std::fs::read()` `linux/arm64`\n``docs/not-a-reference.md``\n",
-    );
+    let hooks = ["check".to_owned()].into();
 
     // Act
-    let result = fixture.check(&["AGENTS.md"]);
+    let policy = policy(hooks);
 
     // Assert
-    assert_eq!(result, Ok(1));
+    assert_eq!(policy.documents, [PathBuf::from("CONTRIBUTING.md")]);
+    assert_eq!(policy.markdown_directories, [PathBuf::from("skills")]);
+    assert!(policy.files.contains(&"Cargo.lock".to_owned()));
+    assert!(policy.hooks.contains("check"));
+    assert!(policy.second_root.is_none());
 }
 
 #[test]
-fn guides_reject_parent_relative_paths_that_other_instructions_may_use() {
+fn malformed_and_unreadable_catalogs_fail() {
     // Arrange
-    let fixture = Fixture::new();
-    fixture.write("docs/guide.md", "# Guide\n");
-    fixture.write(
-        "crates/example/AGENTS.md",
-        "# Example\n`../../docs/guide.md`\n[Guide](../../docs/guide.md#usage)\n`..` `range/a..b`\n",
-    );
-    fixture.aliases("crates/example");
-    fixture.write("skills/example/SKILL.md", "[Guide](../../docs/guide.md)\n");
+    let directory = checkout();
+    let root = directory.path();
+    write(root, ".pre-commit-config.yaml", "[unterminated");
+    let missing = tempdir().expect("empty checkout");
 
     // Act
-    let result = fixture.check(&[
-        "AGENTS.md",
-        "crates/example/AGENTS.md",
-        "skills/example/SKILL.md",
-    ]);
-
-    // Assert
-    assert_eq!(
-        result,
-        Err(
-            "crates/example/AGENTS.md:2: parent-relative path ../../docs/guide.md; write it from \
-             the repository root\ncrates/example/AGENTS.md:3: parent-relative path \
-             ../../docs/guide.md#usage; write it from the repository root"
-                .to_owned()
-        )
-    );
-}
-
-#[test]
-fn local_links_cannot_escape_through_parent_components_or_symlinks() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.write(
-        "skills/example/SKILL.md",
-        "[Outside](../../AGENTS.md)\n[Alias](alias.md)\n",
-    );
-    symlink(
-        fixture.root().join("AGENTS.md"),
-        fixture.root().join("skills/example/alias.md"),
-    )
-    .expect("escaping alias");
-    let mut host = MockHost::new();
-    host.expect_canonicalize()
-        .returning(|path| fs::canonicalize(path));
-    let check = InstructionCheck::new(&host).expect("patterns");
-    let root = fs::canonicalize(fixture.root().join("skills")).expect("nested root");
-    let text = fs::read_to_string(root.join("example/SKILL.md")).expect("nested guide");
-    let mut errors = Vec::new();
-
-    // Act
-    check
-        .check_text(
-            &root,
-            Path::new("example/SKILL.md"),
-            &text,
-            &BTreeSet::new(),
-            &mut errors,
-        )
-        .expect("read links");
-
-    // Assert
-    assert_eq!(errors.len(), 2);
-    assert!(
-        errors
-            .iter()
-            .all(|error| error.contains("invalid local link"))
-    );
-}
-
-#[test]
-fn missing_copied_and_wrong_aliases_fail_in_their_own_directory() {
-    // Arrange
-    for alias_kind in [
-        None,
-        Some(Entry::File),
-        Some(Entry::Symlink(PathBuf::from("README.md"))),
-    ] {
-        let mut host = MockHost::new();
-        host.expect_inspect()
-            .with(eq(Path::new("repo/skills/example/CLAUDE.md")))
-            .once()
-            .return_once(|_| Ok(alias_kind));
-        let check = InstructionCheck::new(&host).expect("patterns");
-        let mut errors = Vec::new();
-
-        // Act
-        check
-            .check_aliases(
-                Path::new("repo"),
-                Path::new("skills/example/AGENTS.md"),
-                &mut errors,
-            )
-            .expect("inspect aliases");
-
-        // Assert
-        assert_eq!(
-            errors,
-            ["skills/example/CLAUDE.md: must be a symlink to AGENTS.md"]
-        );
-    }
-}
-
-#[test]
-fn inventory_deduplicates_and_keeps_untracked_guides_but_skips_aliases_and_deletions() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.write("skills/new/SKILL.md", "# New skill\n");
-    fixture.write("skills/new/references/details.md", "# Details\n");
-    symlink("SKILL.md", fixture.root().join("skills/new/CLAUDE.md")).expect("skill alias");
-    fixture.write("crates/example/AGENTS.md", "# Local\n");
-    fixture.aliases("crates/example");
-    fixture.write("src/unrelated.md", "# Unrelated\n");
-    let names = [
-        "AGENTS.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "skills/new/SKILL.md",
-        "skills/new/references/details.md",
-        "skills/new/CLAUDE.md",
-        "crates/example/AGENTS.md",
-        "skills/deleted/SKILL.md",
-        "src/unrelated.md",
-        "skills/not-markdown.rs",
-    ];
-
-    // Act
-    let result = fixture.check(&names);
-
-    // Assert
-    assert_eq!(result, Ok(4));
-}
-
-#[test]
-fn missing_root_guide_cannot_pass_as_an_empty_inventory() {
-    // Arrange
-    let fixture = Fixture::new();
-    fs::remove_file(fixture.root().join("AGENTS.md")).expect("remove root guide");
-
-    // Act
-    let result = fixture.check(&["AGENTS.md"]);
-
-    // Assert
-    assert_eq!(
-        result,
-        Err("AGENTS.md: missing root instruction guide".to_owned())
-    );
-}
-
-#[test]
-fn malformed_catalog_fails() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.write(".pre-commit-config.yaml", "[unterminated");
-    let mut host = MockHost::new();
-    host.expect_read()
-        .once()
-        .return_once(|path| fs::read_to_string(path));
-    let check = InstructionCheck::new(&host).expect("patterns");
-
-    // Act
-    let result = check.run(fixture.root());
+    let malformed = check(Path::new("git"), root);
+    let unreadable = check(Path::new("git"), missing.path());
 
     // Assert
     assert!(
-        result
+        malformed
             .expect_err("invalid catalog")
             .starts_with("Invalid hook catalog:")
     );
+    assert!(
+        unreadable
+            .expect_err("missing catalog")
+            .starts_with(&format!(
+                "Failed to read {}:",
+                missing.path().join(".pre-commit-config.yaml").display()
+            ))
+    );
 }
 
 #[test]
-fn unreadable_catalog_and_document_fail() {
+fn git_failure_does_not_become_an_empty_success() {
     // Arrange
-    for fail_catalog in [true, false] {
-        let mut host = MockHost::new();
-        host.expect_read().returning(move |path| {
-            if !fail_catalog && path.ends_with(".pre-commit-config.yaml") {
-                Ok(CATALOG.to_owned())
-            } else {
-                Err(io::Error::other("read failed"))
-            }
-        });
-        host.expect_inventory()
-            .returning(|_| Ok(vec![PathBuf::from("AGENTS.md")]));
-        host.expect_inspect().returning(|_| Ok(Some(Entry::File)));
-        host.expect_canonicalize()
-            .returning(|path| Ok(path.to_owned()));
-        let check = InstructionCheck::new(&host).expect("patterns");
-
-        // Act
-        let result = check.run(Path::new("repo"));
-
-        // Assert
-        let name = if fail_catalog {
-            ".pre-commit-config.yaml"
-        } else {
-            "AGENTS.md"
-        };
-        assert_eq!(
-            result,
-            Err(format!("Failed to read repo/{name}: read failed"))
-        );
-    }
-}
-
-#[test]
-fn git_failure_and_unreadable_root_do_not_become_empty_successes() {
-    // Arrange
-    for fail_git in [true, false] {
-        let mut host = MockHost::new();
-        host.expect_read().returning(|_| Ok(CATALOG.to_owned()));
-        host.expect_inventory().returning(move |_| {
-            if fail_git {
-                Err("git unavailable".to_owned())
-            } else {
-                Ok(Vec::new())
-            }
-        });
-        host.expect_canonicalize()
-            .returning(|_| Err(io::Error::other("root unreadable")));
-        let check = InstructionCheck::new(&host).expect("patterns");
-
-        // Act
-        let result = check.run(Path::new("repo"));
-
-        // Assert
-        let message = if fail_git {
-            "git unavailable"
-        } else {
-            "Failed to resolve repository root: root unreadable"
-        };
-        assert_eq!(result, Err(message.to_owned()));
-    }
-}
-
-#[test]
-fn metadata_and_reference_permission_failures_are_observable() {
-    // Arrange
-    let mut host = MockHost::new();
-    host.expect_inspect()
-        .returning(|_| Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied")));
-    host.expect_canonicalize()
-        .returning(|_| Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied")));
-    let check = InstructionCheck::new(&host).expect("patterns");
+    let directory = checkout();
 
     // Act
-    let inspected = check.inspect(Path::new("repo/AGENTS.md"));
-    let resolved = check.resolve(Path::new("repo/docs/guide.md"));
-
-    // Assert
-    assert_eq!(
-        inspected,
-        Err("Failed to inspect repo/AGENTS.md: denied".to_owned())
-    );
-    assert_eq!(
-        resolved,
-        Err("Failed to resolve repo/docs/guide.md: denied".to_owned())
-    );
-}
-
-#[test]
-fn invalid_regex_is_an_error() {
-    // Arrange / Act
-    let result = InstructionCheck::pattern("[");
+    let result = check(Path::new("no-such-git-executable"), directory.path());
 
     // Assert
     assert!(
         result
-            .expect_err("invalid pattern")
-            .starts_with("Invalid instruction pattern:")
-    );
-}
-
-#[test]
-fn real_adapter_distinguishes_entries_and_reports_io_failures() {
-    // Arrange
-    let fixture = Fixture::new();
-    let host = RealHost {
-        git: PathBuf::from("git"),
-    };
-
-    // Act
-    let contents = host.read(&fixture.root().join("AGENTS.md"));
-    let file = host.inspect(&fixture.root().join("AGENTS.md"));
-    let directory = host.inspect(fixture.root());
-    let alias = host.inspect(&fixture.root().join("CLAUDE.md"));
-    let missing = host.inspect(&fixture.root().join("absent"));
-    let not_directory = host.inspect(&fixture.root().join("AGENTS.md/child"));
-    let invalid = host.inspect(&fixture.root().join("x".repeat(300)));
-    let root = host.canonicalize(fixture.root());
-    let missing_read = host.read(&fixture.root().join("absent"));
-
-    // Assert
-    assert_eq!(contents.expect("guide"), "# Instructions\n");
-    assert_eq!(file.expect("file metadata"), Some(Entry::File));
-    assert_eq!(directory.expect("directory metadata"), Some(Entry::Other));
-    assert_eq!(
-        alias.expect("alias metadata"),
-        Some(Entry::Symlink(PathBuf::from("AGENTS.md")))
-    );
-    assert_eq!(missing.expect("missing metadata"), None);
-    assert_eq!(not_directory.expect("file child metadata"), None);
-    assert!(invalid.is_err());
-    assert!(root.is_ok());
-    assert!(missing_read.is_err());
-}
-
-#[test]
-fn real_inventory_lists_the_configured_git_checkout() {
-    // Arrange
-    let host = RealHost {
-        git: PathBuf::from("git"),
-    };
-
-    // Act
-    let listing = host.inventory(Path::new(env!("CARGO_MANIFEST_DIR")));
-
-    // Assert
-    assert!(
-        listing
-            .expect("real Git inventory")
-            .contains(&PathBuf::from("src/main.rs"))
+            .expect_err("missing git")
+            .starts_with("Failed to run git ls-files:")
     );
 }
 
