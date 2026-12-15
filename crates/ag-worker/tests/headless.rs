@@ -381,6 +381,7 @@ fn turn_request() -> TurnRequest {
     TurnRequest {
         base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         continuation: TurnContinuation::fresh(),

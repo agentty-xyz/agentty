@@ -78,6 +78,7 @@ fn test_build_command_request_uses_agent_facing_prompt_text() {
     let request = TurnRequest {
         base_commit: None,
         context_compaction: ag_contracts::ContextCompaction::Off,
+        delegation: ag_contracts::Delegation::Off,
         provider_call_budget: None,
         execution_policy: ag_contracts::ExecutionPolicy {
             max_concurrent_subagents: std::num::NonZeroUsize::new(7),

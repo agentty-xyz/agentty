@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use ag_contracts::{
-    AgentDefinitionPrompt, AgentRequestKind, ContextCompaction, ExecutionPolicy, HostCacheSharing,
-    PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode, TaskMilestone,
-    TurnContinuation, TurnRequest,
+    AgentDefinitionPrompt, AgentRequestKind, ContextCompaction, Delegation, ExecutionPolicy,
+    HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode,
+    TaskMilestone, TurnContinuation, TurnRequest,
 };
 use ag_protocol::TurnPrompt;
 
@@ -32,6 +32,7 @@ pub(super) fn session_request(
         base_commit: None,
         context_compaction: ContextCompaction::Off,
         continuation: TurnContinuation::fresh(),
+        delegation: Delegation::Off,
         execution_policy: ExecutionPolicy::default(),
         folder: PathBuf::from(test_workspace_root()),
         host_caches: HostCacheSharing::PerSession,

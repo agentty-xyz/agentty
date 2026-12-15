@@ -193,6 +193,7 @@ async fn test_apply_turn_result_starts_background_push_for_published_branch() {
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
             orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+            delegation: ag_contracts::Delegation::Off,
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -280,7 +281,6 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
         let db = AppRepositories::in_memory().await.expect("db should open");
         insert_in_progress_session_with_review_request(&db).await;
         let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-        let session_agent = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
         let mut sequence = Sequence::new();
         let mock_git_client = review_resolution_git_client(&mut sequence);
         let review_request_client = review_resolution_client(&mut sequence);
@@ -291,6 +291,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
             orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+            delegation: ag_contracts::Delegation::Off,
             harness_models: HarnessModels::default(),
             branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
             cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -313,7 +314,7 @@ async fn test_apply_turn_result_resolves_fixed_review_threads_after_push() {
             review_request_client: Arc::new(review_request_client),
             session_update_versions: Arc::default(),
             session_id: "sess1".into(),
-            session_agent,
+            session_agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
             status: Arc::new(Mutex::new(Status::InProgress)),
         };
 
@@ -491,6 +492,7 @@ async fn test_apply_turn_result_rejects_incomplete_review_comment_outcome_batch(
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -584,6 +586,7 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -661,11 +664,10 @@ async fn test_failed_push_retains_but_does_not_resolve_review_fix_undone_by_desc
             PublishedBranchSyncStatus::Failed,
         ]
     );
-    assert_eq!(pending_operations.len(), 1);
-    assert_eq!(
-        pending_operations[0].commit_hash.as_deref(),
-        Some("fix-commit")
-    );
+    assert!(matches!(
+        pending_operations.as_slice(),
+        [operation] if operation.commit_hash.as_deref() == Some("fix-commit")
+    ));
     assert_eq!(remaining_operations, pending_operations);
     assert_eq!(
         notice.trim(),
@@ -897,6 +899,7 @@ async fn test_commit_failure_discards_review_operations_before_later_push() {
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
@@ -996,6 +999,7 @@ async fn test_commit_binding_failure_retains_review_operation_for_fresh_retry() 
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
         orchestration: crate::app::orchestrator_brief::TurnOrchestration::unorchestrated(),
+        delegation: ag_contracts::Delegation::Off,
         harness_models: HarnessModels::default(),
         branch_operation_lock: Arc::new(tokio::sync::Mutex::new(())),
         cancel_token: Arc::new(Mutex::new(CancellationToken::new())),
