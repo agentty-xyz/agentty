@@ -48,7 +48,7 @@ requests with declared `HeuristicContextEstimator` parameters instead of `DEFAUL
 six comma-separated numbers: message tokens per 1,000 bytes, tokens per message,
 tool-definition tokens per 1,000 bytes, tokens per definition, request tokens, and `1`
 when the output schema is rendered into the prompt (for example `225,44,339,0,420,1` for
-Muse Spark 1.3, as declared in `crates/ag-agent/src/agent/model_profile.rs`).
+Muse Spark 1.3, as declared in `crates/ag-harness/src/provider/muse.rs`).
 `AG_HARNESS_CONTEXT_WINDOW` (default `32000`) and `AG_HARNESS_CONTEXT_RESERVED_OUTPUT`
 (default `16384`) set the budget. `AG_HARNESS_CONTEXT_WINDOW=declared` instead uses the
 model's profile as Agentty declares it: its window, its maximum output plus estimate

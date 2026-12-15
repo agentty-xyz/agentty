@@ -189,7 +189,8 @@ x86_64-unknown-linux-musl = "ubuntu-26.04"
 # formula name, unlike the shared package description.
 [workspace.metadata.release.apps.ag-harness-cli]
 homebrew-description = "Chat with models through a repository-aware, durable terminal harness"
-# Not on crates.io or npm, so `cargo binstall` and npm cannot find it.
+# Releases publish it to neither crates.io, where only old versions remain, nor
+# npm, so `cargo binstall` and npm cannot install a current build.
 installers = ["shell", "homebrew"]
 
 # The self-hosted Sync server installs as `sync-server`; its local embedding model

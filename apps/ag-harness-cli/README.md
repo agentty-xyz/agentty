@@ -16,15 +16,15 @@ or
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/agentty-xyz/agentty/releases/latest/download/ag-harness-cli-installer.sh | sh
 ```
 
-The CLI is not published to crates.io. From a checkout, run it with
-`cargo run --locked -p ag-harness-cli --` instead of `ag-harness`, as the examples below
-do.
+Releases do not publish the CLI to crates.io, where `ag-harness-cli` is an old version.
+From a checkout, replace `ag-harness` in the examples below with
+`cargo run --locked -p ag-harness-cli --`.
 
 ## Get started
 
 ```sh
 export MODEL_API_KEY="your-key"
-cargo run --locked -p ag-harness-cli -- run muse-spark-1.3
+ag-harness run muse-spark-1.3
 ```
 
 This starts an interactive chat with read-only access to the current directory.
@@ -33,37 +33,32 @@ This starts an interactive chat with read-only access to the current directory.
 
 ```sh
 # Start a named session
-cargo run --locked -p ag-harness-cli -- run muse-spark-1.3 --session review-42
+ag-harness run muse-spark-1.3 --session review-42
 
 # Resume it later
-cargo run --locked -p ag-harness-cli -- resume review-42
+ag-harness resume review-42
 
 # Allow repository writes
-cargo run --locked -p ag-harness-cli -- run muse-spark-1.3 --allow-write
+ag-harness run muse-spark-1.3 --allow-write
 
 # Chat about another repository
-cargo run --locked -p ag-harness-cli -- \
-  run muse-spark-1.3 --read-dir /path/to/repository
+ag-harness run muse-spark-1.3 --read-dir /path/to/repository
 
 # Chat with an OpenAI model (paid API key)
-OPENAI_API_KEY=sk-... cargo run --locked -p ag-harness-cli -- \
-  run gpt-6.1-sol --provider openai
+OPENAI_API_KEY=sk-... ag-harness run gpt-6.1-sol --provider openai
 
 # Chat with a Claude model (paid Anthropic API key)
-ANTHROPIC_API_KEY=sk-ant-... cargo run --locked -p ag-harness-cli -- \
-  run claude-opus-5-5 --provider anthropic
+ANTHROPIC_API_KEY=sk-ant-... ag-harness run claude-opus-5-5 --provider anthropic
 
 # Chat with Kimi K3.1 Pro (paid Moonshot AI API key)
-KIMI_API_KEY=sk-... cargo run --locked -p ag-harness-cli -- \
-  run kimi-k3.1-pro --provider kimi
+KIMI_API_KEY=sk-... ag-harness run kimi-k3.1-pro --provider kimi
 
 # Chat on your ChatGPT Plus or Pro plan instead of API credits (sign in once)
-cargo run --locked -p ag-harness-cli -- login chatgpt
-cargo run --locked -p ag-harness-cli -- run gpt-6.1-sol --provider chatgpt
+ag-harness login chatgpt
+ag-harness run gpt-6.1-sol --provider chatgpt
 
 # Chat with a local Ollama model (no key; server running with a 40,960-token window)
-OPENAI_COMPATIBLE_CONTEXT_WINDOW=40960 cargo run --locked -p ag-harness-cli -- \
-  run qwen3:latest --provider openai-compatible
+OPENAI_COMPATIBLE_CONTEXT_WINDOW=40960 ag-harness run qwen3:latest --provider openai-compatible
 ```
 
 `--provider openai-compatible` works with any OpenAI-compatible server: set
@@ -112,7 +107,7 @@ message shapes may change in any release, and every incompatible change raises t
 protocol version that `initialize` reports.
 
 ```sh
-cargo run --locked -p ag-harness-cli -- serve
+ag-harness serve
 ```
 
 ```json
@@ -174,9 +169,8 @@ each method's result, and `x-server-request-results` the answer to each server r
   `--database <FILE>`, to choose another location. If `HOME` is unavailable, one of
   those explicit locations is required.
 - The first valid Git in `PATH` is used; `--git-executable <FILE>` overrides it.
-- Muse is the default provider. Run `cargo run --locked -p ag-harness-cli -- run --help`
-  for Kimi, Qwen, DeepSeek, Z.ai, MiniMax, Tencent, Gemini, OpenAI, Anthropic,
-  OpenAI-compatible, model, and credential options.
+- Muse is the default provider; `ag-harness run --help` lists the other providers and
+  their model and credential options.
 - Chats default to low model reasoning to reduce latency; pass
   `--reasoning-effort <LEVEL>` to select deeper reasoning.
 - Uncataloged models and Qwen models other than the flash ones are assumed to have a
@@ -196,8 +190,7 @@ Tracing is disabled unless `--otlp-endpoint` supplies a complete OTLP HTTP/proto
 traces URL:
 
 ```sh
-cargo run --locked -p ag-harness-cli -- \
-  --otlp-endpoint http://localhost:4318/v1/traces run muse-spark-1.3
+ag-harness --otlp-endpoint http://localhost:4318/v1/traces run muse-spark-1.3
 ```
 
 Each turn exports an `invoke_agent` trace with `chat <model>` and `execute_tool <tool>`

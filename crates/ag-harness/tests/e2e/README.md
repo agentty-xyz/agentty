@@ -4,170 +4,51 @@ These ignored tests make live requests to model providers and are excluded from 
 workspace test execution. Run them manually from the repository root with the required
 provider credentials.
 
-## DeepSeek
+## Providers
 
-`DEEPSEEK_BASE_URL` defaults to `https://api.deepseek.com`, and `DEEPSEEK_MODEL` to
-`deepseek-flash`; set it to `deepseek-v4-pro` for V4 Pro.
+Each provider has a smoke check and image checks. Run one with:
 
 ```sh
 DEEPSEEK_API_KEY=... \
 cargo test --locked -p ag-harness --test e2e deepseek::test_deepseek -- --exact --ignored --nocapture
 ```
 
-The feature checks run `DeepSeek` only when `AG_LIVE_PROVIDERS` names `deepseek`, and
-print a `LIVE ... provider=deepseek result=skipped` line when `DEEPSEEK_API_KEY` is
-unset. `image::test_deepseek_flash_images` runs the image checks on the selected model,
-which must be `deepseek-flash`, the only `DeepSeek` model that reads images. These
-checks have not run live yet, so the overflow cases rely on the documented
-1,048,576-token window:
+| Provider           | Key                                      | Base URL (default)                                                            | Model variable (default)                                                                                             | Smoke checks                                                      | Image checks                                                                                                                    |
+| ------------------ | ---------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `DeepSeek`         | `DEEPSEEK_API_KEY`                       | `DEEPSEEK_BASE_URL` (`https://api.deepseek.com`)                              | `DEEPSEEK_MODEL` (`deepseek-flash`, or `deepseek-v4-pro`)                                                            | `deepseek::test_deepseek`                                         | `image::test_deepseek_flash_images`, on `deepseek-flash` only, the one `DeepSeek` model that reads images                       |
+| Z.ai               | `ZAI_API_KEY`                            | `ZAI_BASE_URL` (`https://api.z.ai/api/paas/v4`)                               | `ZAI_MODEL` (`glm-5.3-flash`, or `glm-5.3`)                                                                          | `zai::test_zai`                                                   | `image::test_zai_flash_images`, on `glm-5.3-flash` only, the one GLM model here that reads images                               |
+| `MiniMax`          | `MINIMAX_API_KEY`                        | `MINIMAX_BASE_URL` (`https://api.minimax.io/anthropic/v1`)                    | `MINIMAX_MODEL` (`MiniMax-M3.1-Flash`)                                                                               | `minimax::test_minimax`, `minimax::test_minimax_with_effort`      | `image::test_minimax_flash_images`                                                                                              |
+| Tencent `TokenHub` | `TOKENHUB_API_KEY`                       | `TOKENHUB_BASE_URL` (`https://tokenhub-intl.tencentcloudmaas.com/v1`)         | `TOKENHUB_MODEL` (`hy4-flash`)                                                                                       | `tencent::test_tencent`, `tencent::test_tencent_reasoning_effort` | `image::test_tencent_hy4_flash_images`                                                                                          |
+| Gemini             | `GEMINI_API_KEY`, a Google AI Studio key | `GEMINI_BASE_URL` (`https://generativelanguage.googleapis.com/v1beta/openai`) | `GEMINI_MODEL` (`gemini-4-neon`, or `gemini-4-carbon`)                                                               | `gemini::test_gemini`, `gemini::test_gemini_reasoning_effort`     | `image::test_gemini_images`                                                                                                     |
+| Kimi               | `KIMI_API_KEY`                           | `KIMI_BASE_URL`, required                                                     | `KIMI_MODEL`, required by the smoke check, for example `kimi-k3.1-pro`; the feature checks default to `kimi-k3`      | `kimi::test_kimi`                                                 | `image::test_kimi_k3_images`, `test_kimi_k3_1_pro_images`, `test_kimi_k2_7_code_images`, `test_kimi_k2_7_code_highspeed_images` |
+| Muse               | `MODEL_API_KEY`                          | `MODEL_API_BASE_URL` (`https://api.meta.ai/v1`)                               | `MODEL_API_MODEL` (`muse-spark-1.3`), read by `muse::test_muse` only; the feature checks always use `muse-spark-1.3` | `muse::test_muse`, `muse_read::test_muse_read`                    | `image::test_muse_images`                                                                                                       |
+| Qwen               | `DASHSCOPE_API_KEY`                      | `DASHSCOPE_BASE_URL`, required                                                | `QWEN_MODEL` (`qwen-plus`) for the feature checks; `qwen::test_qwen` always uses `qwen-plus`                         | `qwen::test_qwen`                                                 | `image::test_qwen_images`                                                                                                       |
 
-```sh
-AG_LIVE_PROVIDERS=deepseek AG_LIVE_ROUNDS=1 \
-cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
-```
+Run every smoke check of a module by naming it without `--exact`, such as `tencent::`.
 
-## Z.ai
+- `minimax::test_minimax_with_effort` sends a low effort, so it checks that `MiniMax`
+  accepts `output_config.effort` and the adaptive `thinking` object, which leaves out
+  `display`.
+- `tencent::test_tencent_reasoning_effort` and `gemini::test_gemini_reasoning_effort`
+  send the greeting of their module's smoke check at the low reasoning effort.
+- A Gemini tool loop replays each step's thought signature, so
+  `test_malformed_tool_arguments` checks that Gemini accepts them.
+- To reach Gemini through OpenRouter, point `GEMINI_BASE_URL` at
+  `https://openrouter.ai/api/v1`, set `GEMINI_API_KEY` to an OpenRouter key, and
+  `GEMINI_MODEL` to an OpenRouter model id such as `google/gemini-4-neon`. The preset
+  does not know that id, so it sends no reasoning effort; OpenRouter returns its
+  `reasoning_details`, which replay as the Gemini API's signatures do.
+- `muse_read::test_muse_read` lets Muse read this package's manifest and return its
+  package name. `AG_HARNESS_GIT_EXECUTABLE` must be an absolute path to a
+  host-controlled Git executable outside the worktree.
 
-`ZAI_BASE_URL` defaults to `https://api.z.ai/api/paas/v4`, and `ZAI_MODEL` to
-`glm-5.3-flash`; set it to `glm-5.3` for GLM-5.3.
-
-```sh
-ZAI_API_KEY=... \
-cargo test --locked -p ag-harness --test e2e zai::test_zai -- --exact --ignored --nocapture
-```
-
-The feature checks run Z.ai only when `AG_LIVE_PROVIDERS` names `zai`, and print a
-`LIVE ... provider=zai result=skipped` line when `ZAI_API_KEY` is unset.
-`image::test_zai_flash_images` runs the image checks on the selected model, which must
-be `glm-5.3-flash`, the only GLM model here that reads images. These checks have not run
-live yet, so the overflow cases rely on the documented 1M window, read as 1,000,000
-tokens:
-
-```sh
-AG_LIVE_PROVIDERS=zai AG_LIVE_ROUNDS=1 \
-cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
-```
-
-## MiniMax
-
-`MINIMAX_BASE_URL` defaults to `https://api.minimax.io/anthropic/v1`, and
-`MINIMAX_MODEL` to `MiniMax-M3.1-Flash`.
-
-```sh
-MINIMAX_API_KEY=... \
-cargo test --locked -p ag-harness --test e2e minimax::test_minimax -- --exact --ignored --nocapture
-```
-
-`minimax::test_minimax_with_effort` sends a low effort, so it checks that MiniMax
-accepts `output_config.effort` and the adaptive `thinking` object, which leaves out
-`display`.
-
-The feature checks run MiniMax only when `AG_LIVE_PROVIDERS` names `minimax`, and print
-a `LIVE ... provider=minimax result=skipped` line when `MINIMAX_API_KEY` is unset.
-`image::test_minimax_flash_images` runs the image checks on the selected model. These
-checks have not run live yet, so the overflow cases rely on the documented 1M window,
-read as 1,000,000 tokens:
-
-```sh
-AG_LIVE_PROVIDERS=minimax AG_LIVE_ROUNDS=1 \
-cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
-```
-
-## Tencent TokenHub
-
-`TOKENHUB_BASE_URL` defaults to TokenHub's international
-`https://tokenhub-intl.tencentcloudmaas.com/v1`, and `TOKENHUB_MODEL` to `hy4-flash`.
-`tencent::test_tencent_reasoning_effort` sends the greeting of `tencent::test_tencent`
-at the low reasoning effort:
-
-```sh
-TOKENHUB_API_KEY=... \
-cargo test --locked -p ag-harness --test e2e tencent:: -- --ignored --nocapture
-```
-
-The feature checks run Tencent only when `AG_LIVE_PROVIDERS` names `tencent`, and print
-a `LIVE ... provider=tencent result=skipped` line when `TOKENHUB_API_KEY` is unset.
-`image::test_tencent_hy4_flash_images` runs the image checks on the selected model.
-These checks have not run live yet, so the overflow cases rely on the documented 960K
-maximum input, read as 983,040 tokens:
-
-```sh
-AG_LIVE_PROVIDERS=tencent AG_LIVE_ROUNDS=1 \
-cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
-```
-
-## Gemini
-
-`GEMINI_BASE_URL` defaults to the Gemini API's OpenAI-compatible
-`https://generativelanguage.googleapis.com/v1beta/openai`, and `GEMINI_MODEL` to
-`gemini-4-neon`; set it to `gemini-4-carbon` for Gemini 4 Carbon. `GEMINI_API_KEY` is a
-Google AI Studio key. `gemini::test_gemini_reasoning_effort` sends the greeting of
-`gemini::test_gemini` at the low reasoning effort:
-
-```sh
-GEMINI_API_KEY=... \
-cargo test --locked -p ag-harness --test e2e gemini:: -- --ignored --nocapture
-```
-
-The feature checks run Gemini only when `AG_LIVE_PROVIDERS` names `gemini`, and print a
-`LIVE ... provider=gemini result=skipped` line when `GEMINI_API_KEY` is unset. A tool
-loop replays each step's thought signature, so `test_malformed_tool_arguments` checks
-that Gemini accepts them. `image::test_gemini_images` runs the image checks on the
-selected model. These checks have not run live yet, so the overflow cases rely on the
-documented 1,048,576-token window:
-
-```sh
-AG_LIVE_PROVIDERS=gemini AG_LIVE_ROUNDS=1 \
-cargo test --locked -p ag-harness --test e2e features::test_malformed_tool_arguments -- --exact --ignored --nocapture
-```
-
-To reach Gemini through OpenRouter instead, point `GEMINI_BASE_URL` at
-`https://openrouter.ai/api/v1`, set `GEMINI_API_KEY` to an OpenRouter key, and
-`GEMINI_MODEL` to an OpenRouter model id such as `google/gemini-4-neon`. The preset does
-not know that id, so it sends no reasoning effort; OpenRouter returns its
-`reasoning_details`, which replay as the Gemini API's signatures do.
-
-## Kimi
-
-`KIMI_MODEL` names a Kimi model such as `kimi-k3.1-pro` or `kimi-k3`, the default.
-
-```sh
-KIMI_API_KEY=... \
-KIMI_BASE_URL=... \
-KIMI_MODEL=... \
-cargo test --locked -p ag-harness --test e2e kimi::test_kimi -- --exact --ignored --nocapture
-```
-
-## Muse
-
-`MODEL_API_BASE_URL` defaults to `https://api.meta.ai/v1`, and `MODEL_API_MODEL`
-defaults to `muse-spark-1.3`.
-
-```sh
-MODEL_API_KEY=... \
-cargo test --locked -p ag-harness --test e2e muse::test_muse -- --exact --ignored --nocapture
-```
-
-The `muse-read` check lets Muse read this package's manifest and return its package
-name. `AG_HARNESS_GIT_EXECUTABLE` must be an absolute path to a host-controlled Git
-executable outside the worktree:
-
-```sh
-MODEL_API_KEY=... \
-AG_HARNESS_GIT_EXECUTABLE=/absolute/path/to/git \
-cargo test --locked -p ag-harness --test e2e muse_read::test_muse_read -- --exact --ignored --nocapture
-```
-
-## Qwen
-
-```sh
-DASHSCOPE_API_KEY=... \
-DASHSCOPE_BASE_URL=... \
-cargo test --locked -p ag-harness --test e2e qwen::test_qwen -- --exact --ignored --nocapture
-```
-
-The feature checks in `features.rs` run with `qwen-plus` unless `QWEN_MODEL` names
-another Qwen model.
+For the `features::` checks, an unset `AG_LIVE_PROVIDERS` selects `kimi`, `muse`, and
+`qwen`. Every other provider runs only when named; a named `DeepSeek`, Z.ai, `MiniMax`,
+Tencent, or Gemini without its key prints a `LIVE ... provider=<name> result=skipped`
+line. A smoke check fails without its provider's required variables. The overflow cases
+use each model's documented window: 1,048,576 tokens for `DeepSeek` and Gemini,
+1,000,000 for Z.ai and `MiniMax`, and 983,040 for Tencent, the documented 960K maximum
+input.
 
 ## Malformed tool arguments
 
@@ -175,9 +56,8 @@ another Qwen model.
 `read` call, then lets the live model continue. The provider must accept the replayed
 call and its error result, the model must re-issue a valid read, and a second durable
 turn must replay the stored malformed call. Like the other feature checks, it runs Git
-from `/opt/homebrew/bin/git` and uses the provider variables above; `AG_LIVE_PROVIDERS`
-selects providers, by default Kimi, Muse, and Qwen (see [Local server](#local-server)
-for runs without a key):
+from `/opt/homebrew/bin/git` and uses the provider variables above; name providers in
+`AG_LIVE_PROVIDERS` (see [Local server](#local-server) for runs without a key):
 
 ```sh
 AG_LIVE_PROVIDERS=muse,qwen \
@@ -342,7 +222,7 @@ line, because they check more than a small local model promises:
 - `test_model_switch_roundtrip`: a code must be recalled across three turns and two
   model switches.
 - `test_bash_native_sandbox` and `test_bash_unsandboxed_executor`: every step needs
-  exactly one verbatim command, and `qwen3:4b` ran none in six rounds.
+  exactly one verbatim command.
 - `test_context_budget_projection`: its two-turn budget is sized to hosted token counts
   and needs exact recall.
 - `test_compaction_checkpoint`: the model's summary must keep every fact.
@@ -359,16 +239,13 @@ AG_LIVE_PROVIDERS=local AG_LIVE_ROUNDS=1 \
 cargo test --locked -p ag-harness --test e2e features:: -- --test-threads=1 --ignored --nocapture
 ```
 
-A failure here can be the model's, so read the `detail` before blaming the loop. A model
-that lists tool support may still answer without calling a tool, with a guessed code
-word or with no content at all. `qwen3:4b` passed ten of ten
-`test_local_tool_round_trip` rounds, while a single reply still came back as reasoning
-alone, with no content and no call, about one time in seven; the loop asks once more
-after such a reply and fails the round with `model returned no response content` only
-when the next one is empty too. `deepseek-r1:32b` answered without a call in every
-round, under an earlier wording of the schema instruction. The cases that inject the
+The default `qwen3:4b` passes `test_local_tool_round_trip` and the cases that inject the
 first tool call, `test_malformed_tool_arguments` and the injected half of
-`test_repeated_tool_calls`, passed every round on `qwen3:4b`. Set
+`test_repeated_tool_calls`, though it sometimes replies with reasoning alone. On any
+model, read the `detail` before blaming the loop: a model that lists tool support may
+still answer without calling a tool, with a guessed code word, or with no content at
+all. The loop asks once more after an empty reply and fails the round with
+`model returned no response content` only when the next one is empty too. Set
 `AG_HARNESS_EXCHANGE_DIR` to an absolute directory outside the worktree to record the
 requests and responses of a failing round.
 
