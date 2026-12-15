@@ -532,7 +532,7 @@ fn question(call: &ToolCall, repairs: &mut Vec<ArgumentRepair>) -> Result<String
     let mut arguments = call.arguments_value()?;
     let parameters = ToolDefinition::delegate();
     repairs.extend(argument_repair::repair(
-        parameters.parameters(),
+        parameters.validation_parameters(),
         &mut arguments,
     ));
 

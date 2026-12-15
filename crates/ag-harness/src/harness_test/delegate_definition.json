@@ -6,7 +6,6 @@
     "properties": {
       "question": {
         "type": "string",
-        "minLength": 1,
         "description": "What to find out, self-contained: name the paths, identifiers, or text you already know."
       }
     },
