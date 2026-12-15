@@ -91,6 +91,55 @@ fn cli_validates_migrations_and_reports_duplicate_misnamed_edited_and_unreadable
 }
 
 #[test]
+fn cli_checks_the_names_and_history_of_migrations_in_a_nested_directory()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let directory = tempdir()?;
+    let root = directory.path();
+    let nested = root.join("crates/ag-sync/migrations/sqlite");
+    fs::create_dir_all(&nested)?;
+    fs::write(
+        root.join("crates/ag-sync/migrations/001_baseline.sql"),
+        "CREATE TABLE first (id BIGINT);",
+    )?;
+    fs::write(
+        nested.join("001_create_sync.sql"),
+        "CREATE TABLE first (id INTEGER);",
+    )?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "."])?;
+    git(root, &["commit", "-q", "-m", "Add first migrations"])?;
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+
+    // Act
+    fs::write(nested.join("002_roster.sql"), "")?;
+    let valid = check_migrations(root)?;
+    fs::write(nested.join("3_Misnamed.sql"), "")?;
+    let misnamed = check_migrations(root)?;
+    fs::remove_file(nested.join("3_Misnamed.sql"))?;
+    fs::write(
+        nested.join("001_create_sync.sql"),
+        "CREATE TABLE first (id TEXT);",
+    )?;
+    let edited = check_migrations(root)?;
+
+    // Assert
+    assert!(valid.status.success(), "{valid:?}");
+    assert!(!misnamed.status.success());
+    assert!(
+        String::from_utf8_lossy(&misnamed.stdout)
+            .contains("Rename migrations in crates/ag-sync/migrations/sqlite")
+    );
+    assert!(!edited.status.success());
+    assert!(
+        String::from_utf8_lossy(&edited.stdout)
+            .contains("crates/ag-sync/migrations/sqlite/001_create_sync.sql (modified)")
+    );
+
+    Ok(())
+}
+
+#[test]
 fn cli_rejects_a_deleted_migration_of_a_crate_that_cannot_be_published()
 -> Result<(), Box<dyn Error>> {
     // Arrange

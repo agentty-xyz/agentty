@@ -1,8 +1,9 @@
-//! Check that SQL migration files in each migration directory follow the
-//! `NNN_description.sql` pattern with unique prefixes and that migrations
-//! existing at the branch fork point stay unchanged. A crate that has never
-//! been released has no database that applied its migrations, so it may delete
-//! or replace them before its first release.
+//! Check that SQL migration files in each crate's `migrations` directory and
+//! every directory below it follow the `NNN_description.sql` pattern with
+//! prefixes unique within their directory, and that migrations existing at the
+//! branch fork point stay unchanged. A crate that has never been released has
+//! no database that applied its migrations, so it may delete or replace them
+//! before its first release.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -19,8 +20,9 @@ const DEFAULT_BASE: &str = "origin/main";
 /// in a shallow CI checkout of a pull-request merge commit.
 const BASE_ENVIRONMENT: &str = "AGENTTY_MIGRATION_BASE";
 
-/// Root-anchored pathspec selecting every crate migration.
-const MIGRATION_PATHSPEC: &str = ":(top,glob)crates/*/migrations/*.sql";
+/// Root-anchored pathspec selecting every crate migration, at any depth below
+/// the crate's `migrations` directory.
+const MIGRATION_PATHSPEC: &str = ":(top,glob)crates/*/migrations/**/*.sql";
 
 /// Validates workspace migration numbering and history using the host
 /// filesystem, Git, and crates.io adapters.
@@ -250,20 +252,35 @@ impl MigrationCheck<'_> {
             .collect()
     }
 
+    /// Returns each crate's `migrations` directory and every directory below
+    /// it, sorted. A nested directory, such as one per database engine, is a
+    /// numbered sequence of its own.
     fn find_migration_dirs(&self, root: &Path) -> Result<Vec<PathBuf>, String> {
-        let entries = self.read_dir(root)?;
-        let mut directories = Vec::new();
-        for entry in entries {
+        let mut pending = Vec::new();
+        for entry in self.read_dir(root)? {
             let migrations_path = entry.join("migrations");
-            if self.file_system.is_dir(&migrations_path).map_err(|error| {
-                format!("Failed to inspect {}: {error}", migrations_path.display())
-            })? {
-                directories.push(migrations_path);
+            if self.is_dir(&migrations_path)? {
+                pending.push(migrations_path);
             }
+        }
+        let mut directories = Vec::new();
+        while let Some(directory) = pending.pop() {
+            for entry in self.read_dir(&directory)? {
+                if self.is_dir(&entry)? {
+                    pending.push(entry);
+                }
+            }
+            directories.push(directory);
         }
         directories.sort();
 
         Ok(directories)
+    }
+
+    fn is_dir(&self, path: &Path) -> Result<bool, String> {
+        self.file_system
+            .is_dir(path)
+            .map_err(|error| format!("Failed to inspect {}: {error}", path.display()))
     }
 
     fn read_dir(&self, directory: &Path) -> Result<Vec<PathBuf>, String> {

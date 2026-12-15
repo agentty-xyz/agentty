@@ -191,6 +191,37 @@ fn missing_references_are_aggregated_with_source_lines() {
 }
 
 #[test]
+fn design_and_evaluation_paths_must_exist() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.write("design/DESIGN.md", "# Design\n");
+    fixture.write("evaluations/inventory.toml", "");
+    fixture.write(
+        "AGENTS.md",
+        "# Instructions\n\nRead `design/DESIGN.md` and `evaluations/inventory.toml`.\n",
+    );
+
+    // Act
+    let valid = fixture.check(&["AGENTS.md"]);
+    fixture.write(
+        "AGENTS.md",
+        "# Instructions\n\nRead `design/removed.css`.\nList it in `evaluations/removed.toml`.\n",
+    );
+    let missing = fixture.check(&["AGENTS.md"]);
+
+    // Assert
+    assert_eq!(valid, Ok(1));
+    assert_eq!(
+        missing,
+        Err(
+            "AGENTS.md:3: missing path design/removed.css\nAGENTS.md:4: missing path \
+             evaluations/removed.toml"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn placeholders_identifiers_and_multiple_backticks_are_ignored() {
     // Arrange
     let fixture = Fixture::new();
