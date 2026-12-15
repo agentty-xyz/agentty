@@ -2,8 +2,8 @@ use crate::human_input::{Kind, Level, When};
 use crate::limit::{DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS};
 use crate::model::{HumanInput, HumanInputRecorded, TaskKind, TaskState, TaskSummary};
 use crate::worker::{
-    MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport, free_slots, is_online, no_slots,
-    serves, slots_used, takes,
+    MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport, free_slots, is_name, is_online,
+    no_slots, serves, slots_used, takes,
 };
 
 fn report() -> WorkerReport {
@@ -21,6 +21,41 @@ fn report() -> WorkerReport {
         pool: "home".to_owned(),
         repositories: vec!["octo/widgets".to_owned()],
     }
+}
+
+#[test]
+fn a_name_is_bounded_plain_ascii_not_made_only_of_dots() {
+    // Arrange
+    let longest = "x".repeat(64);
+    let long = "x".repeat(65);
+    let accepted = [
+        "studio",
+        "a.b",
+        ".a",
+        "a..",
+        "_",
+        "-",
+        "M-1_x.y",
+        longest.as_str(),
+    ];
+    let refused = [
+        "",
+        ".",
+        "..",
+        "...",
+        "two words",
+        "slash/name",
+        "ålice",
+        long.as_str(),
+    ];
+
+    // Act
+    let accepted_results: Vec<bool> = accepted.iter().map(|name| is_name(name)).collect();
+    let refused_results: Vec<bool> = refused.iter().map(|name| is_name(name)).collect();
+
+    // Assert
+    assert_eq!(accepted_results, vec![true; accepted.len()], "{accepted:?}");
+    assert_eq!(refused_results, vec![false; refused.len()], "{refused:?}");
 }
 
 #[test]

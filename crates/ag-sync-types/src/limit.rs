@@ -242,7 +242,8 @@ pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
 pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
 
 /// Most characters of a worker's `name`, and of the `pool` it reports to:
-/// ASCII letters, digits, `.`, `_`, and `-`.
+/// ASCII letters, digits, `.`, `_`, and `-`, as
+/// [`is_name`](crate::worker::is_name) allows.
 pub const WORKER_NAME_MAX_CHARS: usize = 64;
 
 /// Most workers an account keeps, whatever their pools.
