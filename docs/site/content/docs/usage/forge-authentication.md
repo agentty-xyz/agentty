@@ -110,30 +110,36 @@ A token written into the remote's URL keeps working, and Agentty removes it from
 messages it writes, but Git itself shows the URL to the programs it starts, so a
 credential helper is the safer place for it.
 
+<a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run
+outside the worktree with your own login and your global Git configuration, without the
+system-wide one, against the host of the recorded remote: a `GH_HOST` or `GITLAB_HOST`
+in your shell does not redirect them, and a setting only the repository's `.git/config`
+held does not reach them. This holds while no agent can write inside the Agentty root:
+running an agent without a sandbox, or granting it that folder, removes the protection.
+
 ## Confirming the Remote
 
-Agentty records a session's `origin` fetch and push addresses once, when it makes the
-session's worktree. Pushes, node branches, fetches, and the forge CLIs use only those
-addresses, so changing `origin` later does not move them, and node branches wait while
-the session's `origin` names another address. When nothing is recorded, the session says
-that publishing is unavailable and why, and every push, review request, and node branch
-refuses with that reason. A branch published to a remote other than `origin` is not
-pushed again.
+<a id="usage-forge-authentication-confirm-remote"></a> Agentty records a session's
+`origin` fetch and push addresses once, when it makes the session's worktree. Pushes,
+node branches, fetches, and the forge CLIs use only those addresses, so changing
+`origin` later does not move them, and node branches wait while the session's `origin`
+names another address. When nothing is recorded, the session says that publishing is
+unavailable and why, and every push, review request, and node branch refuses with that
+reason. A branch published to a remote other than `origin` is not pushed again.
 
-<a id="usage-forge-authentication-confirm-remote"></a> Recording is not consent: nothing
-is pushed to, or fetched from, the recorded addresses until you confirm them. When a
-session whose remote is not confirmed publishes, syncs on a fetched base, or merges its
-review request, Agentty asks, in a prompt that shows every fetch and push address in
-full, with credentials removed. The prompt warns when an address is a local path or
-loopback address, since a push there runs that repository's hooks, and starts on cancel.
+Recording is not consent: nothing is pushed to, or fetched from, the recorded addresses
+until you confirm them. When a session whose remote is not confirmed publishes, syncs on
+a fetched base, or merges its review request, Agentty asks, in a prompt that shows every
+fetch and push address in full, with credentials removed. The prompt warns when an
+address is a local path or loopback address, since a push there runs that repository's
+hooks, and starts on cancel. When the terminal is too small to show everything, the
+prompt asks for a larger one and only cancels.
 
-- `y` confirms the addresses for the session and makes them the project's confirmed
-  remote, which also confirms the project's other sessions that record the same
-  addresses. The confirmation survives a restart.
-- `n` or `Esc` cancels.
-- `k`, offered when the session recorded other addresses than the project's confirmed
-  remote, keeps the project's remote instead. A session that already published keeps its
-  own addresses and offers only `y` and `n`.
+Confirming makes the addresses the project's confirmed remote, confirms the project's
+other sessions that record the same addresses, and survives a restart. When a session
+recorded other addresses than the project's confirmed remote, the prompt shows both and
+can keep the project's remote instead, unless the session already published. The keys
+are listed under [Remote Confirmation](@/docs/usage/keybindings.md#remote-confirmation).
 
 Only the terminal asks. `agentty run` and a
 [paired device](@/docs/usage/remote-control.md) never prompt: a request to publish,
@@ -146,15 +152,11 @@ already took it.
 
 Syncing your project's checked-out branch and the background fetch use the project's
 confirmed remote, whatever `origin` names now: the sync pulls and pushes the branch of
-the same name, so a `pushRemote` or `remote.pushDefault` does not apply, and a branch
-tracking another name or another remote is not synced. When the project has no confirmed
-remote or `origin` names other addresses, the status bar says once that `origin` is not
-confirmed, and `s` asks the question above. An `origin` inside the project or Agentty's
-session folders, where agents write, is refused instead of asked about.
-
-<a id="usage-forge-authentication-forge-cli-environment"></a> `gh` and `glab` run
-outside the worktree with your own login and your global Git configuration, without the
-system-wide one, against the host of the recorded remote: a `GH_HOST` or `GITLAB_HOST`
-in your shell does not redirect them, and a setting only the repository's `.git/config`
-held does not reach them. This holds while no agent can write inside the Agentty root:
-running an agent without a sandbox, or granting it that folder, removes the protection.
+the same name, so a `pushRemote` or `remote.pushDefault` does not apply. A branch
+tracking a branch of another name on `origin` is neither pulled nor pushed, and one
+tracking another remote is synced but keeps its upstream. When the project has no
+confirmed remote or `origin` names other addresses, the background fetch does nothing,
+the status bar says once that `origin` is not confirmed, and `s` asks the question
+above, where keeping the confirmed remote syncs with it. An `origin` inside the project
+or Agentty's session folders, where agents write, is refused instead of asked about, and
+so is a project with no `origin` and no confirmed remote.
