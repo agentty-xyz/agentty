@@ -1649,7 +1649,7 @@ id = "guide-crates"
 kind = "guide"
 source = "crates/AGENTS.md"
 owner = "crates"
-sha256 = "5c13bc9da1151b307fd7e4b3134d76f9119cd3de66d52e8a5e18aceb54727403"
+sha256 = "774e8e892d9aef78bd54bb5dd41a56ab26b1b9328fc5112c183e04296f0eb64d"
 cases = [
     "guide-crates-a-std-mutex-is-the-default-for-short-synchronous-sections",
     "guide-crates-test-level-comes-from-the-test-pyramid-skill",

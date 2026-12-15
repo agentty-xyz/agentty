@@ -44,9 +44,6 @@ truth for the member and module inventory.
 - Keep suite-local fixtures with their tests, crate-wide fixtures in test-gated support
   modules, and cross-crate support behind `test-utils`. Put public-contract integration
   tests in each crate's `tests/` and shared integration helpers in `tests/support/`.
-  Each file directly under `tests/` links its own binary, so add a plain suite as a
-  module of the crate's `tests/integration/main.rs` unless it needs its own target, such
-  as a different feature set or harness.
 - Keep coverage filename filters aligned with the test-file convention when moving
   suites; preserve coverage of production code.
 - Keep a real test for an isolated external command. For flows with multiple external

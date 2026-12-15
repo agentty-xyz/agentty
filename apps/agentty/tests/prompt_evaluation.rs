@@ -49,7 +49,7 @@
 //! answers the `cargo nextest` listing protocol with its one ignored test
 //! and runs it only when ignored tests are selected; see
 //! [`Invocation::parse`]. The cases, graders, and their deterministic tests
-//! live in `prompt_evaluation_grader.rs`.
+//! live in `prompt_evaluation/grader.rs`.
 
 use std::error::Error;
 use std::io::{self, Write as _};
