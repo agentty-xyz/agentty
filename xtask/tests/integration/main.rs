@@ -15,6 +15,7 @@ mod check_manifest;
 mod check_migration;
 mod check_module_router;
 mod check_standard;
+mod compiler_cache_export;
 mod coverage_hook;
 mod design_token;
 mod e2e_container;

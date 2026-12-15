@@ -1,0 +1,30 @@
+# Cargo settings that build through the optional compiler cache, shared with `rustc-wrapper.sh`
+# and `cc-wrapper.sh` beside it. A workspace includes this file from its own `.cargo/config.toml` with
+# `include = ["compiler-cache.toml"]`, so that settings of its own, such as `[resolver]`, stay there.
+[build]
+# Use the optional compiler cache when sccache is installed.
+rustc-wrapper = ".cargo/rustc-wrapper.sh"
+
+# Send the C and assembly compiles of native build scripts through the same
+# optional cache. `HOST_CC`, unlike `CC`, leaves cross builds on their target
+# compiler, and a value set in the environment wins over this one. Cargo also
+# passes it to what `cargo run` and `cargo test` start, as a path into this
+# checkout, so their own child processes keep it after the checkout is gone.
+[env]
+HOST_CC = { value = ".cargo/cc-wrapper.sh", relative = true }
+
+# Record workspace sources relative to the checkout root, so the compiler cache
+# behind the wrapper can reuse a workspace crate in another checkout. These
+# settings live in Cargo configuration, not in `Cargo.toml`, because a Cargo
+# older than 1.101 rejects a manifest that names them.
+[profile.dev]
+trim-paths = "object"
+
+[profile.dev.package."*"]
+trim-paths = "none"
+
+# This procedural macro includes a generated file by its absolute path, which
+# becomes part of its identity. Trimming it keeps every crate that depends on it
+# reusable in another checkout.
+[profile.dev.package.rustversion]
+trim-paths = "all"

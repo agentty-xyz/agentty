@@ -135,7 +135,7 @@ Worktrees keep separate `target/` directories and share compiled crates through
 such as `aws-lc-sys`'s, as `HOST_CC`. A fresh worktree takes its dependencies, unchanged
 workspace crates, and those C objects from the cache and compiles only what `sccache`
 never stores: procedural macros, build scripts, and linked binaries. The comments in the
-wrappers and in `.cargo/config.toml` say when a result is reusable from another
+wrappers and in `.cargo/compiler-cache.toml` say when a result is reusable from another
 checkout.
 
 - Keep the wrappers enabled for routine and agent sessions; set `RUSTC_WRAPPER=` and
