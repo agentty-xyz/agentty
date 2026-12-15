@@ -8,7 +8,7 @@ weight = 4
 sessions and reply to them while Agentty runs. A paired device can list sessions, read
 transcripts, send messages, answer questions, and cancel a session. Canceling a session
 stops its agent and deletes its worktree and branch, so changes that are not merged or
-published are lost; the device asks before it cancels. Its
+published are lost. Its
 [standalone worktrees](@/docs/usage/graph-proposals.md#standalone-worktrees-and-pull-requests)
 go only when they hold nothing: those with uncommitted changes or commits stay, and the
 chat says how many, for you to discard with `d` in the session's graph view in the
@@ -64,12 +64,11 @@ again on the next launch only with
 
 <a id="usage-remote-control-page"></a> The platform serves the page a device runs, and
 its layout and controls are the platform's; this page describes what Agentty enforces
-whatever the page offers. A device shows the sessions of one project at a time and can
-pair with several Agenttys signed in to the same platform: open each one's pairing link.
-Each pairs only through its own link and your approval in its terminal, and each
-connects on its own, so one that is offline leaves the others working. The platform may
-list the Agenttys of your account that a browser has not paired yet; being listed grants
-nothing.
+whatever the page offers. A device can pair with several Agenttys signed in to the same
+platform: open each one's pairing link. Each pairs only through its own link and your
+approval in its terminal, and each connects on its own, so one that is offline leaves
+the others working. The platform may list the Agenttys of your account that a browser
+has not paired yet; being listed grants nothing.
 
 - A message carries up to 8 PNG or JPEG images, 6 MB together, and goes with its text to
   the agent as a terminal paste does. A `/graph` request takes no images.
@@ -86,9 +85,12 @@ nothing.
   [Confirming the remote](@/docs/usage/forge-authentication.md#usage-forge-authentication-confirm-remote).
 - A publish that arrives during a turn waits and runs after it, as `p` does in the
   terminal.
-- Applying a focused review's suggestions, regenerating it, cancelling a single graph
-  node, discarding a node's worktree, and the consent that publishes node branches stay
-  in the terminal.
+- A session's diff, its file list, a graph proposal's preview, a graph's outputs and
+  node texts, and the shared notes document reach a device cut to their first 256 KB,
+  marked as cut.
+- A graph action applies to the graph as the device last read it: Agentty refuses it
+  once the graph has changed or no longer offers the action.
+- Applying a focused review's suggestions and regenerating it stay in the terminal.
 
 ## Security
 
@@ -132,7 +134,7 @@ projects and the sessions their lists show, it can:
   orchestrator's provider calls, and whether publishing is allowed, and the pull
   requests its nodes hold that are open, which its summary counts;
 - read a session's shared notes document, the notes its graph nodes, its main chat, and
-  its user wrote, which a device shows as untrusted Markdown, cutting a very long one;
+  its user wrote, which a device shows as untrusted Markdown;
 - list the names of the files and directories in a session's worktree, as `@` lookup in
   the terminal does, without reading their contents;
 - list the projects and how many active sessions each has;
