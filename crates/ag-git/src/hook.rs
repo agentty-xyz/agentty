@@ -29,6 +29,10 @@ use super::error::GitError;
 /// variables, so a tool that runs Git in another repository, such as one
 /// cloning hook repositories, must clear them first, as pre-commit and prek
 /// do.
+///
+/// A hook manager must write an index to set unstaged changes aside and
+/// restore them, which is why it gets a copy; the objects it writes land in
+/// the throwaway directory.
 pub const PRE_COMMIT_HOOK_COMMAND: &str = r#"unset GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
 quarantine=$(mktemp -d "${TMPDIR:-/tmp}/agentty-hook.XXXXXX") || exit 1
 trap 'rm -rf "$quarantine"' EXIT
