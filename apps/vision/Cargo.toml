@@ -26,6 +26,7 @@ tokio.workspace = true
 ag-evaluation = { workspace = true, features = ["scripted-model"] }
 ag-vision = { workspace = true, features = ["test-utils"] }
 mockall.workspace = true
+serde_yaml_ng.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true

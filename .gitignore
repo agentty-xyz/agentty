@@ -2,6 +2,7 @@
 /coverage.lcov
 /timing-action.lcov
 /design-gallery-check.lcov
+/vision-smoke-fakes.lcov
 .coverage
 docs/site/public/
 

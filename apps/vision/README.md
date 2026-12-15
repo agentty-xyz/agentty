@@ -20,8 +20,9 @@ cargo install --locked --git https://github.com/agentty-xyz/agentty agentty-visi
 
 ## Run
 
-In a GitHub Actions job on `pull_request`, check out the head commit without persisting
-credentials, then run:
+The [Agentty Vision action](../../actions/vision/README.md) does all of this in one
+workflow step. In a GitHub Actions job on `pull_request` of your own, check out the head
+commit without persisting credentials, then run:
 
 ```sh
 agentty-vision review --tree <checkout>

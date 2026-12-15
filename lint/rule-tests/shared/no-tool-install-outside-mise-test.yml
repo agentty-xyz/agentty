@@ -1,6 +1,6 @@
 id: no-tool-install-outside-mise
 valid:
-  # The pinned installer, and the exceptions: rustup and `actions/setup-node`.
+  # The pinned installer, and the exceptions: rustup and the `setup-node` action.
   - "uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0"
   - "uses: actions/setup-node@v6"
   - "uses: Swatinem/rust-cache@v2"
