@@ -15,13 +15,8 @@ at every byte.
 
 ## Sources
 
-No fixture here is a live recording yet. The three below were written by hand in the
-recorded format as smoke tests, one ordinary stream per protocol, and their `source`
-reads `reconstructed`:
-
-- `chat_completions/stream-with-reasoning-and-usage`
-- `responses/stream-with-text-and-usage`
-- `anthropic_messages/stream-with-thinking-and-text`
+Each `expected.json` names its `source`: `reconstructed` for a case written by hand in
+the recorded format, `recorded` for a scrubbed live capture.
 
 ## Adding a capture
 
