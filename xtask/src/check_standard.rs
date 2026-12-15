@@ -39,6 +39,12 @@ const LOCK_PLATFORMS: [&str; 2] = ["linux-x64", "macos-arm64"];
 /// never vendors a heavy file by accident.
 const ASSET_LIMIT: usize = 256 * 1024;
 
+/// Where this workspace includes the exported Cargo settings from.
+const CARGO_CONFIG: &str = ".cargo/config.toml";
+
+/// Directory of the exported Cargo settings and the wrapper they name.
+const CARGO_DIRECTORY: &str = ".cargo";
+
 /// Hook catalog that names this workspace's hooks.
 const CATALOG: &str = ".pre-commit-config.yaml";
 
@@ -156,6 +162,7 @@ impl<'host> StandardCheck<'host> {
         }
         count += self.check_design(root, &context, &manifest.design, &mut errors)?;
         count += self.check_tools(root, &manifest.tools, &mut errors)?;
+        count += self.check_cargo_settings(root, &manifest, &mut errors)?;
         if !errors.is_empty() {
             return Err(errors.join("\n"));
         }
@@ -853,6 +860,93 @@ impl<'host> StandardCheck<'host> {
         }
 
         Ok(2)
+    }
+
+    /// Checks every exported TOML file that sits directly in `.cargo/`, which
+    /// a consumer includes from its own `.cargo/config.toml`. It sets only
+    /// `build.rustc-wrapper`, to an exported file, and `profile` entries,
+    /// leaving every other table to the consumer, and this workspace's own
+    /// config includes it. Returns the number of files checked.
+    fn check_cargo_settings(
+        &self,
+        root: &Path,
+        manifest: &Manifest,
+        errors: &mut Vec<String>,
+    ) -> Result<usize, String> {
+        let settings: Vec<&String> = manifest
+            .files
+            .iter()
+            .filter(|file| {
+                let path = Path::new(file);
+
+                path.parent() == Some(Path::new(CARGO_DIRECTORY))
+                    && path
+                        .extension()
+                        .is_some_and(|extension| extension == "toml")
+            })
+            .collect();
+        if settings.is_empty() {
+            return Ok(0);
+        }
+        let exports = manifest.exports();
+        let included = self.included(root, errors)?;
+        for file in &settings {
+            let Some(table) = self.read_table(root, file, errors)? else {
+                continue;
+            };
+            for (name, value) in &table {
+                match name.as_str() {
+                    "profile" => {}
+                    "build" => {
+                        let wrapper = value.get("rustc-wrapper").and_then(toml::Value::as_str);
+                        if value.as_table().is_none_or(|build| build.len() != 1)
+                            || !wrapper.is_some_and(|path| exports.contains(&PathBuf::from(path)))
+                        {
+                            errors.push(format!(
+                                "{file}: [build] sets only rustc-wrapper, to an exported file"
+                            ));
+                        }
+                    }
+                    _ => errors.push(format!(
+                        "{file}: [{name}] is the consumer's own to set; export only [build] and \
+                         [profile]"
+                    )),
+                }
+            }
+            let name = file
+                .trim_start_matches(CARGO_DIRECTORY)
+                .trim_start_matches('/');
+            if !included.iter().any(|include| include == name) {
+                errors.push(format!("{CARGO_CONFIG}: include {name}"));
+            }
+        }
+
+        Ok(settings.len())
+    }
+
+    /// Returns the files `.cargo/config.toml` includes.
+    fn included(&self, root: &Path, errors: &mut Vec<String>) -> Result<Vec<String>, String> {
+        let Some(text) = self.read_listed(root, Path::new(CARGO_CONFIG))? else {
+            errors.push(format!(
+                "{CARGO_CONFIG}: missing, but exported settings need it"
+            ));
+
+            return Ok(Vec::new());
+        };
+        let included = toml::from_str::<toml::Table>(&text)
+            .ok()
+            .and_then(|table| {
+                table
+                    .get("include")
+                    .and_then(toml::Value::as_array)
+                    .cloned()
+            })
+            .unwrap_or_default();
+
+        Ok(included
+            .iter()
+            .filter_map(|include| include.as_str().map(str::to_owned))
+            .collect())
     }
 
     /// Reads an exported TOML file, reporting it as missing or invalid.

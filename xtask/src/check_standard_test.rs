@@ -9,7 +9,7 @@ use crate::check_standard::{ASSET_LIMIT, Host, MockHost, RealHost, StandardCheck
 const ROOT: &str = "repo";
 
 const MANIFEST: &str = r#"version = 6
-files = [".rustfmt.toml"]
+files = [".rustfmt.toml", ".cargo/cache.toml", ".cargo/wrapper.sh"]
 skills = ["review"]
 
 [toolchain]
@@ -123,6 +123,15 @@ const GUIDE: &str = "# Crates
 - Run `prek run check` in `ag-demo` and read `crates/ag-demo/`.
 ";
 
+/// Exported Cargo settings: a wrapper and a profile entry.
+const CARGO_SETTINGS: &str =
+    "[build]\nrustc-wrapper = \".cargo/wrapper.sh\"\n\n[profile.dev]\ntrim-paths = \"object\"\n";
+
+/// This workspace's own config: it includes the export and sets a table of its
+/// own.
+const CARGO_CONFIG: &str =
+    "include = [\"cache.toml\"]\n\n[resolver]\nfeature-unification = \"workspace\"\n";
+
 const RULE: &str = "id: no-todo
 language: rust
 message: Finish the code instead of leaving `todo!()`.
@@ -154,6 +163,9 @@ impl Fixture {
         fixture.write("AGENTS.md", "# Instructions\n");
         fixture.write("CLAUDE.md", "# Instructions\n");
         fixture.write(".rustfmt.toml", "edition = \"2024\"\n");
+        fixture.write(".cargo/cache.toml", CARGO_SETTINGS);
+        fixture.write(".cargo/config.toml", CARGO_CONFIG);
+        fixture.write(".cargo/wrapper.sh", "#!/usr/bin/env bash\nexec \"$@\"\n");
         fixture.write(
             "rust-toolchain.toml",
             "[toolchain]\nchannel = \"nightly\"\n",
@@ -291,7 +303,7 @@ fn portable_exports_pass_and_count_each_checked_document() {
     let result = fixture.check();
 
     // Assert
-    assert_eq!(result, Ok(14));
+    assert_eq!(result, Ok(15));
 }
 
 #[test]
@@ -1077,4 +1089,102 @@ fn production_composition_requires_the_workspace_root() {
             .expect_err("missing manifest")
             .starts_with("Failed to read ./standards.toml:")
     );
+}
+
+#[test]
+fn exported_cargo_settings_set_only_an_exported_wrapper_and_profiles() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.write(
+        ".cargo/cache.toml",
+        "[build]\nrustc-wrapper = \".cargo/other.sh\"\njobs = \
+         3\n\n[resolver]\nfeature-unification = \"workspace\"\n\n[profile.dev]\ntrim-paths = \
+         \"object\"\n",
+    );
+
+    // Act
+    let errors = fixture.errors();
+
+    // Assert
+    assert_eq!(
+        errors,
+        [
+            ".cargo/cache.toml: [build] sets only rustc-wrapper, to an exported file",
+            ".cargo/cache.toml: [resolver] is the consumer's own to set; export only [build] and \
+             [profile]",
+        ]
+    );
+}
+
+#[test]
+fn a_build_table_without_a_wrapper_or_of_another_type_is_reported() {
+    for build in ["build = 1\n", "[build]\nrustc-wrapper = 1\n"] {
+        // Arrange
+        let mut fixture = Fixture::new();
+        fixture.write(".cargo/cache.toml", build);
+
+        // Act
+        let errors = fixture.errors();
+
+        // Assert
+        assert_eq!(
+            errors,
+            [".cargo/cache.toml: [build] sets only rustc-wrapper, to an exported file"]
+        );
+    }
+}
+
+#[test]
+fn this_workspace_must_include_each_exported_cargo_settings_file() {
+    for config in [
+        "[resolver]\nfeature-unification = \"workspace\"\n",
+        "include = [\"other.toml\", 1]\n",
+        "include = [",
+    ] {
+        // Arrange
+        let mut fixture = Fixture::new();
+        fixture.write(".cargo/config.toml", config);
+
+        // Act
+        let errors = fixture.errors();
+
+        // Assert
+        assert_eq!(errors, [".cargo/config.toml: include cache.toml"]);
+    }
+}
+
+#[test]
+fn exported_cargo_settings_need_the_config_that_includes_them() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.remove(".cargo/config.toml");
+
+    // Act
+    let errors = fixture.errors();
+
+    // Assert
+    assert_eq!(
+        errors,
+        [
+            ".cargo/config.toml: missing, but exported settings need it",
+            ".cargo/config.toml: include cache.toml",
+        ]
+    );
+}
+
+#[test]
+fn missing_or_invalid_exported_cargo_settings_are_reported() {
+    // Arrange
+    let mut fixture = Fixture::new();
+    fixture.remove(".cargo/cache.toml");
+    let mut invalid = Fixture::new();
+    invalid.write(".cargo/cache.toml", "[build");
+
+    // Act
+    let missing = fixture.errors();
+    let invalid = invalid.errors();
+
+    // Assert
+    assert_eq!(missing[0], "standards.toml: missing path .cargo/cache.toml");
+    assert!(invalid[0].starts_with(".cargo/cache.toml: invalid TOML"));
 }

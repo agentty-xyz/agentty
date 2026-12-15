@@ -246,14 +246,14 @@ fn cargo_can_run_the_wrapper_itself() -> Result<(), Box<dyn Error>> {
 fn only_native_build_scripts_get_the_wrapper_and_the_environment_wins() -> Result<(), Box<dyn Error>>
 {
     // Arrange
-    let config = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.cargo/config.toml");
+    let config = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.cargo/compiler-cache.toml");
 
     // Act
     let config: toml::Table = fs::read_to_string(config)?.parse()?;
     let environment = config
         .get("env")
         .and_then(toml::Value::as_table)
-        .ok_or("`.cargo/config.toml` has no `[env]` table")?;
+        .ok_or("`.cargo/compiler-cache.toml` has no `[env]` table")?;
 
     // Assert
     let mut expected = toml::Table::new();

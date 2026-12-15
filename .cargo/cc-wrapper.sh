@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build scripts reach this wrapper as `HOST_CC` (see `.cargo/config.toml`). It
+# Build scripts reach this wrapper as `HOST_CC` (see `.cargo/compiler-cache.toml`). It
 # sends their C and assembly compiles, such as `aws-lc-sys`'s, through the
 # optional shared compiler cache, which does not see them through the rustc
 # wrapper. It runs the compiler `CC` names, or `cc`, and preserves the

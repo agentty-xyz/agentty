@@ -3,8 +3,14 @@
 # The manifest schema version; `check-standards` rejects any other, and every table rejects unknown keys.
 version = 6
 
-# Copied byte-for-byte to the same path.
-files = [".rustfmt.toml", "clippy.toml"]
+# Copied byte-for-byte to the same path. A TOML file directly in `.cargo/` is Cargo settings that a consumer includes from
+# its own `.cargo/config.toml`; it sets only `build.rustc-wrapper`, to an exported file, and `profile` entries.
+files = [
+    ".rustfmt.toml",
+    "clippy.toml",
+    ".cargo/compiler-cache.toml",
+    ".cargo/rustc-wrapper.sh",
+]
 
 # Skills copied as whole directories under `skills/`.
 skills = ["grilling", "manage-worktrees"]
