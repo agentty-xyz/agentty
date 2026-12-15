@@ -2195,7 +2195,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "85e61ed88fee4e5bbbf1d29ef319fbcdf4b1905a5dba5917a23cf3d7d89682d3"
+sha256 = "c70496043970f37064a486b8b7b1345cf93301b5aee7b87fa37c3785020c032f"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",
