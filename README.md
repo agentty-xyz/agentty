@@ -50,7 +50,8 @@ ______________________________________________________________________
   [Fly.io](https://agentty.xyz/docs/sync/fly/).
 - **[Agentty Vision](apps/vision/README.md)** (`agentty-vision`): a read-only review of
   a pull request by a model of your choice, posted from a GitHub Actions job through
-  [its action](actions/vision/README.md).
+  [its action](actions/vision/README.md);
+  [add it](https://agentty.xyz/docs/vision/setup/) to a repository.
 - **[Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end tests of
   terminal apps through a real PTY.
 - **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
@@ -88,6 +89,8 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   [harness agent](https://agentty.xyz/docs/agents/harness/).
 - [Agentty Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and
   configuration, with guides to running it locally and on Fly.io.
+- [Agentty Vision](https://agentty.xyz/docs/vision/): setup, models, limits, and
+  configuration of the pull-request reviewer.
 - [Architecture](https://agentty.xyz/docs/architecture/) and
   [core components](https://agentty.xyz/docs/core-components/), including the
   programmatic session API's

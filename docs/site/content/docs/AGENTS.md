@@ -53,6 +53,12 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   variable, `administration.md` for operator commands, and `mcp.md` for tools. Write
   them from the `ag-sync`, `ag-sync-types`, and `sync-server` sources, and keep only
   what a self-hosted operator or agent uses.
+- Update the `vision/` pages for Vision's action, review program, models, limits, or
+  what a review reads and posts: `setup.md` for the workflow, token, approvals, skips,
+  and check, `models.md` for providers and the notice, `limits.md` for limits and spend,
+  and `configuration.md` for each action input and `agentty-vision review` setting.
+  Write them from `actions/vision/action.yml` and the `agentty-vision` and `ag-vision`
+  sources, and keep only what someone running Vision on their repository uses.
 - Update `usage/workflow.md` and `usage/keybindings.md` for UI flow and controls.
 - Update `architecture/runtime-flow.md` only for a new channel, owner, or ordering or
   recovery guarantee; what a component does goes on its component page.

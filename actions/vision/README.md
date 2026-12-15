@@ -8,6 +8,9 @@ The action checks out the pull request's head commit into `.agentty-vision` with
 persisting credentials, builds `agentty-vision` from the action's own source, and runs
 `agentty-vision review`. The review reads the head and never runs it.
 
+[Add Vision to a Repository](https://agentty.xyz/docs/vision/setup/) walks through the
+setup, the approval setting, models, and limits.
+
 ## Use
 
 Add one workflow file, such as `.github/workflows/vision.yml`, and one repository secret
@@ -52,23 +55,9 @@ jobs:
 
 ## Inputs
 
-Each input sets the `agentty-vision review` setting of the same name, which
-[its README](../../apps/vision/README.md#settings) describes, with the same default
-except where the table below differs.
-
-| Input            | Default                                        |
-| ---------------- | ---------------------------------------------- |
-| `model`          | none: required                                 |
-| `github-token`   | the job's token, which needs no secret         |
-| `github-api-url` | the job's API, on GitHub Enterprise Server too |
-
-The others are `api-key`, `base-url`, `approve`, `notice`, `reviewer`, `actions`,
-`cost-limit`, `max-turns`, `context-tokens`, `max-diff-bytes`, `time-limit`, and
-`dry-run`.
-
-An approval with the job's token needs the repository's or organization's setting that
-lets GitHub Actions create and approve pull requests, which is off by default.
-
-The limits hold per review. Bound the spend across pull requests with the model
-provider's own spend limit; the workflow's `concurrency` group and the `opened` trigger
-keep repeated runs down, and a rerun on a head already reviewed posts nothing.
+[Configuration](https://agentty.xyz/docs/vision/configuration/) lists every input, its
+default, and the `agentty-vision review` setting it sets.
+[Add Vision to a Repository](https://agentty.xyz/docs/vision/setup/#vision-setup-approve)
+covers the setting an approval needs, and
+[Limits and Spend](https://agentty.xyz/docs/vision/limits/) what bounds the spend across
+pull requests.
