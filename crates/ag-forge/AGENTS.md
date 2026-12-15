@@ -29,5 +29,7 @@ Provider-neutral forge review-request orchestration and remote parsing.
 ## Documentation
 
 Keep `docs/site/content/docs/usage/forge-authentication.md` aligned with every supported
-forge family and CLI. Update `docs/site/content/docs/usage/workflow.md` when publication
-or review-comment behavior changes.
+forge family and CLI. Update `docs/site/content/docs/usage/workflow.md` when session
+publication or review-comment behavior changes, and
+`docs/site/content/docs/usage/graph-proposals.md` when node branch publishing or node
+pull requests change.

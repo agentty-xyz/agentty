@@ -697,7 +697,7 @@ nodes that change files run at the same time across all sessions: `Auto`, the de
 allows half your cores, at least two and at most eight, or choose `1`, `2`, `4`, or `8`;
 it also sizes their [build job caps](@/docs/agents/backends.md#build-job-caps). Lowering
 it lets running nodes finish and starts no new one until fewer run than the limit.
-`Free Disk Floor`, 20 GiB by default, is the free space a new
+`Free Disk Floor`, 20 GiB by default, is the least free space a new
 [standalone worktree](@/docs/usage/graph-proposals.md#worktree-space) needs; `0 GiB`
 keeps no fixed amount, and
 [Disk Floor](@/docs/core-components/execution-components/graph-resources.md#disk-floor)

@@ -16,8 +16,8 @@ request. A background check decides for each session whether its node worktrees 
 published, pushes those that may, opens or adopts their draft pull requests, restacks
 their branches, links them into forge stacks, and follows up on their checks. Nothing is
 pushed until the user has allowed publishing for the session: their answer to the
-[publishing question](@/docs/usage/workflow.md#usage-node-publishing) is the publish
-decision below.
+[publishing question](@/docs/usage/graph-proposals.md#usage-node-publishing) is the
+publish decision below.
 
 ## Lifecycle
 
@@ -308,10 +308,10 @@ step that fails:
 
 Then the worktree and its branch go and one `[Worktree]` notice says so, with the
 display id as stored; see
-[Generated Graph Proposals](@/docs/usage/workflow.md#generated-graph-proposals). The
-record outlives the worktree and its reason clears; the remote branch and the pull
-request are never touched. A worktree the proof does not cover falls back to the
-ordinary reasons, which remove it only when it holds nothing.
+[Worktree Space](@/docs/usage/graph-proposals.md#worktree-space). The record outlives
+the worktree and its reason clears; the remote branch and the pull request are never
+touched. A worktree the proof does not cover falls back to the ordinary reasons, which
+remove it only when it holds nothing.
 
 ## Inspector Row
 
@@ -395,7 +395,7 @@ rebased.
 After the plans, the run moves each open pull request whose branch left a merged base to
 the branch it is built on now; a merged poll starts that run, and the pull request's
 text is never edited. The notice is worded in
-[Merged base](@/docs/usage/workflow.md#usage-node-pull-request-merged-base).
+[Merged base](@/docs/usage/graph-proposals.md#usage-node-pull-request-merged-base).
 
 - **Retarget:** it reads the target branch through `review_request_head` and calls
   `retarget_review_request` only when the forge shows another one, since the forge may
@@ -485,8 +485,9 @@ the worktree's own head.
   and before asking leaves the draft for the user, who sees the passed checks in its
   row; the request is never repeated for the same commit.
 - Each action is one `[Pull Request]` notice in the forge's words, as
-  [Fixers](@/docs/usage/workflow.md#usage-node-pull-request-fixers) and
-  [Ready for review](@/docs/usage/workflow.md#usage-node-pull-request-ready) word them.
+  [Fixers](@/docs/usage/graph-proposals.md#usage-node-pull-request-fixers) and
+  [Ready for review](@/docs/usage/graph-proposals.md#usage-node-pull-request-ready) word
+  them.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#standalone-worktrees) for
 why the host pushes, restacks, and follows up the way it does.

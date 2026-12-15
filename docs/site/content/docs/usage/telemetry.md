@@ -4,7 +4,7 @@ description = "What Agentty sends to PostHog, and how to export session traces, 
 weight = 10
 +++
 
-<a id="telemetry"></a> Agentty has two independent telemetry channels:
+Agentty has two independent telemetry channels:
 
 | Channel        | Default  | Destination                      | Contents                              | Control               |
 | -------------- | -------- | -------------------------------- | ------------------------------------- | --------------------- |

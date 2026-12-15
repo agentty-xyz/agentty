@@ -4,10 +4,10 @@ description = "How Agentty updates itself, agentty self update, and restarting i
 weight = 9
 +++
 
-<a id="usage-auto-update"></a> Agentty checks the npm registry at startup and hourly.
-When a newer version exists, it updates through the installer that owns the running
-binary. Agentty finds that installer from where the binary lives and what the installer
-itself reports or records, never from the path name alone:
+Agentty checks the npm registry at startup and hourly. When a newer version exists, it
+updates through the installer that owns the running binary. Agentty finds that installer
+from where the binary lives and what the installer itself reports or records, never from
+the path name alone:
 
 | Installation                 | Update                                                          | Recognized when                                                                                                     |
 | ---------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |

@@ -119,43 +119,37 @@ number on that forge; otherwise a notice says it was not opened. `v` reads the r
 from the session's folder, so once the session has merged or been canceled and that
 folder is gone, the row stays but `v` says it cannot read the remote.
 
-Agentty follows each open pull request about once a minute and reports what it does in
-chat, one `[Pull Request]` line per action, in the forge's words:
+Agentty follows each open pull request and reports what it does in chat, one
+`[Pull Request]` line per action, in the forge's words:
 
-- **Failed checks:** Agentty adds a fixer node under the node, such as
-  `fix-1a2b3c4d-1-1`, which works in the same worktree. Its changes are committed there
-  and pushed to the same pull request. At most three fixers run per pull request; checks
-  a fix left failing are rerun once when the forge can rerun them, and then left to you.
-  While the graph is paused, one line asks you to resume it.
-- **Ready for review:** once every check of the pushed commit has finished with at least
-  one success and none failed, held, or waiting for a person, and there is no conflict,
+- <a id="usage-node-pull-request-fixers"></a>**Failed checks:** Agentty adds a fixer
+  node under the node, such as `fix-1a2b3c4d-1-1`, which works in the same worktree and
+  pushes its changes to the same pull request. While the graph is paused, one line asks
+  you to resume it.
+- <a id="usage-node-pull-request-ready"></a>**Ready for review:** once its checks pass,
   Agentty marks the draft ready, such as
   `Draft #12 for node "api" passed its checks and is ready for review. Merge it on GitHub.`
-  A draft whose checks are held, all skipped, or missing stays a draft with one line
-  saying why, and you can mark it ready yourself. Agentty never merges.
+  A draft it leaves a draft gets one line saying why, and you can mark it ready
+  yourself. Agentty never merges.
 - <a id="usage-node-pull-request-stacks"></a>**Stacks:** a pull request of a node built
-  on another node's work targets that node's branch, and Agentty links the line they
-  form into a GitHub stack with `gh stack link`; the row then says `stack 7`, or
+  on another node's work targets that node's branch, and on GitHub Agentty links the
+  line they form into a stack with `gh stack link`; the row then says `stack 7`, or
   `in a stack`. Without the
   [`gh-stack` extension](@/docs/usage/forge-authentication.md#usage-forge-authentication-gh-stack),
-  the pull requests keep the bases Agentty set and say `base set by hand`, and the chat
-  says once why, with the command that links them yourself. A GitHub stack is one line,
-  so a second node built on the same node says
-  `not in a stack: GitHub stacks are a line`. GitLab has no stacks.
-- **Merged base:** when the pull request below a node's merges, Agentty rebases the
-  node's branch onto the branch it merged into, such as
-  `Rebased node "ui" onto main after draft #12 merged`, changes the base of the node's
-  pull request, and pushes it to the same pull request. A conflict is resolved by a
-  fixer node that shares the limit of three, such as
-  `Rebasing node "ui" onto main conflicts in 1 file: node "fix-1a2b3c4d-1-1" resolves them (attempt 1 of 3)`;
-  when it cannot, the branch goes back to where it was and the pull request is left as
-  it is.
+  the row says `base set by hand` and the chat gives the command that links them. Checks
+  may not run on a pull request whose base is not your base branch.
+- <a id="usage-node-pull-request-merged-base"></a>**Merged base:** when the pull request
+  below a node's merges, Agentty rebases the node's branch onto the branch it merged
+  into and pushes it to the same pull request, such as
+  `Rebased node "ui" onto main after draft #12 merged`; a fixer node resolves a
+  conflict.
 
+[Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up),
 [Pull Request Stacks](@/docs/core-components/durable-components/node-pull-request.md#pull-request-stacks),
-[Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking),
 and
-[Checks Follow-up](@/docs/core-components/durable-components/node-pull-request.md#checks-follow-up)
-own the exact rules, including when each action waits or is not taken.
+[Restacking](@/docs/core-components/durable-components/node-pull-request.md#restacking)
+own the rules: how often Agentty looks, how many fixers run, when a draft counts as
+passing, and when an action waits or is not taken.
 
 Discarding a node's worktree, canceling a node, a graph, or the session, and a cancel
 the chat asks for never close a pull request or merge request, change its record, or
@@ -166,14 +160,13 @@ GitLab, with `merge request !4`. Close it on the forge yourself when you do not 
 
 ## Worktree Space
 
-A new worktree is created only while the disk keeps `Free Disk Floor` free, or twice the
-largest worktree of the project when that is more; otherwise its node shows
-`Waiting for disk space (5.0 GiB free, 60 GiB needed)` and starts once there is room.
-See
+A new worktree is created only while the disk has enough free space, as
 [Disk Floor](@/docs/core-components/execution-components/graph-resources.md#disk-floor)
-for the formula. Agentty deletes nothing on its own to make room. The inspector shows
-the size beside a node's worktree; a size starting `at least` comes from a walk stopped
-early in a very large directory.
+sets from `Free Disk Floor`; otherwise its node shows
+`Waiting for disk space (5.0 GiB free, 60 GiB needed)` and starts once there is room.
+Agentty deletes nothing on its own to make room. The inspector shows the size beside a
+node's worktree; a size starting `at least` comes from a walk stopped early in a very
+large directory.
 
 Press `f` in the graph inspector to see what you can free: after a short measuring step
 it lists, for each of the session's worktrees whose nodes are not running and that hold
@@ -202,9 +195,9 @@ said so. A worktree gives its place back when:
   answers, the worktree stays; withdrawing those nodes or canceling their graph frees
   it;
 - the session merges, for each worktree that holds nothing;
-- its pull request merged and the merge is proven to contain what Agentty pushed; the
-  chat says `Removed the worktree of node "api": draft #12 was merged`, and otherwise
-  the pull request's row says why after `worktree kept:`. See
+- its pull request merged with what Agentty pushed; the chat says
+  `Removed the worktree of node "api": draft #12 was merged`, and otherwise the pull
+  request's row says why after `worktree kept:`. See
   [Freeing a Merged Worktree](@/docs/core-components/durable-components/node-pull-request.md#freeing-a-merged-worktree);
 - Agentty restarts after a crash cut its creation short.
 
@@ -255,7 +248,9 @@ When several items wait for a reply, such as outputs of two graphs, a node's que
 and a pending proposal, replies answer them one at a time in the order they arose. The
 composer title names the item your next reply answers, such as
 `Reply to research › inspect (1/2)` or `Reply to proposal`; press `n` in session view to
-move to the next waiting item. A reply goes only to the item the composer named: if that
+move to the next waiting item. In a session whose chat orchestrates its graphs, your
+message reaches the chat's model instead until `n` moves it to an item; see
+[Orchestrator](#orchestrator). A reply goes only to the item the composer named: if that
 item stopped waiting, or a new item started waiting before the title showed it, the
 reply is refused and keeps its draft so you can check the title and send it again.
 Messages from a [remote device](@/docs/usage/remote-control.md) answer only what the
@@ -281,24 +276,30 @@ the graph view for an ordinary chat that edits.
 From your message, the model can withdraw a node that never started, answer a node's
 waiting question, accept an output you asked it to accept, resume a paused graph, add
 calls to a graph's budget from the session's pool, add nodes to one of the session's
-graphs, or start a new one. A writer it starts works in a worktree of its own, and its
-branch becomes a draft pull request once you
-[allowed publishing](#usage-node-publishing). Each action shows a `[Graph]` notice, and
-anything the host refuses shows `[Graph Refused]` with the reason. A cancel of a running
-node never happens on the model's word: the terminal asks you to confirm it. The
-inspector header shows the session's pool, such as `Calls 20/200`: the calls the chat
-has allotted to graphs, not the calls graphs spend from budgets you approved. Press `b`
-in the graph view, with no spent budget selected, to raise it.
+graphs, or start a new one. A graph it starts runs without a proposal to approve, with
+calls from the session's pool; `/graph` still shows you one. A writer it starts works in
+a worktree of its own, and its branch becomes a draft pull request once you
+[allowed publishing](#usage-node-publishing). That writer starts from the base branch,
+or from the branch of the writer it depends on, so it does not see work the session's
+worktree holds unpublished unless the model gives it the session's worktree. A reader
+that is not a step of a writer reads in the session's worktree. Graphs that already
+exist keep their worktrees, and a `/graph` proposal keeps its writers in the session's
+worktree unless your request asks for separate pull requests. Each action shows a
+`[Graph]` notice, and anything the host refuses shows `[Graph Refused]` with the reason.
+A cancel of a running node never happens on the model's word: the terminal asks you to
+confirm it. The inspector header shows the session's pool, such as `Calls 20/200`: the
+calls the chat has allotted to graphs, not the calls graphs spend from budgets you
+approved. Press `b` in the graph view, with no spent budget selected, to raise it.
 
 When a node succeeds or fails, or a graph completes, the chat shows it once, such as
 `[Graph] api of writers succeeded.`; a node's question or an output awaiting your
 approval shows its own notice instead. Once nothing in the session runs or waits for
 you, an automatic turn acts on what settled in the last hour on its own, shown as
 `[Automatic Turn] 1 of 3, started by 2 settled events: …`. It never edits files,
-commits, pushes, or uses the web; it can only direct graphs. Stop one with the same key
-as any turn. After three automatic turns in a row that changed something, the chat says
-once that the orchestrator has settled work it has not acted on; send a message to
-continue.
+commits, pushes, or uses the web; it can only direct graphs, and canceling, withdrawing,
+answering, and accepting outputs stay with you. Stop one with the same key as any turn.
+After three automatic turns in a row that changed something, the chat says once that the
+orchestrator has settled work it has not acted on; send a message to continue.
 
 Press `O` in the graph view to switch the orchestrator off, and again to switch it on;
 while it is off the graph view's header shows `Orchestrator off`, your messages carry no

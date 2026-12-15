@@ -173,7 +173,7 @@ id = "guide-crates-ag-forge"
 kind = "guide"
 source = "crates/ag-forge/AGENTS.md"
 owner = "ag-forge"
-sha256 = "5699ad04fdc9cef5d68a18f68d7a6cce47cbd654250bec2a585505f7862b0781"
+sha256 = "ed96d777cc418dec3cd3c2a43d515dda95014242bd7c2a5b8418faa5d5c3bd88"
 cases = ["guide-crates-ag-forge-every-cli-command-names-its-repository-and-host"]
 
 [[instruction]]
