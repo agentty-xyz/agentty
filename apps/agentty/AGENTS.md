@@ -6,7 +6,6 @@ Main Ratatui application for managing agent sessions.
 
 - Keep application-specific database location and clock composition here; reusable
   repositories, SQL, and migrations belong in `ag-store`.
-- Follow the nearest guide under `apps/agentty/src/` for layer-specific rules.
 
 ## Integration
 
@@ -17,7 +16,5 @@ Main Ratatui application for managing agent sessions.
 
 ## Documentation
 
-Use `docs/site/content/docs/architecture/module-map.md` to route changes to the owning
-layer. Update `docs/site/content/docs/architecture/runtime-flow.md` only for a new
-channel, owner, or ordering or recovery guarantee. Keep `README.md` and
-`docs/site/content/docs/usage/` aligned with public application behavior.
+Update `docs/site/content/docs/architecture/runtime-flow.md` only for a new channel,
+owner, or ordering or recovery guarantee.

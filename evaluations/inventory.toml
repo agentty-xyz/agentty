@@ -672,7 +672,7 @@ id = "guide-crates-ag-remote"
 kind = "guide"
 source = "crates/ag-remote/AGENTS.md"
 owner = "ag-remote"
-sha256 = "8e231a961fa0f36672774c07f083cc0cff473c2b6af678031eefa942c68491eb"
+sha256 = "d26ac601673b4f38b0831bb98df1a4a6405abcda1789972d528bdbc3a30afc5b"
 cases = [
     "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
     "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",
@@ -1630,7 +1630,7 @@ id = "guide-crates-ag-release"
 kind = "guide"
 source = "apps/ag-release/AGENTS.md"
 owner = "ag-release"
-sha256 = "b08d6f9ab1628ca0a2af4f54db5e0046940c5ef76aa1911f24c307c94cfa6297"
+sha256 = "0a938c413bd3df1ea1adeb60b370a93f0b1812a480b0eed578cb54882ce685ed"
 cases = [
     "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
     "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
@@ -1660,7 +1660,7 @@ id = "guide-crates-agentty"
 kind = "guide"
 source = "apps/agentty/AGENTS.md"
 owner = "agentty"
-sha256 = "bcaa3321850d75986481b3f9079ef1043b04d4325e2d3df56d9ad13788cd6e7a"
+sha256 = "7c70b6298543924344a610d924db6bd88ab07b4bc7e3035dbe39bb156ad08f5d"
 cases = ["guide-crates-agentty-reusable-repositories-and-migrations-belong-in-the-store"]
 
 [[instruction]]
@@ -1668,7 +1668,7 @@ id = "guide-crates-agentty-src"
 kind = "guide"
 source = "apps/agentty/src/AGENTS.md"
 owner = "agentty"
-sha256 = "8747efeb0c00e62fc542392637e91f64957148f7355358fdfcaa82641ebdac2a"
+sha256 = "14c6f40daadbdcb492143cb0d4ba73e65bc9ded426eb04a2818561e2d72fdfc3"
 cases = ["guide-crates-agentty-src-setting-keys-come-from-setting-name"]
 
 [[instruction]]
@@ -2042,7 +2042,7 @@ id = "guide-crates-agentty-src-ui"
 kind = "guide"
 source = "apps/agentty/src/ui/AGENTS.md"
 owner = "agentty"
-sha256 = "3aa21a5c81ca7241575841f73d11e8b30688f4504bb8d0f6c3569cbd2dede7e0"
+sha256 = "5b988a3feb7f008fcf2f077533b022e7ba2472c5a84d3f82c9b4ce11f3881e74"
 cases = ["guide-crates-agentty-ui-shared-widgets-live-in-component-and-implement-it"]
 
 [[instruction]]
@@ -2066,7 +2066,7 @@ id = "guide-docs-site"
 kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
-sha256 = "a5f6e5541a2442e9b9a024d4dfdf4b151f73f5e2239ca666f697003972e37820"
+sha256 = "a936a685ddaf032e840f747892535d7128470c86aa9cc0bf8c9aa9647e25905d"
 cases = [
     "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
     "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",

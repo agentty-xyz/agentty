@@ -29,5 +29,6 @@ and decides and runs this repository's published-crate checks (`release-gate`,
   `run:` scripts by passing them through `env:`.
 - Installers record `ag-release` as their provider in the install receipt, and Agentty
   matches it. Keep that name when changing the tool's own name or location.
-- Register `release-gate` and `semver-checks` in `.pre-commit-config.yaml` and the
-  workflows that call them, and list their own sources as inputs in `release_gate.rs`.
+- `semver-checks` runs from the `cargo-semver-checks` hook and `release-gate` from
+  `.github/workflows/published-crates.yml`. List the sources of both in `CHECK_INPUTS`
+  in `apps/ag-release/src/release_gate.rs`.

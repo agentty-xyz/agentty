@@ -8,31 +8,22 @@ and serves no web client; a program that embeds `ag-relay` serves the client.
 
 - Keep Agentty UI state, SQLite rows, and the relay a host links to in the host. This
   crate receives a `SessionService`, a revision counter, and a `DeviceStore`.
-- Expose only the operations in `RemoteRequest`. The user approved reading a listed
-  session's shared notes document, cut to the size limit of one response, which devices
-  render as untrusted Markdown, and PNG and JPEG images in chat messages, which the host
-  stores itself, stopping a turn, creating sessions, merging, publishing, merging a
-  session's ready pull request on its forge (bypassing branch protections only when the
-  request asks to), syncing a session or a project, session settings, generating a graph
-  proposal with `/graph`, answering the questions of a session's graph work, and the
-  graph inspector's actions: accepting an output, retrying or replying to a node,
-  resuming or cancelling a graph, and adding provider calls to its spent budget; with
-  the `graph_node_actions` capability, also withdrawing an unstarted node, adding calls
-  to a session's pool, and switching its orchestrator, offered only where the terminal's
-  inspector offers them. Cancelling a node, discarding a worktree, and publishing
-  consent stay terminal-only. A request about a project is for the host's active project
-  unless it names another in `project_id`; where the host offers `projects`, it may name
-  any project the host lists. Any other mutation, any operation that runs a host
-  command, and any read outside a listed session or a listed project's status is a new
-  security decision; do not extend the protocol without one.
+- Expose only the operations in `RemoteRequest`. Each was a security decision the user
+  approved, and `SECURITY.md` and the Security section of
+  `docs/site/content/docs/usage/remote-control.md` list what a paired device may do:
+  keep both in step with the enum. Cancelling a node, discarding a worktree, and
+  publishing consent stay terminal-only. A request about a project is for the host's
+  active project unless it names another in `project_id`; where the host offers
+  `projects`, it may name any project the host lists. Any other mutation, any operation
+  that runs a host command, and any read outside a listed session or a listed project's
+  status is a new security decision; do not extend the protocol without one.
 - Every request added after the first protocol version names its capability; the three
   original mutations, `send_message`, `answer_questions`, and `cancel_session`, are
   always served. A request declares the operations it needs and how it queues in
   `RequestPolicy::of` in `crates/ag-remote/src/request.rs`, and one that names a project
   also needs `Projects`. It takes the project it names as a `RequestedProjectId` and the
   session it targets as a `RequestedSessionId`, each of which reaches the host only
-  through its `listed`, the check that the host lists it. Every mutation is listed under
-  Security in `docs/site/content/docs/usage/remote-control.md` and in `SECURITY.md`.
+  through its `listed`, the check that the host lists it.
 - The host enforces the same listed-project and listed-session scope and approved
   operations for remote requests, so a new operation also needs the host to serve it to
   remote control: mutations in `apps/agentty/src/app/command_gateway/command.rs`, reads
@@ -66,5 +57,5 @@ and serves no web client; a program that embeds `ag-relay` serves the client.
 
 ## Documentation
 
-Keep `docs/site/content/docs/usage/remote-control.md` aligned with pairing, available
-operations, and security behavior.
+Keep `docs/site/content/docs/usage/remote-control.md` aligned with pairing and security
+behavior.

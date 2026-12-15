@@ -1,7 +1,6 @@
 # Agentty Source
 
-Nested guides specialize the application, domain, infrastructure, runtime, and UI
-boundaries.
+Rules that hold in every layer of the application.
 
 ## Invariants
 
