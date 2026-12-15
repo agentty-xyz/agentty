@@ -1,7 +1,8 @@
-//! Process-level contracts of the `xtask` commands, linked as one test binary.
+//! Process-level contracts of the `xtask` commands and of the hooks, scripts,
+//! and CI steps they back, linked as one test binary.
 //!
-//! Each module holds the contracts of one command, and `cargo nextest` names a
-//! test by that module.
+//! Each module is named after the test file it replaced, and `support` holds
+//! the shared fixtures.
 
 mod affected_clippy;
 mod api_doc;

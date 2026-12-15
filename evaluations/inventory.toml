@@ -1641,7 +1641,7 @@ id = "guide-xtask"
 kind = "guide"
 source = "xtask/AGENTS.md"
 owner = "xtask"
-sha256 = "fd3dae39b12b1d507ee754f9db0366715630da6f643e0e022b9bb4edf1a6656e"
+sha256 = "d77579c10aa8195a54eb072d855924891d3357332ed2af7367f903091bbc6684"
 cases = ["guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status"]
 
 [[instruction]]

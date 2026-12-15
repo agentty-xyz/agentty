@@ -16,6 +16,9 @@ Deterministic Rust-based workspace maintenance tasks.
   unreadable inputs as successful empty results.
 - Register repository checks in `.pre-commit-config.yaml` so local and CI callers use
   the same task. Cover invocation behavior in process-level integration tests.
+- Add a process-level integration test as a module under `xtask/tests/integration/`
+  declared in its `main.rs`, never as a new file at the top of `xtask/tests/`: they link
+  as one test binary.
 
 ## Documentation
 
