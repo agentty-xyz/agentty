@@ -67,6 +67,7 @@ impl GraphProposalReplyDecision {
                 execution_policy: ag_contracts::ExecutionPolicy::default(),
                 folder: self.folder.clone(),
                 harness: self.agent.kind().to_string(),
+                instruction: None,
                 model: self.agent.model().as_str().to_string(),
                 permission_mode: ag_contracts::PermissionMode::ReadOnly,
                 prompt: self.prompt(),

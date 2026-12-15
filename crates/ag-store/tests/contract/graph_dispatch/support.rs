@@ -102,6 +102,7 @@ impl BusyProvider {
                         execution_policy: ExecutionPolicy::default(),
                         folder: "other-workspace".into(),
                         harness: "codex".into(),
+                        instruction: None,
                         model: "gpt-6.1-sol".into(),
                         permission_mode: PermissionMode::ReadOnly,
                         prompt: "hold capacity".into(),

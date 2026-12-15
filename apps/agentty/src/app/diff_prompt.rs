@@ -164,8 +164,9 @@ async fn summarize_round(
             summary_limit,
         };
         // This template writes borrowed strings into a `String`, whose
-        // formatter cannot fail.
+        // formatter cannot fail. A review pass's instruction is not for it.
         request.prompt = template.render().unwrap_or_default();
+        request.instruction = None;
         let submission = if request.prompt.len() > PROMPT_BUDGET {
             Err(OneShotError::new(
                 "Input exceeds the maximum length of the summary prompt budget",

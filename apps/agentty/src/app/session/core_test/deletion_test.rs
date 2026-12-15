@@ -118,6 +118,7 @@ fn utility_request(folder: PathBuf) -> OneShotRequest {
         child_pid: None,
         folder,
         harness: "codex".into(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::AutoEdit,
         prompt: "review".into(),

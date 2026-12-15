@@ -51,6 +51,26 @@ fn text_conversions_normalize_to_one_user_message() {
 }
 
 #[test]
+fn shared_text_keeps_its_blocks_and_joins_like_two_text_blocks() {
+    // Arrange
+    let input = TurnInput::with_shared_text("shared", "own");
+
+    // Act
+    let message = input.clone().into_user_message();
+
+    // Assert
+    assert_eq!(input.joined_text(), "shared\n\nown");
+    assert_eq!(
+        input.blocks(),
+        [
+            InputBlock::Text("shared".to_string()),
+            InputBlock::Text("own".to_string())
+        ]
+    );
+    assert_eq!(message, ModelMessage::UserInput(input));
+}
+
+#[test]
 fn image_bearing_input_preserves_block_order() {
     // Arrange
     let image = png_image(4);
@@ -181,12 +201,34 @@ fn stored_input_round_trips_through_json() {
 
 #[cfg(feature = "sqlite")]
 #[test]
+fn stored_shared_text_reloads_as_one_joined_user_message() {
+    // Arrange
+    let input = TurnInput::with_shared_text("Shared prompt", "Own instruction");
+
+    // Act
+    let payload = serde_json::to_string(&StoredTurnInput::from(&input)).expect("encode");
+    let reloaded = serde_json::from_str::<StoredTurnInput>(&payload)
+        .expect("decode")
+        .into_input()
+        .expect("valid stored input")
+        .into_user_message();
+
+    // Assert
+    assert_eq!(
+        reloaded,
+        ModelMessage::User("Shared prompt\n\nOwn instruction".to_string())
+    );
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
 fn stored_input_decodes_beyond_current_input_bounds() {
     // Arrange
     let image = png_image(4);
     let blocks = vec![InputBlock::Image(image); TurnInput::MAX_IMAGES + 1];
     let stored = StoredTurnInput::from(&TurnInput {
         blocks: blocks.clone(),
+        shared_prefix: 0,
     });
     let payload = serde_json::to_string(&stored).expect("encode");
 

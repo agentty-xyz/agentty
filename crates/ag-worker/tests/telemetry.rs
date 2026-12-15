@@ -167,6 +167,7 @@ fn request() -> OneShotRequest {
         child_pid: None,
         folder: "repository".into(),
         harness: "codex".into(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "title".into(),

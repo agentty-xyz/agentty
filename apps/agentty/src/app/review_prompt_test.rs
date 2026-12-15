@@ -36,6 +36,7 @@ fn request() -> OneShotRequest {
         attachments: Vec::new(),
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         harness: (AgentKind::Claude).to_string(),
+        instruction: None,
         child_pid: None,
         folder: PathBuf::from("."),
         model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -58,7 +59,7 @@ fn response() -> OneShotSubmission {
 }
 
 fn accounted(request: &OneShotRequest, mut submission: OneShotSubmission) -> OneShotSubmission {
-    if let Some(count) = super::reduction_candidate_count(&request.prompt) {
+    if let Some(count) = super::reduction_candidate_count(&request.joined_prompt()) {
         let mut review: FocusedReview =
             serde_json::from_str(&submission.response.answer).expect("fixture review");
         review.candidate_decisions = (0..count)
@@ -115,6 +116,71 @@ impl PassPrompt for str {
     }
 }
 
+#[test]
+fn pass_text_shares_the_prompt_before_its_review_content_and_joins_back_byte_for_byte() {
+    // Arrange
+    let rendered = "Policy\n\nHistory\n\nUnified diff:\n\n```diff\n+a\n```".to_string();
+    let mut instructed = request();
+    let mut plain = request();
+    let mut headless = request();
+
+    // Act
+    super::PassText::new(rendered.clone(), Some("Reduce review.")).apply(&mut instructed);
+    super::PassText::new(rendered.clone(), None).apply(&mut plain);
+    super::PassText::new("Policy only".to_string(), None).apply(&mut headless);
+
+    // Assert
+    assert_eq!(instructed.prompt, "Policy\n\nHistory");
+    assert_eq!(
+        instructed.instruction.as_deref(),
+        Some("Unified diff:\n\n```diff\n+a\n```\n\nReduce review.")
+    );
+    assert_eq!(
+        instructed.joined_prompt(),
+        format!("{rendered}\n\nReduce review.")
+    );
+    assert_eq!(plain.joined_prompt(), rendered);
+    assert_eq!(headless.prompt, "Policy only");
+    assert_eq!(headless.instruction, None);
+}
+
+#[test]
+fn review_template_puts_the_review_content_heading_on_a_line_of_its_own() {
+    // Arrange
+    let template = include_str!("template/review_assist_prompt.md");
+
+    // Act
+    let heading = format!(
+        "\n\n{{{{ changed_files }}}}{}",
+        super::REVIEW_CONTENT_HEADING
+    );
+
+    // Assert
+    // The changed-file section, empty or ending with a blank line, stays
+    // before the heading, in the shared part. The prompt evaluation grader
+    // splits review cases at the heading too.
+    assert_eq!(template.matches(&heading).count(), 1);
+}
+
+#[test]
+fn pass_text_splits_at_the_review_content_after_history_quoting_its_heading() {
+    // Arrange
+    let shared = "Policy\n\nHistory quotes:\n\nUnified diff:\n\nfrom an earlier review";
+    let rendered = format!("{shared}\n\nUnified diff:\n\n```diff\n+a\n```");
+    let mut request = request();
+
+    // Act
+    super::PassText::new(rendered.clone(), None).apply(&mut request);
+
+    // Assert
+    assert_eq!(request.prompt, shared);
+    assert_eq!(
+        request.instruction.as_deref(),
+        Some("Unified diff:\n\n```diff\n+a\n```")
+    );
+    assert_eq!(request.joined_prompt(), rendered);
+}
+
 fn render(diff: &str, context: &str) -> String {
     let fence = diff_fence(diff);
     format!("{context}\n{fence}diff\n{diff}\n{fence}")
@@ -125,7 +191,7 @@ async fn unaudited_reduction_cannot_silently_remove_a_discovered_risk() {
     // Arrange
     let mut client = MockRunClient::new();
     client.expect_submit().times(2).returning(|request| {
-        if request.prompt.is_reduction() {
+        if request.joined_prompt().is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
                 usage: TurnUsage::default(),
@@ -157,7 +223,7 @@ async fn omitted_suggestion_index_preserves_the_discovered_candidates() {
     // Arrange
     let mut client = MockRunClient::new();
     client.expect_submit().times(2).returning(|request| {
-        if request.prompt.is_reduction() {
+        if request.joined_prompt().is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[],"candidate_decisions":[{"candidate_index":0,"reason":"Verified source"}]}"#),
                 usage: TurnUsage::default(),
@@ -189,7 +255,7 @@ async fn unlinked_consolidation_output_preserves_the_discovered_candidates() {
     // Arrange
     let mut client = MockRunClient::new();
     client.expect_submit().times(2).returning(|request| {
-        if request.prompt.is_reduction() {
+        if request.joined_prompt().is_reduction() {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[{"details":"Unlinked replacement","severity":"high"}],"candidate_decisions":[{"candidate_index":0,"suggestion_index":null,"reason":"Rejected input"}]}"#),
                 usage: TurnUsage::default(),
@@ -242,12 +308,12 @@ async fn forty_source_fragments_complete_both_passes_and_consolidation() {
             .as_ref()
             .expect("shared budget")
             .consume()?;
-        assert!(request.prompt.len() <= PROMPT_BUDGET);
+        assert!(request.joined_prompt().len() <= PROMPT_BUDGET);
         let phase = if request.request_kind == AgentRequestKind::UtilityPrompt {
             0
-        } else if request.prompt.is_cross_file() {
+        } else if request.joined_prompt().is_cross_file() {
             2
-        } else if request.prompt.is_reduction() {
+        } else if request.joined_prompt().is_reduction() {
             3
         } else {
             1
@@ -306,9 +372,9 @@ async fn boundary_fragments_share_changes_that_only_interact_across_files() {
         if request.request_kind == AgentRequestKind::UtilityPrompt {
             return Ok(OneShotSubmission { response: AgentResponse::plain("CALLER_CHANGED.rs calls CALLEE_CHANGED.rs; their changed contracts must agree."), usage: TurnUsage::default() });
         }
-        if request.prompt.is_cross_file() || request.prompt.is_reduction() {
-            assert!(request.prompt.contains("CALLER_CHANGED"));
-            assert!(request.prompt.contains("CALLEE_CHANGED"));
+        if request.joined_prompt().is_cross_file() || request.joined_prompt().is_reduction() {
+            assert!(request.joined_prompt().contains("CALLER_CHANGED"));
+            assert!(request.joined_prompt().contains("CALLEE_CHANGED"));
             return Ok(accounted(&request, OneShotSubmission {
                 response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"CALLER_CHANGED and CALLEE_CHANGED disagree on the shared contract"}]}"#),
                 usage: TurnUsage::default(),
@@ -360,9 +426,9 @@ async fn partial_boundary_pass_keeps_both_original_and_new_findings() {
         .join("");
     let mut client = MockRunClient::new();
     client.expect_submit().returning(|request| {
-        assert!(!request.prompt.is_reduction());
-        if request.prompt.is_cross_file() {
-            if request.prompt.contains("diff --git a/later") {
+        assert!(!request.joined_prompt().is_reduction());
+        if request.joined_prompt().is_cross_file() {
+            if request.joined_prompt().contains("diff --git a/later") {
                 return Err(OneShotError::new("boundary unavailable"));
             }
             return Ok(OneShotSubmission { response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[{"severity":"high","details":"New boundary finding"}]}"#), usage: TurnUsage::default() });
@@ -517,15 +583,23 @@ async fn single_batch_verifies_candidates_and_repairs_captured_source_citations(
         let mut suggestions = vec![supported.clone()];
         if calls == 1 {
             // The lone discovery batch carries the cross-file guidance.
-            assert!(request.prompt.is_single_batch_discovery());
-            assert!(request.prompt.contains("+run();"));
+            assert!(request.joined_prompt().is_single_batch_discovery());
+            assert!(request.joined_prompt().contains("+run();"));
             suggestions
                 .push(serde_json::json!({"details":"Unsupported candidate", "severity":"medium"}));
         } else {
-            assert!(request.prompt.is_reduction());
-            assert!(request.prompt.contains("Independently verify every"));
-            assert!(request.prompt.contains("Unsupported candidate"));
-            assert!(request.prompt.contains("\"existing_code\":\"run();\""));
+            assert!(request.joined_prompt().is_reduction());
+            assert!(
+                request
+                    .joined_prompt()
+                    .contains("Independently verify every")
+            );
+            assert!(request.joined_prompt().contains("Unsupported candidate"));
+            assert!(
+                request
+                    .joined_prompt()
+                    .contains("\"existing_code\":\"run();\"")
+            );
         }
         Ok(accounted(
             &request,
@@ -660,7 +734,7 @@ async fn file_coverage_does_not_count_an_unfinished_file_as_processed() {
         .join("");
     let mut client = MockRunClient::new();
     client.expect_submit().times(2).returning(|request| {
-        if request.prompt.contains("a/later") {
+        if request.joined_prompt().contains("a/later") {
             return Err(OneShotError::new("batch unavailable"));
         }
         Ok(accounted(&request, response()))
@@ -729,9 +803,15 @@ async fn complete_shared_boundary_pass(
                 .expect("shared overview reply");
             continue;
         }
-        assert!(boundary.request.prompt.is_cross_file());
-        assert!(boundary.request.prompt.contains(&overview));
-        assert!(!boundary.request.prompt.contains("Finding 0."));
+        assert!(boundary.request.joined_prompt().is_cross_file());
+        assert!(boundary.request.joined_prompt().contains(&overview));
+        assert!(!boundary.request.joined_prompt().contains("Finding 0."));
+        // The overview and the pass instruction travel after the shared
+        // review prompt, apart from it.
+        let instruction = boundary.request.instruction.as_deref().unwrap_or_default();
+        assert!(instruction.starts_with("Shared cross-file context"));
+        assert!(instruction.contains(&overview));
+        assert!(!boundary.request.prompt.contains(&overview));
         boundary_calls += 1;
         boundary
             .reply
@@ -824,7 +904,7 @@ async fn reviews_three_batches_concurrently_and_merges_in_input_order() {
             }
             assert!(pending.try_recv().is_err(), "concurrency is bounded");
             for (index, call) in calls.into_iter().enumerate().rev() {
-                assert!(!call.request.prompt.is_cross_file());
+                assert!(!call.request.joined_prompt().is_cross_file());
                 call.reply.send(Ok(OneShotSubmission {
                     response: AgentResponse::plain(serde_json::json!({
                         "project_impact": [],
@@ -840,18 +920,23 @@ async fn reviews_three_batches_concurrently_and_merges_in_input_order() {
         }
         complete_shared_boundary_pass(&mut pending, 6).await;
         let reduction = pending.recv().await.expect("final reduction");
-        assert!(reduction.request.prompt.is_reduction());
+        assert!(reduction.request.joined_prompt().is_reduction());
         let positions: Vec<_> = (0..6)
             .map(|index| {
                 reduction
                     .request
-                    .prompt
+                    .joined_prompt()
                     .find(&format!("Finding {index}."))
                     .expect("all batch findings reach reduction")
             })
             .collect();
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(!reduction.request.prompt.contains("Preserved finding."));
+        assert!(
+            !reduction
+                .request
+                .joined_prompt()
+                .contains("Preserved finding.")
+        );
         reduction
             .reply
             .send(Ok(accounted(
@@ -951,7 +1036,7 @@ async fn nested_size_retries_keep_source_order_in_complete_and_partial_reviews()
         let mut client = MockRunClient::new();
         client.expect_submit().returning(move |request| {
             request.provider_call_budget.as_ref().expect("budget").consume()?;
-            if request.prompt.is_reduction() {
+            if request.joined_prompt().is_reduction() {
                 return Ok(accounted(&request, OneShotSubmission {
                     response: AgentResponse::plain(serde_json::json!({
                         "project_impact": [],
@@ -962,16 +1047,16 @@ async fn nested_size_retries_keep_source_order_in_complete_and_partial_reviews()
                     usage: TurnUsage::default(),
                 }));
             }
-            if request.prompt.is_cross_file() {
-                assert!(!request.prompt.contains("Finding a."));
-                assert!(request.prompt.contains(&"a".repeat(100)) || request.prompt.contains(&"b".repeat(100)) || request.prompt.contains(&"c".repeat(100)) || request.prompt.contains(&"d".repeat(100)) || request.prompt.contains(&"e".repeat(100)) || request.prompt.contains(&"f".repeat(100)));
+            if request.joined_prompt().is_cross_file() {
+                assert!(!request.joined_prompt().contains("Finding a."));
+                assert!(request.joined_prompt().contains(&"a".repeat(100)) || request.joined_prompt().contains(&"b".repeat(100)) || request.joined_prompt().contains(&"c".repeat(100)) || request.joined_prompt().contains(&"d".repeat(100)) || request.joined_prompt().contains(&"e".repeat(100)) || request.joined_prompt().contains(&"f".repeat(100)));
                 return Ok(accounted(&request, OneShotSubmission {
                     response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
                     usage: TurnUsage::default(),
                 }));
             }
-            let marker = request.prompt.chars().next().expect("source fragment");
-            if marker < 'e' && request.prompt.len() > 12_000 {
+            let marker = request.joined_prompt().chars().next().expect("source fragment");
+            if marker < 'e' && request.joined_prompt().len() > 12_000 {
                 return Err(OneShotError::new("contextWindowExceeded"));
             }
             if fail_last_retry && marker == 'd' {
@@ -1030,7 +1115,7 @@ async fn batches_original_unicode_diff_then_checks_cross_file_interactions() {
             .consume()?;
         assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
         assert_eq!(request.model, AgentModel::ClaudeSonnet55.as_str());
-        assert!(request.prompt.len() <= PROMPT_BUDGET);
+        assert!(request.joined_prompt().len() <= PROMPT_BUDGET);
         if request.request_kind == AgentRequestKind::UtilityPrompt {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain("Changed source fragments share a workflow."),
@@ -1038,11 +1123,11 @@ async fn batches_original_unicode_diff_then_checks_cross_file_interactions() {
             });
         }
         assert_eq!(request.request_kind, AgentRequestKind::FocusedReview);
-        assert!(request.prompt.contains("Accepted decision"));
+        assert!(request.joined_prompt().contains("Accepted decision"));
         prompts
             .lock()
             .expect("prompts")
-            .push(request.prompt.clone());
+            .push(request.joined_prompt().into_owned());
         Ok(accounted(&request, response()))
     });
 
@@ -1090,8 +1175,8 @@ async fn splits_fencing_overhead_and_provider_size_rejections_without_summaries(
             .as_ref()
             .expect("budget")
             .consume()?;
-        assert!(request.prompt.len() <= PROMPT_BUDGET);
-        if request.prompt.len() > 7_500 {
+        assert!(request.joined_prompt().len() <= PROMPT_BUDGET);
+        if request.joined_prompt().len() > 7_500 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         Ok(accounted(&request, response()))
@@ -1159,7 +1244,7 @@ async fn failed_cross_file_pass_preserves_all_batch_findings() {
     // Arrange
     let mut client = MockRunClient::new();
     client.expect_submit().returning(|request| {
-        if request.prompt.is_cross_file() {
+        if request.joined_prompt().is_cross_file() {
             return Err(OneShotError::new("network timeout"));
         }
         Ok(accounted(&request, response()))
@@ -1195,15 +1280,15 @@ async fn final_reduction_replaces_candidates_and_normalizes_the_complete_review(
                     usage: TurnUsage::default(),
                 });
             }
-            if request.prompt.is_reduction() {
+            if request.joined_prompt().is_reduction() {
                 assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
                 assert_eq!(request.request_kind, AgentRequestKind::FocusedReview);
                 assert_eq!(request.reasoning_level, ReasoningLevel::Medium);
                 assert_eq!(request.model, AgentModel::ClaudeSonnet55.as_str());
-                assert!(request.prompt.contains("Accepted decision"));
-                assert!(request.prompt.contains("diff --git a/source b/source"));
-                assert!(request.prompt.contains("Preserved finding."));
-                assert!(request.prompt.contains("Cross-file candidate."));
+                assert!(request.joined_prompt().contains("Accepted decision"));
+                assert!(request.joined_prompt().contains("diff --git a/source b/source"));
+                assert!(request.joined_prompt().contains("Preserved finding."));
+                assert!(request.joined_prompt().contains("Cross-file candidate."));
                 let suggestions = if no_supported_findings {
                     serde_json::json!([])
                 } else {
@@ -1221,7 +1306,7 @@ async fn final_reduction_replaces_candidates_and_normalizes_the_complete_review(
                     usage: TurnUsage::default(),
                 }));
             }
-            if request.prompt.is_cross_file() {
+            if request.joined_prompt().is_cross_file() {
                 return Ok(accounted(&request, OneShotSubmission {
                     response: AgentResponse::plain(
                         r#"{"project_impact":[],"suggestions":[{"severity":"medium","details":"Cross-file candidate."},{"severity":"medium","details":"Second boundary candidate."}]}"#,
@@ -1277,7 +1362,7 @@ async fn failed_or_invalid_reduction_keeps_candidates_with_coverage_notice() {
     for failure in ["network timeout", "contextWindowExceeded", "invalid", ""] {
         let mut client = MockRunClient::new();
         client.expect_submit().returning(move |request| {
-            if request.prompt.is_reduction() {
+            if request.joined_prompt().is_reduction() {
                 if failure == "invalid" || failure.is_empty() {
                     return Ok(OneShotSubmission {
                         response: AgentResponse::plain(failure),
@@ -1332,7 +1417,7 @@ async fn final_reduction_uses_the_existing_review_deadline() {
         let mut completed_source_calls = 0;
         let reduction = loop {
             let call = pending.recv().await.expect("review call");
-            if call.request.prompt.is_reduction() {
+            if call.request.joined_prompt().is_reduction() {
                 break call;
             }
             let submission = if call.request.request_kind == AgentRequestKind::UtilityPrompt {
@@ -1349,7 +1434,7 @@ async fn final_reduction_uses_the_existing_review_deadline() {
                 .expect("completed candidate");
         };
         assert_eq!(completed_source_calls, 4);
-        assert!(reduction.request.prompt.is_reduction());
+        assert!(reduction.request.joined_prompt().is_reduction());
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(reduction.reply.is_closed());
     };
@@ -1375,15 +1460,15 @@ async fn reduction_respects_remaining_budget_and_never_summarizes_oversized_cand
         client.expect_submit().returning(move |request| {
             let budget = request.provider_call_budget.as_ref().expect("budget");
             budget.consume()?;
-            assert!(!request.prompt.is_reduction());
+            assert!(!request.joined_prompt().is_reduction());
             if request.request_kind == AgentRequestKind::UtilityPrompt {
                 return Ok(OneShotSubmission {
                     response: AgentResponse::plain("Bounded cross-file overview."),
                     usage: TurnUsage::default(),
                 });
             }
-            if request.prompt.is_cross_file() {
-                if !oversized && request.prompt.contains("LAST SOURCE BYTE") {
+            if request.joined_prompt().is_cross_file() {
+                if !oversized && request.joined_prompt().contains("LAST SOURCE BYTE") {
                     while budget.consume().is_ok() {}
                 }
                 return Ok(accounted(&request, response()));
@@ -1577,17 +1662,15 @@ async fn review_with_render(
                 usage: TurnUsage::default(),
             });
         }
-        let accepted = !oversized(&request.prompt);
-        recorded
-            .lock()
-            .expect("prompts")
-            .push((request.prompt.clone(), accepted));
+        let prompt = request.joined_prompt().into_owned();
+        let accepted = !oversized(&prompt);
+        recorded.lock().expect("prompts").push((prompt, accepted));
         if !accepted {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
-        let answer = if request.prompt.is_reduction() {
+        let answer = if request.joined_prompt().is_reduction() {
             format!(r#"{{"project_impact":["{REDUCED_IMPACT}"],"suggestions":[]}}"#)
-        } else if request.prompt.is_cross_file() {
+        } else if request.joined_prompt().is_cross_file() {
             cross_file.to_string()
         } else {
             discovery.to_string()
@@ -1900,7 +1983,10 @@ async fn single_batch_guidance_counts_against_the_budget_before_discovery() {
                 usage: TurnUsage::default(),
             });
         }
-        recorded.lock().expect("prompts").push(request.prompt);
+        recorded
+            .lock()
+            .expect("prompts")
+            .push(request.joined_prompt().into_owned());
         Ok(OneShotSubmission {
             response: AgentResponse::plain(DISCOVERY_REVIEW),
             usage: TurnUsage::default(),
@@ -2133,16 +2219,16 @@ async fn smaller_provider_limit_reduces_history_without_summarizing_diff() {
             .expect("budget")
             .consume()?;
         if request.request_kind == AgentRequestKind::UtilityPrompt {
-            assert!(request.prompt.contains("Accepted decision"));
+            assert!(request.joined_prompt().contains("Accepted decision"));
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain("Accepted decision retained."),
                 usage: TurnUsage::default(),
             });
         }
-        if request.prompt.len() > 2_000 {
+        if request.joined_prompt().len() > 2_000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
-        assert!(request.prompt.contains("ORIGINAL DIFF"));
+        assert!(request.joined_prompt().contains("ORIGINAL DIFF"));
         Ok(OneShotSubmission {
             response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
             usage: TurnUsage::default(),
@@ -2176,7 +2262,7 @@ async fn cross_file_pass_uses_bounded_original_source_without_discarding_finding
             .as_ref()
             .expect("budget")
             .consume()?;
-        assert!(request.prompt.len() <= PROMPT_BUDGET);
+        assert!(request.joined_prompt().len() <= PROMPT_BUDGET);
         if request.request_kind == AgentRequestKind::UtilityPrompt {
             return Ok(OneShotSubmission {
                 response: AgentResponse::plain(
@@ -2185,16 +2271,30 @@ async fn cross_file_pass_uses_bounded_original_source_without_discarding_finding
                 usage: TurnUsage::default(),
             });
         }
-        if request.prompt.is_reduction() {
-            assert_eq!(request.prompt.matches("Large batch impact.").count(), 1000);
-            assert!(request.prompt.contains("Original batch finding."));
-            assert!(request.prompt.contains("Preserved finding."));
+        if request.joined_prompt().is_reduction() {
+            assert_eq!(
+                request
+                    .joined_prompt()
+                    .matches("Large batch impact.")
+                    .count(),
+                1000
+            );
+            assert!(request.joined_prompt().contains("Original batch finding."));
+            assert!(request.joined_prompt().contains("Preserved finding."));
             return Err(OneShotError::new("reduction unavailable"));
         }
-        if request.prompt.is_cross_file() {
-            assert!(request.prompt.contains(&"x".repeat(1000)));
-            assert!(request.prompt.contains("Large batch impact retained"));
-            assert!(request.prompt.contains("Shared cross-file context"));
+        if request.joined_prompt().is_cross_file() {
+            assert!(request.joined_prompt().contains(&"x".repeat(1000)));
+            assert!(
+                request
+                    .joined_prompt()
+                    .contains("Large batch impact retained")
+            );
+            assert!(
+                request
+                    .joined_prompt()
+                    .contains("Shared cross-file context")
+            );
             return Ok(accounted(&request, response()));
         }
         Ok(OneShotSubmission {
@@ -2285,7 +2385,7 @@ async fn cross_file_reduces_history_after_provider_size_rejection() {
                 usage: TurnUsage::default(),
             });
         }
-        if request.prompt.len() > 2000 {
+        if request.joined_prompt().len() > 2000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         Ok(accounted(&request, response()))
@@ -2331,7 +2431,10 @@ async fn shared_cross_file_overview_stays_fenced_after_the_diff() {
                 usage: TurnUsage::default(),
             });
         }
-        observed.lock().expect("prompts").push(request.prompt);
+        observed
+            .lock()
+            .expect("prompts")
+            .push(request.joined_prompt().into_owned());
         Ok(response())
     });
     let budget = ProviderCallBudget::new(8);
@@ -2383,11 +2486,11 @@ async fn hierarchical_reduction_reconciles_all_whole_candidates() {
             .as_ref()
             .expect("budget")
             .consume()?;
-        if request.prompt.len() > 4000 {
+        if request.joined_prompt().len() > 4000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         let suggestions: Vec<_> = (0..4)
-            .filter(|id| request.prompt.contains(&format!("risk-{id}")))
+            .filter(|id| request.joined_prompt().contains(&format!("risk-{id}")))
             .map(|id| serde_json::json!({"severity":"high","details": format!("risk-{id}")}))
             .collect();
         Ok(accounted(
@@ -2464,10 +2567,10 @@ async fn irreducible_final_passes_stop_without_discarding_distinct_evidence() {
     let mut client = MockRunClient::new();
     client.expect_submit().returning(|request| {
         request.provider_call_budget.as_ref().expect("budget").consume()?;
-        if request.prompt.len() > 4000 || request.prompt.is_cross_file() {
+        if request.joined_prompt().len() > 4000 || request.joined_prompt().is_cross_file() {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
-        let suggestions: Vec<_> = (0..4).filter(|id| request.prompt.contains(&format!("risk-{id}")))
+        let suggestions: Vec<_> = (0..4).filter(|id| request.joined_prompt().contains(&format!("risk-{id}")))
             .map(|id| serde_json::json!({"severity":"high","details": format!("risk-{id} {}", "evidence ".repeat(180))})).collect();
         Ok(accounted(&request, OneShotSubmission { response: AgentResponse::plain(serde_json::json!({"project_impact":[],"suggestions":suggestions}).to_string()), usage: TurnUsage::default() }))
     });
@@ -2533,7 +2636,7 @@ async fn reduction_adapts_shared_context_and_headers_to_provider_limits() {
                 usage: TurnUsage::default(),
             });
         }
-        if request.prompt.len() > 1800 {
+        if request.joined_prompt().len() > 1800 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
         Ok(accounted(&request, response()))

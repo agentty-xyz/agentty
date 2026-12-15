@@ -134,6 +134,7 @@ fn utility_request(folder: &Path, budget: Option<ProviderCallBudget>) -> OneShot
         execution_policy: ExecutionPolicy::default(),
         folder: folder.to_path_buf(),
         harness: AgentKind::Harness.to_string(),
+        instruction: None,
         model: MUSE_MODEL.to_string(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "Name this session".to_string(),
@@ -2728,6 +2729,78 @@ fn without_cache_control(value: &Value) -> Value {
             .collect(),
         other => other.clone(),
     }
+}
+
+#[tokio::test]
+async fn claude_utility_sends_the_shared_prompt_as_a_cached_block_before_its_instruction() {
+    // Arrange
+    let server = MockServer::start().await;
+    respond_with_messages(
+        &server,
+        "Shared review prompt",
+        messages_stream(
+            &[json!({"type": "text", "text": json!({"answer": "Done"}).to_string()})],
+            "end_turn",
+        ),
+        1,
+    )
+    .await;
+    let data_root = tempfile::tempdir().expect("data root");
+    let worktree = tempfile::tempdir().expect("worktree");
+    let client = RealOneShotClient::new(None)
+        .with_native_harness(config(data_root.path(), anthropic_environment(&server)));
+    let request = |prompt: &str, instruction: Option<&str>| OneShotRequest {
+        instruction: instruction.map(str::to_string),
+        model: CLAUDE_MODEL.to_string(),
+        prompt: prompt.to_string(),
+        ..utility_request(worktree.path(), None)
+    };
+
+    // Act
+    let split = client
+        .submit(request("Shared review prompt", Some("Reduce review.")))
+        .await;
+    let whole = client
+        .submit(request("Shared review prompt\n\nReduce review.", None))
+        .await;
+
+    // Assert
+    assert!(split.is_ok() && whole.is_ok());
+    let bodies = messages_bodies(&server).await;
+    let split = bodies[0]["messages"][0]["content"]
+        .as_array()
+        .expect("split blocks");
+    let breakpoint = json!({"type": "ephemeral"});
+    assert_eq!(split.len(), 2);
+    assert!(
+        split[0]["text"]
+            .as_str()
+            .is_some_and(|text| text.ends_with("Shared review prompt"))
+    );
+    assert_eq!(split[0]["cache_control"], breakpoint);
+    assert_eq!(split[1]["text"], "Reduce review.");
+    // The two blocks join into exactly the text a whole prompt sends.
+    let whole = &bodies[1]["messages"][0]["content"];
+    assert_eq!(
+        whole[0]["text"].as_str().expect("whole text"),
+        format!(
+            "{}\n\n{}",
+            split[0]["text"].as_str().expect("shared text"),
+            split[1]["text"].as_str().expect("instruction text")
+        )
+    );
+}
+
+/// Returns the JSON bodies of every Messages request `server` received, in
+/// order.
+async fn messages_bodies(server: &MockServer) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok())
+        .collect()
 }
 
 #[tokio::test]

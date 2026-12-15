@@ -226,9 +226,13 @@ files outside the worktree, are left out. A provider size rejection drops the fi
 before history is condensed or the fragment split, and the reduction then leaves them
 out too. Parts split off, the cross-file pass, and the reduction of several batches
 never carry them. Providers that cache the longest matching token prefix can then read
-that shared part instead of processing it again. Anthropic's cache matches only at
-marked content-block boundaries, and each prompt is still one block, so there the later
-passes still write the whole prompt to the cache.
+that shared part instead of processing it again. Each request carries that shared part,
+the changed files' text included, apart from its own review content and instruction
+(`OneShotRequest::instruction`). The native harness sends the two as separate content
+blocks and, on Anthropic, marks a cache breakpoint after the shared one, because that
+cache matches only at marked block boundaries; later passes of the same review read it.
+Backends that take one prompt string receive the two joined by a blank line, byte for
+byte the whole prompt.
 
 ## Lifecycle and Explicit Recovery
 

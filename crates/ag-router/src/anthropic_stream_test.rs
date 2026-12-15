@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use super::{AnthropicBackend, MessagePayload, MessageStream, mark_cache_breakpoints};
 use crate::http::test_support::{is_stalled, stream_events};
 use crate::http::{HttpTransport, RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError};
+use crate::input::{InputBlock, TurnInput};
+use crate::model::{ModelMessage, ModelRequest};
 use crate::provider_spec::{ProviderSpec, WireProtocol};
 use crate::stream::{EventReader as _, ResponseDelta};
 
@@ -455,6 +457,74 @@ fn an_error_event_without_a_type_names_no_status() {
 }
 
 #[test]
+fn marks_the_shared_prefix_of_the_latest_split_input_only() {
+    // Arrange: an earlier split input, then one merged after a plain user
+    // message, whose prefix block lands behind that message's block.
+    let split = |shared: &str, own: &str| {
+        ModelMessage::UserInput(
+            TurnInput::new(vec![
+                InputBlock::Text(shared.to_string()),
+                InputBlock::Text(own.to_string()),
+            ])
+            .expect("valid input")
+            .with_shared_prefix(1),
+        )
+    };
+    let request = ModelRequest::text_chat(
+        "custom/claude",
+        vec![
+            split("Old shared.", "Old own."),
+            ModelMessage::Assistant("Done.".to_string()),
+            ModelMessage::User("Note.".to_string()),
+            split("Shared.", "Own."),
+        ],
+        Vec::new(),
+    );
+    let (mut system, mut messages, shared_prefix) = AnthropicBackend::messages(&request, true);
+
+    // Act
+    mark_cache_breakpoints(&mut [], &mut system, &mut messages, shared_prefix);
+
+    // Assert
+    let breakpoint = json!({"type": "ephemeral"});
+    assert_eq!(messages[0].content[0].get("cache_control"), None);
+    assert_eq!(
+        messages[2].content,
+        [
+            json!({"type": "text", "text": "Note."}),
+            json!({"type": "text", "text": "Shared.", "cache_control": breakpoint}),
+            json!({"type": "text", "text": "Own.", "cache_control": breakpoint}),
+        ]
+    );
+}
+
+#[test]
+fn a_shared_prefix_that_ends_the_message_takes_one_breakpoint() {
+    // Arrange: a blank own block is not sent, so the prefix ends the input.
+    let input = TurnInput::new(vec![
+        InputBlock::Text("Shared.".to_string()),
+        InputBlock::Text(" ".to_string()),
+    ])
+    .expect("valid input")
+    .with_shared_prefix(1);
+    let request = ModelRequest::text_chat(
+        "custom/claude",
+        vec![ModelMessage::UserInput(input)],
+        Vec::new(),
+    );
+    let (mut system, mut messages, shared_prefix) = AnthropicBackend::messages(&request, true);
+
+    // Act
+    mark_cache_breakpoints(&mut [], &mut system, &mut messages, shared_prefix);
+
+    // Assert
+    assert_eq!(
+        messages[0].content,
+        [json!({"type": "text", "text": "Shared.", "cache_control": {"type": "ephemeral"}})]
+    );
+}
+
+#[test]
 fn marks_the_last_message_block_before_trailing_thinking() {
     // Arrange
     let thinking = json!({"type": "thinking", "thinking": "", "signature": "sig"});
@@ -464,7 +534,7 @@ fn marks_the_last_message_block_before_trailing_thinking() {
     }];
 
     // Act
-    mark_cache_breakpoints(&mut [], &mut [], &mut messages);
+    mark_cache_breakpoints(&mut [], &mut [], &mut messages, None);
 
     // Assert
     assert_eq!(

@@ -41,6 +41,7 @@ fn request() -> OneShotRequest {
         child_pid: None,
         folder: PathBuf::from("."),
         harness: "claude".into(),
+        instruction: None,
         model: "fixture".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: String::new(),

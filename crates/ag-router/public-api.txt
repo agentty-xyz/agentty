@@ -1055,6 +1055,8 @@ pub const ag_router::TurnInput::MAX_TOTAL_IMAGE_BYTES: usize
 pub fn ag_router::TurnInput::blocks(&self) -> &[ag_router::InputBlock]
 pub fn ag_router::TurnInput::has_images(&self) -> bool
 pub fn ag_router::TurnInput::new(alloc::vec::Vec<ag_router::InputBlock>) -> core::result::Result<Self, ag_router::InputError>
+pub fn ag_router::TurnInput::shared_prefix(&self) -> usize
+pub fn ag_router::TurnInput::with_shared_prefix(self, usize) -> Self
 impl core::clone::Clone for ag_router::TurnInput
 pub fn ag_router::TurnInput::clone(&self) -> Self
 impl core::cmp::Eq for ag_router::TurnInput

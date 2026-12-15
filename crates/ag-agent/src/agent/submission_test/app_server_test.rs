@@ -39,7 +39,7 @@ async fn test_submit_one_shot_with_app_server_client_returns_protocol_response()
                 AgentRequestKind::UtilityPrompt
             ));
             assert_eq!(request.permission_mode, PermissionMode::ReadOnly);
-            assert_eq!(request.prompt.text, "Generate title");
+            assert_eq!(request.prompt.text, "Generate title\n\nKeep it short");
             assert_eq!(request.speed_mode, SpeedMode::Fast);
 
             Box::pin(async move {
@@ -74,6 +74,7 @@ async fn test_submit_one_shot_with_app_server_client_returns_protocol_response()
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: Some("Keep it short".to_string()),
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),
@@ -150,6 +151,7 @@ async fn test_submit_one_shot_with_app_server_client_clears_pid_after_turn_failu
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: None,
             child_pid: Some(Arc::clone(&child_pid)),
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),
@@ -223,6 +225,7 @@ async fn one_shot_app_server_repair_preserves_permissions_and_conversation() {
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Antigravity).to_string(),
+            instruction: None,
             child_pid: None,
             folder: folder.path().to_owned(),
             model: AgentModel::Gemini4Argon.as_str().to_string(),
@@ -300,6 +303,7 @@ async fn test_submit_one_shot_with_app_server_client_rejects_plain_text_utility_
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),
@@ -362,6 +366,7 @@ async fn test_submit_one_shot_with_app_server_client_rejects_plain_text_non_util
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),
@@ -450,6 +455,7 @@ async fn test_submit_one_shot_with_app_server_client_sends_images_only_initially
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             provider_call_budget: None,
             harness: (AgentKind::Codex).to_string(),
+            instruction: None,
             child_pid: None,
             folder: temp_directory.path().to_path_buf(),
             model: model_fixture::CODEX_MODEL.as_str().to_string(),

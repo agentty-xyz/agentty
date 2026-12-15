@@ -6,7 +6,7 @@ use std::pin::pin;
 use ag_contracts::{
     AgentDefinitionPromptUpdate, OneShotRequest, OneShotSubmission, ProviderCallBudget, TurnEvent,
 };
-use ag_harness::{RunError, RunOutput, Unsettled};
+use ag_harness::{RunError, RunOutput, TurnInput, Unsettled};
 use ag_protocol::{
     AgentResponse, ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPromptAttachment,
 };
@@ -189,9 +189,15 @@ pub(crate) async fn run_one_shot(
         workspace_root: uses_workspace.then_some(&request.folder),
     }
     .render()?;
+    // The rendered contract only precedes the prompt, so the instruction
+    // after it joins exactly as `joined_prompt` would render whole.
+    let input = match request.instruction {
+        Some(instruction) => TurnInput::with_shared_text(prompt, instruction),
+        None => TurnInput::text(prompt),
+    };
     let meter = UsageMeter::new(&selection, &environment, running_model);
     charge_run(request.provider_call_budget.as_ref())?;
-    let run_request = options.with_cost_cap(config.cost_cap()).request(prompt);
+    let run_request = options.with_cost_cap(config.cost_cap()).request(input);
     let (stream, handle) = harness.run(run_request).into_parts();
     let cancel = handle.cancel_token();
     let mut outcome = pin!(handle.outcome());

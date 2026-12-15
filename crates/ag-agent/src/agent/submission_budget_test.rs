@@ -25,6 +25,7 @@ fn request(limit: usize) -> OneShotRequest {
         attachments: Vec::new(),
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         harness: (AgentKind::Codex).to_string(),
+        instruction: None,
         child_pid: None,
         folder: PathBuf::from("."),
         model: model_fixture::CODEX_MODEL.as_str().to_string(),

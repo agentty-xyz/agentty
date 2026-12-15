@@ -287,7 +287,7 @@ async fn execute_one_shot_app_server_turns(
         agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
         prompt: ag_protocol::TurnPrompt {
             attachments: request.attachments.clone(),
-            ..ag_protocol::TurnPrompt::from_agent_data(request.prompt.clone())
+            ..ag_protocol::TurnPrompt::from_agent_data(request.joined_prompt().into_owned())
         },
         request_kind: request.request_kind.clone(),
         replay_transcript: None,
@@ -356,8 +356,9 @@ async fn submit_one_shot_with_backend(
     let model = request.model.clone();
     let request_kind = request.request_kind.clone();
     let folder = request.folder.clone();
+    let prompt = request.joined_prompt().into_owned();
     let parsed_response =
-        execute_one_shot_command(backend, agent_kind, &request.prompt, request.clone()).await?;
+        execute_one_shot_command(backend, agent_kind, &prompt, request.clone()).await?;
     let (agent_response, repair_response) =
         match parse_one_shot_response(&parsed_response.content, protocol_profile) {
             Ok(response) => (response, None),

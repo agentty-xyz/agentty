@@ -62,14 +62,14 @@ impl ReviewResumeClient {
     }
 
     fn cacheable(request: &OneShotRequest, answer: &str) -> bool {
+        let prompt = request.joined_prompt();
         match request.request_kind {
             AgentRequestKind::FocusedReview => serde_json::from_str::<FocusedReview>(answer)
                 .is_ok_and(|review| {
-                    super::review_prompt::reduction_candidate_count(&request.prompt)
+                    super::review_prompt::reduction_candidate_count(&prompt)
                         .is_none_or(|count| review.validate_candidate_decisions(count).is_ok())
                 }),
-            AgentRequestKind::UtilityPrompt => request
-                .prompt
+            AgentRequestKind::UtilityPrompt => prompt
                 .split_once("Keep answer within ")
                 .and_then(|(_, suffix)| suffix.split_whitespace().next())
                 .and_then(|limit| limit.parse::<usize>().ok())
@@ -82,6 +82,8 @@ impl ReviewResumeClient {
 #[async_trait]
 impl RunClient for ReviewResumeClient {
     async fn submit(&self, request: OneShotRequest) -> Result<OneShotSubmission, OneShotError> {
+        // The joined prompt keeps checkpoints of passes whose instruction
+        // now travels apart from the shared review prompt under their keys.
         let key = format!(
             "{:?}\n{}\n{}\n{:?}\n{:?}\n{:?}\n{}",
             request.request_kind,
@@ -90,7 +92,7 @@ impl RunClient for ReviewResumeClient {
             request.reasoning_level,
             request.speed_mode,
             request.permission_mode,
-            request.prompt
+            request.joined_prompt()
         );
         if let Some(saved) = self
             .repositories

@@ -1695,6 +1695,94 @@ async fn marks_the_shared_first_system_block_within_four_breakpoints() -> Result
 }
 
 #[tokio::test]
+async fn marks_the_shared_prefix_of_user_input_in_the_tools_slot_when_four_are_taken()
+-> Result<(), Box<dyn Error>> {
+    // Arrange
+    let prompted = server(400, "{}").await;
+    let lone = server(400, "{}").await;
+    let unmarked = server(400, "{}").await;
+    let tool = ToolDefinition::new(
+        "read",
+        "Read one file.",
+        json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    );
+    let request = || -> Result<ModelRequest, Box<dyn Error>> {
+        let input = TurnInput::new(vec![
+            InputBlock::Text("Shared review prompt.".to_string()),
+            InputBlock::Text("Reduce review: 2 candidates.".to_string()),
+        ])?
+        .with_shared_prefix(1);
+
+        Ok(ModelRequest::chat(
+            "custom/claude",
+            vec![
+                ModelMessage::System("Shared project instructions.".to_string()),
+                ModelMessage::UserInput(input),
+            ],
+            vec![tool.clone()],
+            conformance::format()?,
+        ))
+    };
+    let forced = custom(&lone)
+        .with_reasoning(ReasoningMapping::None)
+        .with_structured_output(StructuredOutputMode::ForcedTool);
+
+    // Act
+    let _ = Router::new([custom(&prompted).with_reasoning(ReasoningMapping::None)])
+        .expect("router builds")
+        .execute(request()?)
+        .await;
+    let _ = Router::new([forced])
+        .expect("router builds")
+        .execute(request()?)
+        .await;
+    let _ = Router::new([custom(&unmarked)
+        .with_reasoning(ReasoningMapping::None)
+        .with_cache_breakpoints(false)])
+    .expect("router builds")
+    .execute(request()?)
+    .await;
+
+    // Assert: with two `system` blocks, the shared prefix takes the tools
+    // breakpoint; with one, every breakpoint fits.
+    let breakpoint = json!({"type": "ephemeral"});
+    let shared = json!({
+        "type": "text",
+        "text": "Shared review prompt.",
+        "cache_control": breakpoint,
+    });
+    let instruction = json!({
+        "type": "text",
+        "text": "Reduce review: 2 candidates.",
+        "cache_control": breakpoint,
+    });
+    let prompted = received_body(&prompted).await?;
+    assert_eq!(
+        prompted["messages"][0]["content"],
+        json!([shared, instruction])
+    );
+    assert_eq!(prompted["system"][0]["cache_control"], breakpoint);
+    assert_eq!(prompted["system"][1]["cache_control"], breakpoint);
+    assert_eq!(prompted["tools"][0].get("cache_control"), None);
+    assert_eq!(prompted.to_string().matches("cache_control").count(), 4);
+    let lone = received_body(&lone).await?;
+    assert_eq!(lone["messages"][0]["content"], json!([shared, instruction]));
+    assert_eq!(lone["system"][0]["cache_control"], breakpoint);
+    assert_eq!(lone["tools"][1]["cache_control"], breakpoint);
+    assert_eq!(lone.to_string().matches("cache_control").count(), 4);
+    let unmarked = received_body(&unmarked).await?;
+    assert_eq!(
+        unmarked["messages"][0]["content"],
+        json!([{
+            "type": "text",
+            "text": "Shared review prompt.\n\nReduce review: 2 candidates.",
+        }])
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn marks_cache_breakpoints_only_while_the_policy_asks_for_them() -> Result<(), Box<dyn Error>>
 {
     // Arrange

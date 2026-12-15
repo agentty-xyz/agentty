@@ -24,10 +24,15 @@ const TEXT_BLOCK_SEPARATOR: &str = "\n\n";
 /// Text-only input keeps the existing text contract: it is normalized to one
 /// text message, ordered text blocks joined by a blank line, so stored
 /// history and host-request fingerprints stay identical to plain-string
-/// prompts. Image-bearing input preserves its exact block order.
+/// prompts. Image-bearing input preserves its exact block order, and so
+/// does input whose first block is a shared prefix
+/// ([`Self::with_shared_text`]): a model that caches at content-block
+/// boundaries reads that prefix from its cache when another request
+/// repeated it, and any other model receives the joined text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TurnInput {
     blocks: Vec<InputBlock>,
+    shared_prefix: usize,
 }
 
 impl TurnInput {
@@ -44,6 +49,25 @@ impl TurnInput {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
             blocks: vec![InputBlock::Text(text.into())],
+            shared_prefix: 0,
+        }
+    }
+
+    /// Creates text-only input whose `shared` text other requests repeat
+    /// before text of their own, followed by this request's `own` text.
+    ///
+    /// Its joined text is `shared`, a blank line, and `own`, as for any
+    /// two text blocks; a model that caches at content-block boundaries
+    /// receives the two as separate blocks and marks `shared` for caching.
+    /// Context compaction joins the blocks of such input with a space
+    /// instead.
+    pub fn with_shared_text(shared: impl Into<String>, own: impl Into<String>) -> Self {
+        Self {
+            blocks: vec![
+                InputBlock::Text(shared.into()),
+                InputBlock::Text(own.into()),
+            ],
+            shared_prefix: 1,
         }
     }
 
@@ -73,7 +97,10 @@ impl TurnInput {
                 });
             }
         }
-        let input = Self { blocks };
+        let input = Self {
+            blocks,
+            shared_prefix: 0,
+        };
         if input.retained_bytes() > Self::MAX_ENCODED_BYTES {
             return Err(TurnInputError::EncodedInputTooLarge {
                 limit: Self::MAX_ENCODED_BYTES,
@@ -111,13 +138,27 @@ impl TurnInput {
         joined
     }
 
+    /// Returns how many leading blocks other requests share; `0` when none
+    /// do.
+    #[cfg(any(
+        feature = "providers-anthropic",
+        feature = "providers-compat",
+        feature = "providers-openai"
+    ))]
+    pub(crate) fn shared_prefix(&self) -> usize {
+        self.shared_prefix
+    }
+
     /// Converts this input into its canonical user message.
     ///
     /// Text-only input normalizes to [`ModelMessage::User`]; image-bearing
-    /// input keeps its exact blocks in [`ModelMessage::UserInput`]. Stores
-    /// persist exactly this message for the current turn.
+    /// input and input with a shared prefix keep their exact blocks in
+    /// [`ModelMessage::UserInput`]. The shared prefix is a caching hint that
+    /// `StoredTurnInput` does not persist: text-only input reloaded from
+    /// SQLite becomes one joined [`ModelMessage::User`], while `MemoryStore`
+    /// returns the message as it was stored.
     pub fn into_user_message(self) -> ModelMessage {
-        if self.has_images() {
+        if self.has_images() || self.shared_prefix > 0 {
             ModelMessage::UserInput(self)
         } else {
             ModelMessage::User(self.joined_text())
@@ -138,7 +179,10 @@ impl TurnInput {
             })
             .collect();
 
-        Self { blocks }
+        Self {
+            blocks,
+            shared_prefix: 0,
+        }
     }
 
     /// Returns the deterministic encoded size: text bytes plus each image's
@@ -375,7 +419,10 @@ impl StoredTurnInput {
             .map(StoredInputBlock::into_block)
             .collect::<Result<Vec<_>, _>>()?;
 
-        Ok(TurnInput { blocks })
+        Ok(TurnInput {
+            blocks,
+            shared_prefix: 0,
+        })
     }
 }
 

@@ -85,6 +85,7 @@ impl GraphNodeRunner for GraphUtilityRunner {
                     execution_policy: ag_contracts::ExecutionPolicy::default(),
                     folder: folder.clone(),
                     harness: node.agent.kind().to_string(),
+                    instruction: None,
                     model: node.agent.model().as_str().into(),
                     permission_mode: request.permission_mode,
                     prompt: prompt.text,

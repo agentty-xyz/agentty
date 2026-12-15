@@ -72,6 +72,7 @@ pub(super) async fn decide<Reply>(
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             folder: folder.to_path_buf(),
             harness: agent.kind().to_string(),
+            instruction: None,
             model: agent.model().as_str().to_string(),
             permission_mode: ag_contracts::PermissionMode::ReadOnly,
             prompt,

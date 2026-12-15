@@ -26,6 +26,7 @@ fn request() -> OneShotRequest {
         child_pid: None,
         folder: ".".into(),
         harness: "codex".into(),
+        instruction: None,
         model: "model".into(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "original batch".into(),
@@ -146,6 +147,73 @@ async fn resumes_successful_calls_across_clients_and_invalidates_changed_input()
         cached.response.answer,
         r#"{"project_impact":[],"suggestions":[]}"#
     );
+}
+
+#[tokio::test]
+async fn a_pass_sent_with_its_instruction_apart_reuses_the_checkpoint_of_its_joined_prompt() {
+    // Arrange: a checkpoint saved for the reduce pass sent as one prompt.
+    let database = Database::in_memory().await.expect("database");
+    let project = database
+        .projects()
+        .upsert_project("project", None)
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("session", "model", "main", "Review", project)
+        .await
+        .expect("session");
+    let answer = r#"{"project_impact":[],"suggestions":[],"candidate_decisions":[{"candidate_index":0,"suggestion_index":null,"reason":"Source rejects it"}]}"#;
+    let mut worker = MockRunClient::new();
+    worker.expect_submit().times(1).returning(move |_| {
+        Ok(OneShotSubmission {
+            response: AgentResponse::plain(answer),
+            usage: TurnUsage::default(),
+        })
+    });
+    let worker = Arc::new(worker);
+    let mut joined = request();
+    joined.prompt = reduction_prompt("Verify source");
+    let mut split = request();
+    split.prompt = "Verify source".into();
+    split.instruction = Some(
+        joined
+            .prompt
+            .strip_prefix("Verify source\n\n")
+            .expect("reduce trailer")
+            .to_string(),
+    );
+    ReviewResumeClient::new(
+        worker.clone(),
+        &database,
+        "session",
+        1,
+        "history",
+        uuid::Uuid::new_v4(),
+    )
+    .await
+    .expect("review admission")
+    .submit(joined)
+    .await
+    .expect("original");
+
+    // Act
+    let resumed = ReviewResumeClient::new(
+        worker,
+        &database,
+        "session",
+        1,
+        "history",
+        uuid::Uuid::new_v4(),
+    )
+    .await
+    .expect("review admission")
+    .submit(split)
+    .await
+    .expect("resumed");
+
+    // Assert: the worker ran once; the split request read the checkpoint.
+    assert_eq!(resumed.response.answer, answer);
 }
 
 #[test]
@@ -446,15 +514,11 @@ async fn budget_retries_advance_past_cached_size_rejections_and_completed_batche
             .as_ref()
             .expect("budget")
             .consume()?;
-        if request.prompt.len() > 8000 {
+        let prompt = request.joined_prompt().into_owned();
+        if prompt.len() > 8000 {
             return Err(OneShotError::new("contextWindowExceeded"));
         }
-        assert!(
-            successful
-                .lock()
-                .expect("successful calls")
-                .insert(request.prompt)
-        );
+        assert!(successful.lock().expect("successful calls").insert(prompt));
         Ok(OneShotSubmission {
             response: AgentResponse::plain(r#"{"project_impact":[],"suggestions":[]}"#),
             usage: TurnUsage::default(),

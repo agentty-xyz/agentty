@@ -67,6 +67,22 @@ async fn default_submit_cancellable_prefers_cancellation_and_otherwise_submits()
     assert_eq!(client.0.load(Ordering::SeqCst), 1);
 }
 
+#[test]
+fn joined_prompt_appends_the_instruction_after_a_blank_line() {
+    // Arrange
+    let plain = request();
+    let mut instructed = request();
+    instructed.instruction = Some("Answer briefly.".to_string());
+
+    // Act
+    let plain_text = plain.joined_prompt();
+    let instructed_text = instructed.joined_prompt();
+
+    // Assert
+    assert_eq!(plain_text, "Summarize changes");
+    assert_eq!(instructed_text, "Summarize changes\n\nAnswer briefly.");
+}
+
 fn request() -> OneShotRequest {
     OneShotRequest {
         activity_tx: None,
@@ -75,6 +91,7 @@ fn request() -> OneShotRequest {
         execution_policy: ExecutionPolicy::default(),
         folder: PathBuf::from("."),
         harness: "codex".to_string(),
+        instruction: None,
         model: "gpt-6.1-sol".to_string(),
         permission_mode: PermissionMode::default(),
         prompt: "Summarize changes".to_string(),

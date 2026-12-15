@@ -705,6 +705,7 @@ async fn generate_inner(
             execution_policy: ag_contracts::ExecutionPolicy::default(),
             folder,
             harness: state.agent.kind().to_string(),
+            instruction: None,
             model: state.agent.model().as_str().into(),
             permission_mode: PermissionMode::ReadOnly,
             prompt: prompt.text,

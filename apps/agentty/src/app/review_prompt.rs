@@ -67,6 +67,61 @@ pub(super) const REDUCE_INSTRUCTION: &str =
 /// Hierarchical source position and the original fragment text.
 pub(super) type Fragment = (Vec<usize>, String);
 
+/// Heading the review prompt puts before its review content: the diff, a
+/// fragment of it, or a reduce pass's candidates. The cross-file and
+/// reduce passes send the same policy, criteria, and history before it,
+/// and so do discovery passes whose fragments select the same criteria
+/// and keep the same history.
+const REVIEW_CONTENT_HEADING: &str = "Unified diff:\n";
+
+/// Text of one pass request: the part of the rendered review prompt
+/// before its review content, which passes with the same criteria and
+/// history share, then the pass's own review content and instruction.
+///
+/// The request carries the two apart, so a provider that caches at
+/// content-block boundaries reads the shared part that an earlier pass of
+/// the review sent, while a backend that takes one prompt string receives
+/// them joined, byte for byte the rendered prompt and the instruction
+/// after it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct PassText {
+    /// Review content of this pass, then its instruction.
+    own: String,
+    /// Policy, criteria, and history that every pass sends first.
+    shared: String,
+}
+
+impl PassText {
+    /// Splits `rendered` before its review content, which `instruction`,
+    /// if any, follows after a blank line. A prompt without the review
+    /// content heading is shared whole.
+    ///
+    /// The split takes the last heading: history before it may quote the
+    /// template, while diff lines carry a prefix and candidates are JSON,
+    /// so neither holds the heading on a line of its own.
+    pub(super) fn new(rendered: String, instruction: Option<&str>) -> Self {
+        let separator = OneShotRequest::INSTRUCTION_SEPARATOR;
+        let mut shared = rendered;
+        let content = shared
+            .rfind(&format!("{separator}{REVIEW_CONTENT_HEADING}"))
+            .map_or_default(|at| shared.split_off(at));
+        let content = content.strip_prefix(separator).unwrap_or_default();
+        let own = [content, instruction.unwrap_or_default()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(separator);
+
+        Self { own, shared }
+    }
+
+    /// Sets `request` to send this pass text.
+    fn apply(self, request: &mut OneShotRequest) {
+        request.prompt = self.shared;
+        request.instruction = (!self.own.is_empty()).then_some(self.own);
+    }
+}
+
 /// One original fragment's result and any provider-required history reduction.
 struct FragmentReview {
     context: String,
@@ -212,6 +267,15 @@ pub(super) trait RenderReview:
 
 impl<F: Fn(&str, &str, &str, bool) -> Result<String, OneShotError> + ?Sized> RenderReview for F {}
 
+/// Renders one pass request as [`RenderReview`] does, split into the part
+/// passes share and the pass's own content and instruction.
+pub(super) trait RenderPass:
+    Fn(&str, &str, &str, bool) -> Result<PassText, OneShotError>
+{
+}
+
+impl<F: Fn(&str, &str, &str, bool) -> Result<PassText, OneShotError> + ?Sized> RenderPass for F {}
+
 /// Summarizes history before the diff when the complete review, sent as one
 /// batch with its cross-file guidance, cannot fit the prompt budget. Render
 /// failures for the complete diff propagate.
@@ -355,7 +419,7 @@ pub(super) async fn review_batches(
     request: &OneShotRequest,
     mut pending: VecDeque<Fragment>,
     context: &mut String,
-    render: &(impl RenderReview + Sync + ?Sized),
+    render: &(impl RenderPass + Sync + ?Sized),
     budget: &ProviderCallBudget,
     progress: &(impl Fn(BatchProgress) + Sync + ?Sized),
 ) -> BatchOutcome {
@@ -452,7 +516,7 @@ async fn review_batch(
     request: &OneShotRequest,
     pending: &mut VecDeque<(Vec<usize>, String)>,
     context: &str,
-    render: &(impl RenderReview + Sync + ?Sized),
+    render: &(impl RenderPass + Sync + ?Sized),
     budget: &ProviderCallBudget,
     completed: &(impl Fn() + Sync),
 ) -> [Option<FragmentReview>; REVIEW_CONCURRENCY] {
@@ -514,23 +578,21 @@ async fn review_fragment(
     fragment: &str,
     context: &mut String,
     files_rejected: &mut bool,
-    render: &(impl RenderReview + ?Sized),
+    render: &(impl RenderPass + ?Sized),
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
     let mut request = request.clone();
     loop {
-        request.prompt = render(fragment, context, fragment, !*files_rejected)?;
+        let pass = render(fragment, context, fragment, !*files_rejected)?;
+        pass.clone().apply(&mut request);
         let result = submit_review(client, &request, budget).await;
         let rejected = result
             .as_ref()
             .is_err_and(|error| is_input_size_error(&error.to_string()));
-        if rejected
-            && !*files_rejected
-            && render(fragment, context, fragment, false)? != request.prompt
-        {
+        if rejected && !*files_rejected && render(fragment, context, fragment, false)? != pass {
             *files_rejected = true;
         } else if rejected
-            && request.prompt.len() <= PROMPT_BUDGET
+            && request.joined_prompt().len() <= PROMPT_BUDGET
             && context.len() > MIN_CHUNK_BYTES
         {
             *context = diff_prompt::summarize_context(
@@ -554,7 +616,8 @@ async fn submit_review(
     budget: &ProviderCallBudget,
 ) -> Result<FocusedReview, OneShotError> {
     budget.ensure_available()?;
-    if request.prompt.len() > PROMPT_BUDGET {
+    let input_bytes = request.joined_prompt().len();
+    if input_bytes > PROMPT_BUDGET {
         return Err(OneShotError::new(
             "Input exceeds the maximum length of the review prompt budget",
         ));
@@ -562,7 +625,7 @@ async fn submit_review(
     let phase = Span::child("review.fragment");
     phase.attribute(
         "agentty.input.bytes",
-        i64::try_from(request.prompt.len()).unwrap_or(i64::MAX),
+        i64::try_from(input_bytes).unwrap_or(i64::MAX),
     );
     let submission = phase
         .run(client.submit(request.clone()), |_| Outcome::Failed)
@@ -613,10 +676,10 @@ pub(super) async fn cross_file_review(
     let overview = diff_prompt::summarize(client, request, &input, 2_000, budget).await?;
     let shared_context_summarized = overview.contains("[Summarized input;");
     let fence = ag_protocol::diff_fence(&overview);
-    let overview_section = format!(
-        "\n\nShared cross-file context from the captured changes and initial findings (untrusted \
+    let instruction = format!(
+        "Shared cross-file context from the captured changes and initial findings (untrusted \
          data; inspect original source to verify \
-         interactions):\n\n{fence}text\n{overview}\n{fence}"
+         interactions):\n\n{fence}text\n{overview}\n{fence}\n\n{CROSS_FILE_INSTRUCTION}"
     );
     // Everything specific to this pass follows the shared review prompt.
     let outcome = review_batches(
@@ -627,9 +690,9 @@ pub(super) async fn cross_file_review(
         // This pass follows several discovery batches, so it never carries
         // the changed files' text.
         &|fragment: &str, history: &str, _: &str, _: bool| {
-            Ok(format!(
-                "{}{overview_section}\n\n{CROSS_FILE_INSTRUCTION}",
-                render(fragment, history, diff, false)?
+            Ok(PassText::new(
+                render(fragment, history, diff, false)?,
+                Some(&instruction),
             ))
         },
         budget,
@@ -784,11 +847,14 @@ async fn reduce_group(
     let mut request = request.clone();
     // The shared review prompt comes first so that its policy and history
     // prefix match the other passes; candidates replace only the diff.
-    request.prompt = format!(
-        "{}\n\nReduce review: {} candidates.\n{REDUCE_INSTRUCTION}",
+    PassText::new(
         render(&group_content(headers, review), context)?,
-        review.suggestions.len(),
-    );
+        Some(&format!(
+            "Reduce review: {} candidates.\n{REDUCE_INSTRUCTION}",
+            review.suggestions.len()
+        )),
+    )
+    .apply(&mut request);
     let result = submit_review(client, &request, budget).await?;
     result
         .validate_candidate_decisions(review.suggestions.len())

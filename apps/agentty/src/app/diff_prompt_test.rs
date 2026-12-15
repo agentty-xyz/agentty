@@ -25,6 +25,7 @@ fn request() -> OneShotRequest {
         execution_policy: ag_contracts::ExecutionPolicy::default(),
         provider_call_budget: Some(ag_contracts::ProviderCallBudget::new(MAX_PROVIDER_CALLS)),
         harness: (AgentKind::Claude).to_string(),
+        instruction: None,
         child_pid: None,
         folder: PathBuf::from("."),
         model: AgentModel::ClaudeSonnet55.as_str().to_string(),
@@ -41,6 +42,34 @@ fn answer(text: &str) -> OneShotSubmission {
         response: AgentResponse::plain(text),
         usage: TurnUsage::default(),
     }
+}
+
+#[tokio::test]
+async fn a_summary_drops_the_instruction_of_the_review_pass_it_starts_from() {
+    // Arrange
+    let mut client = MockRunClient::new();
+    client.expect_submit().times(1).returning(|request| {
+        assert_eq!(request.instruction, None);
+        assert!(request.prompt.contains("SOURCE"));
+
+        Ok(answer("short"))
+    });
+    let mut pass = request();
+    pass.prompt = "Shared review prompt".to_string();
+    pass.instruction = Some("Reduce review: 1 candidates.".to_string());
+
+    // Act
+    let summary = summarize(
+        &client,
+        &pass,
+        &format!("{}SOURCE", "x".repeat(5000)),
+        2000,
+        pass.provider_call_budget.as_ref().expect("shared budget"),
+    )
+    .await;
+
+    // Assert
+    assert!(summary.expect("summary").ends_with("short"));
 }
 
 #[tokio::test]

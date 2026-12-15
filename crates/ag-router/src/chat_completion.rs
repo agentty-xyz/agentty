@@ -426,7 +426,13 @@ impl<'spec> ChatCompletionBackend<'spec> {
                     });
                 }
                 model::ModelMessage::UserInput(input) => {
-                    messages.push(self.user_input_message(input)?);
+                    messages.push(match input.split_text() {
+                        Some(content) => ChatCompletionMessagePayload::Text {
+                            content,
+                            role: "user",
+                        },
+                        None => self.user_input_message(input)?,
+                    });
                 }
                 model::ModelMessage::AssistantToolCall(call) => {
                     messages.push(self.assistant_tool_call_message(std::slice::from_ref(call)));

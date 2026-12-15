@@ -90,7 +90,7 @@ fn result(call_id: &str) -> ModelMessage {
 /// messages of `messages` send, each in order.
 fn sent_call_ids(messages: Vec<ModelMessage>) -> (Vec<String>, Vec<String>) {
     let request = ModelRequest::text_chat("anthropic/claude", messages, Vec::new());
-    let (_, payload) = AnthropicBackend::messages(&request);
+    let (_, payload, _) = AnthropicBackend::messages(&request, true);
     let blocks: Vec<Value> = payload
         .iter()
         .flat_map(|message| message.content.iter().cloned())

@@ -5,8 +5,9 @@
 //! consecutive messages of one role merge into one message, and turn
 //! instructions become a user text block under the shared instructions
 //! heading. Unless the policy turns it off, the last tool definition, the
-//! first and last `system` blocks, and the last message's last block that
-//! is not signed thinking carry a `cache_control` breakpoint, so a request
+//! first and last `system` blocks, the last block of a user input's shared
+//! prefix, and the last message's last block that is not signed thinking
+//! carry a `cache_control` breakpoint, at most four in all, so a request
 //! that repeats an earlier request's prefix reads it from the prompt cache.
 //!
 //! The output schema is stated in a last `system` block by default
@@ -100,6 +101,8 @@ const ERROR_STATUSES: [(&str, u16); 10] = [
 const REPLAYED_BLOCK_TYPES: [&str; 4] = ["redacted_thinking", "text", "thinking", "tool_use"];
 /// Signed reasoning block types, replayed verbatim.
 const THINKING_BLOCK_TYPES: [&str; 2] = ["redacted_thinking", "thinking"];
+/// Most `cache_control` breakpoints the API accepts in one request.
+const MAX_CACHE_BREAKPOINTS: usize = 4;
 /// Header listing the beta features a request opts into.
 const BETA_HEADER: &str = "anthropic-beta";
 /// Beta that lets a request set `thinking.block_binding`.
@@ -215,7 +218,8 @@ impl<'spec> AnthropicBackend<'spec> {
 
             choice
         });
-        let (mut system, mut messages) = Self::messages(request);
+        let marks_cache = self.policy.cache_breakpoints == CacheBreakpoints::Marked;
+        let (mut system, mut messages, shared_prefix) = Self::messages(request, marks_cache);
         if let Some(format) = request
             .response_format
             .as_ref()
@@ -226,8 +230,8 @@ impl<'spec> AnthropicBackend<'spec> {
                 format.schema().value()
             )));
         }
-        if self.policy.cache_breakpoints == CacheBreakpoints::Marked {
-            mark_cache_breakpoints(&mut tools, &mut system, &mut messages);
+        if marks_cache {
+            mark_cache_breakpoints(&mut tools, &mut system, &mut messages, shared_prefix);
         }
         let thinking = self.thinking(effort.is_some(), &messages);
         let sends_thinking = thinking.is_some();
@@ -419,11 +423,21 @@ impl<'spec> AnthropicBackend<'spec> {
         }
     }
 
-    /// Returns the `system` blocks and the messages of `request`.
-    fn messages(request: &model::ModelRequest) -> (Vec<Value>, Vec<MessagePayload>) {
+    /// Returns the `system` blocks and the messages of `request`, with the
+    /// position of the last shared-prefix block of the latest user input
+    /// that has one.
+    ///
+    /// A request that `marks_cache` sends user input with a shared prefix
+    /// as its own blocks; any other sends its text-only input as one block,
+    /// exactly as if it had never been split.
+    fn messages(
+        request: &model::ModelRequest,
+        marks_cache: bool,
+    ) -> (Vec<Value>, Vec<MessagePayload>, Option<BlockPosition>) {
         let ids = SentCallIds::new(request.messages(), CallIdRule::Anthropic);
         let mut system = Vec::new();
         let mut messages = Vec::with_capacity(request.messages().len());
+        let mut shared_prefix = None;
         for message in request.messages() {
             let (role, blocks) = match message {
                 model::ModelMessage::Assistant(content) => {
@@ -481,12 +495,23 @@ impl<'spec> AnthropicBackend<'spec> {
                 model::ModelMessage::User(content) => {
                     ("user", text_block(content).into_iter().collect())
                 }
-                model::ModelMessage::UserInput(input) => ("user", user_input_blocks(input)),
+                model::ModelMessage::UserInput(input) => {
+                    if let Some(text) = input.split_text().filter(|_| !marks_cache) {
+                        ("user", text_block(&text).into_iter().collect())
+                    } else {
+                        let (blocks, prefix_end) = user_input_blocks(input);
+                        shared_prefix = prefix_end
+                            .map(|end| BlockPosition::appended(&messages, "user", end))
+                            .or(shared_prefix);
+
+                        ("user", blocks)
+                    }
+                }
             };
             push_blocks(&mut messages, role, blocks);
         }
 
-        (system, messages)
+        (system, messages, shared_prefix)
     }
 
     /// Decodes a response by its stop reason: an answer, calls, or the
@@ -644,32 +669,57 @@ fn replayed_blocks(content: &str) -> Option<Vec<Value>> {
 /// by the API's lookback of up to 20 blocks, so a turn that appends more
 /// blocks than that rewrites the conversation's cache. The tools and
 /// `system` breakpoints are read however long a turn grows.
+///
+/// User input with a shared prefix, such as the review prompt that every
+/// focused-review pass repeats before its own content, adds a
+/// breakpoint on the last block of that prefix, for the latest such input
+/// only, so a later request with the same prefix and another instruction
+/// reads it. The lookback cannot stand in for it: the API reads an entry
+/// only at a block boundary where an earlier request wrote one. When the
+/// two `system` breakpoints, the shared prefix, and the last message take
+/// all four, the tools breakpoint is left out: the first `system`
+/// breakpoint caches the tools as well, for every request that shares
+/// both. Requests without a shared prefix keep every breakpoint above.
 fn mark_cache_breakpoints(
     tools: &mut [ToolPayload<'_>],
     system: &mut [Value],
     messages: &mut [MessagePayload],
+    shared_prefix: Option<BlockPosition>,
 ) {
-    if let Some(tool) = tools.last_mut() {
+    let last_message_block =
+        messages
+            .iter()
+            .enumerate()
+            .next_back()
+            .and_then(|(message, payload)| {
+                payload
+                    .content
+                    .iter()
+                    .rposition(|block| !is_thinking_block(block))
+                    .map(|block| BlockPosition { block, message })
+            });
+    let shared_prefix = shared_prefix.filter(|position| Some(*position) != last_message_block);
+    let marked_messages: Vec<_> = last_message_block
+        .into_iter()
+        .chain(shared_prefix)
+        .collect();
+    let marked_system = system.len().min(2);
+    if marked_system + marked_messages.len() < MAX_CACHE_BREAKPOINTS
+        && let Some(tool) = tools.last_mut()
+    {
         tool.cache_control = Some(ephemeral_cache_control());
     }
     // A lone block is also the last, which the loop below marks once more.
     if let Some(block) = system.first_mut().and_then(Value::as_object_mut) {
         block.insert("cache_control".to_string(), ephemeral_cache_control());
     }
-    let last_message_block = messages.last_mut().and_then(|message| {
-        message
-            .content
-            .iter_mut()
-            .rev()
-            .find(|block| !is_thinking_block(block))
-    });
-    let marked = system
-        .last_mut()
-        .into_iter()
-        .chain(last_message_block)
-        .filter_map(Value::as_object_mut);
-    for block in marked {
+    if let Some(block) = system.last_mut().and_then(Value::as_object_mut) {
         block.insert("cache_control".to_string(), ephemeral_cache_control());
+    }
+    for position in marked_messages {
+        // Each position names a block of `messages`, so this always marks.
+        let block = position.block_mut(messages).and_then(Value::as_object_mut);
+        block.map(|block| block.insert("cache_control".to_string(), ephemeral_cache_control()));
     }
 }
 
@@ -732,12 +782,14 @@ fn tool_use_block(call: &tool::ToolCall, ids: &SentCallIds) -> Value {
     })
 }
 
-/// Returns ordered text and base64 image blocks of user input.
-fn user_input_blocks(input: &input::TurnInput) -> Vec<Value> {
-    input
-        .blocks()
-        .iter()
-        .filter_map(|block| match block {
+/// Returns ordered text and base64 image blocks of user input, with the
+/// index among them of the last block of its shared prefix, if it sends
+/// one.
+fn user_input_blocks(input: &input::TurnInput) -> (Vec<Value>, Option<usize>) {
+    let mut prefix_end = None;
+    let mut blocks = Vec::with_capacity(input.blocks().len());
+    for (index, block) in input.blocks().iter().enumerate() {
+        let sent = match block {
             input::InputBlock::Image(image) => Some(json!({
                 "type": "image",
                 "source": {
@@ -747,8 +799,48 @@ fn user_input_blocks(input: &input::TurnInput) -> Vec<Value> {
                 },
             })),
             input::InputBlock::Text(text) => text_block(text),
-        })
-        .collect()
+        };
+        if let Some(sent) = sent {
+            if index < input.shared_prefix() {
+                prefix_end = Some(blocks.len());
+            }
+            blocks.push(sent);
+        }
+    }
+
+    (blocks, prefix_end)
+}
+
+/// Position of one content block among the request's messages.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BlockPosition {
+    block: usize,
+    message: usize,
+}
+
+impl BlockPosition {
+    /// Returns where block `index` of blocks about to be appended with
+    /// `role` lands, as [`push_blocks`] merges them into the last message
+    /// when it has that role.
+    fn appended(messages: &[MessagePayload], role: &str, index: usize) -> Self {
+        match messages.last() {
+            Some(last) if last.role == role => Self {
+                block: last.content.len() + index,
+                message: messages.len() - 1,
+            },
+            _ => Self {
+                block: index,
+                message: messages.len(),
+            },
+        }
+    }
+
+    /// Returns the block at this position.
+    fn block_mut(self, messages: &mut [MessagePayload]) -> Option<&mut Value> {
+        messages
+            .get_mut(self.message)
+            .and_then(|message| message.content.get_mut(self.block))
+    }
 }
 
 /// Appends `blocks` to the last message when it has `role`, or else as a

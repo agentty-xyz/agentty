@@ -273,6 +273,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         execution_policy: ExecutionPolicy::default(),
         folder: data_root.path().to_path_buf(),
         harness: AgentKind::Harness.to_string(),
+        instruction: None,
         model: "unlisted-model".to_string(),
         permission_mode: PermissionMode::ReadOnly,
         prompt: "Hi".to_string(),
