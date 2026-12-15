@@ -15,19 +15,19 @@ and change through tasks filed under milestones.
   rule. `planner::model::ModelPlanner` plans ideas on any `provider/model` through
   `ag-harness`.
 - **Repository snapshots.** `snapshot::RepositorySnapshots` answers a read-only tree of
-  one `owner/name` and its commit, or why it cannot. `snapshot::LocalCheckouts` serves
-  configured directories, and `snapshot::tool` reads a snapshot with `list_files`,
-  `read_file`, and `search_text`, which stay inside its root.
-  `ModelPlanner::with_snapshots` offers them to the planner, which then reads only the
-  repositories the idea's project lists, takes at most three snapshots a run, and drops
-  them when it ends.
+  one `owner/name` and its commit, and `snapshot::LocalCheckouts` serves configured
+  directories. `ModelPlanner::with_snapshots` lets the planner read the repositories the
+  idea's project lists.
 
 The crate reads no configuration, environment, or process state. To run Sync as a
-server, install the [`sync-server`](https://crates.io/crates/sync-server) binary; to
+server, install the
+[`sync-server`](https://github.com/agentty-xyz/agentty/tree/main/apps/sync) binary; to
 embed it, compose the crate in your own program.
 
 ## Install
 
 ```sh
-cargo add ag-sync
+cargo add ag-sync --git https://github.com/agentty-xyz/agentty
 ```
+
+From a release that publishes the crate, `cargo add ag-sync` is enough.
