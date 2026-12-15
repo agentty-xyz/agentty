@@ -141,7 +141,17 @@ from another checkout.
 - Leave `SCCACHE_BASEDIRS` to the wrapper, which registers each checkout itself.
 - Set the cache location or size in the `sccache` configuration file, not in one
   session's `SCCACHE_DIR` or `SCCACHE_CACHE_SIZE`: any checkout's wrapper can restart
-  the server, which then runs with that session's environment.
+  the server, which then runs with that session's environment. The 10 GiB default fills
+  up and parallel worktrees on different commits evict each other's results, so set
+  `size = 42949672960` (40 GiB) under `[cache.disk]` in
+  `~/Library/Application Support/Mozilla.sccache/config` (Linux:
+  `~/.config/sccache/config`), with the user's approval. A server picks it up at its
+  next restart; `sccache --show-stats --stats-format=json` reports it as
+  `max_cache_size`.
+- Run Cargo through `mise exec --` or a shell where mise is activated, which puts the
+  pinned `sccache` ahead of any other on `PATH`. A server started outside it, such as a
+  Homebrew one, keeps its version until a new checkout registers and restarts it; the
+  wrapper never restarts a server only because its version differs.
 - A worktree inside another checkout, such as one under `.claude/worktrees/`, also loads
   that checkout's `.cargo/config.toml`, and Cargo joins both `rustflags` lists. Its
   compiler flags differ, so it shares results only with other worktrees nested the same
