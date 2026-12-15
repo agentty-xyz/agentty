@@ -78,7 +78,7 @@ last changed are
 [reworded](@/docs/core-components/durable-components/node-pull-request.md#rewording)
 before the branch is published. Only the publishing that
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md)
-describes pushes the branch, and nothing records the user's decision for it yet.
+describes pushes the branch, once the user has allowed it for the session.
 
 ### Restack
 

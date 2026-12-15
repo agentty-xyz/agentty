@@ -2,6 +2,9 @@
 title = "Env"
 description = "The session-owned workspace where turns execute."
 weight = 9
+[extra]
+api_reference = true
+api_constants = [ "crates/ag-session/src/env.rs"]
 +++
 
 An Env is the workspace where model work executes. Turns run in a session's local
@@ -35,9 +38,9 @@ kinds. A task worktree has its own branch, `wt/<session>-<worktree>`, and a dire
 the same name beside the session worktree. Both use the first eight characters of each
 ID, so a session cannot reserve two worktree IDs that share that prefix.
 `TaskWorktreeId::for_node` derives a graph node's worktree ID from a hash of its graph
-and node identities. Graph validation also refuses any other ID that is not 1 to 64
-ASCII letters, digits, or `-`, as a graph started through the session API could name
-one.
+and node identities. Graph validation also refuses any other ID that is not 1 to
+64<!--=TASK_WORKTREE_ID_MAX_LEN--> ASCII letters, digits, or `-`, as a graph started
+through the session API could name one.
 
 ## Resolution
 

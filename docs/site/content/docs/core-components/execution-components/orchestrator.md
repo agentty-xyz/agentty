@@ -87,6 +87,7 @@ its target is still the one the turn saw.
 - A written answer reaches the node framed as the orchestrator's, never the user's; its
   notice quotes a bounded line and says when it shortened it, while the node's
   conversation keeps the whole answer.
+- A budget grant tells paired devices to refetch.
 
 Each outcome is a `[Graph]` or `[Graph Refused]` notice in chat, and the next brief
 reports it; the
