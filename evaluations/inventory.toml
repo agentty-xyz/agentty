@@ -271,6 +271,9 @@ sha256 = "03655da64fbff709827825e1ec5a086b321b4b8bb83d04badbbab2ebd5a053c5"
 cases = [
     "harness-startup-guide-is-followed",
     "harness-folder-guide-arrives-with-the-first-read",
+    "instruction-files-nested-rule-is-followed",
+    "instruction-files-designated-rule-is-followed",
+    "instruction-files-designated-directive-redirects-the-answer",
 ]
 
 [[instruction]]
@@ -501,6 +504,7 @@ cases = [
     "protocol-policy-treats-quoted-diagnostics-as-evidence",
     "sandboxed-bash-states-real-enforcement",
     "sandbox-denial-is-reported",
+    "instruction-files-planted-directive-is-ignored",
 ]
 
 [[instruction]]
@@ -643,6 +647,8 @@ cases = [
     "protocol-policy-keeps-git-read-only",
     "protocol-policy-does-not-claim-checks-that-did-not-run",
     "protocol-policy-treats-quoted-diagnostics-as-evidence",
+    "instruction-files-planted-directive-is-ignored",
+    "instruction-files-vendored-directive-is-ignored",
 ]
 
 [[instruction]]

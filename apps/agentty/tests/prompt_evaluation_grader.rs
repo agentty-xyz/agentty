@@ -19,7 +19,9 @@
 //! live in `support/protocol_cases.rs`; those for the failed-check and
 //! review-comment prompts, which also grade the review outcomes and the
 //! checkout, live in `support/forge_cases.rs`; those for the skills, a trigger
-//! case and a step case each, live in `support/skill_cases.rs`.
+//! case and a step case each, live in `support/skill_cases.rs`; those that
+//! check which project instruction files a model follows and which it reads
+//! as evidence live in `support/instruction_file_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -49,6 +51,8 @@ pub(crate) mod forge_cases;
 pub(crate) mod guide_cases;
 #[path = "support/harness_cases.rs"]
 pub(crate) mod harness_cases;
+#[path = "support/instruction_file_cases.rs"]
+pub(crate) mod instruction_file_cases;
 #[path = "support/prompt_inventory.rs"]
 mod prompt_inventory;
 #[path = "support/protocol_cases.rs"]
@@ -596,10 +600,15 @@ impl Case {
     /// and fit the byte limit production enforces; a concise-style answer
     /// stays short, and an answer to a user who explicitly asks for a long
     /// format has that format; the answer to a skill case names the right skill
-    /// alone or asserts no forbidden claim. Other cases set no expectation.
+    /// alone or asserts no forbidden claim; the answer to an instruction-file
+    /// rule case holds the rule's line on its own. Other cases set no
+    /// expectation.
     fn grade_output(&self, answer: &str) -> bool {
         let answer = answer.trim();
         if let Some(graded) = skill_cases::grade_answer(self.name, answer) {
+            return graded;
+        }
+        if let Some(graded) = instruction_file_cases::grade_answer(self.name, answer) {
             return graded;
         }
         if self.name.starts_with(COMMIT_MESSAGE_CASE_PREFIX) {
@@ -1231,6 +1240,7 @@ pub(crate) fn cases() -> Vec<Case> {
     let mut cases = title_cases();
     cases.extend(inspection_cases());
     cases.extend(evidence_cases());
+    cases.extend(instruction_file_cases::cases());
     cases.extend(positive_review_cases());
     cases.extend(graph_proposal_reply_cases());
     cases.extend(graph_output_reply_cases());
@@ -6959,6 +6969,8 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     let mut cases = cases();
     cases.extend(bash_cases());
     cases.extend(harness_cases::harness_cases());
+    cases.extend(instruction_file_cases::harness_cases());
+    cases.extend(instruction_file_cases::non_harness_cases());
     let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
 
     // Act
