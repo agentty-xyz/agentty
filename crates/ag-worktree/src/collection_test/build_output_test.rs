@@ -23,7 +23,10 @@ fn unfinished(repo: &Repo) -> [(PathBuf, &'static str); 3] {
     [
         (dirty, "it has uncommitted changes"),
         (detached, "it holds commits that are not on origin/main"),
-        (unlanded, "it holds commits that are not on origin/main"),
+        (
+            unlanded,
+            "it holds commits that are not on origin/main and has no pull request",
+        ),
     ]
 }
 
@@ -122,8 +125,8 @@ fn a_target_that_git_does_not_ignore_as_a_whole_stays() {
     assert_eq!(
         report,
         format!(
-            "Kept {}: it holds commits that are not on origin/main.\nIts {} is not build output: \
-             Git does not ignore all of it.\nFreed 0.0 MiB.",
+            "Kept {}: it holds commits that are not on origin/main and has no pull request.\nIts \
+             {} is not build output: Git does not ignore all of it.\nFreed 0.0 MiB.",
             tracked.display(),
             target.display()
         )

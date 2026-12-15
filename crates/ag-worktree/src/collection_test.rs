@@ -6,6 +6,8 @@ mod build_output;
 mod kept;
 #[path = "collection_test/lock_test.rs"]
 mod lock;
+#[path = "collection_test/pull_request_test.rs"]
+mod pull_request;
 #[path = "collection_test/removal_test.rs"]
 mod removal;
 #[path = "collection_test/report_test.rs"]

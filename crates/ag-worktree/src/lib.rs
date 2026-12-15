@@ -23,7 +23,8 @@
 //! ```
 //!
 //! A caller's tests pass [`collect_with`] a [`Host`] of their own, so they
-//! dictate the process list instead of reading the real one.
+//! dictate the process list and GitHub's answers instead of reading the real
+//! ones.
 //!
 //! # Scope
 //!
@@ -42,11 +43,17 @@
 //!    neither the collector nor one of its ancestors: it stays whole.
 //! 2. Its directory is gone: its record is dropped and its branch stays.
 //! 3. A running process works in it or names it in its command: it stays whole.
-//! 4. Git does not answer for it as a worktree, or something in it changed
-//!    within [`Collection::idle`]: it stays whole. The change is the newest of
-//!    its `HEAD`, index, and `HEAD` log in Git's directory for it, and of the
-//!    directories down to three levels into its `target/`.
-//! 5. It has uncommitted or untracked files, holds commits that are not on
+//! 4. Git does not answer for it as a worktree: it stays whole.
+//! 5. A pull request of its branch merged from its `HEAD`, which is how a
+//!    squash merge shows: it has landed, and goes with its branch at once. It
+//!    stays while it holds an ignored file outside `target` and the entries
+//!    [`Collection::restorable`] names, or while its `HEAD` lacks the changes
+//!    of its last work or of a commit it moved away from, as in rule 7.
+//! 6. Something in it changed within [`Collection::idle`]: it stays whole. The
+//!    change is the newest of its `HEAD`, index, and `HEAD` log in Git's
+//!    directory for it, and of the directories down to three levels into its
+//!    `target/`.
+//! 7. It has uncommitted or untracked files, holds commits that are not on
 //!    `origin/main`, holds an ignored file outside `target` and the entries
 //!    [`Collection::restorable`] names, or its last work is not on
 //!    `origin/main`: it stays. Its last work is the newest entry of the reflog
@@ -56,17 +63,27 @@
 //!    commits whose changes `origin/main` holds, so a commit reset away keeps
 //!    its worktree, even when later work landed; one amended, squashed, or
 //!    rebased before it landed does not.
-//! 6. Its branch holds a commit of its own: it has landed, and goes with its
+//! 8. Its branch holds a commit of its own: it has landed, and goes with its
 //!    branch. A commit of its own is a reflog entry of the branch that starts
 //!    with `commit`, `cherry-pick`, `revert`, or `am`, or with `merge` or
 //!    `pull` and does not end in `Fast-forward`.
-//! 7. Otherwise it holds no work: it goes, with its branch when it is on one,
+//! 9. Otherwise it holds no work: it goes, with its branch when it is on one,
 //!    once nothing in it changed for [`Collection::empty_idle`], and stays
 //!    until then.
 //!
-//! A worktree that stays by rule 5 or 7 has the size of its `target/`
+//! A worktree that stays by rule 5, 7, or 9 has the size of its `target/`
 //! reported; with [`Collection::build_output`] that `target/` is removed,
 //! unless Git does not ignore all of it.
+//!
+//! # GitHub
+//!
+//! For rule 5 the collector runs
+//! `gh pr list --head <branch> --state all --json state,headRefOid` in each
+//! worktree that is on a branch and has no uncommitted or untracked file.
+//! With [`Collection::offline`] it never starts `gh`. A `gh` that is missing,
+//! fails, or prints anything else is no error: the worktree meets the later
+//! rules, and when it stays by rule 7 because it holds commits that are not
+//! on `origin/main`, its reason says what GitHub answered.
 //!
 //! # Removal
 //!
@@ -82,6 +99,7 @@
 mod collection;
 mod disk;
 mod host;
+mod pull_request;
 mod running;
 mod worktree;
 
