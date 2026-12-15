@@ -377,9 +377,11 @@ projects and the sessions their lists show, it can:
   accept an output, which releases the nodes waiting for it; retry a node, or reply to
   it with guidance, which runs it again with the session's permissions; resume a paused
   graph; add provider calls to its spent budget, which lets it spend more; and cancel a
-  graph, which is permanent and which the page asks to confirm first. Withdrawing a node
-  and stopping one running node stay in the terminal; a device shows a withdrawn node as
-  cancelled, with the terminal's wording.
+  graph, which is permanent and which the page asks to confirm first. A device can also
+  withdraw a node that never started, together with the nodes that wait for it; add
+  provider calls to a session's call pool; and switch its orchestrator on or off, each
+  only where the terminal's inspector offers it. Cancelling a single node, discarding a
+  node's worktree, and the consent that publishes node branches stay in the terminal.
 
 Anyone holding a paired device can do the same, so remove a device you no longer
 control.
