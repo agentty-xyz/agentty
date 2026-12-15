@@ -32,7 +32,7 @@ ______________________________________________________________________
   terminal ADE (Agentic Development Environment). It runs AI coding agents in sessions,
   each on its own Git worktree branch, and shows every session's output and diff for
   review before you merge. It needs [Git](https://git-scm.com/) and a signed-in agent
-  CLI (Codex, Claude, or Antigravity).
+  CLI (Codex, Claude, or Antigravity) or a model for its built-in harness agent.
   [Install it](https://agentty.xyz/docs/getting-started/installation/) with
   `npm install -g agentty`, then see its
   [workflow](https://agentty.xyz/docs/usage/workflow/),

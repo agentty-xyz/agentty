@@ -4,23 +4,19 @@ description = "Supported agent backends, available models, and how to configure 
 weight = 1
 +++
 
-<a id="backends-introduction"></a> Agentty delegates coding work to external AI agent
-CLIs running in session worktrees. Install and authenticate at least one backend.
+<a id="backends-introduction"></a> Agentty delegates coding work to AI agents running in
+session worktrees: external agent CLIs, or the built-in `ag-harness` agent.
 
 <!-- more -->
 
 ## Supported Backends
 
-<a id="backends-supported-backends"></a> Each backend's CLI must be on your `PATH`;
-Agentty fails at startup with an install hint when none is found.
-
-- Codex (`codex`, recommended; supports subscription usage): install the
-  [Codex CLI](https://github.com/openai/codex), then run `codex login`.
-- Claude (`claude`): install [Claude Code](https://github.com/anthropics/claude-code),
-  then run `claude auth login`.
-- Antigravity (`agy` 1.5.8 or newer): install the
-  [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli), then run
-  `agy` and follow its sign-in flow.
+<a id="backends-supported-backends"></a> The CLI backends are Codex (`codex`,
+recommended; supports subscription usage), Claude (`claude`), and Antigravity (`agy`
+1.5.8 or newer). Each CLI must be on your `PATH`; install and sign-in steps are in
+[Prepare an Agent Backend](@/docs/getting-started/installation.md#prepare-an-agent-backend).
+Agentty fails at startup with an install hint when it finds no CLI and no harness model
+can start; see [Harness Agent](@/docs/agents/harness.md#backends-harness).
 
 All CLI backends run their turns non-interactively inside the session worktree and
 accept pasted prompt images. Claude and Codex accept chat sent into a running turn;
@@ -98,9 +94,7 @@ Claude Free, Pro, or Max subscription sign-in. Anthropic's
 [Claude Code legal and compliance documentation](https://code.claude.com/docs/en/legal-and-compliance)
 describes subscription OAuth as intended for Claude Code and native Anthropic
 applications, while developer integrations should use API keys or supported cloud
-providers. Theo's [explanation video](https://www.youtube.com/watch?v=RIkSlHgQYog)
-discusses the same uncertainty, but commentary does not guarantee that
-subscription-backed usage is safe for third-party tool invocation.
+providers.
 
 If Claude turns or utility prompts fail with `authentication_error`,
 `Failed to authenticate`, or `OAuth token has expired`, refresh the CLI session and
@@ -122,12 +116,11 @@ subscription access applies when third-party tools invoke headless sessions.
 Older `agy` versions are excluded from provider selection; if a session hits one, run
 `agy update`. Antigravity keeps conversation context between turns and after a restart.
 
-<a id="backends-gemini-cli-sessions"></a> Agentty no longer runs the Gemini CLI.
-Sessions and project defaults saved with the Gemini backend now use Antigravity with the
-same `gemini-*` models, starting a fresh conversation on their next turn. Install and
-authenticate `agy` (see
+<a id="backends-gemini-cli-sessions"></a> Sessions and project defaults saved with the
+Gemini backend run on Antigravity with the same `gemini-*` models, starting a fresh
+conversation on their next turn. Install and authenticate `agy` (see
 [Prepare an Agent Backend](@/docs/getting-started/installation.md#prepare-an-agent-backend))
-to keep using them.
+to use them.
 
 ## Project Instruction Files
 
