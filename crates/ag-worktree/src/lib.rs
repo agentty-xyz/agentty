@@ -52,8 +52,10 @@
 //!    `origin/main`: it stays. Its last work is the newest entry of the reflog
 //!    of its branch, or of its detached `HEAD`, that is not a `reset`,
 //!    `checkout`, or `branch` move, and `git cherry` finds whether
-//!    `origin/main` holds its changes. A commit reset away keeps its worktree;
-//!    one amended, squashed, or rebased before it landed does not.
+//!    `origin/main` holds its changes. Each such move must also leave only
+//!    commits whose changes `origin/main` holds, so a commit reset away keeps
+//!    its worktree, even when later work landed; one amended, squashed, or
+//!    rebased before it landed does not.
 //! 6. Its branch holds a commit of its own: it has landed, and goes with its
 //!    branch. A commit of its own is a reflog entry of the branch that starts
 //!    with `commit`, `cherry-pick`, `revert`, or `am`, or with `merge` or

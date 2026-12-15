@@ -58,6 +58,7 @@ fn reads_the_pid_a_lock_names() {
         locked("claude agent agent-a1 (pid 56934 start 1765000000)"),
         locked("pid 12"),
         locked("stupid idea, then pid 34"),
+        locked("stupid 7 hand"),
         locked("kept by hand"),
         locked("pid unknown"),
         locked(""),
@@ -67,6 +68,9 @@ fn reads_the_pid_a_lock_names() {
     let pids = locks.map(|lock| lock.locking_pid());
 
     // Assert
-    assert_eq!(pids, [Some(56934), Some(12), Some(34), None, None, None]);
+    assert_eq!(
+        pids,
+        [Some(56934), Some(12), Some(34), None, None, None, None]
+    );
     assert_eq!(unlocked.locking_pid(), None);
 }

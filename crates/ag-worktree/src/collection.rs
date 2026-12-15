@@ -298,8 +298,9 @@ impl<'collection> Collector<'collection> {
     }
 
     /// Returns why the worktree stays, or `None` when it goes: it is clean,
-    /// every commit of it and the change of its last work is on
-    /// `origin/main`, it holds no ignored file but build output, and its
+    /// every commit of it, the change of its last work, and the changes of
+    /// every commit it moved away from are on `origin/main`, it holds no
+    /// ignored file but build output, and its
     /// branch holds a commit of its own or nothing in it changed for
     /// `empty_idle`.
     fn unlanded(&self, worktree: &Worktree, unchanged: Duration) -> Result<Option<String>, String> {
@@ -342,10 +343,20 @@ impl<'collection> Collector<'collection> {
             .lines()
             .filter_map(|line| line.split_once(' '))
             .collect();
-        if let Some((work, _)) = entries.iter().find(|(_, subject)| !is_move(subject)) {
-            let cherry = self.git(path, &["cherry", "origin/main", work])?;
-            if cherry.lines().any(|line| line.starts_with('+')) {
-                return Ok(Some("its last work is not on origin/main".to_owned()));
+        if let Some((work, _)) = entries.iter().find(|(_, subject)| !is_move(subject))
+            && !self.on_origin_main(path, work)?
+        {
+            return Ok(Some("its last work is not on origin/main".to_owned()));
+        }
+        for left in entries
+            .windows(2)
+            .filter(|pair| is_move(pair[0].1))
+            .map(|pair| pair[1].0)
+        {
+            if !self.on_origin_main(path, left)? {
+                return Ok(Some(
+                    "it moved away from work that is not on origin/main".to_owned(),
+                ));
             }
         }
         let committed = entries.iter().any(|(_, subject)| is_commit(subject));
@@ -357,6 +368,14 @@ impl<'collection> Collector<'collection> {
         };
 
         Ok((unchanged < self.collection.empty_idle).then(|| reason.to_owned()))
+    }
+
+    /// Returns whether `origin/main` holds the changes of every commit of
+    /// `commit` that it does not hold already, as `git cherry` finds them.
+    fn on_origin_main(&self, path: &Path, commit: &str) -> Result<bool, String> {
+        let cherry = self.git(path, &["cherry", "origin/main", commit])?;
+
+        Ok(!cherry.lines().any(|line| line.starts_with('+')))
     }
 
     /// Removes the worktree and its branch, but for `main`, which stays.

@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use ag_worktree::Collection;
 use clap::Args;
 
-/// Ignored entries of this repository that its checks, its documentation
-/// build, Python, and Finder restore, so a worktree goes with them.
+/// Ignored entries a worktree may go with: the coverage reports, the
+/// documentation build, Python caches, and Finder files.
 const RESTORABLE: [&str; 7] = [
     ".DS_Store",
     ".coverage",

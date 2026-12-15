@@ -411,6 +411,34 @@ fn a_worktree_whose_last_work_was_reset_away_stays() {
 }
 
 #[test]
+fn a_worktree_that_reset_work_away_before_later_work_landed_stays() {
+    // Arrange
+    let repo = Repo::new();
+    let reset = repo.worktree("reset");
+    commit(&reset, "unpushed");
+    git(&reset, &["reset", "--hard", "origin/main"]);
+    commit(&reset, "landed");
+    git(&reset, &["push", "origin", "HEAD:main"]);
+    git(&reset, &["fetch", "origin"]);
+    let machine = Machine::idle();
+
+    // Act
+    let report = collect_with(&repo.collection(), &machine).expect("collect");
+
+    // Assert
+    assert!(reset.exists());
+    assert!(
+        report.contains(&format!(
+            "Kept {}: it moved away from work that is not on origin/main.",
+            reset.display()
+        )),
+        "{report}"
+    );
+    assert!(!machine.ran("git worktree remove"));
+    assert_eq!(repo.branches(), vec!["main", "reset"]);
+}
+
+#[test]
 fn a_worktree_rebased_onto_origin_main_before_landing_goes() {
     // Arrange
     let repo = Repo::new();

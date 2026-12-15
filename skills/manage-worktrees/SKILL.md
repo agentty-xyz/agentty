@@ -74,14 +74,16 @@ Agentty sessions manage their own worktrees and skip this skill.
   equals `HEAD` (`gh pr view <branch> --json state,headRefOid`), which is how a squash
   merge shows. A pull request in a merge queue is still open.
 - A branch holds a commit of its own when its reflog
-  (`git reflog show --format='%H %gs' <branch>`) has an entry that starts with `commit`,
-  `cherry-pick`, `revert`, or `am`, or a `merge` or `pull` entry that does not end in
-  `Fast-forward`. Its last work is the newest entry, of that reflog or of `HEAD`'s when
-  detached, that does not start with `reset:`, `checkout:`, or `branch:`; its changes
-  are on `origin/main` when `git cherry origin/main <hash>` prints no `+` line. A clean
-  worktree with nothing ahead of `origin/main` and its last work on it holds no work
-  when its branch holds no commit of its own or its `HEAD` is detached: it goes when its
-  agent has finished, or when nothing in it changed for a day.
+  (`git reflog show --format='%H %gs' <branch>`) has an entry whose subject (`%gs`)
+  starts with `commit`, `cherry-pick`, `revert`, or `am`, or is a `merge` or `pull` that
+  does not end in `Fast-forward`. Its last work is the newest entry, of that reflog or
+  of `HEAD`'s when detached, whose subject does not start with `reset:`, `checkout:`, or
+  `branch:`; its changes are on `origin/main` when `git cherry origin/main <hash>`
+  prints no `+` line. The same must hold for the commit each such move left, the entry
+  below it: work reset away keeps the worktree. A clean worktree with nothing ahead of
+  `origin/main` and its last work on it holds no work when its branch holds no commit of
+  its own or its `HEAD` is detached: it goes when its agent has finished, or when
+  nothing in it changed for a day.
 - A landed worktree goes together with its local branch. Everything else stays until it
   lands or the user says to discard it: uncommitted or untracked files, commits that are
   not on `origin/main`, and a pull request that is open, closed unmerged, or merged from

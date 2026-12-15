@@ -38,11 +38,23 @@ impl Worktree {
             .collect()
     }
 
-    /// Returns the process its lock names as `pid <n>`, which is how a
-    /// harness marks the worktrees of its agents.
+    /// Returns the process its lock names as `pid <n>`, a word of its own,
+    /// which is how a harness marks the worktrees of its agents.
     pub(crate) fn locking_pid(&self) -> Option<u32> {
-        self.lock.as_ref()?.split("pid ").skip(1).find_map(|rest| {
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let lock = self.lock.as_ref()?;
+
+        lock.match_indices("pid ").find_map(|(start, word)| {
+            if lock[..start]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+            {
+                return None;
+            }
+            let digits: String = lock[start + word.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
 
             digits.parse().ok()
         })
