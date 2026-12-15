@@ -105,9 +105,10 @@ and dispatch through the public API.
 
 ## Add or Change Database Schema
 
-1. Add a new migration in `crates/ag-store/migrations/` (`NNN_description.sql`); never
-   modify existing migrations.
-1. Keep query changes in the matching `ag-store` domain module.
+1. Add a new `NNN_description.sql` migration in the owning crate's `migrations/`
+   directory, `crates/ag-store/migrations/` for Agentty's own database; the
+   `check-migrations` hook rejects an edited or misnumbered one.
+1. Keep query changes in the owning crate's store module.
 1. Update user-facing docs affected by status or model behavior changes.
 
 ## Change What a Platform's Sync Receives
@@ -140,13 +141,6 @@ and dispatch through the public API.
    workers.
 1. Extend headless contract tests and the affected Agentty workflow tests. Changes to
    operation persistence also need `ag-store` adapter tests.
-
-## Adding model-assisted work
-
-Use the
-[utility prompt recipe](@/docs/architecture/change-recipes.md#add-or-change-a-utility-agent-prompt)
-and the [Execution](@/docs/core-components/execution-components/execution-boundary.md)
-contract.
 
 ## Contributor Checklist for Architecture-Safe Changes
 

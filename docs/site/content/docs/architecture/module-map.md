@@ -49,21 +49,17 @@ the module docstrings directly.
 
 Packages that ship binaries (`agentty`, `agentty-vision`, `ag-harness-cli`,
 `ag-release`, `sync-server`, `testty`, which also keeps its library) live under `apps/`
-and libraries under `crates/`; a check enforces that split. Logic more than one package
-uses belongs in a library, and an app keeps only logic nothing else uses. Repository
+and libraries under `crates/`, except that `ag-harness` keeps its sandbox helper binary
+under `crates/`; the layout check enforces that split. Logic more than one package uses
+belongs in a library, and an app keeps only logic nothing else uses. Repository
 maintenance checks are the root `xtask/` package; release planning, packaging, the
 release workflow, and the published-crate checks are the `ag-release` app under `apps/`.
-See [Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
-contracts. `ag-worker` also re-exports `dispatch_sandbox_helper`, which a host enabling
-harness sessions calls first in `main` so its executable serves as the native sandbox
-helper; see the
-[Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md).
-It also re-exports `ag-agent`'s `TrustedCargoCache`: Agentty's `infra/` refreshes a
-project's Cargo cache through it outside the sandbox, `app/` decides when, and, under
-the cache root the host passes to `RuntimeConfig::with_trusted_cargo_cache`, `ag-agent`
-copies from it into each sandboxed session's `CARGO_HOME`. Its `HarnessCostCap`, passed
-to `RuntimeConfig::with_harness_cost_cap`, is the one budget every harness session and
-utility run reserves from; the host reads the spend from its own clone.
+`ag-worker` re-exports what a host needs to compose execution, such as
+`dispatch_sandbox_helper` and `HarnessCostCap`, so an application depends on neither
+`ag-runtime` nor `ag-agent`; see the
+[Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md)
+and
+[Run Worker](@/docs/core-components/execution-components/run-worker.md#execution-policy).
 
 ## Application Layers (`apps/agentty/src/`)
 
@@ -112,20 +108,11 @@ platform's Sync puts its HTTP routes in `infra/platform.rs`, what a request may 
 the Sync project each project names, and the picker that chooses it, in
 `app/sync_project.rs`, the credential-free remote `host/path` in `ag-forge`, the held
 task in `ag-store`, and the fenced milestone block of session turns in `ag-agent`. It is
-unrelated to project sync in `app/sync.rs`. Node worktree publishing keeps its check per
-session and what it found in `app/node_pull_request.rs`, reads a session's remote,
-decision, worktrees, and bases in `app/session/workflow/node_publish.rs`, pushes a
-worktree that may be published in `app/session/workflow/node_push.rs`, opens, adopts, or
-reads its pull request in `app/session/workflow/node_forge.rs`, polls its state, checks,
-and conflicts beside the review-request pass in `app/node_pull_request_sync.rs`, plans
-what to do about failed or passed checks in `app/node_follow_up.rs`, adds fixer nodes or
-asks for reruns in `app/node_check_follow_up.rs`, marks green drafts ready for review in
-`app/node_mark_ready.rs`, links chains of them into stacks in
-`app/session/workflow/node_stack.rs`, restacks their branches, and hands a restack's
-conflicts to a fixer node, in `app/session/workflow/node_restack.rs` and
-`app/session/workflow/node_restack_fix.rs`, frees the worktree of a merged one in
-`app/session/workflow/task_worktree_integration.rs`, and decides through the stages and
-steps in `ag-session`.
+unrelated to project sync in `app/sync.rs`. Node worktree publishing keeps its
+pull-request check, forge calls, stacking, and restacking in the `node_*` modules of
+`app/` and `app/session/workflow/`, and decides through the stages and steps in
+`ag-session`; `task_worktree_integration.rs` frees the worktree of a merged node. See
+[Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external
 ports and [Change Recipes](@/docs/architecture/change-recipes.md) for contribution
