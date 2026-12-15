@@ -66,7 +66,7 @@ alike:
 | Node details      | The step and each failed attempt with its first error line                              |
 | Session status    | Nothing: no `Committing...` label, and no attempt headers in the transcript             |
 | Chat, on success  | One transient `[Commit]` notice that names the node (and its branch in a task worktree) |
-| Chat, no changes  | The same notice; the transcript keeps no `[Commit]` notice                              |
+| Chat, no changes  | One transient `[Commit]` notice, `` No changes to commit for node `<node>`. ``          |
 | Chat, on failure  | One `[Commit Error]` notice that names the node, the hook, and its first error          |
 | Orchestrator, too | The node's settled event, whose failure carries the same words                          |
 
