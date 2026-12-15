@@ -191,8 +191,8 @@ asking GitHub whether a branch's pull request merged.
 
 A standalone harness with a connected Sync MCP server
 (`docs/site/content/docs/sync/mcp.md`) reads its project context before changing code
-and follows its instructions and tool answers. Its task numbers, names, and links stay
-out of public text, as "Git and Releases" says.
+and follows its instructions and tool answers. A private Sync server is a private
+tracker under the first bullet of "Git and Releases".
 
 ## Instruction Files
 

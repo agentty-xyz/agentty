@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "6bd07fa521717911745bc9fa9bf286b863f0b69a1341273149ca5f0ad62d5e9b"
+sha256 = "1656176e7f512adc59d42a8446524f433da70dcdc50fc857b7c3b10460c3e2e4"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
