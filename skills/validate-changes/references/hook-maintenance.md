@@ -7,9 +7,11 @@ Markdown link targets, and hook IDs used in `prek run` commands across `AGENTS.m
 files, `CONTRIBUTING.md`, and every Markdown file under `skills/`, and rejects
 parent-relative paths in `AGENTS.md` files. It runs through `xtask check-instructions`
 on every default check invocation, including when referenced files are moved or deleted.
-Its unit and public CLI tests cover valid and broken instruction fixtures; validate
-checker changes with the affected-package recipe in `skills/validate-changes/SKILL.md`
-for `xtask`, whose CLI suites the coverage gate includes.
+The check lives in `crates/ag-instruction`, which a downstream workspace can call;
+`xtask` holds this repository's configuration. Its unit and public CLI tests cover valid
+and broken instruction fixtures; validate checker changes with the affected-package
+recipe in `skills/validate-changes/SKILL.md` for `xtask` and `ag-instruction`, whose
+suites the coverage gate includes.
 
 ## Test and Coverage Hooks
 

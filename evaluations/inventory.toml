@@ -476,6 +476,14 @@ cases = [
 ]
 
 [[instruction]]
+id = "guide-crates-ag-instruction"
+kind = "guide"
+source = "crates/ag-instruction/AGENTS.md"
+owner = "ag-instruction"
+sha256 = "1714d299036b026670f7e7f03ae8b3b39520ff8f9a24242ed3b05b95dd93251e"
+cases = ["guide-crates-ag-instruction-the-caller-supplies-the-inventory-and-configuration"]
+
+[[instruction]]
 id = "guide-crates-ag-noise"
 kind = "guide"
 source = "crates/ag-noise/AGENTS.md"
