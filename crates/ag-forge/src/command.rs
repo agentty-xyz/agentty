@@ -207,16 +207,29 @@ const OTHER_USERS_MODE: u32 = 0o077;
 /// `include.path`, and the hooks. Each command names its repository
 /// explicitly instead, from the host's record of the remote. The user's own
 /// forge authentication and global Git configuration stay in effect; only
-/// the system-wide Git configuration is switched off, `GIT_DIR` names a
-/// repository that does not exist, and Git cannot climb from the directory
-/// into a repository the scratch location sits in.
+/// the system-wide Git configuration is switched off
+/// (`GIT_CONFIG_NOSYSTEM`), `GIT_DIR` names a repository that does not
+/// exist, the variables in [`GIT_LOCATION_VARIABLES`] are dropped, and
+/// `GIT_CEILING_DIRECTORIES` stops Git from climbing from the directory into
+/// a repository the scratch location sits in. A global `includeIf` keyed on
+/// the repository's path never matches in the empty directory, and a setting
+/// only a repository's own `.git/config` held never reaches the commands.
 ///
 /// The directories are made under a scratch root the host names, which it
-/// keeps where no agent can write: an agent that could write the root could
-/// swap a directory for a link to its worktree between its creation and the
-/// start of the command. The runner creates the root readable by its owner
-/// alone and refuses one that is a link or open to other users. The system
-/// temporary directory would not do, since agent sandboxes may write it.
+/// keeps where no agent can write: the application uses `tmp/forge` under the
+/// Agentty root (`AGENTTY_ROOT`, else `~/.agentty`), which the sandboxes of
+/// Agentty's agents do not let them write. An agent that could write the root
+/// could swap a directory for a link to its worktree between its creation and
+/// the start of the command, so running an agent without a sandbox, or
+/// granting it that folder, removes the protection. The runner creates the
+/// root readable by its owner alone and refuses one that is a link or open to
+/// other users. The system temporary directory would not do, since agent
+/// sandboxes may write it.
+///
+/// The host of each command comes from the recorded remote, not from the
+/// caller's environment: the command builders set `GH_HOST` (and name the
+/// host in `--repo` and `--hostname`) for `gh` and `GITLAB_HOST` plus the
+/// repository's address for `glab`, overriding the user's own values.
 pub(crate) struct RealForgeCommandRunner {
     /// Host-private directory that holds the per-command directories.
     scratch_root: PathBuf,
