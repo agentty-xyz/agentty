@@ -61,9 +61,9 @@ both hooks do.
 
 Native Harness Sandbox qualifies only the macOS launcher, and pull requests run it only
 when they touch `ag-harness`, its workspace dependencies, or shared build and CI
-configuration. `xtask/tests/harness_sandbox_filter.rs` fails when the filter's crate
-list drifts from Cargo's dependency graph. The coverage job installs Bubblewrap and runs
-every `ag-harness` sandbox suite, so it is the Linux qualification.
+configuration. `xtask/tests/integration/harness_sandbox_filter.rs` fails when the
+filter's crate list drifts from Cargo's dependency graph. The coverage job installs
+Bubblewrap and runs every `ag-harness` sandbox suite, so it is the Linux qualification.
 
 ## SonarQube Issues
 
@@ -72,5 +72,5 @@ quality gate grades new code by rating and can pass a pull request that still ad
 issues, so the coverage job waits for the gate, reads the analysis's `new_violations`
 count, and annotates each issue. Fix the reported code. Add a rule exception to
 `sonar-project.properties` only with a comment explaining why the rule does not apply.
-Pull requests from forks are not scanned. `xtask/tests/sonar_issue_gate.rs` runs that
-step with a stub `curl` and saved responses.
+Pull requests from forks are not scanned. `xtask/tests/integration/sonar_issue_gate.rs`
+runs that step with a stub `curl` and saved responses.

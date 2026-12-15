@@ -682,7 +682,7 @@ fn targets_cannot_hide_the_workspace_or_tracked_sources() -> Result<(), Box<dyn 
 fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_commands()
 -> Result<(), Box<dyn Error>> {
     // Arrange
-    let catalog: Value = serde_yaml_ng::from_str(include_str!("../../.pre-commit-config.yaml"))?;
+    let catalog: Value = serde_yaml_ng::from_str(include_str!("../../../.pre-commit-config.yaml"))?;
     let cases = [
         (
             "clippy",

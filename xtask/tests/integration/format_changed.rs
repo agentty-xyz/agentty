@@ -10,8 +10,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-#[path = "support/hook_catalog.rs"]
-mod hook_catalog;
+use crate::support::hook_catalog;
 
 /// A Git repository whose `origin/main` holds the base commit, plus stub
 /// formatters outside the repository that record their arguments.

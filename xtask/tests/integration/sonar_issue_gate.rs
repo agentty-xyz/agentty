@@ -48,7 +48,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Result<Self, Box<dyn Error>> {
         let action: Value = serde_yaml_ng::from_str(include_str!(
-            "../../.github/actions/run-coverage/action.yml"
+            "../../../.github/actions/run-coverage/action.yml"
         ))?;
         let script = action["runs"]["steps"]
             .as_sequence()

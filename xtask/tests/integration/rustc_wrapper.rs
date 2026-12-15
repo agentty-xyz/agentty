@@ -84,7 +84,7 @@ impl Fixture {
         }
         fs::write(
             fixture.path("checkout/.cargo/rustc-wrapper.sh"),
-            include_str!("../../.cargo/rustc-wrapper.sh"),
+            include_str!("../../../.cargo/rustc-wrapper.sh"),
         )?;
         fixture.install("bin/sccache", CACHE_STUB)?;
         fixture.install("compiler with spaces", COMPILER_STUB)?;
