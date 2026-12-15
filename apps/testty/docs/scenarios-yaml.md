@@ -49,9 +49,9 @@ check, and the value carries its arguments.
 - Capture with a label —
   `capture_labeled: { label: start, description: "Initial view" }`
 
-`capture` and `capture_labeled` are accepted but produce no output through `testty run`
-yet — proof artifacts are only emitted by the Rust proof API, and the CLI `--proof` flag
-is not wired up (see [CLI](#cli)). They are inert in YAML runs until then.
+`capture` and `capture_labeled` are accepted but produce no output through `testty run`:
+proof artifacts come only from the Rust proof API, and the CLI `--proof` flag writes
+none (see [CLI](#cli)). They are inert in YAML runs.
 
 ### Expectations
 
@@ -77,7 +77,8 @@ testty run <scenario.yaml> [--bin <BIN>] [--proof <DIR>]
 ```
 
 - `--bin` overrides `session.bin` (handy for pointing one scenario at different builds).
-- `--proof` is reserved for proof-artifact output and is not yet wired up.
+- `--proof` is accepted but writes no artifact: the run prints a notice and goes on
+  without proof output.
 
 ## Versioning
 

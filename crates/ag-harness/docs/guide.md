@@ -975,12 +975,12 @@ while events and transcripts show only its summary text, and output is constrain
 native JSON Schema format. `declared_profile` returns each cataloged model's documented
 window under the default estimator with a 50% margin, as it does for the Qwen flash
 models and the DeepSeek, Z.ai GLM, MiniMax, Tencent Hy4 flash, and Gemini 4 models,
-which have no fitted estimator yet. For the Muse and Kimi models it returns the
-documented window under an estimator fitted to the provider's reported tokens, and
-`None` for other models and the remaining Qwen models, whose hosts declare their own.
-The Kimi catalog lists `KIMI_K3_1_PRO` (`kimi-k3.1-pro`) and `KIMI_K3` (`kimi-k3`); Kimi
-K3.1 Pro shares Kimi K3's 1M-token window, 131,072-token output reservation, and
-estimator, and asks for `json_schema` output on requests without tools. Kimi defaults to
+which have no fitted estimator. For the Muse and Kimi models it returns the documented
+window under an estimator fitted to the provider's reported tokens, and `None` for other
+models and the remaining Qwen models, whose hosts declare their own. The Kimi catalog
+lists `KIMI_K3_1_PRO` (`kimi-k3.1-pro`) and `KIMI_K3` (`kimi-k3`); Kimi K3.1 Pro shares
+Kimi K3's 1M-token window, 131,072-token output reservation, and estimator, and asks for
+`json_schema` output on requests without tools. Kimi defaults to
 `https://api.moonshot.ai/v1` (override with `KIMI_BASE_URL`). DeepSeek
 (`ModelProvider::DeepSeek`, `DEEPSEEK_API_KEY`) serves `deepseek-flash` (V4.1 Flash,
 which also reads images) and `deepseek-v4-pro` (V4 Pro) through Chat Completions at

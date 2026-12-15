@@ -98,9 +98,9 @@ replay part of the array. Since the array goes back unchanged, a caller fitting 
 conversation into a context window cannot shrink it. In `ForcedTool` structured output,
 when the dropped answer was the step's first call, the whole array still replays with
 the kept calls, so an encrypted entry tied to the dropped call may not match them;
-whether OpenRouter's Gemini models accept that is not yet checked against a live
-endpoint. Debug output of `ReasoningDetails` shows its entry count and entry `type`s and
-redacts their content. An optional `GenerationOptions::prompt_cache_key` is sent as
+whether OpenRouter's Gemini models accept that is unverified against a live endpoint.
+Debug output of `ReasoningDetails` shows its entry count and entry `type`s and redacts
+their content. An optional `GenerationOptions::prompt_cache_key` is sent as
 `prompt_cache_key` to Muse, Kimi, and Tencent, which reuse a cached prefix for requests
 sharing a key; `DeepSeek`, Gemini, Qwen, and Z.ai requests leave it off. A request that
 asks for another schema than the conversation it continues sets
@@ -510,8 +510,7 @@ reports cached input tokens and, where the model reports them, cache writes. An 
 is recognized from an HTTP rejection or from a streamed `response.failed`, a response
 cut short reports its `incomplete_details` reason, and a stream that closes before its
 terminal event is a transport failure. Output text, reasoning summary, and
-function-argument deltas reach a `DeltaObserver`. The current `Task` surface supports
-chat only; other model modes are not yet implemented.
+function-argument deltas reach a `DeltaObserver`. The `Task` surface supports chat only.
 
 ## Anthropic
 
