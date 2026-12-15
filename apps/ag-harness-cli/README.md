@@ -169,7 +169,8 @@ each method's result, and `x-server-request-results` the answer to each server r
   `--database <FILE>`, to choose another location. If `HOME` is unavailable, one of
   those explicit locations is required.
 - The first valid Git in `PATH` is used; `--git-executable <FILE>` overrides it.
-- Muse is the default provider.
+- Muse is the default provider; `ag-harness run --help` lists the other providers and
+  their model and credential options.
 - Chats default to low model reasoning to reduce latency; pass
   `--reasoning-effort <LEVEL>` to select deeper reasoning.
 - Uncataloged models and Qwen models other than the flash ones are assumed to have a

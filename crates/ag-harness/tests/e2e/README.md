@@ -6,7 +6,7 @@ provider credentials.
 
 ## Providers
 
-Each provider has a smoke check, and most have image checks. Run one with:
+Each provider has a smoke check and image checks. Run one with:
 
 ```sh
 DEEPSEEK_API_KEY=... \
@@ -45,8 +45,8 @@ Run every smoke check of a module by naming it without `--exact`, such as `tence
 For the `features::` checks, an unset `AG_LIVE_PROVIDERS` selects `kimi`, `muse`, and
 `qwen`. Every other provider runs only when named; a named `DeepSeek`, Z.ai, `MiniMax`,
 Tencent, or Gemini without its key prints a `LIVE ... provider=<name> result=skipped`
-line. A provider's own smoke check runs whenever its variables are set. The overflow
-cases use each model's documented window: 1,048,576 tokens for `DeepSeek` and Gemini,
+line. A smoke check fails without its provider's required variables. The overflow cases
+use each model's documented window: 1,048,576 tokens for `DeepSeek` and Gemini,
 1,000,000 for Z.ai and `MiniMax`, and 983,040 for Tencent, the documented 960K maximum
 input.
 
@@ -241,12 +241,13 @@ cargo test --locked -p ag-harness --test e2e features:: -- --test-threads=1 --ig
 
 The default `qwen3:4b` passes `test_local_tool_round_trip` and the cases that inject the
 first tool call, `test_malformed_tool_arguments` and the injected half of
-`test_repeated_tool_calls`. On another model, read the `detail` before blaming the loop:
-a model that lists tool support may still answer without calling a tool, with a guessed
-code word, or with no content at all. The loop asks once more after an empty reply and
-fails the round with `model returned no response content` only when the next one is
-empty too. Set `AG_HARNESS_EXCHANGE_DIR` to an absolute directory outside the worktree
-to record the requests and responses of a failing round.
+`test_repeated_tool_calls`, though it sometimes replies with reasoning alone. On any
+model, read the `detail` before blaming the loop: a model that lists tool support may
+still answer without calling a tool, with a guessed code word, or with no content at
+all. The loop asks once more after an empty reply and fails the round with
+`model returned no response content` only when the next one is empty too. Set
+`AG_HARNESS_EXCHANGE_DIR` to an absolute directory outside the worktree to record the
+requests and responses of a failing round.
 
 Run all live-provider checks together only when every provider credential is configured:
 
