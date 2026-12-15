@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "ca7910c5a705b7969ef5d164aa044190b72eeb53c5e59bf24cfea7f73a3ad991"
+sha256 = "068ed86c7da142eb923d133d65e47f22e94bde664796b173ca08fc13cc86a2f6"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -2148,7 +2148,7 @@ id = "skill-manage-worktrees"
 kind = "skill"
 source = "skills/manage-worktrees/SKILL.md"
 owner = "skills"
-sha256 = "c26e6df57207f4065c0c33471e5554c71a3e24624392e208272a1e42f59503f5"
+sha256 = "5aceb28498f466861fa54baad63a0e1bf8db9d5b756d3f1baf0910105410ab74"
 cases = [
     "skill-manage-worktrees-starting-parallel-agents-loads-it",
     "skill-manage-worktrees-a-shared-build-directory-is-refused",

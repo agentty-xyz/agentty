@@ -184,7 +184,9 @@ When you, or a harness such as Claude Code or Codex, run checks, Git, pull reque
 review steps directly in a checkout, read and follow `skills/deliver-changes/SKILL.md`
 first, and `skills/manage-worktrees/SKILL.md` before creating, building in, or removing
 a worktree; Agentty sessions skip both. Agentty keeps its own session worktrees under
-`~/.agentty/wt` on `wt/` branches: never create, change, or remove one.
+`~/.agentty/wt` on `wt/` branches: never create, change, or remove one. The worktree
+collector here is `cargo run -q --locked -p xtask -- worktree-gc`, with `--dry-run` and,
+while free disk is below the budget, `--build-output`.
 
 ## Instruction Files
 

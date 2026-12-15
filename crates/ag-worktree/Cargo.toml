@@ -1,0 +1,17 @@
+[package]
+name = "ag-worktree"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+# Workspaces that import Agentty's standards depend on it as a git dependency
+# of this repository; it has no crates.io release.
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
