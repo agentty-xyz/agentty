@@ -105,54 +105,14 @@ rules in `lint/rules/shared/` with their tests, whole skills, and `AGENTS.md` se
 named by heading. Rules that name this workspace's crates or paths stay in
 `lint/rules/workspace/`.
 
-Its `[design]` table lets another workspace's pages share the same look. It has exactly
-four keys:
-
-- `guide`: the design guide, `design/DESIGN.md`.
-- `files`: the stylesheets a web page copies beside it, in load order:
-  `design/tokens.css`, `design/fonts.css`, then `design/base.css`.
-- `tokens`: the machine-readable token source, `design/tokens.json`, in the W3C Design
-  Tokens format, for consumers that need a value outside CSS.
-- `assets`: other files copied byte for byte, text or binary, such as the brand mark,
-  the favicon, and the monospace font with its licence, which the token source names,
-  and `design/gallery.html` and `design/gallery-check.mjs`, the component gallery and
-  the script that compares a page's stylesheets with it.
-
-Its `[tools]` table lets another workspace install the same contributor tools through
-mise. It has exactly three keys:
-
-- `config`: the mise config that pins them, `mise.toml`.
-- `lock`: the lockfile that holds their checksums, `mise.lock`.
-- `names`: the shared tools, each written as the key `config` uses, such as
-  `aqua:taiki-e/cargo-llvm-cov`. Only the tools every workspace needs are listed; the
-  documentation, audit, unused-dependency, API-check and cache tools stay here.
-
-`check-standards` confirms that `config` pins each name to a version and that `lock` has
-a checksummed entry for that version on linux-x64 and macos-arm64, so a consumer can
-generate its own config and lock from them.
-
-The manifest's `version` is 6 since the `[protocol]` table was removed; a reader of an
-older version rejects it, and every table rejects keys it does not know.
+Its `[design]` table lets another workspace's pages share the same look, and its
+`[tools]` table lets another workspace install the same contributor tools through mise.
+The manifest's comments say what each key holds.
 
 Exported means portable. An exported section, skill, rule, guide, stylesheet, token
 file, or text asset names no crate, hook, or repository path that only this workspace
-has, unless the manifest exports that path too; a crate name that follows another label
-and a dot, as in a reverse-domain `$extensions` namespace such as `org.example.theme`,
-is a different name. A shared rule selects files by pattern, such as `**/src/**/*.rs`,
-rather than by one of this workspace's directories. A design export loads nothing from
-the network or from outside the export:
-
-- A stylesheet is plain CSS with no Sass or `@import`, and its `url()` targets are
-  `data:` URIs, fragments, or exported files in its own directory.
-- The token file is JSON whose root is a token group.
-- An HTML asset loads, through `src`, `srcset`, `href`, `poster`, `data`, `ping`,
-  `url()`, `@import`, and the `import` and `fetch` calls of its scripts and event
-  handlers, only `data:` URIs, fragments, and exported files in its own directory. A
-  link to a web, mail, or plain relative address is not a load; any other link
-  destination, such as a `javascript:` URL, is.
-- An SVG asset holds no script or event handler and references only its own fragments
-  and `data:` URIs.
-- Every asset is at most 256 KiB, and a stylesheet belongs in `files`, not `assets`.
-
-The `check-standards` hook enforces this and checks that every path, skill, and heading
-the manifest names exists and that no design export is listed twice.
+has, unless the manifest exports that path too. A shared rule selects files by pattern,
+such as `**/src/**/*.rs`, rather than by one of this workspace's directories. A design
+export loads nothing from the network or from outside the export. The `check-standards`
+hook enforces this, names the offending export, and checks that every path, skill, and
+heading the manifest names exists and that every tool is pinned and locked.
