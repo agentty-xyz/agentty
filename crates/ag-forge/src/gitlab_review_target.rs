@@ -13,6 +13,13 @@ impl GitLabReviewRequestAdapter {
     /// Builds the `glab mr update --target-branch` command that makes
     /// `target_branch` the target branch of one merge request.
     ///
+    /// Seen with `glab` 1.133.0 on GitLab 19.7.0-pre on 2026-12-04: a merge
+    /// that removes its source branch (`--remove-source-branch`, the API's
+    /// `should_remove_source_branch`) retargets a merge request built on that
+    /// branch to the default branch; one that keeps the branch leaves it aimed
+    /// at the merged branch until `glab mr update <n> --target-branch main`
+    /// retargets it, printing `✓ set target branch to "main"`.
+    ///
     /// # Errors
     /// Returns [`ReviewRequestError::OperationFailed`] when `display_id` is
     /// not `!` and digits, or `target_branch` is not a valid branch name
@@ -52,6 +59,13 @@ impl GitLabReviewRequestAdapter {
     /// Marks one merge request ready for review after authentication, then
     /// reads it back, since `glab` reports success for a title it cannot
     /// strip a draft marker from.
+    ///
+    /// Seen with `glab` 1.133.0 on GitLab 19.7.0-pre on 2026-12-04: `glab mr
+    /// create --draft` titles the merge request `Draft: <title>` and sets
+    /// `draft`; `glab mr update <n> --ready` removes the prefix and `--draft`
+    /// adds it, and each prints `- Updating merge request !<n>`, `✓ marked as
+    /// ready` or `✓ marked as Draft`, and the URL, whether or not the state
+    /// changes.
     pub(crate) fn mark_authenticated_ready_for_review(
         &self,
         remote: ForgeRemote,

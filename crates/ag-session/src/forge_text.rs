@@ -70,14 +70,14 @@
 //! keys such as `ABC-12`, commit IDs, and GitLab's `~label`, `%milestone`,
 //! and `$snippet` links.
 //!
-//! Verified against GitHub on 2026-12-04, in a private throwaway repository,
-//! with the `verify-forge-text` skill: each case of the corpus went out
-//! cleaned and raw in a pull request title, a pull request body, the squash
-//! commit made of each, and a pushed commit message, and the observations in
-//! `tests/contract/forge_text/` fail a test when a cleaner drifts from them.
-//! Raw, every case had an effect but the three GitHub ignores (a name behind
-//! a hidden character, a draft marker, and a `fixup!`); cleaned, none had one
-//! but a link or math, which stay as written:
+//! Verified against GitHub on 2026-12-04 (`gh` 2.105, Git 2.54), in a private
+//! throwaway repository, with the `verify-forge-text` skill: each case of the
+//! corpus went out cleaned and raw in a pull request title, a pull request
+//! body, the squash commit made of each, and a pushed commit message, and the
+//! observations in `tests/contract/forge_text/` fail a test when a cleaner
+//! drifts from them. Raw, every case had an effect but the three GitHub
+//! ignores (a name behind a hidden character, a draft marker, and a `fixup!`);
+//! cleaned, none had one but a link or math, which stay as written:
 //! - a broken mention, reference, or keyword renders no mention, makes no
 //!   cross-reference, and closes no issue, in a body, the squash commit made of
 //!   a title and of a body, and a pushed commit message, also as a character
@@ -98,12 +98,12 @@
 //!   Markdown, so it hid nothing there; cleaned, nothing is hidden and nothing
 //!   linked in any channel.
 //!
-//! Verified against GitLab on 2026-12-04 (GitLab 19.7.0-pre, `glab` 1.133.0),
-//! in a private throwaway project, the same way: each case went out cleaned and
-//! raw in a merge request title, a merge request description, and a pushed
-//! commit message, merged by squash (title and description) or with a merge
-//! commit (commit message), with the templates `%{title}`, `%{description}`,
-//! and `%{all_commits}`:
+//! Verified against GitLab on 2026-12-04 (GitLab 19.7.0-pre, `glab` 1.133.0,
+//! Git 2.54), in a private throwaway project, the same way: each case went out
+//! cleaned and raw in a merge request title, a merge request description, and
+//! a pushed commit message, merged by squash (title and description) or with a
+//! merge commit (commit message), with the templates `%{title}`,
+//! `%{description}`, and `%{all_commits}`:
 //! - a broken mention, reference, or closing keyword links, notifies, and
 //!   closes nothing in the title, the description, and the commit messages a
 //!   merge makes, also a `GL-` after a letter, `[issue:12]`, `[work_item:12]`,
@@ -129,9 +129,10 @@
 //!   text shows as written in a title, a description, and the commits.
 //!
 //! Still to verify against a real forge before its first use:
-//! - that a team mention is broken, which a user's repository cannot show, as
-//!   it renders none, and that anyone is notified or not, which the pages and
-//!   timelines of a pull request stand in for;
+//! - that a team mention is broken: none was sent, since a user's repository
+//!   has no team to name;
+//! - that anyone is notified or not, which the pages and timelines of a pull
+//!   request stand in for;
 //! - that the messages of commits the host did not clean are checked before a
 //!   branch is published.
 
