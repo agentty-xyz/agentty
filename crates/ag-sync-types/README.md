@@ -10,10 +10,13 @@ and people take, note on, and finish.
   of dependencies, links, blocks, forecasts, repositories, and ideas.
 
 The crate holds data, names, and decisions only: no I/O, clock, storage, or transport.
-The [`ag-sync`](https://crates.io/crates/ag-sync) crate builds the service on it.
+The [`ag-sync`](https://github.com/agentty-xyz/agentty/tree/main/crates/ag-sync) crate
+builds the service on it.
 
 ## Install
 
 ```sh
-cargo add ag-sync-types
+cargo add ag-sync-types --git https://github.com/agentty-xyz/agentty
 ```
+
+From a release that publishes the crate, `cargo add ag-sync-types` is enough.
