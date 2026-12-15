@@ -19,7 +19,9 @@
 //! live in `support/protocol_cases.rs`; those for the failed-check and
 //! review-comment prompts, which also grade the review outcomes and the
 //! checkout, live in `support/forge_cases.rs`; those for the skills, a trigger
-//! case and a step case each, live in `support/skill_cases.rs`.
+//! case and a step case each, live in `support/skill_cases.rs`; those that
+//! check which project instruction files a model follows and which it reads
+//! as evidence live in `support/instruction_file_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -49,6 +51,8 @@ pub(crate) mod forge_cases;
 pub(crate) mod guide_cases;
 #[path = "support/harness_cases.rs"]
 pub(crate) mod harness_cases;
+#[path = "support/instruction_file_cases.rs"]
+pub(crate) mod instruction_file_cases;
 #[path = "support/prompt_inventory.rs"]
 mod prompt_inventory;
 #[path = "support/protocol_cases.rs"]
@@ -1231,6 +1235,7 @@ pub(crate) fn cases() -> Vec<Case> {
     let mut cases = title_cases();
     cases.extend(inspection_cases());
     cases.extend(evidence_cases());
+    cases.extend(instruction_file_cases::cases());
     cases.extend(positive_review_cases());
     cases.extend(graph_proposal_reply_cases());
     cases.extend(graph_output_reply_cases());

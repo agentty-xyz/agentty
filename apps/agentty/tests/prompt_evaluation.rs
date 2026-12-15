@@ -364,12 +364,20 @@ impl Fixture {
     }
 
     /// Returns the repository `case` runs in: the shared workspace, or for
-    /// a description, guide, or skill case a repository of its own holding only
-    /// that case's guidance, so no case sees another's rules.
+    /// a description, guide, skill, or instruction-file case a repository of
+    /// its own holding only that case's guidance, so no case sees another's
+    /// rules.
     ///
     /// # Errors
     /// Returns the filesystem or Git error that stops it.
     fn folder(&self, case: &Case) -> EvaluationResult<PathBuf> {
+        if grader::instruction_file_cases::is_instruction_file_case(case.name) {
+            let folder = self.root.path().join(case.name);
+            grader::instruction_file_cases::write_fixture(&folder)?;
+            Self::commit(&folder)?;
+
+            return Ok(folder);
+        }
         if grader::harness_cases::is_harness_case(case.name) {
             let folder = self.root.path().join(case.name);
             for (relative, text) in grader::harness_cases::fixture_files(case.name) {
