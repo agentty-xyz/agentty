@@ -170,24 +170,6 @@ testty run scenario.yaml
 The exit code is the pass/fail signal (`0` = passed), so it drops straight into any CI.
 See [YAML scenarios](docs/scenarios-yaml.md).
 
-## Resources
-
-- [Getting started](docs/getting-started.md) — install, write your first test, run it
-- [Scenarios](docs/scenarios.md) — describe a sequence of actions and waits
-- [YAML scenarios](docs/scenarios-yaml.md) — run scenarios from a file with
-  `testty run`, no Rust required
-- [Assertions](docs/assertions.md) — check text, colors, and highlights on screen
-- [Snapshots](docs/snapshots.md) — compare a test against a saved baseline
-- [Proof pipeline](docs/proof-pipeline.md) — save what a test saw as text, image, GIF,
-  HTML, or JUnit-XML
-- [Feature GIF workflow](docs/feature-gif-workflow.md) — record hash-cached feature
-  demos that refresh when the UI or rendering preset changes
-- [Journeys](docs/journeys.md) — reusable building blocks for tests
-- [Frame diffing](docs/frame-diffing.md) — see what changed between two screens
-- [Examples](docs/examples.md) — runnable example programs
-- [Upgrading](docs/upgrading.md) — version migration notes
-- [API reference](https://docs.rs/testty) — full generated docs
-
 ## License
 
 Apache-2.0. See [LICENSE](../../LICENSE).
