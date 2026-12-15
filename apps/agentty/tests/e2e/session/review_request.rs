@@ -984,8 +984,7 @@ async fn review_request_sync_runs_in_background() -> E2eResult {
         })
         .zola(
             "Background review-request sync",
-            "Review sessions track linked pull requests in the background instead of exposing a \
-             manual sync shortcut.",
+            "Review sessions track linked pull requests in the background.",
             43,
         )
         .run(

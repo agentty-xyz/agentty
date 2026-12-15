@@ -26,6 +26,8 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
 
 | Option                                | Purpose                                                                                     |
 | ------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `--project PATH`                      | Required. Checkout of the project to run in.                                                |
+| `--model ID`                          | Required. Model id the backend offers, from `/model`.                                       |
 | `--agent KIND`                        | Backend: `harness` (default), `claude`, `codex`, or `antigravity`.                          |
 | `--prompt TEXT`, `--prompt-file FILE` | First message; give exactly one.                                                            |
 | `--follow-up TEXT`                    | Message sent once the previous turn reached Review; repeatable.                             |
@@ -119,26 +121,32 @@ unfinished work as failed the next time it starts.
 
 ## JSON Summary
 
-`--json-out` writes the session's id, `agent`, and model, the `outcome` (`review`,
-`failed`, `incomplete`, `question`, or `cost_cap`), the latest `answer`, open
-`questions`, the `failure` kind of the last turn, with the limit a `budget_exhausted`
-failure reached after a colon, such as `budget_exhausted:cost`, each turn's status, the
-`focused_review`, token and cost totals, wall time, and the diff stat against the base
-branch. The `cost` holds the run's `--max-cost-usd` cap as `cap_micro_usd`, or `null`
-without one. `tokens` holds `input`, `output`, and, when the backend reports them,
-`cache_read`, `cache_write`, and `reasoning`. `rejected_tool_calls` lists the tool calls
-the harness answered with an error instead of running. `repaired_tool_calls` lists the
-calls whose arguments the harness repaired before the tool read them, each with its
-`tool` and the kinds of `repairs` (`decoded_string`, `converted_scalar`, or
-`dropped_placeholder`), never the arguments. `truncated_tool_call_responses` counts the
-responses the provider cut off at their output limit inside a tool call, whose calls
-never ran; a call with malformed arguments is not counted there but listed in
-`rejected_tool_calls`, so a high count points to an output limit that is too small
-rather than to a model that writes invalid arguments.
+`--json-out` writes one JSON object with these top-level fields:
 
-Agentty reads `turns`, `requests`, `rejected_tool_calls`, `repaired_tool_calls`, and
-`truncated_tool_call_responses` from the harness, so they are empty or `0` on an agent
-CLI, where `failure` is the notice the failed turn left in the transcript.
+| Field                           | Meaning                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_id`                    | Id of the session, which the terminal UI opens.                                                                                                                                                                                                                                                                                                |
+| `agent`                         | Backend the session ran on: `harness`, `claude`, `codex`, or `antigravity`.                                                                                                                                                                                                                                                                    |
+| `model`                         | Model id the session ran.                                                                                                                                                                                                                                                                                                                      |
+| `outcome`                       | How the run ended: `review`, `failed`, `incomplete`, `question`, or `cost_cap`.                                                                                                                                                                                                                                                                |
+| `exit_code`                     | Process exit code of `outcome`; see [Exit Codes](#exit-codes).                                                                                                                                                                                                                                                                                 |
+| `answer`                        | Latest answer of the session, or `null`.                                                                                                                                                                                                                                                                                                       |
+| `questions`                     | Questions the session still asks.                                                                                                                                                                                                                                                                                                              |
+| `failure`                       | Failure kind of the last turn, with the limit a `budget_exhausted` failure reached after a colon, such as `budget_exhausted:cost`. On an agent CLI, the notice the failed turn left in the transcript.                                                                                                                                         |
+| `focused_review`                | The focused review of the session's changes, or `null` when none finished.                                                                                                                                                                                                                                                                     |
+| `cost`                          | Object whose amounts are in millionths of a US dollar: `charge_micro_usd`, `api_equivalent_micro_usd` (API price of work a subscription paid for), and the `--max-cost-usd` cap as `cap_micro_usd` (`null` without one), with `incomplete`, `unreported_requests`, and `upper_bound` (`true` when cache reads were priced at the input price). |
+| `tokens`                        | `input`, `output`, and, when the backend reports them, `cache_read`, `cache_write`, and `reasoning`.                                                                                                                                                                                                                                           |
+| `wall_ms`                       | Milliseconds from the first message until the session settled.                                                                                                                                                                                                                                                                                 |
+| `diff`                          | `files`, `added_lines`, and `deleted_lines` against the base branch.                                                                                                                                                                                                                                                                           |
+| `turns`                         | Every harness turn; see [Turns](#turns). Empty on an agent CLI.                                                                                                                                                                                                                                                                                |
+| `requests`                      | Every model request of those turns; see [Requests](#requests). Empty on an agent CLI.                                                                                                                                                                                                                                                          |
+| `rejected_tool_calls`           | Tool calls the harness answered with an error instead of running. Empty on an agent CLI.                                                                                                                                                                                                                                                       |
+| `repaired_tool_calls`           | Calls whose arguments the harness repaired before the tool read them, each with its `tool` and the kinds of `repairs` (`decoded_string`, `converted_scalar`, or `dropped_placeholder`), never the arguments. Empty on an agent CLI.                                                                                                            |
+| `truncated_tool_call_responses` | Count of responses the provider cut off at their output limit inside a tool call, whose calls never ran. `0` on an agent CLI.                                                                                                                                                                                                                  |
+
+A call with malformed arguments is not counted in `truncated_tool_call_responses` but
+listed in `rejected_tool_calls`, so a high count points to an output limit that is too
+small rather than to a model that writes invalid arguments.
 
 ### Requests
 
