@@ -26,15 +26,16 @@ flowchart LR
 External agent tools provide the loop for CLI and app-server providers. `ag-harness`
 provides a Rust implementation that `ag-agent` runs in process for `AgentKind::Harness`
 when the host configures its native transport, as Agentty always does. Without that
-configuration, harness work fails before execution. A native run charges one call
-against the request's provider-call budget before it starts, however many model requests
-it sends, like one CLI or app-server turn attempt. Its adapter decides each failed turn
-from the harness `ErrorKind`: a cancelled run is reported as stopped, and a retryable
-kind is noted as possibly temporary, with the provider's requested wait when present.
-The adapter does not replay the turn, which would repeat its tool effects. While the
-harness waits to send a model request again, as it does until a provider's rate limit
-resets, the session's progress says so: `Rate limited · retrying in 23s`. Once the wait
-is over it reads `Waiting for the model`. See
+configuration, harness work fails before execution. A native run is charged, before it
+starts, as one call of the request's
+[provider-call budget](@/docs/core-components/execution-components/run-worker.md#admission-and-budgets).
+Its adapter decides each failed turn from the harness `ErrorKind`: a cancelled run is
+reported as stopped, and a retryable kind is noted as possibly temporary, with the
+provider's requested wait when present. The adapter does not replay the turn, which
+would repeat its tool effects. While the harness waits to send a model request again, as
+it does until a provider's rate limit resets, the session's progress says so:
+`Rate limited · retrying in 23s`. Once the wait is over it reads
+`Waiting for the model`. See
 [Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
 contracts.
 
@@ -48,9 +49,9 @@ requests; external harnesses manage their own model integrations.
 ## Observed Activity
 
 `TurnEvent::Activity` carries tool and explicit skill lifecycle snapshots through the
-existing worker stream. Call identity combines an attempt ID with the provider operation
-ID, so retries and protocol repairs remain distinct. Unfinished calls settle as
-interrupted when their attempt ends; this does not imply tool rollback.
+worker stream. Call identity combines an attempt ID with the provider operation ID, so
+retries and protocol repairs remain distinct. Unfinished calls settle as interrupted
+when their attempt ends; this does not imply tool rollback.
 
 Each snapshot carries `ActivityFacts` where the provider reports them: the target path,
 query, or command on one line, a read's line range, an edit's line counts, the duration,
@@ -150,13 +151,19 @@ passes the approved commands with each later session turn. Utility runs, graph n
 and task agents get `SandboxEscapes::Unavailable`, because no question reaches the user
 from them.
 
+## Host Commands
+
 Hosts run the commands they start on their own behalf over content that commands could
 have written, such as the repository's commit hooks, through `SessionCommandClient`,
-which `RuntimeConfig::session_commands` returns. A session-scoped command runs in the
-same sandbox as that session's commands, and its output carries the sandbox state as a
-notice, which the host shows like a turn's. A workspace-scoped command, such as a hook
-in the project checkout, runs in a utility prompt's sandbox and is refused where the
-sandbox cannot run. These commands involve no model, so they skip turn admission.
+which `RuntimeConfig::session_commands` returns; they involve no model, so they skip
+turn admission, as
+[Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md#supporting-boundaries)
+says. A session-scoped command runs in the same sandbox as that session's commands, and
+its output carries the sandbox state as a notice, which the host shows like a turn's. A
+workspace-scoped command, such as a hook in the project checkout, runs in a utility
+prompt's sandbox and is refused where the sandbox cannot run.
+
+## Session Transcripts
 
 Hosts read a session's settled turns, for display only, through
 `SessionTranscriptClient`, which `RuntimeConfig::session_transcripts` returns. It opens
@@ -165,9 +172,4 @@ admission, and returns no turns for a session that never ran a harness turn. Ope
 database can apply pending migrations, and the read first settles turns whose lease
 expired as interrupted, so it may write and wait on the database; hosts run it off their
 foreground task. A turn that failed on a model request carries the request's attempts
-and the time it waited between them, when the harness recorded them. Implementations and
-test doubles build `TranscriptTurn` values with `TranscriptTurn::new` and
-`TranscriptUsage` values with `TranscriptUsage::new`; a turn's `reasoning` count is
-`None` when a model request in the turn did not report it, and `unreported_requests`
-counts the requests that reported no input or output count, which makes `input` and
-`output` lower bounds.
+and the time it waited between them, when the harness recorded them.

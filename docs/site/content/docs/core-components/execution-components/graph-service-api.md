@@ -65,8 +65,10 @@ send `Reply`, and `Answer` is the structured form a service caller may send.
 `RetryCommit` runs only the commit steps of an `Uncommitted` node on its saved turn, and
 the store refuses it for any other node; `Retry {node_id}` sends it for such a node.
 `SessionGraphAction` is `Accept {node_id, output_id}`, `Cancel`,
-`ExtendBudget {additional_calls, budget_id}`, `Reply {message, node_id}`, `Resume`, or
-`Retry {node_id}`.
+`ExtendBudget {additional_calls, budget_id}`, `ExtendPool {additional_calls}`,
+`Reply {message, node_id}`, `Resume`, `Retry {node_id}`, `SetOrchestrator {is_enabled}`,
+or `Withdraw {node_id}`; the action table under
+[Remote Control Messages](#remote-control-messages) describes each.
 
 ## Store Traits
 

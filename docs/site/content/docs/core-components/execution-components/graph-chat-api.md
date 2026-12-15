@@ -271,31 +271,20 @@ records none. The notice names the graph by its display name, the event by its h
 | An output awaits approval | The output approval notice                                                                                         |
 | A graph completed         | `` [Graph] `<graph>` completed. ``                                                                                 |
 
-A node that writes also commits when its turn ends. The commit's steps and attempts stay
-on the node (see
-[Node Commits](@/docs/core-components/execution-components/graph-executor.md#node-commits)),
-and the chat gets one persisted line, on failure:
-`` [Commit Error] Node `<node>` could not be committed: <summary> ``. The summary is
-`` the `pre-commit` hook failed: <first line of its output> ``, or the first line of any
-other failure, cleaned and shortened like any other excerpt. The node fails with the
-same words, so its `[Graph]` failure notice and settled event repeat them. A commit that
-succeeds or finds no changes shows only a transient `[Commit]` notice in the output
-panel, and the transcript keeps neither.
+A node that writes also commits when its turn ends;
+[Node Commits](@/docs/core-components/execution-components/graph-executor.md#node-commits)
+says where each step shows. The one persisted chat line is the failure,
+`` [Commit Error] Node `<node>` could not be committed: <summary> ``, and the node fails
+with the same words, so its `[Graph]` failure notice and settled event repeat them.
 
-## `/graph` Requests and Other Routes In
+## `/graph` Responses
 
-| Route                          | How it reaches graphs                                                                                         |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `/graph` request               | A generation run answers with a `GraphProposalResponse`; only approving its exact version launches a graph    |
-| Reply to a pending proposal    | Answers to a clarification go to that version; any other reply is decided as `Approve`, `Revise`, or `Cancel` |
-| Answer to a node's questions   | `ContinueExecutionGraphNode` with `GraphNodeContinuation::Reply`, the answers as one message                  |
-| Reply to an output             | Decided as accept, or revise as `GraphNodeContinuation::Reply`                                                |
-| Terminal message, orchestrated | Reaches the orchestrator unless `n` moved it to a waiting item                                                |
-| Session API or remote message  | Answers a waiting item first and never reaches the orchestrator while one waits                               |
-
-A `GraphProposalResponse` is `{"outcome": …}`, where `outcome` is an object whose `kind`
-is one of the following (`crates/ag-protocol/schema/graph_proposal.all_properties.json`
-is the schema):
+[Graph Proposals and Replies](@/docs/core-components/execution-components/graph-proposals.md#reply-order)
+says which message reaches which waiting item and how each reply is decided. A node's
+answers and an output's revision arrive as `ContinueExecutionGraphNode` with
+`GraphNodeContinuation::Reply`. A `GraphProposalResponse` is `{"outcome": …}`, where
+`outcome` is an object whose `kind` is one of the following
+(`crates/ag-protocol/schema/graph_proposal.all_properties.json` is the schema):
 
 <!-- api-docs:begin variants crates/ag-protocol/schema/graph_proposal.all_properties.json#GraphProposalOutcome (generated: edit the source, not this table) -->
 
