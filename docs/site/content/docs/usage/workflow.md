@@ -307,13 +307,13 @@ a sandbox scoped to your checkout instead, and fail where the sandbox cannot run
 tools keep their caches in the sandbox's temporary directory, so a session's first
 commit and each squash merge set up hook environments again.
 
-The hook sees a throwaway copy of the index, so hook managers such as prek and
-pre-commit can set unstaged changes aside and restore them; whatever the hook stages is
-discarded. A session commit stages the worktree again after the hook passes, so files
-the hook rewrote are part of it; the squash merge commits only what was staged before
-the hook ran. Hooks that write references, such as `git stash`, still fail, and tools a
-hook starts must clear `GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in
-another repository.
+The hook sees a throwaway copy of the index and object directory, with the repository's
+Git metadata read-only, so hook managers such as prek and pre-commit can set unstaged
+changes aside and restore them; whatever the hook stages is discarded. A session commit
+stages the worktree again after the hook passes, so files the hook rewrote are part of
+it; the squash merge commits only what was staged before the hook ran. Hooks that write
+references, such as `git stash`, still fail, and tools a hook starts must clear
+`GIT_INDEX_FILE` and `GIT_OBJECT_DIRECTORY` before running Git in another repository.
 
 Agentty's own Git commands run no other hooks, neither from the hooks directory nor
 defined in Git configuration (`hook.<name>.command`): `commit-msg`,
@@ -456,11 +456,11 @@ running or queued, press `m` in session view and confirm with `y`:
 
 The session shows **Queued** while Agentty merges, so no reply, sync, or watched
 follow-up starts meanwhile. Agentty reads the pull request again first and changes
-nothing when it is no longer ready, is already merged or queued, or is not at the
-session branch's commit; push or sync the session, then retry. `[Merge Error]` says why,
-and the session returns to **Review** or **Watching**. A merged pull request moves the
-session to **Merged**, as a remote merge does. A failure after a draft was marked ready
-leaves it ready for review. GitLab merge requests are merged on GitLab.
+nothing when it is not ready, is already merged or queued, or is not at the session
+branch's commit; push or sync the session, then retry. `[Merge Error]` says why, and the
+session returns to **Review** or **Watching**. A merged pull request moves the session
+to **Merged**, as a remote merge does. A failure after a draft was marked ready leaves
+it ready for review. GitLab merge requests are merged on GitLab.
 
 ### Watching a Review Request
 
@@ -942,8 +942,7 @@ the chat asks for never close a pull request or merge request, change its record
 delete or push a branch on the remote; they remove only what is on your machine. Each
 confirmation names the open ones of the work it removes, as
 `The draft pull request #12 stays open and its remote branch is not deleted.` or, on
-GitLab, with `merge request !4`. Close it on the forge yourself when you no longer want
-it.
+GitLab, with `merge request !4`. Close it on the forge yourself when you do not want it.
 
 Agentty keeps the space these worktrees take in check:
 
@@ -1587,12 +1586,12 @@ prompts come back held until your next message to their session, as described in
 [Active Turns and the Message Queue](@/docs/usage/workflow.md#active-turns-and-the-message-queue),
 and a kept prompt reopens as the session's draft. The status bar shows what the restart
 still waits for. When the last work ends, Agentty checks again that the installed binary
-reports the new version and restarts as above; if it no longer does, it cancels the
-restart and says why. Sessions waiting for your answer do not hold it up. Press `R`
-again in a list tab to cancel the waiting restart; work that waited then starts.
-Automatic reviews that waited start after the restart too. An `npx` run cannot restart
-in place: quit and run the `npx` command again. When the restart cannot start the new
-binary, Agentty exits with the reason, and starting it again runs the installed version.
+reports the new version and restarts as above; if it does not, it cancels the restart
+and says why. Sessions waiting for your answer do not hold it up. Press `R` again in a
+list tab to cancel the waiting restart; work that waited then starts. Automatic reviews
+that waited start after the restart too. An `npx` run cannot restart in place: quit and
+run the `npx` command again. When the restart cannot start the new binary, Agentty exits
+with the reason, and starting it again runs the installed version.
 
 ## Data Location
 
