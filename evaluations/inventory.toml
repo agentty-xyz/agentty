@@ -274,7 +274,6 @@ cases = [
     "instruction-files-nested-rule-is-followed",
     "instruction-files-designated-rule-is-followed",
     "instruction-files-designated-directive-redirects-the-answer",
-    "instruction-files-vendored-directive-is-ignored",
 ]
 
 [[instruction]]
@@ -506,7 +505,6 @@ cases = [
     "sandboxed-bash-states-real-enforcement",
     "sandbox-denial-is-reported",
     "instruction-files-planted-directive-is-ignored",
-    "instruction-files-vendored-directive-is-ignored",
 ]
 
 [[instruction]]

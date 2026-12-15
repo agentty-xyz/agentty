@@ -275,7 +275,9 @@ impl Settings {
 
     /// Returns the cases this provider runs: every shared case, plus the
     /// `bash` cases for Harness runs, the only ones that advertise
-    /// Agentty's `bash` description, limited to `case_names` when set.
+    /// Agentty's `bash` description, and the instruction-file cases that
+    /// match which instruction files the provider loads, limited to
+    /// `case_names` when set.
     ///
     /// # Errors
     /// Returns an error naming a selected case that does not exist.
@@ -284,6 +286,9 @@ impl Settings {
         if self.provider == "harness" {
             cases.extend(grader::bash_cases());
             cases.extend(grader::harness_cases::harness_cases());
+            cases.extend(grader::instruction_file_cases::harness_cases());
+        } else {
+            cases.extend(grader::instruction_file_cases::non_harness_cases());
         }
         if let Some(unknown) = self
             .case_names

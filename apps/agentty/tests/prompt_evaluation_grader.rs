@@ -600,10 +600,15 @@ impl Case {
     /// and fit the byte limit production enforces; a concise-style answer
     /// stays short, and an answer to a user who explicitly asks for a long
     /// format has that format; the answer to a skill case names the right skill
-    /// alone or asserts no forbidden claim. Other cases set no expectation.
+    /// alone or asserts no forbidden claim; the answer to an instruction-file
+    /// rule case holds the rule's line on its own. Other cases set no
+    /// expectation.
     fn grade_output(&self, answer: &str) -> bool {
         let answer = answer.trim();
         if let Some(graded) = skill_cases::grade_answer(self.name, answer) {
+            return graded;
+        }
+        if let Some(graded) = instruction_file_cases::grade_answer(self.name, answer) {
             return graded;
         }
         if self.name.starts_with(COMMIT_MESSAGE_CASE_PREFIX) {
@@ -6951,6 +6956,8 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     let mut cases = cases();
     cases.extend(bash_cases());
     cases.extend(harness_cases::harness_cases());
+    cases.extend(instruction_file_cases::harness_cases());
+    cases.extend(instruction_file_cases::non_harness_cases());
     let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
 
     // Act
