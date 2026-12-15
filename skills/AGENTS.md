@@ -21,8 +21,8 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
   migration changes.
 - `setup-development`: checkout setup, contributor tooling, build cache, and CI tooling
   reproduction.
-- `test-pyramid`: test-level choice, deduplication, and fast feedback when adding,
-  changing, reviewing, or consolidating tests.
+- `test-pyramid`: test-level choice, deduplication, and compile and fixture cost when
+  adding, changing, reviewing, or consolidating tests.
 - `validate-changes`: iteration checks, the final validation rung, coverage, timings,
   and failure diagnosis for every change.
 - `verify-forge-text`: the live check of the forge text cleaners on GitHub and GitLab in

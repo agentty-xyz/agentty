@@ -40,12 +40,8 @@ branch. It builds and runs the E2E suite on native `ubuntu-24.04` AMD64 and
 the manifest, logs out of GHCR, verifies anonymous access to both variants, and reports
 the digest in the workflow summary.
 
-Before its first run, a package administrator must connect the existing `agentty-e2e`
-package to this repository or grant this repository write access under the package's
-**Manage Actions access** settings: the package predates the workflow, so its
-`packages: write` permission alone cannot authorize the unconnected package. The
-Containerfile's `org.opencontainers.image.source` label preserves the repository
-association on later publications.
+The Containerfile's `org.opencontainers.image.source` label keeps the `agentty-e2e`
+package connected to this repository; do not remove it.
 
 ## Test a Local Candidate
 

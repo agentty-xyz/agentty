@@ -2074,7 +2074,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "461a01c863b5d845d3415fabfdbb72401d8c22afbf48aa8391e8f5fcc59e7d8b"
+sha256 = "06335a411eb36a637ff242b62e277071c640378563401a932716a581a5f759ac"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -2082,7 +2082,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "2353e4f20e175c1ed19f732083e35cc5a1e0440dfcc0319ab0af9192985a0763"
+sha256 = "06f1f47663cca5c2192c815709d89d9d68e343993251a19b86710a3600878fc2"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
@@ -2137,7 +2137,7 @@ id = "skill-maintain-e2e-image"
 kind = "skill"
 source = "skills/maintain-e2e-image/SKILL.md"
 owner = "skills"
-sha256 = "879a75489df564c82578052139ddcc2eb862420cb924cc0672260a444e7fac4c"
+sha256 = "ac05dc6c1625ccbaeaff767efd152c71e70733e9039abfea827d5fa3619491d4"
 cases = [
     "skill-maintain-e2e-image-a-containerfile-change-loads-it",
     "skill-maintain-e2e-image-a-failed-platform-pull-blocks-pinning-the-digest",
@@ -2192,7 +2192,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "7dc51caafd501d0bee3a67cac6dcea75ab4bb95929156c6761846926c17f4390"
+sha256 = "621f129815e4588ce0977d5b26cc70fd471a1d626cdbd19bbf6be69626ae88b8"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",
@@ -2225,7 +2225,7 @@ id = "skill-write-feature-tests"
 kind = "skill"
 source = "skills/write-feature-tests/SKILL.md"
 owner = "skills"
-sha256 = "0c3d445a1b622656aca6eba83fd91380d0a19ef54943f83929a87b8f2017fa67"
+sha256 = "f75ed86c7cf86817bca35c3d706cf146e9ca65ec52e8e326109cfe129c7ff375"
 cases = [
     "skill-write-feature-tests-a-new-terminal-scenario-loads-it",
     "skill-write-feature-tests-a-scenario-waits-for-content-not-a-stable-frame",

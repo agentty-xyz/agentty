@@ -46,12 +46,18 @@ independent. Default-setup CodeQL runs are managed separately.
 ## Slow Tests
 
 `xtask slow-tests <junit.xml>` lists the slowest tests, per-binary and per-module totals
-(`--module-depth`, `--top`), and a duration histogram for one report. After the coverage
-step, CI runs it as `check-slow-tests` on `target/nextest/ci/junit.xml`: a test over 5 s
-fails unless `.config/slow-tests.yaml` lists it with a reason. Allowlisted tests that
-are now fast or gone only warn; remove their entries. The threshold leaves headroom
-above the slowest unlisted coverage-run tests (about 3.7 s on loaded runners), so it
-does not flake. The PTY E2E suite is not checked.
+(`--module-depth`, `--top`), and a duration histogram for one report:
+
+```sh
+cargo run --locked -q -p xtask -- slow-tests target/nextest/local/junit.xml
+```
+
+After the coverage step, CI runs it as `check-slow-tests` on
+`target/nextest/ci/junit.xml`: a test over 5 s fails unless `.config/slow-tests.yaml`
+lists it with a reason. Allowlisted tests that are now fast or gone only warn; remove
+their entries. The threshold leaves headroom above the slowest unlisted coverage-run
+tests (about 3.7 s on loaded runners), so it does not flake. The PTY E2E suite is not
+checked.
 
 ## Timing Collector
 

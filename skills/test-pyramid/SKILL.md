@@ -1,6 +1,6 @@
 ---
 name: test-pyramid
-description: Choose the cheapest test level that proves a behavior once, avoid duplicate coverage, and keep local and CI feedback fast when adding, changing, reviewing, or consolidating tests.
+description: Choose the cheapest test level that proves a behavior once, avoid duplicate coverage, and keep tests cheap to compile and run when adding, changing, reviewing, or consolidating tests.
 ---
 
 # Test Pyramid
@@ -120,34 +120,9 @@ rule against skipping or deleting a failing test during repair.
 1. Before deleting, confirm the superseding test reaches the same production lines; the
    `coverage` gate in CI must still pass.
 
-## Fast Local Loop
+## Slow Tests
 
-- Use the focused and affected-package recipes in `skills/validate-changes/SKILL.md` for
-  iteration and final confirmation; do not duplicate hook implementations here.
-- For a focused PTY scenario, use the command in `skills/write-feature-tests/SKILL.md`,
-  not the full E2E hook.
-
-## Finding Slow Tests
-
-`test-focused` writes per-test durations to `target/nextest/local/junit.xml`; CI hooks
-use `target/nextest/ci/junit.xml`, and CI keeps that report as an artifact. Rank tests,
-binaries, and modules and see the duration histogram with:
-
-```sh
-cargo run --locked -q -p xtask -- slow-tests target/nextest/local/junit.xml
-```
-
-Treat any level-1 or level-2 test over 0.5 s as a fixture problem first. The coverage
-job's `check-slow-tests` ratchet fails on a new test over its threshold; fix the test
-rather than adding it to `.config/slow-tests.yaml`.
-
-## Review Checklist
-
-- Is the behavior proven at its lowest observable level, and only once?
-- Does the fixture build only what the assertion reads?
-- Does a level-1 or level-2 test take over ≈100 ms locally? Review its fixture: tests
-  between 100 ms and 0.5 s cost more in total than the few slower ones.
-- Would a case table replace near-duplicate functions?
-- Does any test wait on real time, a timer, or host-specific state?
-- For new PTY scenarios: does each assertion concern rendering or wiring rather than
-  logic already pinned below, and does each wait end on content?
+Review the fixture of any level-1 or level-2 test that takes over ≈100 ms locally. When
+`check-slow-tests` fails on a new test, fix the test rather than adding it to
+`.config/slow-tests.yaml`. `skills/validate-changes/references/test-timings.md` has the
+command that ranks tests by duration.

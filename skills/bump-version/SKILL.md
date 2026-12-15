@@ -8,8 +8,7 @@ description: Guide for bumping project versions, refreshing versioned site image
 Use this skill when preparing a version bump for the project. The repository's current
 release flow is defined in `AGENTS.md`; this skill only covers choosing the bump,
 updating version files, refreshing site images that show the version, and running the
-baseline validations that make the version-bump change ready for normal review. Do not
-duplicate commit, tag, push, or pull workflow steps here.
+baseline validations that make the version-bump change ready for normal review.
 
 ## Workflow
 
@@ -25,10 +24,6 @@ duplicate commit, tag, push, or pull workflow steps here.
        `0.y` line.
      - Use `minor` for milestone cuts: new top-level workflows, pages, modes, or
        cross-cutting runtime/protocol changes that feel like a new product phase.
-     - Treat this as a pragmatic pre-`1.0` policy. The changelog history shows patch
-       releases may still include additive features or removals while the project
-       remains below `1.0.0`.
-   - When the change is not clearly milestone-sized, select `patch`.
    - The published library crates share this version and depend on each other with caret
      requirements, so a patch release must not break their public API. Before bumping,
      run `prek run cargo-semver-checks --all-files --hook-stage manual`. It needs
