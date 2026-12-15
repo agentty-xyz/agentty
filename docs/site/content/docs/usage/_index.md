@@ -16,7 +16,7 @@ sort_by = "weight"
 - [Agentty Remote](@/docs/usage/remote-control.md) - Follow and steer sessions from a
   phone or another computer's browser through an Agentty Platform.
 - [Agentty Platform](@/docs/usage/platform.md) - Sign in and out in the terminal UI or
-  with `agentty auth login` and `agentty auth logout`, so paired devices reach Agentty
-  through the platform's relay.
+  with `agentty auth login` and `agentty auth logout`, for the remote control and Sync a
+  platform offers.
 - [Headless Runs](@/docs/usage/headless-runs.md) - Run one session from a script with
   `agentty run` and read its outcome.

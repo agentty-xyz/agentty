@@ -39,7 +39,8 @@ ______________________________________________________________________
   [supported agents](https://agentty.xyz/docs/agents/backends/), and
   [headless runs](https://agentty.xyz/docs/usage/headless-runs/).
   - **[Agentty Remote](https://agentty.xyz/docs/usage/remote-control/)** (preview):
-    follow and steer sessions from a browser or phone, encrypted end to end.
+    follow and steer sessions from a browser or phone, encrypted end to end, through an
+    Agentty Platform that offers a relay.
 - **[Agentty Harness](apps/ag-harness-cli/README.md)** (`ag-harness`): a terminal chat
   with a model over a repository, with an unstable `serve` protocol for clients.
 - **[Agentty Sync](apps/sync/README.md)** (`sync-server`): Sync's self-hosted server.

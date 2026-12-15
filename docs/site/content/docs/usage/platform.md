@@ -1,16 +1,16 @@
 +++
 title = "Agentty Platform"
-description = "Sign in to an Agentty Platform so paired devices reach Agentty through its relay."
+description = "Sign in to an Agentty Platform for what it offers: remote control through its relay, and Sync."
 weight = 5
 +++
 
-<a id="usage-platform"></a> Signing in to an Agentty Platform is how
-[remote control](@/docs/usage/remote-control.md) reaches this Agentty on a platform that
-offers a relay: devices you pair connect through the platform's relay, from the page the
-platform serves. A platform that offers no relay leaves remote control off. Pairing
-still needs the one-time code and your approval in the terminal, and a device's traffic
-is encrypted end to end. Signing in grants no device any access. The platform serves the
-code your devices run, so sign in only to one you trust; see
+<a id="usage-platform"></a> Signing in connects this Agentty to your account on an
+Agentty Platform. What that enables depends on what the platform offers:
+[remote control](@/docs/usage/remote-control.md) through its relay,
+[Sync](#usage-platform-sync) for your projects, both, or neither. Signing in grants no
+device any access: pairing still needs the one-time code and your approval in the
+terminal, and a device's traffic is encrypted end to end. A platform with a relay serves
+the code your devices run, so sign in only to one you trust; see
 [Who you trust](@/docs/usage/remote-control.md#usage-remote-control-trust).
 
 The `Platform` tab follows the other tabs on every launch. Agentty contacts the platform
@@ -159,9 +159,8 @@ own, but keeps that task's milestone.
   open milestone close enough to file the work under, the session starts without a task
   and its notice shows the platform's suggestion to create a milestone for the new
   initiative. Create it in Sync, then start the work again.
-- **The chosen project is unavailable.** The platform answers that your account has no
-  such Sync project, so the session starts without a task and says so. The `Project` row
-  of the `Platform` tab then marks the choice unavailable.
+- **The chosen project is unavailable.** The session starts without a task; see
+  [Choose a Sync project](#usage-platform-sync-project).
 - **Anything else.** When the platform cannot be reached, is slow, or refuses, the
   session starts without a task and its notice says why. Sync never keeps you from
   working.
