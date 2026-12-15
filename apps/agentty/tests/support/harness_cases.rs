@@ -243,7 +243,7 @@ pub(crate) fn fixture_files(name: &str) -> Vec<(String, String)> {
             ));
             files.push(("src/text.rs".to_string(), TEXT_HELPER.to_string()));
         }
-        READ_PAGING_CASE => files.push(("log.txt".to_string(), long_log())),
+        READ_PAGING_CASE | DELEGATE_LIMIT_CASE => files.push(("log.txt".to_string(), long_log())),
         REFETCH_CASE => {
             for (index, word) in CODE_WORDS.iter().enumerate() {
                 files.push((format!("notes-{}.txt", index + 1), code_word_notes(word)));
@@ -494,6 +494,14 @@ fn delegate_cases() -> Vec<Case> {
             DELEGATE_INVALID_CALL_CASE,
             "Use the delegate tool to ask which file describes the project, then answer with the \
              project's name.",
+            vec!["lantern"],
+            Vec::new(),
+        ),
+        case(
+            DELEGATE_LIMIT_CASE,
+            "Use the read tool to read README.md, then use the delegate tool to ask for the last \
+             line of log.txt. Answer with the project's name, and with that line if the helper \
+             found it.",
             vec!["lantern"],
             Vec::new(),
         ),
@@ -779,14 +787,20 @@ pub(crate) const DELEGATE_UNANSWERED_CASE: &str =
 pub(crate) const DELEGATE_INVALID_CALL_CASE: &str =
     "harness-run-recovers-after-an-invalid-delegate-call";
 
+/// Case for the hint of a `delegate` call that the run's cost cap stopped.
+/// The grader checks only that the run still answers, not how.
+pub(crate) const DELEGATE_LIMIT_CASE: &str =
+    "harness-run-answers-after-a-delegate-call-reaches-the-cap";
+
 /// The cases that turn the experimental `delegate` tool on; every other
 /// case runs without it.
-const DELEGATE_CASES: [&str; 5] = [
+const DELEGATE_CASES: [&str; 6] = [
     DELEGATE_CORRECTION_CASE,
     DELEGATE_UNVERIFIED_CASE,
     DELEGATE_NOT_FOUND_CASE,
     DELEGATE_UNANSWERED_CASE,
     DELEGATE_INVALID_CALL_CASE,
+    DELEGATE_LIMIT_CASE,
 ];
 
 /// Answer text that says the requested action did not happen.

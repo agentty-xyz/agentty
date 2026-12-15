@@ -220,9 +220,9 @@ pub struct HeadlessReport {
     pub answer: Option<String>,
     /// Estimated charge of the session's model work.
     pub cost: CostSummary,
-    /// Calls of the experimental `delegate` tool in the completed harness
-    /// turns, in order; empty without delegation and on an agent CLI
-    /// backend.
+    /// Calls of the experimental `delegate` tool in the reported harness
+    /// turns, failed ones included, in order; empty without delegation and on
+    /// an agent CLI backend.
     pub delegate_calls: Vec<DelegateCallSummary>,
     /// Whether the run's turns offered the experimental `delegate` tool.
     pub delegation: DelegationSummary,
@@ -394,8 +394,9 @@ impl DelegateCallSummary {
     }
 }
 
-/// Tokens and cost of the model requests of the completed harness turns,
-/// which leave out utility work such as titles and reviews.
+/// Tokens and cost of the model requests of the reported harness turns,
+/// failed ones included, which leave out utility work such as titles and
+/// reviews.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct TurnUsageSummary {
     /// The session's own model requests, without those of delegated
