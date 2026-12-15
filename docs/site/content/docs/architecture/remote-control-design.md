@@ -52,13 +52,12 @@ generated from them for clients:
 
 Only the frames are JSON. The relay's `registered` and `stream` notices are plain text,
 and the handshakes and the encrypted transport are binary; this page describes them
-instead. A unit test fails when either file no longer matches the types; regenerate both
-with
+instead. A unit test fails when either file differs from the types; regenerate both with
 `AGENTTY_REMOTE_SCHEMA_UPDATE=1 cargo test --locked -p ag-remote --lib protocol::tests::schema`
 and review the diff.
 
 A client tolerates a newer server, as
-[Capabilities instead of version bumps](#capabilities-instead-of-version-bumps)
+[Capabilities instead of version bumps](@/docs/architecture/remote-control-design.md#capabilities-instead-of-version-bumps)
 requires: it ignores fields it does not know, skips a frame of an unknown `type`, treats
 a response of an unknown `kind` as an answer it cannot use, and shows an unknown enum
 value, such as a graph status, as unknown instead of failing. The schema lists only what
@@ -125,7 +124,7 @@ AES-256-GCM, and SHA-256.
 
 **Consequences.**
 
-- The patterns use AES-256-GCM, because browsers do not yet ship ChaCha20-Poly1305 in
+- The patterns use AES-256-GCM, because browsers do not ship ChaCha20-Poly1305 in
   WebCrypto by default. `ag-noise` must stay within what WebCrypto provides.
 - Pairing needs a browser with X25519 in WebCrypto, which the major browsers have
   shipped since early 2025, and a page served over HTTPS.
@@ -153,19 +152,16 @@ it through `SessionService::supports`. A request with an unknown `method` gets
 newer page hides what an older server lacks. `PROTOCOL_VERSION` changes only when a
 frame changes meaning or loses a field.
 
-The graph read grew this way: a graph's label, a node's parent, environment, withdrawn
-flag, and pull request, the session's open pull requests and resources, and the open
-pull request count of a session's graph summary are fields with defaults that a frame
-leaves out while there is nothing to show, so a frame for a graph without them is the
-same bytes an older server sends, apart from its opaque `version`. A browser client
+The server leaves the optional graph fields in `remote_protocol.json` out of a frame
+while they are empty, and a client defaults them, so a frame for a graph without them is
+the same bytes an older server sends, apart from its opaque `version`. A browser client
 shows an unknown environment or pull request state as the text it received.
 
 ### Remote devices may create, merge, and publish
 
-**Context.** Remote control started as a way to follow sessions and reply to them, and
-every new mutation was a separate security decision. Users want a paired device to cover
-the main session features of the terminal, and a paired device can already send prompts
-that agents run with edit permissions.
+**Context.** Every mutation remote control offers is a separate security decision. Users
+want a paired device to cover the main session features of the terminal, and a paired
+device can already send prompts that agents run with edit permissions.
 
 **Decision.** A paired device may stop a turn, create sessions, merge a session into its
 base branch, publish a session branch and open or refresh its review request, merge a
@@ -173,13 +169,13 @@ session's ready GitHub pull request on GitHub or add it to its merge queue, sync
 session branch, sync a project's branch with its remote, and change session settings.
 Each operation is a separate request with its own capability and reaches only the
 projects and sessions the host lists; see
-[Devices reach every listed project](#devices-reach-every-listed-project). A
-pull-request merge bypasses branch protections only when the request carries
+[Devices reach every listed project](@/docs/architecture/remote-control-design.md#devices-reach-every-listed-project).
+A pull-request merge bypasses branch protections only when the request carries
 `bypass: true` and the host reports the pull request ready with bypass, and the host
 checks GitHub again before it acts. Merges and publishing ask for confirmation on the
-device, not in the terminal, and Agentty keeps no audit trail of remote actions yet.
-Running host commands, opening worktrees, changing Agentty settings, managing projects,
-and choosing the remote branch name stay out of reach.
+device, not in the terminal, and Agentty keeps no audit trail of remote actions. Running
+host commands, opening worktrees, changing Agentty settings, managing projects, and
+choosing the remote branch name stay out of reach.
 
 **Consequences.**
 
@@ -193,10 +189,9 @@ and choosing the remote branch name stay out of reach.
 
 ### Devices reach every listed project
 
-**Context.** A paired device followed the terminal's active project: it listed, read,
-and changed only that project's sessions, and switching projects in the terminal
-switched every device with it. Someone away from the terminal could not reach another
-project's sessions, and the terminal could not move without moving the devices.
+**Context.** Tying a device to the terminal's active project would keep someone away
+from the terminal from reaching another project's sessions, and switching projects in
+the terminal would switch every device with it.
 
 **Decision.** A device reaches every project the terminal lists, the project it has open
 and every saved project its switcher offers, and picks the one its page shows. A request
@@ -210,15 +205,13 @@ the terminal does not have open.
 **Why.** The terminal's project list is already the set of repositories the user
 registered with Agentty and chose to see, and a device could already land changes in the
 active one with the user's credentials, so the list bounds reach without a new setting.
-Tying reach to the active project instead made it depend on terminal state that changes
-under a device without its knowing.
 
 **Consequences.**
 
-- What a device reaches no longer depends on the terminal's project, so a terminal
-  switch between `ag-remote`'s check and the host's turn changes nothing it reaches. A
-  session a device listed before a switch stays reachable while it is still in its
-  project's list.
+- What a device reaches does not depend on the terminal's project, so a terminal switch
+  between `ag-remote`'s check and the host's turn changes nothing it reaches. A session
+  a device listed before a switch stays reachable while it is still in its project's
+  list.
 - Reach still ends with the list: a project the terminal stops listing is out of reach
   from the next request the host serves, and a session deleted or archived past its list
   from the moment that list, the page the host holds, next reloads.
@@ -263,8 +256,7 @@ group. `ag-remote` keeps its own checks.
 
 - Both limits hold even if `ag-remote` gains a call by mistake. A project that leaves
   the list, or a session that leaves its project's list, between `ag-remote`'s check and
-  the host's turn is refused there; a terminal switch in between changes nothing a
-  device reaches.
+  the host's turn is refused there.
 - A new host mutation is unavailable to devices until it is classified, so extending
   remote control changes both the host and `ag-remote`.
 - Terminal and in-process callers are not affected.
@@ -291,7 +283,7 @@ on, which is saved with the sign-in and cleared with it.
   own key.
 - Remote control needs a platform that offers a relay and admits the account.
 - The platform's web client is trusted with every paired device; see
-  [Trust model](#trust-model).
+  [Trust model](@/docs/architecture/remote-control-design.md#trust-model).
 - Agentty contacts no platform until the user signs in, and no relay until the user
   connects.
 

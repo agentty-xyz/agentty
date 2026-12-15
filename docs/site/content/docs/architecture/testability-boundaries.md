@@ -65,22 +65,27 @@ identifies the owning crates and layers.
   Git leaves behind. They prove that only the intended commits move, that a conflict
   stops with its metadata until an abort restores the head, and that invalid input is
   refused before any change.
-- **Workers** are tested through injected queues, hosts, persistence, and runtime
-  contracts; scripted providers stand in for models. Real process tests verify
-  descendant cleanup and inherited pipes.
-- **Application workflows** receive scripted clients through `SessionRunFactory` or
-  `MockRunClient`, so ordering, cancellation, retries, and stale-result rejection are
-  deterministic.
+- **Workers** are tested through injected `WorkQueue`, `WorkerHost`, persistence,
+  runtime contracts, and clock, without a frontend, covering shared ordering,
+  heartbeats, cancellation, shutdown, and terminal settlement; scripted providers stand
+  in for models. An overdue heartbeat is judged against the store's injected
+  `TimestampSource`, so tests move that source and never wait on real time. Real process
+  tests verify descendant cleanup and inherited pipes.
+- **Application workflows** receive scripted `SessionRunClient` instances through
+  `SessionRunFactory` and `MockRunClient` for utilities, so ordering, cancellation,
+  retries, and stale-result rejection are deterministic. The default test factory is
+  offline, skips provider CLI setup, and fails unexpected model calls, including
+  detached ones. Cancellation tests observe adapter cleanup before terminal persistence,
+  including nested calls, caller drop, and provider panics; the
+  [Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md)
+  owns the mandatory worker path.
 - **Providers and transports** are tested against local HTTP servers or injected
   provider events. Live provider behavior, event availability, and native sandbox
   enforcement need separate qualification; mocks cannot prove them, and missing native
   infrastructure is a failed qualification, not a skipped check.
-- **Forge adapters** run against mocked command runners. They prove the exact `gh` and
-  `glab` arguments, that an invalid display id or option-like branch is refused before
-  any command, that a GitLab merge request still a draft after being marked ready is an
-  error, how forge check states, including GitLab pipeline statuses, map to the check
-  facts a review request reports, and that a graph node's first GitLab call for a host
-  reads the server and `glab` versions once and refuses an older or unreadable one.
+- **Forge adapters** run against mocked command runners, which prove the exact `gh` and
+  `glab` arguments, that invalid input is refused before any command, and how forge
+  check states map to the check facts a review request reports.
 - **PTY scenarios** cover user journeys end to end with pinned time and scripted
   providers.
 
@@ -130,36 +135,11 @@ Follow `apps/agentty/tests/e2e/AGENTS.md` for PTY scenarios and
 Hand-written response tests in `ag-router` and `ag-harness` cover only the shapes their
 authors expected. Replay fixtures are the format for adding responses providers actually
 send: each holds responses in the exchange-recording format, which a local server sends
-back byte for byte, and a committed expectation of what the router decodes. The fixtures
-committed so far are hand-written smoke tests in that format, not recordings. Capture
-with `AG_HARNESS_EXCHANGE_DIR`, then scrub the capture into a fixture as
+back byte for byte, and a committed expectation of what the router decodes. Each
+fixture's `source` says whether it was `recorded` or `reconstructed`. Capture with
+`AG_HARNESS_EXCHANGE_DIR`, then scrub the capture into a fixture as
 `crates/ag-router/tests/fixtures/replay/README.md` describes. A fix to how a provider
 response is read commits its capture as a regression case.
-
-## Headless worker boundaries
-
-Inject `WorkQueue`, `WorkerHost`, persistence, runtime contracts, and the worker clock.
-Cover shared ordering, heartbeats, cancellation, shutdown, and terminal settlement
-without a frontend.
-
-`OperationLivenessRepository` judges an overdue heartbeat against the store's injected
-`TimestampSource`, the clock that wrote it. Test a stalled or reporting operation by
-moving that source; no test waits on real time.
-
-## Session composition boundary
-
-Application tests receive scripted worker clients and provider workspace setup through
-`SessionRunFactory`. The default test factory is offline, skips provider CLI setup, and
-fails unexpected model calls, including detached ones.
-
-## Worker submission boundary
-
-Utility workflows inject `MockRunClient`; session workflows use scripted
-`SessionRunClient` instances. Worker tests own raw runtime and storage injection.
-Cancellation tests must observe adapter cleanup before terminal persistence, including
-nested calls, caller drop, and provider panics. See
-[Execution](@/docs/core-components/execution-components/execution-boundary.md) for the
-mandatory worker path.
 
 ## Prompt Behavior
 
