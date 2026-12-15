@@ -20,8 +20,9 @@ within the user's scope; they cannot expand permissions or override application 
 ## Steps
 
 1. Route the change to its owner. Instruction text lives in a template file of its
-   owning crate, not inline in Rust. A `.txt` template holds text the Markdown formatter
-   must not rewrap, such as a one-line instruction; pin its exact rendering in a test.
+   owning crate, not inline in Rust, except the tool descriptions and run-time texts
+   listed below. A `.txt` template holds text the Markdown formatter must not rewrap,
+   such as a one-line instruction; pin its exact rendering in a test.
    - `crates/ag-protocol/src/template/`: common policy and response contracts. Schemas
      and examples must match each request profile; avoid copying schemas into
      application tasks.
@@ -40,6 +41,9 @@ within the user's scope; they cannot expand permissions or override application 
      file's final newline is not part of it, except where the text itself ends in one.
    - `crates/ag-harness/src/tool.rs` and `crates/ag-harness/src/builtin_tool.rs`:
      built-in tool descriptions and the notes in their results.
+   - `crates/ag-sync` (MCP and planner) and `crates/ag-vision`: the texts their Rust
+     code builds or renders at run time, which `crates/ag-sync/AGENTS.md` and
+     `crates/ag-vision/AGENTS.md` name.
    - `AGENTS.md` and `skills/`: durable contributor rules and focused workflows. Avoid
      duplicated inventories, forced findings, or unconditional documentation fetches
      when suitable current evidence is already available.
@@ -70,19 +74,30 @@ within the user's scope; they cannot expand permissions or override application 
 ## Inventory
 
 `evaluations/inventory.toml` lists every instruction a model reads, one
-`[[instruction]]` per file, with `id`, `kind`, `source`, `owner`, `sha256` (the
-`shasum -a 256` of the file), and `cases`, the names of the cases in
-`prompt_evaluation_grader.rs` that evaluate it. The listed instructions are every file
+`[[instruction]]` per file, or per text that Rust builds, with
+`source = "<file>#<name>"`. Each has `id`, `kind`, `source`, `owner`, `sha256`, and
+`cases`, the names of the cases that evaluate it. The listed instructions are every file
 in a `template` directory under `crates/*/src` or `apps/*/src`, each bundled agent, each
-`AGENTS.md`, each `skills/*/SKILL.md`, and the recorded Harness built-in tool
-definitions, which stand in for the descriptions that are Rust constants. The test
-`every_instruction_is_listed_in_the_inventory_with_its_cases` fails on:
+`AGENTS.md`, each `skills/*/SKILL.md`, the recorded Harness built-in tool definitions,
+which stand in for the descriptions that are Rust constants, and the texts of
+`crates/ag-sync` and `crates/ag-vision` that step 1 names.
 
-- an instruction without an entry, or an entry whose file is not an instruction;
-- a `sha256` that no longer matches the file: review the instruction's cases, then paste
-  the hash the failure prints;
-- a case name that `cases()`, `bash_cases()`, and `harness_cases()` do not return;
+An `inventory_test.rs` of the crate that builds the text checks the entries whose
+`source` is one of its Rust files: it runs the code and knows that crate's cases. The
+test `every_instruction_is_listed_in_the_inventory_with_its_cases` in
+`prompt_evaluation_grader.rs` checks every other entry, against the cases that
+`cases()`, `bash_cases()`, and `harness_cases()` return. Each fails on:
+
+- an instruction without an entry, or an entry whose source is not an instruction;
+- a `sha256` that no longer matches: review the instruction's cases, then paste the hash
+  the failure prints. Run the formatter on a file first: its hash is the `shasum -a 256`
+  of the formatted file. A `#name` entry's hash is of the text its test compares, so
+  take it from the failure;
+- a case name that its test does not know;
 - an entry with neither `cases` nor `unreachable`, or with both.
+
+Rerun the inventory tests after every rebase: a change on `main` to the same instruction
+changes its hash.
 
 `harness_cases()` in `apps/agentty/tests/support/harness_cases.rs` holds the cases only
 Harness runs send: the notes the Harness answers a bad response with, startup and folder
@@ -97,8 +112,10 @@ Every instruction gets cases when it joins the inventory. An entry has
 `unreachable = "<reason>"` instead only for a text that no Agentty request can send,
 such as one that only an embedder of the public Harness API reaches, so no case can run
 it. A skill gets a trigger case, a request that should load it, and a step case, a
-decision one of its steps settles, in `support/skill_cases.rs`. The test
-`no_note_to_a_model_is_written_inline_in_rust_code` fails on a `[harness]` or
+decision one of its steps settles, in `support/skill_cases.rs`. A new `AGENTS.md` gets
+its entry and a case in `apps/agentty/tests/support/guide_cases.rs`. A guide or skill
+case quotes the text it rests on, so rewording that text means updating the case. The
+test `no_note_to_a_model_is_written_inline_in_rust_code` fails on a `[harness]` or
 `[application instructions` note written in Rust code instead of a `template` file, so a
 new note joins the inventory. Add a new instruction by creating its file, then its
 entry.
