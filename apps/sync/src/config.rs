@@ -8,15 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_router::{ModelError, OpenAiEmbeddings};
-use ag_sync::BoxError;
 use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
 use ag_sync::planner::model::{Limits, ReasoningEffort};
+use ag_sync::{BoxError, InvalidBaseUrl, checked_base_url};
 use ag_sync_types::repository;
-use axum::http::Uri;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;
 
-use crate::model::is_loopback;
 use crate::serve::{ApiKey, DatabaseUrl, EmbeddingChoice, PlannerSettings, Settings, StoreChoice};
 
 /// The base URL of `OpenAI`'s own API, which an `openai` embedding model
@@ -630,8 +628,8 @@ impl Serve {
             .map(|text| checked_base_url(text, key.is_some()))
             .transpose()
             .map_err(|fault| match fault {
-                UrlFault::Malformed => InvalidPlanner::BaseUrl,
-                UrlFault::Cleartext => InvalidPlanner::CleartextKey,
+                InvalidBaseUrl::Malformed => InvalidPlanner::BaseUrl,
+                InvalidBaseUrl::CleartextKey => InvalidPlanner::CleartextKey,
             })?;
 
         let checkouts = self.checkouts()?;
@@ -743,8 +741,8 @@ impl Serve {
         checked_base_url(text, key.is_some())
             .map(Some)
             .map_err(|fault| match fault {
-                UrlFault::Malformed => InvalidEmbedding::BaseUrl,
-                UrlFault::Cleartext => InvalidEmbedding::CleartextKey,
+                InvalidBaseUrl::Malformed => InvalidEmbedding::BaseUrl,
+                InvalidBaseUrl::CleartextKey => InvalidEmbedding::CleartextKey,
             })
     }
 
@@ -786,44 +784,12 @@ impl Serve {
     }
 }
 
-/// Why a base URL is refused.
-enum UrlFault {
-    /// It is not an `http` or `https` URL with an authority and without
-    /// credentials, query, or fragment.
-    Malformed,
-    /// It would send a key over plain `http` to an address that is not
-    /// loopback.
-    Cleartext,
-}
-
 /// Returns the reasoning effort `text` names.
 fn parse_effort(text: &str) -> Result<ReasoningEffort, String> {
     ReasoningEffort::ALL
         .into_iter()
         .find(|effort| effort.as_str() == text)
         .ok_or_else(|| "expected low, medium, high, xhigh, or max".to_owned())
-}
-
-/// Returns `text` without a trailing slash when it is a base URL: an `http`
-/// or `https` URL with an authority and without credentials, query, or
-/// fragment, and, when a key goes with it, not plain `http` beyond loopback.
-fn checked_base_url(text: &str, has_key: bool) -> Result<&str, UrlFault> {
-    let uri = text.parse::<Uri>().unwrap_or_default();
-    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
-        return Err(UrlFault::Malformed);
-    };
-    let valid = ["http", "https"].contains(&scheme)
-        && uri.query().is_none()
-        && !authority.as_str().contains('@')
-        && !text.contains('#');
-    if !valid {
-        return Err(UrlFault::Malformed);
-    }
-    if scheme == "http" && has_key && !is_loopback(authority.host()) {
-        return Err(UrlFault::Cleartext);
-    }
-
-    Ok(text.trim_end_matches('/'))
 }
 
 /// The planner settings do not name a planner that can be built. No reason

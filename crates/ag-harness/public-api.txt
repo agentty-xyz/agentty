@@ -2008,6 +2008,33 @@ impl core::fmt::Debug for ag_harness::provider::InstructionPlacement
 pub fn ag_harness::provider::InstructionPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_harness::provider::InstructionPlacement
 impl core::marker::StructuralPartialEq for ag_harness::provider::InstructionPlacement
+pub enum ag_harness::provider::InvalidBaseUrl
+pub ag_harness::provider::InvalidBaseUrl::CleartextKey
+pub ag_harness::provider::InvalidBaseUrl::Malformed
+impl core::clone::Clone for ag_harness::provider::InvalidBaseUrl
+pub fn ag_harness::provider::InvalidBaseUrl::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::provider::InvalidBaseUrl
+impl core::cmp::PartialEq for ag_harness::provider::InvalidBaseUrl
+pub fn ag_harness::provider::InvalidBaseUrl::eq(&self, &Self) -> bool
+impl core::error::Error for ag_harness::provider::InvalidBaseUrl
+impl core::fmt::Debug for ag_harness::provider::InvalidBaseUrl
+pub fn ag_harness::provider::InvalidBaseUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_harness::provider::InvalidBaseUrl
+pub fn ag_harness::provider::InvalidBaseUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_harness::provider::InvalidBaseUrl
+impl core::marker::StructuralPartialEq for ag_harness::provider::InvalidBaseUrl
+pub enum ag_harness::provider::InvalidModelChoice
+pub ag_harness::provider::InvalidModelChoice::Malformed
+pub ag_harness::provider::InvalidModelChoice::UnknownProvider
+impl core::cmp::Eq for ag_harness::provider::InvalidModelChoice
+impl core::cmp::PartialEq for ag_harness::provider::InvalidModelChoice
+pub fn ag_harness::provider::InvalidModelChoice::eq(&self, &Self) -> bool
+impl core::error::Error for ag_harness::provider::InvalidModelChoice
+impl core::fmt::Debug for ag_harness::provider::InvalidModelChoice
+pub fn ag_harness::provider::InvalidModelChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_harness::provider::InvalidModelChoice
+pub fn ag_harness::provider::InvalidModelChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::provider::InvalidModelChoice
 #[non_exhaustive] pub enum ag_harness::provider::Jitter
 pub ag_harness::provider::Jitter::Equal
 pub ag_harness::provider::Jitter::Full
@@ -2253,6 +2280,27 @@ pub struct ag_harness::provider::MiniMaxConfig
 pub ag_harness::provider::MiniMaxConfig::api_key: alloc::string::String
 pub ag_harness::provider::MiniMaxConfig::base_url: alloc::string::String
 pub ag_harness::provider::MiniMaxConfig::model: alloc::string::String
+pub struct ag_harness::provider::ModelChoice
+impl ag_harness::provider::ModelChoice
+pub fn ag_harness::provider::ModelChoice::catalog_spec(&self) -> ag_harness::catalog::ModelSpec
+pub fn ag_harness::provider::ModelChoice::has_default_base_url(&self) -> bool
+pub fn ag_harness::provider::ModelChoice::is_cataloged(&self) -> bool
+pub fn ag_harness::provider::ModelChoice::model(&self) -> &str
+pub fn ag_harness::provider::ModelChoice::provider(&self) -> ag_harness::provider::ModelProvider
+pub fn ag_harness::provider::ModelChoice::requires_api_key(&self) -> bool
+impl core::clone::Clone for ag_harness::provider::ModelChoice
+pub fn ag_harness::provider::ModelChoice::clone(&self) -> Self
+impl core::cmp::Eq for ag_harness::provider::ModelChoice
+impl core::cmp::PartialEq for ag_harness::provider::ModelChoice
+pub fn ag_harness::provider::ModelChoice::eq(&self, &Self) -> bool
+impl core::fmt::Debug for ag_harness::provider::ModelChoice
+pub fn ag_harness::provider::ModelChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_harness::provider::ModelChoice
+pub fn ag_harness::provider::ModelChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for ag_harness::provider::ModelChoice
+impl core::str::traits::FromStr for ag_harness::provider::ModelChoice
+pub type ag_harness::provider::ModelChoice::Err = ag_harness::provider::InvalidModelChoice
+pub fn ag_harness::provider::ModelChoice::from_str(&str) -> core::result::Result<Self, Self::Err>
 pub struct ag_harness::provider::ModelConfiguration
 impl ag_harness::provider::ModelConfiguration
 pub fn ag_harness::provider::ModelConfiguration::auth_file(self, impl core::convert::Into<std::path::PathBuf>) -> Self
@@ -2431,6 +2479,8 @@ pub fn ag_harness::provider::agentty_data_dir(impl core::ops::function::FnMut(&s
 pub fn ag_harness::provider::chatgpt_auth_file_in(impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>, core::option::Option<&std::path::Path>) -> core::option::Option<std::path::PathBuf>
 pub fn ag_harness::provider::chatgpt_is_signed_in(&std::path::Path) -> bool
 pub fn ag_harness::provider::chatgpt_shared_auth_file(impl core::ops::function::FnMut(&str) -> core::result::Result<alloc::string::String, std::env::VarError>) -> core::option::Option<std::path::PathBuf>
+pub fn ag_harness::provider::checked_base_url(&str, bool) -> core::result::Result<&str, ag_harness::provider::InvalidBaseUrl>
+pub fn ag_harness::provider::is_loopback_host(&str) -> bool
 pub mod ag_harness::recovery
 #[non_exhaustive] pub enum ag_harness::recovery::HostTurnStatus
 pub ag_harness::recovery::HostTurnStatus::Completed(alloc::boxed::Box<ag_harness::turn::TurnOutcome>)

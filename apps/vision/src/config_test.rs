@@ -375,6 +375,15 @@ fn a_base_url_that_is_refused_is_never_quoted() {
         ),
         ("unix:/run/secret", InvalidSettings::BaseUrl),
         (
+            " https://models.example.com/secret",
+            InvalidSettings::BaseUrl,
+        ),
+        (
+            "https://models.example.com/secret\n",
+            InvalidSettings::BaseUrl,
+        ),
+        ("https:models.example.com/secret", InvalidSettings::BaseUrl),
+        (
             "http://models.example.com/secret",
             InvalidSettings::CleartextKey,
         ),

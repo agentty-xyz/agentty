@@ -7,7 +7,6 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
-use ag_harness::provider::ModelProvider;
 use tempfile::TempDir;
 
 use crate::agent::AgentRequest;
@@ -20,65 +19,19 @@ fn choice(text: &str) -> ModelChoice {
 }
 
 #[test]
-fn a_provider_and_a_model_parse_and_display_as_they_were_given() {
-    for text in [
-        "anthropic/claude-example",
-        "deepseek/deepseek-flash",
-        "gemini/gemini-4-neon",
-        "kimi/kimi-k3",
-        "minimax/MiniMax-M3.1-Flash",
-        "muse/muse-spark-1.3",
-        "openai/gpt-6",
-        "openai-compatible/library/llama:8b",
-        "qwen/qwen-plus",
-        "tencent/hy4-flash",
-        "zai/glm-5.3",
-    ] {
-        // Act
-        let parsed = ModelChoice::from_str(text);
-
-        // Assert
-        assert_eq!(parsed.map(|choice| choice.to_string()), Ok(text.to_owned()));
-    }
-}
-
-#[test]
-fn a_value_that_is_not_a_provider_and_a_model_is_refused() {
-    for text in ["", "muse", "muse/", "muse/muse spark", "muse/muse\tspark"] {
-        // Act
-        let parsed = ModelChoice::from_str(text);
-
-        // Assert
-        assert_eq!(parsed, Err(InvalidModelChoice::Malformed), "{text:?}");
-    }
-}
-
-#[test]
-fn a_provider_that_signs_in_or_is_unknown_is_refused() {
-    for text in ["chatgpt/gpt-6", "nobody/model", "Muse/muse-spark-1.3"] {
-        // Act
-        let parsed = ModelChoice::from_str(text);
-
-        // Assert
-        assert_eq!(parsed, Err(InvalidModelChoice::UnknownProvider), "{text}");
-    }
-}
-
-#[test]
-fn a_refusal_names_what_to_write() {
+fn a_choice_parses_and_displays_as_it_was_given_and_refuses_what_the_harness_refuses() {
     // Act
-    let malformed = InvalidModelChoice::Malformed.to_string();
-    let unknown = InvalidModelChoice::UnknownProvider.to_string();
+    let parsed = ModelChoice::from_str("openai-compatible/library/llama:8b");
+    let malformed = ModelChoice::from_str("muse");
+    let unknown = ModelChoice::from_str("chatgpt/gpt-6");
 
     // Assert
-    assert!(malformed.contains("provider/model"));
-    for provider in ModelProvider::all()
-        .iter()
-        .filter(|provider| !provider.requires_sign_in())
-    {
-        assert!(unknown.contains(provider.as_str()), "{provider}");
-    }
-    assert!(!unknown.contains("chatgpt"));
+    assert_eq!(
+        parsed.map(|choice| choice.to_string()),
+        Ok("openai-compatible/library/llama:8b".to_owned())
+    );
+    assert_eq!(malformed, Err(InvalidModelChoice::Malformed));
+    assert_eq!(unknown, Err(InvalidModelChoice::UnknownProvider));
 }
 
 #[test]

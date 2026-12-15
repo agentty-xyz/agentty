@@ -4,12 +4,11 @@
 //! which downloads the files at the pinned revision and checks the same
 //! checksums.
 
-use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use ag_router::{LocalOnnxFiles, LocalOnnxProvider};
-use ag_sync::BoxError;
+use ag_sync::{BoxError, is_loopback_host};
 use axum::http::Uri;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -58,7 +57,9 @@ impl Source {
         let uri = text.parse::<Uri>().unwrap_or_default();
         let allowed = match (uri.scheme_str(), uri.authority()) {
             (Some("https"), Some(authority)) => Some(authority),
-            (Some("http"), Some(authority)) if is_loopback(authority.host()) => Some(authority),
+            (Some("http"), Some(authority)) if is_loopback_host(authority.host()) => {
+                Some(authority)
+            }
             _ => None,
         };
         match allowed {
@@ -92,16 +93,6 @@ impl Source {
      loopback address"
 )]
 pub(crate) struct InvalidSource;
-
-/// Returns whether `host` names this machine: `localhost` or a loopback IP
-/// address.
-pub(crate) fn is_loopback(host: &str) -> bool {
-    host == "localhost"
-        || host
-            .trim_matches(['[', ']'])
-            .parse::<IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
-}
 
 /// Returns the files in `directory` with the checksums `checksums` lists, in
 /// `sha256sum` format. A file `checksums` has no line for gets an empty
