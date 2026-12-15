@@ -1,6 +1,6 @@
 //! Deterministic checks of the benchmark's pass counts.
 
-use crate::summary::Tally;
+use super::summary::Tally;
 
 #[test]
 fn counts_repeated_runs_for_each_provider_and_case() {

@@ -5,7 +5,7 @@ use std::io;
 
 use serde_json::{Value, json};
 
-use crate::spend::{
+use super::spend::{
     Outcome, PlannedRun, SpendLimit, SpendStop, cost_cap_arguments, run_within_limit,
 };
 

@@ -711,23 +711,23 @@ async fn classifies_live_context_overflow_bodies_per_provider()
     let cases = [
         (
             "kimi/kimi-k3",
-            include_str!("fixtures/context_overflow/kimi.json"),
+            include_str!("../fixtures/context_overflow/kimi.json"),
         ),
         (
             "muse/muse-spark-1.3",
-            include_str!("fixtures/context_overflow/muse-spark-1.3.json"),
+            include_str!("../fixtures/context_overflow/muse-spark-1.3.json"),
         ),
         (
             "qwen/qwen3.8-max",
-            include_str!("fixtures/context_overflow/qwen3.8-max.json"),
+            include_str!("../fixtures/context_overflow/qwen3.8-max.json"),
         ),
         (
             "qwen/qwen-plus",
-            include_str!("fixtures/context_overflow/qwen-plus.json"),
+            include_str!("../fixtures/context_overflow/qwen-plus.json"),
         ),
         (
             "openai-compatible/qwen3:latest",
-            include_str!("fixtures/context_overflow/llama.cpp-qwen3.json"),
+            include_str!("../fixtures/context_overflow/llama.cpp-qwen3.json"),
         ),
     ];
 
@@ -766,7 +766,7 @@ async fn classifies_payload_too_large_and_shared_markers_as_context_overflow()
 async fn keeps_other_provider_failures_out_of_context_overflow()
 -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    let kimi_overflow = include_str!("fixtures/context_overflow/kimi.json");
+    let kimi_overflow = include_str!("../fixtures/context_overflow/kimi.json");
     let muse_validation = r#"{"error":{"code":null,"message":"unknown parameter `frobnicate`","param":"frobnicate","type":"invalid_request_error"}}"#;
 
     // Act

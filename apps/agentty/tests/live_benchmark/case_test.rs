@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use crate::answer::{self, Answer, DeclaredItem};
-use crate::case::{CASES, Case, RunOutcome};
+use super::answer::{self, Answer, DeclaredItem};
+use super::case::{CASES, Case, RunOutcome};
 
 /// Returns the `turn_trace` case.
 fn turn_trace() -> Option<&'static Case> {
@@ -20,8 +20,8 @@ fn score(run: &RunOutcome) -> Result<(), String> {
 }
 
 /// Returns this checkout's expected `turn_trace` answer, or `None` in a
-/// scratch clone, which holds no expected answers; the `live_benchmark_clone`
-/// test fails any other checkout without them.
+/// scratch clone, which holds no expected answers; the `clone_test`
+/// tests fail any other checkout without them.
 fn expected() -> Result<Option<Answer>, String> {
     let Some(mut answers) = answer::load()? else {
         return Ok(None);

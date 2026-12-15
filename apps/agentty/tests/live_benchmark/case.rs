@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use crate::answer::{Answer, DeclaredItem};
+use super::answer::{Answer, DeclaredItem};
 
 /// One finished run a case scores.
 pub(crate) struct RunOutcome {

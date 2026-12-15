@@ -2,18 +2,14 @@
 //! can read there, in the checkout or through Git, spells out the answer a
 //! case scores. They make no model or network call.
 
-#[path = "live_benchmark/answer.rs"]
-mod answer;
-#[path = "live_benchmark/clone.rs"]
-mod clone;
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use tempfile::tempdir;
 
-use crate::clone::{
+use super::answer;
+use super::clone::{
     BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, UNPROTECTED_REVISION_VARIABLE,
     USER_EMAIL, clone_repository, git, git_in_environment,
 };

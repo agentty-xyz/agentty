@@ -67,7 +67,7 @@ use ag_worker::test_support::instruction_bootstrap_key;
 use ag_worker::{HeartbeatClock, RunClient, RunWorker, RuntimeConfig, dispatch_sandbox_helper};
 use tempfile::TempDir;
 
-#[path = "prompt_evaluation_grader.rs"]
+#[path = "prompt_evaluation/grader.rs"]
 #[expect(
     dead_code,
     unused_imports,

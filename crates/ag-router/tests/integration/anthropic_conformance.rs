@@ -6,13 +6,6 @@
 //! mapping, streamed responses and their deltas, prompt-cache breakpoints,
 //! and specification validation.
 
-#[path = "support/conformance.rs"]
-mod conformance;
-#[path = "support/delivery.rs"]
-mod delivery;
-#[path = "support/mock.rs"]
-mod mock;
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -30,13 +23,16 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-const FORCED_TOOL: &str = include_str!("fixtures/conformance/anthropic_messages/forced-tool.json");
-const MESSAGE: &str = include_str!("fixtures/conformance/anthropic_messages/message.json");
-const OVERLOADED: &str = include_str!("fixtures/conformance/anthropic_messages/overloaded.json");
+use crate::{conformance, delivery, mock};
+
+const FORCED_TOOL: &str =
+    include_str!("../fixtures/conformance/anthropic_messages/forced-tool.json");
+const MESSAGE: &str = include_str!("../fixtures/conformance/anthropic_messages/message.json");
+const OVERLOADED: &str = include_str!("../fixtures/conformance/anthropic_messages/overloaded.json");
 const PROMPT_TOO_LONG: &str =
-    include_str!("fixtures/conformance/anthropic_messages/prompt-too-long.json");
-const REFUSAL: &str = include_str!("fixtures/conformance/anthropic_messages/refusal.json");
-const TOOL_USE: &str = include_str!("fixtures/conformance/anthropic_messages/tool-use.json");
+    include_str!("../fixtures/conformance/anthropic_messages/prompt-too-long.json");
+const REFUSAL: &str = include_str!("../fixtures/conformance/anthropic_messages/refusal.json");
+const TOOL_USE: &str = include_str!("../fixtures/conformance/anthropic_messages/tool-use.json");
 
 /// Starts a server answering every Messages request with `status` and
 /// `body`.

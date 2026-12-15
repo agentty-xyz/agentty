@@ -3,11 +3,6 @@
 //! shape, byte-identical preset requests, stream parsing, structured output,
 //! error mapping, and specification validation.
 
-#[path = "support/conformance.rs"]
-mod conformance;
-#[path = "support/mock.rs"]
-mod mock;
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -22,8 +17,11 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer};
 
-const COMPLETED_EVENTS: &str = include_str!("fixtures/conformance/responses/completed-events.json");
-const FAILED_EVENTS: &str = include_str!("fixtures/conformance/responses/failed-events.json");
+use crate::{conformance, mock};
+
+const COMPLETED_EVENTS: &str =
+    include_str!("../fixtures/conformance/responses/completed-events.json");
+const FAILED_EVENTS: &str = include_str!("../fixtures/conformance/responses/failed-events.json");
 
 /// Credential returning the fixed token the golden `ChatGPT` request
 /// recorded.
