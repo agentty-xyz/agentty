@@ -179,42 +179,71 @@ pub fn blocking(similar: Vec<u64>, not_duplicates: &[u64]) -> Option<Blocked> {
     (!blocking.is_empty()).then_some(Blocked { blocking, named })
 }
 
+/// Returns whether the open task `number` is left out of the similar tasks
+/// of a new task that follows up `follows_up` and depends on the tasks
+/// `depends_on`: a new task is never a duplicate of the task it follows up
+/// or of a task it waits on, since the dependency already says they are
+/// different steps.
+pub fn exempt(number: u64, follows_up: Option<u64>, depends_on: &[u64]) -> bool {
+    Some(number) == follows_up || depends_on.contains(&number)
+}
+
+/// A task of a `create_tasks` call as the duplicate guard reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct Guarded<'call> {
+    /// Its cleaned title.
+    pub title: &'call str,
+    /// The numbers it names as not duplicates.
+    pub not_duplicates: &'call [u64],
+    /// The number of the task it follows up, if any.
+    pub follows_up: Option<u64>,
+    /// The numbers of the existing tasks it depends on.
+    pub depends_on: &'call [u64],
+}
+
 /// Applies the duplicate guard to the tasks of one `create_tasks` call,
-/// `new`, each a title, its own `not_duplicates`, and the task it follows
-/// up, which never counts as its duplicate, against `open`, pairs
-/// of a number and a title of the project's open tasks read once before
-/// the call: each task is compared with those alone, never with another
-/// task of the call, and its `not_duplicates` exempt nothing for another.
-/// An open task whose title equals a new one's without regard to case is
-/// answered apart in [`CallBlocked::equal`] unless the task names it.
+/// `new`, each a title, its own `not_duplicates`, the task it follows up,
+/// and the existing tasks it depends on, against `open`, pairs of a number
+/// and a title of the project's open tasks read once before the call: each
+/// task is compared with those alone, never with another task of the call,
+/// and its `not_duplicates` exempt nothing for another. The task it follows
+/// up never counts as its duplicate, and the tasks it depends on never
+/// count as its similar tasks, by [`exempt`]. An open task whose title
+/// equals a new one's without regard to case, one it depends on included,
+/// is answered apart in [`CallBlocked::equal`] unless the task names it or
+/// follows it up.
 ///
 /// # Errors
 ///
 /// Returns every blocked task of the call, by position.
-pub fn bulk(
-    new: &[(&str, &[u64], Option<u64>)],
-    open: &[(u64, &str)],
-) -> Result<(), Vec<CallBlocked>> {
+pub fn bulk(new: &[Guarded<'_>], open: &[(u64, &str)]) -> Result<(), Vec<CallBlocked>> {
     let common = common_words(open.iter().map(|(_, title)| *title));
     let blocked: Vec<CallBlocked> = new
         .iter()
         .enumerate()
-        .filter_map(|(index, (title, not_duplicates, follows_up))| {
+        .filter_map(|(index, task)| {
+            let Guarded {
+                title,
+                not_duplicates,
+                follows_up,
+                depends_on,
+            } = *task;
             let folded = title.to_lowercase();
-            let candidates: Vec<(u64, &str)> = open
-                .iter()
-                .filter(|(number, _)| Some(*number) != *follows_up)
-                .copied()
-                .collect();
-            let mut equal: Vec<u64> = candidates
+            let mut equal: Vec<u64> = open
                 .iter()
                 .filter(|(number, candidate)| {
-                    candidate.to_lowercase() == folded && !not_duplicates.contains(number)
+                    Some(*number) != follows_up
+                        && candidate.to_lowercase() == folded
+                        && !not_duplicates.contains(number)
                 })
                 .map(|(number, _)| *number)
                 .collect();
             equal.sort_unstable_by(|left, right| right.cmp(left));
-            let similar: Vec<u64> = similar(title, candidates.iter().copied(), &common)
+            let candidates = open
+                .iter()
+                .filter(|(number, _)| !exempt(*number, follows_up, depends_on))
+                .copied();
+            let similar: Vec<u64> = similar(title, candidates, &common)
                 .into_iter()
                 .filter(|number| !equal.contains(number))
                 .collect();

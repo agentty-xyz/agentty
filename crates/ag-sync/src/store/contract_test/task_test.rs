@@ -208,6 +208,39 @@ pub(crate) async fn the_guard_refuses_similar_open_tasks_until_each_is_named(
     Ok(())
 }
 
+pub(crate) async fn the_guard_never_counts_a_task_the_new_one_depends_on(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["Research the cell-level model"]).await?;
+    let checkpoint = |depends_on: Vec<u64>| -> TestResult<NewTask> {
+        Ok(NewTask {
+            depends_on,
+            guard: Some(Vec::new()),
+            ..new_task("Plan the cell-level stage from the model research")?
+        })
+    };
+
+    // Act
+    let refused = store.create_task(&key()?, checkpoint(Vec::new())?).await;
+    let created = store
+        .create_task(&key()?, checkpoint(vec![1])?)
+        .await?
+        .value;
+
+    // Assert
+    let Err(SyncError::Refused(Refusal::PossibleDuplicates { blocking, named })) = refused else {
+        return Err(SyncError::Internal(format!("{refused:?}").into()));
+    };
+    let numbers: Vec<u64> = blocking.iter().map(|task| task.number).collect();
+    assert_eq!(numbers, [1]);
+    assert_eq!(named, [] as [TaskSummary; 0]);
+    assert_eq!(created.task.number, 2);
+
+    Ok(())
+}
+
 pub(crate) async fn a_retry_with_the_printed_list_passes_unless_new_work_appeared(
     store: &dyn Store,
 ) -> TestResult {

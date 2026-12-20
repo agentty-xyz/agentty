@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use ag_sync_types::model::{TaskKind, TaskState, TaskSummary};
 
 use crate::domain::guard::{
-    Blocked, CallBlocked, MAX_SIMILAR, blocking, bulk, call_refusal, check_named, check_siblings,
-    common_words, matching, similar, words, words_match,
+    Blocked, CallBlocked, Guarded, MAX_SIMILAR, blocking, bulk, call_refusal, check_named,
+    check_siblings, common_words, exempt, matching, similar, words, words_match,
 };
 use crate::domain::refusal::{CallDuplicates, Refusal};
 
@@ -392,6 +392,22 @@ fn the_reported_pairs_pass_and_a_true_duplicate_is_still_refused() {
     assert_eq!(found, [14]);
 }
 
+/// Returns a task of a call titled `title`, naming `not_duplicates`,
+/// following up `follows_up`, and depending on `depends_on`.
+fn guarded<'call>(
+    title: &'call str,
+    not_duplicates: &'call [u64],
+    follows_up: Option<u64>,
+    depends_on: &'call [u64],
+) -> Guarded<'call> {
+    Guarded {
+        title,
+        not_duplicates,
+        follows_up,
+        depends_on,
+    }
+}
+
 /// Open tasks of a project that the calls below are guarded against.
 const OPEN: [(u64, &str); 4] = [
     (3, "Add login rate limit"),
@@ -408,9 +424,9 @@ fn a_call_guards_each_task_with_its_own_not_duplicates() {
     // Act
     let refused = bulk(
         &[
-            ("Rate limits for login", named_for_first, None),
-            ("Login rate limits", &[], None),
-            ("Write the changelog", &[], None),
+            guarded("Rate limits for login", named_for_first, None, &[]),
+            guarded("Login rate limits", &[], None, &[]),
+            guarded("Write the changelog", &[], None, &[]),
         ],
         &OPEN,
     );
@@ -431,11 +447,14 @@ fn a_call_guards_each_task_with_its_own_not_duplicates() {
 fn an_equal_title_is_listed_apart_unless_it_is_named() {
     // Act
     let refused = bulk(
-        &[("release notes", &[], None), ("RELEASE NOTES", &[8], None)],
+        &[
+            guarded("release notes", &[], None, &[]),
+            guarded("RELEASE NOTES", &[8], None, &[]),
+        ],
         &OPEN,
     );
-    let named = bulk(&[("release notes", &[4, 8], None)], &OPEN);
-    let followed = bulk(&[("release notes", &[4], Some(8))], &OPEN);
+    let named = bulk(&[guarded("release notes", &[4, 8], None, &[])], &OPEN);
+    let followed = bulk(&[guarded("release notes", &[4], Some(8), &[])], &OPEN);
 
     // Assert
     assert_eq!(
@@ -460,13 +479,49 @@ fn an_equal_title_is_listed_apart_unless_it_is_named() {
 }
 
 #[test]
+fn a_task_it_depends_on_is_never_its_similar_task() {
+    // Arrange
+    let open = [(4, "Research the cell-level model")];
+    let title = "Plan the cell-level stage from the model research";
+
+    // Act
+    let refused = bulk(&[guarded(title, &[], None, &[])], &open);
+    let passed = bulk(&[guarded(title, &[], None, &[4])], &open);
+    let equal = bulk(&[guarded("release notes", &[], None, &[4, 8])], &OPEN);
+
+    // Assert
+    assert_eq!(
+        refused,
+        Err(vec![CallBlocked {
+            blocking: vec![4],
+            equal: Vec::new(),
+            named: Vec::new(),
+            position: 1,
+        }])
+    );
+    assert_eq!(passed, Ok(()));
+    assert_eq!(
+        equal,
+        Err(vec![CallBlocked {
+            blocking: Vec::new(),
+            equal: vec![8, 4],
+            named: Vec::new(),
+            position: 1,
+        }])
+    );
+    assert!(exempt(4, None, &[4]));
+    assert!(exempt(8, Some(8), &[]));
+    assert!(!exempt(3, Some(8), &[4]));
+}
+
+#[test]
 fn tasks_of_a_call_are_compared_with_the_open_tasks_alone() {
     // Act: two similar tasks of one call pass, and neither is compared with
     // the other.
     let passed = bulk(
         &[
-            ("Draw the garden map overview", &[], None),
-            ("Draw the garden map drawing", &[], None),
+            guarded("Draw the garden map overview", &[], None, &[]),
+            guarded("Draw the garden map drawing", &[], None, &[]),
         ],
         &OPEN,
     );
