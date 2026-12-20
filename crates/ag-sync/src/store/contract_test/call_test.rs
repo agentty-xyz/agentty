@@ -274,3 +274,61 @@ pub(crate) async fn two_sessions_filing_one_plan_are_refused_whole(
 
     Ok(())
 }
+
+pub(crate) async fn a_call_never_counts_a_task_one_depends_on_as_similar(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["Add login rate limit", "Release notes"]).await?;
+
+    // Act
+    let refused = store
+        .create_tasks(
+            &key()?,
+            vec![
+                planned("Rate limits for login", &[], &[], &[])?,
+                planned("release notes", &[2], &[], &[])?,
+            ],
+        )
+        .await;
+    let created = store
+        .create_tasks(
+            &key()?,
+            vec![
+                planned("Rate limits for login", &[1], &[], &[])?,
+                planned("Test the rate limits for login", &[1], &[1], &[])?,
+            ],
+        )
+        .await?
+        .value;
+
+    // Assert: a similar task it depends on lets it pass, and one whose
+    // title equals its own is still named apart.
+    let Err(SyncError::Refused(Refusal::PossibleDuplicatesInCall(blocked))) = refused else {
+        return Err(SyncError::Internal(format!("{refused:?}").into()));
+    };
+    let listed: Vec<Listed<'_>> = blocked
+        .iter()
+        .map(|blocked| {
+            (
+                blocked.position,
+                blocked.title.as_str(),
+                numbers(&blocked.blocking),
+                numbers(&blocked.named),
+                numbers(&blocked.equal),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (1, "Rate limits for login", vec![1], vec![], vec![]),
+            (2, "release notes", vec![], vec![], vec![2]),
+        ]
+    );
+    let created: Vec<u64> = created.iter().map(|entry| entry.task.number).collect();
+    assert_eq!(created, [3, 4]);
+
+    Ok(())
+}

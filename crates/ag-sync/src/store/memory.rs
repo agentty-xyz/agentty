@@ -2960,7 +2960,8 @@ impl Ledger {
 
     /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
     /// that names no task of the project, and while an open task whose
-    /// title is similar is missing from it.
+    /// title is similar is missing from it. The task it follows up and the
+    /// tasks it depends on are left out by [`guard::exempt`].
     fn guard(&self, task: &NewTask, not_duplicates: &[u64]) -> Result<(), Refusal> {
         guard::check_named(not_duplicates, self.next_number())?;
         let open: Vec<(u64, &str)> = self
@@ -2972,7 +2973,7 @@ impl Ledger {
         let common = guard::common_words(open.iter().map(|(_, title)| *title));
         let candidates = open
             .into_iter()
-            .filter(|(number, _)| Some(*number) != task.follows_up);
+            .filter(|(number, _)| !guard::exempt(*number, task.follows_up, &task.depends_on));
         let similar = guard::similar(&task.draft.title, candidates, &common);
         let Some(blocked) = guard::blocking(similar, not_duplicates) else {
             return Ok(());
@@ -3102,14 +3103,13 @@ impl Ledger {
             .iter()
             .map(|planned| planned.task.draft.title.as_str())
             .collect();
-        let new: Vec<(&str, &[u64], Option<u64>)> = tasks
+        let new: Vec<guard::Guarded<'_>> = tasks
             .iter()
-            .map(|planned| {
-                (
-                    planned.task.draft.title.as_str(),
-                    planned.task.guard.as_deref().unwrap_or_default(),
-                    planned.task.follows_up,
-                )
+            .map(|planned| guard::Guarded {
+                title: planned.task.draft.title.as_str(),
+                not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
+                follows_up: planned.task.follows_up,
+                depends_on: planned.task.depends_on.as_slice(),
             })
             .collect();
         if let Err(blocked) = guard::bulk(&new, &open) {

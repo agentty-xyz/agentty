@@ -883,7 +883,9 @@ pub trait Store: Send + Sync {
     /// records it as [`crate::domain::claim::check_worker`] spells it from
     /// the names of the creator's workers, read in the same step. When
     /// `task.guard` is set, it first compares the title with every open task
-    /// by [`crate::domain::guard::similar`] and refuses while
+    /// but those [`crate::domain::guard::exempt`] leaves out, the task it
+    /// follows up and the tasks it depends on, by
+    /// [`crate::domain::guard::similar`] and refuses while
     /// [`crate::domain::guard::blocking`] says so, all under the project's
     /// lock, so two sessions cannot both create the same work. Comparing
     /// reads every open task's title; an index of title words replaces that

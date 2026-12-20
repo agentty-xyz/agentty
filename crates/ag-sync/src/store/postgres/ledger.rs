@@ -1354,7 +1354,8 @@ impl Ledger {
 
     /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
     /// that names no task of the project, and while an open task whose
-    /// title is similar is missing from it.
+    /// title is similar is missing from it. The task it follows up and the
+    /// tasks it depends on are left out by [`guard::exempt`].
     pub(crate) async fn guard(
         &mut self,
         task: &NewTask,
@@ -1372,7 +1373,7 @@ impl Ledger {
             &task.draft.title,
             open.iter()
                 .map(|(number, title)| (number.cast_unsigned(), title.as_str()))
-                .filter(|(number, _)| Some(*number) != task.follows_up),
+                .filter(|(number, _)| !guard::exempt(*number, task.follows_up, &task.depends_on)),
             &common,
         );
         let Some(blocked) = guard::blocking(similar, not_duplicates) else {
@@ -1533,14 +1534,13 @@ impl Ledger {
             .iter()
             .map(|(number, title)| (number.cast_unsigned(), title.as_str()))
             .collect();
-        let new: Vec<(&str, &[u64], Option<u64>)> = tasks
+        let new: Vec<guard::Guarded<'_>> = tasks
             .iter()
-            .map(|planned| {
-                (
-                    planned.task.draft.title.as_str(),
-                    planned.task.guard.as_deref().unwrap_or_default(),
-                    planned.task.follows_up,
-                )
+            .map(|planned| guard::Guarded {
+                title: planned.task.draft.title.as_str(),
+                not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
+                follows_up: planned.task.follows_up,
+                depends_on: planned.task.depends_on.as_slice(),
             })
             .collect();
         let Err(blocked) = guard::bulk(&new, &open) else {
@@ -1559,7 +1559,7 @@ impl Ledger {
             .collect();
         let entries =
             record::entries_in_order(&mut self.transaction, self.project, &numbers).await?;
-        let titles: Vec<&str> = new.iter().map(|(title, _, _)| *title).collect();
+        let titles: Vec<&str> = new.iter().map(|task| task.title).collect();
 
         Err(guard::call_refusal(blocked, &titles, |number| {
             entries

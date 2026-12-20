@@ -76,7 +76,10 @@ A creation that finds similar open tasks is refused, and the refusal names up to
 against another task of the call, and `not_duplicates` exempts nothing for another task.
 The whole call is refused when one task is blocked. An open task whose title equals a
 new one without regard to case is named apart, and two tasks of one call must not share
-a title. The task a new one `follows_up` never counts as its duplicate.
+a title. The task a new one `follows_up` never counts as its duplicate, and the tasks it
+names in `depends_on` or `depends_on_new` never count as its similar tasks: a task is
+not a duplicate of a step it waits on. In `create_tasks`, a task it depends on whose
+title equals its own is still named apart.
 
 When a task is created, its answer may add `Possibly related`: at most 3<!--=LIMIT-->
 open tasks whose idea may conflict with the new task's, each with its reason. It never
