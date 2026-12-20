@@ -1,12 +1,12 @@
 //! The duplicate guard: the comparison that finds open tasks whose titles
-//! say the same thing as a new one. It is a pure function of the titles, so
-//! every store gives the same answer.
+//! say the same thing as a new one. It is a pure function of the titles,
+//! milestones and kinds, so every store gives the same answer.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::limit::NOT_DUPLICATES_MAX;
-use ag_sync_types::model::TaskSummary;
+use ag_sync_types::model::{TaskKind, TaskSummary};
 
 use crate::domain::refusal::{CallDuplicates, Refusal};
 
@@ -188,6 +188,16 @@ pub fn exempt(number: u64, follows_up: Option<u64>, depends_on: &[u64]) -> bool 
     Some(number) == follows_up || depends_on.contains(&number)
 }
 
+/// Returns whether a new task of `kind` filed under milestone `milestone`
+/// is compared with an open task of milestone `open_milestone`. A
+/// checkpoint stands for its milestone's unplanned work, so a new
+/// checkpoint is compared only with the open tasks of its own milestone;
+/// any other new task is compared with every open task, checkpoints of
+/// other milestones included, since it may be work one of them holds.
+pub fn compared(kind: TaskKind, milestone: u64, open_milestone: u64) -> bool {
+    kind != TaskKind::Checkpoint || milestone == open_milestone
+}
+
 /// A task of a `create_tasks` call as the duplicate guard reads it.
 #[derive(Clone, Copy, Debug)]
 pub struct Guarded<'call> {
@@ -199,25 +209,42 @@ pub struct Guarded<'call> {
     pub follows_up: Option<u64>,
     /// The numbers of the existing tasks it depends on.
     pub depends_on: &'call [u64],
+    /// Its kind.
+    pub kind: TaskKind,
+    /// The number of the milestone it is filed under.
+    pub milestone: u64,
+}
+
+/// An open task of the project as the duplicate guard reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct OpenTask<'open> {
+    /// Its number.
+    pub number: u64,
+    /// Its title.
+    pub title: &'open str,
+    /// The number of its milestone.
+    pub milestone: u64,
 }
 
 /// Applies the duplicate guard to the tasks of one `create_tasks` call,
 /// `new`, each a title, its own `not_duplicates`, the task it follows up,
-/// and the existing tasks it depends on, against `open`, pairs of a number
-/// and a title of the project's open tasks read once before the call: each
-/// task is compared with those alone, never with another task of the call,
-/// and its `not_duplicates` exempt nothing for another. The task it follows
-/// up never counts as its duplicate, and the tasks it depends on never
-/// count as its similar tasks, by [`exempt`]. An open task whose title
-/// equals a new one's without regard to case, one it depends on included,
-/// is answered apart in [`CallBlocked::equal`] unless the task names it or
-/// follows it up.
+/// the existing tasks it depends on, its kind and its milestone, against
+/// `open`, the project's open tasks read once before the call: each task is
+/// compared with those alone, never with another task of the call, and its
+/// `not_duplicates` exempt nothing for another. The task it follows up
+/// never counts as its duplicate, and the tasks it depends on never count
+/// as its similar tasks, by [`exempt`]. A new checkpoint's similar tasks
+/// are only those of its own milestone, by [`compared`], while the common
+/// words are those of every open title. An open task whose title equals a
+/// new one's without regard to case, one it depends on or of another
+/// milestone included, is answered apart in [`CallBlocked::equal`] unless
+/// the task names it or follows it up.
 ///
 /// # Errors
 ///
 /// Returns every blocked task of the call, by position.
-pub fn bulk(new: &[Guarded<'_>], open: &[(u64, &str)]) -> Result<(), Vec<CallBlocked>> {
-    let common = common_words(open.iter().map(|(_, title)| *title));
+pub fn bulk(new: &[Guarded<'_>], open: &[OpenTask<'_>]) -> Result<(), Vec<CallBlocked>> {
+    let common = common_words(open.iter().map(|task| task.title));
     let blocked: Vec<CallBlocked> = new
         .iter()
         .enumerate()
@@ -227,22 +254,27 @@ pub fn bulk(new: &[Guarded<'_>], open: &[(u64, &str)]) -> Result<(), Vec<CallBlo
                 not_duplicates,
                 follows_up,
                 depends_on,
+                kind,
+                milestone,
             } = *task;
             let folded = title.to_lowercase();
             let mut equal: Vec<u64> = open
                 .iter()
-                .filter(|(number, candidate)| {
-                    Some(*number) != follows_up
-                        && candidate.to_lowercase() == folded
-                        && !not_duplicates.contains(number)
+                .filter(|open| {
+                    Some(open.number) != follows_up
+                        && open.title.to_lowercase() == folded
+                        && !not_duplicates.contains(&open.number)
                 })
-                .map(|(number, _)| *number)
+                .map(|open| open.number)
                 .collect();
             equal.sort_unstable_by(|left, right| right.cmp(left));
             let candidates = open
                 .iter()
-                .filter(|(number, _)| !exempt(*number, follows_up, depends_on))
-                .copied();
+                .filter(|open| {
+                    compared(kind, milestone, open.milestone)
+                        && !exempt(open.number, follows_up, depends_on)
+                })
+                .map(|open| (open.number, open.title));
             let similar: Vec<u64> = similar(title, candidates, &common)
                 .into_iter()
                 .filter(|number| !equal.contains(number))

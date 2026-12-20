@@ -2961,19 +2961,24 @@ impl Ledger {
     /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
     /// that names no task of the project, and while an open task whose
     /// title is similar is missing from it. The task it follows up and the
-    /// tasks it depends on are left out by [`guard::exempt`].
+    /// tasks it depends on are left out by [`guard::exempt`], and a new
+    /// checkpoint is compared only with its milestone's by
+    /// [`guard::compared`].
     fn guard(&self, task: &NewTask, not_duplicates: &[u64]) -> Result<(), Refusal> {
         guard::check_named(not_duplicates, self.next_number())?;
-        let open: Vec<(u64, &str)> = self
+        let open: Vec<&Task> = self
             .tasks
             .iter()
             .filter(|open| open.status == TaskStatus::Open)
-            .map(|open| (open.number, open.title.as_str()))
             .collect();
-        let common = guard::common_words(open.iter().map(|(_, title)| *title));
+        let common = guard::common_words(open.iter().map(|open| open.title.as_str()));
         let candidates = open
             .into_iter()
-            .filter(|(number, _)| !guard::exempt(*number, task.follows_up, &task.depends_on));
+            .filter(|open| {
+                guard::compared(task.kind.kind, task.draft.milestone, open.milestone)
+                    && !guard::exempt(open.number, task.follows_up, &task.depends_on)
+            })
+            .map(|open| (open.number, open.title.as_str()));
         let similar = guard::similar(&task.draft.title, candidates, &common);
         let Some(blocked) = guard::blocking(similar, not_duplicates) else {
             return Ok(());
@@ -3093,25 +3098,21 @@ impl Ledger {
         let dependencies =
             dependency::plan_call(next_number, &planned, |other| self.status_of(other))?;
         let costs = self.check_call_horizon(tasks, next_number, &dependencies)?;
-        let open: Vec<(u64, &str)> = self
+        let open: Vec<guard::OpenTask<'_>> = self
             .tasks
             .iter()
             .filter(|open| open.status == TaskStatus::Open)
-            .map(|open| (open.number, open.title.as_str()))
+            .map(|open| guard::OpenTask {
+                number: open.number,
+                title: open.title.as_str(),
+                milestone: open.milestone,
+            })
             .collect();
         let titles: Vec<&str> = tasks
             .iter()
             .map(|planned| planned.task.draft.title.as_str())
             .collect();
-        let new: Vec<guard::Guarded<'_>> = tasks
-            .iter()
-            .map(|planned| guard::Guarded {
-                title: planned.task.draft.title.as_str(),
-                not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
-                follows_up: planned.task.follows_up,
-                depends_on: planned.task.depends_on.as_slice(),
-            })
-            .collect();
+        let new: Vec<guard::Guarded<'_>> = tasks.iter().map(PlannedTask::guarded).collect();
         if let Err(blocked) = guard::bulk(&new, &open) {
             return Err(guard::call_refusal(blocked, &titles, |number| {
                 self.entry(number)

@@ -237,7 +237,9 @@ A checkpoint stands for work that is not planned yet. Its brief states the goal 
 question to answer when its turn comes, never a breakdown. It depends and is depended on
 like any task, so it holds its place in the order. A plan files the checkpoint for an
 unknown part depending on the known step it follows, and no task that waits on it,
-directly or through other tasks: the session that takes it plans what follows.
+directly or through other tasks: the session that takes it plans what follows. The
+[duplicate guard](@/docs/sync/search.md#sync-search-guard) compares a new checkpoint
+only with the open tasks of its own milestone.
 
 A session takes a checkpoint by claiming it, plans the work, files the tasks it produces
 with `follows_up` naming the checkpoint while it holds it, and finishes it. Finishing a

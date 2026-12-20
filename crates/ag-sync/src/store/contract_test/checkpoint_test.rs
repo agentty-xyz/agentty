@@ -1,15 +1,17 @@
 //! Checkpoints: work not planned yet, whose holder files the tasks it
 //! produces, whose finish adds its dependents' dependencies on the last of
-//! them, and the planning horizon past which a task must be one.
+//! them, the planning horizon past which a task must be one, and the
+//! duplicate guard that compares a new one only within its milestone.
 
-use ag_sync_types::model::{EventKind, TaskKind};
+use ag_sync_types::model::{EventKind, TaskKind, TaskSummary};
 
 use super::support_test::{
-    RELAY_GOAL, TestResult, at, claim, key, new_task, seed, seed_repository, start, starting,
+    RELAY_GOAL, TestResult, at, claim, key, new_milestone, new_task, new_task_in, seed,
+    seed_repository, start, starting,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::DependencyChange;
-use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::refusal::{CallDuplicates, Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange, TaskEntry};
 use crate::service::test_support::{hubot, octocat};
@@ -556,6 +558,167 @@ pub(crate) async fn a_start_of_work_never_takes_a_checkpoint(store: &dyn Store) 
         message(taken),
         "takeover names #1, a checkpoint, which is planned through the MCP tools: claim it with \
          claim_task from an agent"
+    );
+
+    Ok(())
+}
+
+/// Returns a guarded new task titled `title` of `kind` under milestone
+/// `milestone`, naming no task as not a duplicate.
+fn guarded_in(title: &str, kind: TaskKind, milestone: u64) -> TestResult<NewTask> {
+    Ok(NewTask {
+        guard: Some(Vec::new()),
+        kind: KindChange {
+            found_in: None,
+            kind,
+        },
+        ..new_task_in(title, milestone)?
+    })
+}
+
+/// Returns the numbers of `tasks`, in order.
+fn numbers(tasks: &[TaskSummary]) -> Vec<u64> {
+    tasks.iter().map(|task| task.number).collect()
+}
+
+/// Returns the blocking tasks of a refused creation, or the outcome.
+fn blocking_of<T: std::fmt::Debug>(outcome: Result<T, SyncError>) -> Result<Vec<u64>, String> {
+    match outcome {
+        Err(SyncError::Refused(Refusal::PossibleDuplicates { blocking, .. })) => {
+            Ok(numbers(&blocking))
+        }
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// Seeds M1 to M3 and the template checkpoints #1 in M2 and #2 in M3, and
+/// answers #2 as its guarded creation answered it.
+async fn seed_template_checkpoints(store: &dyn Store) -> TestResult<TaskEntry> {
+    seed(store).await?;
+    store
+        .create_milestone(&key()?, new_milestone("Digestion")?)
+        .await?;
+    store
+        .create_milestone(&key()?, new_milestone("Hormones")?)
+        .await?;
+    store
+        .create_task(
+            &key()?,
+            guarded_in(
+                "Plan the digestion stage: break it into tasks",
+                TaskKind::Checkpoint,
+                2,
+            )?,
+        )
+        .await?;
+
+    Ok(store
+        .create_task(
+            &key()?,
+            guarded_in(
+                "Plan the hormones stage: break it into tasks",
+                TaskKind::Checkpoint,
+                3,
+            )?,
+        )
+        .await?
+        .value)
+}
+
+pub(crate) async fn the_guard_compares_a_new_checkpoint_only_within_its_milestone(
+    store: &dyn Store,
+) -> TestResult {
+    // Act: #2 is a checkpoint of M3, similar to #1 of M2.
+    let other_milestone = seed_template_checkpoints(store).await?;
+    let same_milestone = store
+        .create_task(
+            &key()?,
+            guarded_in("Plan the hormones stage tasks", TaskKind::Checkpoint, 3)?,
+        )
+        .await;
+    let ordinary = store
+        .create_task(
+            &key()?,
+            guarded_in("Plan the digestion stage tasks", TaskKind::Task, 1)?,
+        )
+        .await;
+
+    // Assert
+    assert_eq!(other_milestone.task.number, 2);
+    assert_eq!(blocking_of(same_milestone), Ok(vec![2]));
+    assert_eq!(blocking_of(ordinary), Ok(vec![1, 2]));
+
+    Ok(())
+}
+
+pub(crate) async fn a_call_compares_a_new_checkpoint_only_within_its_milestone(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed_template_checkpoints(store).await?;
+    let planned = |title: &str, kind: TaskKind, milestone: u64| -> TestResult<PlannedTask> {
+        Ok(PlannedTask {
+            depends_on_new: Vec::new(),
+            task: guarded_in(title, kind, milestone)?,
+        })
+    };
+
+    // Act
+    let passed = store
+        .create_tasks(
+            &key()?,
+            vec![planned(
+                "Plan the release stage: break it into tasks",
+                TaskKind::Checkpoint,
+                1,
+            )?],
+        )
+        .await?
+        .value;
+    let refused = store
+        .create_tasks(
+            &key()?,
+            vec![
+                planned("Plan the hormones stage tasks", TaskKind::Checkpoint, 3)?,
+                planned(
+                    "plan the digestion stage: break it into tasks",
+                    TaskKind::Checkpoint,
+                    3,
+                )?,
+                planned("Plan the hormones stage", TaskKind::Task, 2)?,
+            ],
+        )
+        .await;
+
+    // Assert
+    assert_eq!(
+        passed
+            .iter()
+            .map(|entry| entry.task.number)
+            .collect::<Vec<_>>(),
+        [3]
+    );
+    let Err(SyncError::Refused(Refusal::PossibleDuplicatesInCall(blocked))) = refused else {
+        return Err(SyncError::Internal(format!("{refused:?}").into()));
+    };
+    let listed: Vec<(usize, Vec<u64>, Vec<u64>)> = blocked
+        .iter()
+        .map(
+            |CallDuplicates {
+                 blocking,
+                 equal,
+                 position,
+                 ..
+             }| (*position, numbers(blocking), numbers(equal)),
+        )
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (1, vec![2], Vec::new()),
+            (2, vec![2], vec![1]),
+            (3, vec![2, 3, 1], Vec::new()),
+        ]
     );
 
     Ok(())

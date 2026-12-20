@@ -24,6 +24,7 @@ use crate::domain::claim::ClaimRequest;
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
+use crate::domain::guard;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
@@ -614,6 +615,20 @@ pub struct PlannedTask {
     pub task: NewTask,
 }
 
+impl PlannedTask {
+    /// Returns the task as [`crate::domain::guard::bulk`] reads it.
+    pub fn guarded(&self) -> guard::Guarded<'_> {
+        guard::Guarded {
+            title: self.task.draft.title.as_str(),
+            not_duplicates: self.task.guard.as_deref().unwrap_or_default(),
+            follows_up: self.task.follows_up,
+            depends_on: self.task.depends_on.as_slice(),
+            kind: self.task.kind.kind,
+            milestone: self.task.draft.milestone,
+        }
+    }
+}
+
 /// What a change that may add dependencies wrote, with what each dependency
 /// it added costs, by [`crate::domain::dependency::costs`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -884,8 +899,9 @@ pub trait Store: Send + Sync {
     /// the names of the creator's workers, read in the same step. When
     /// `task.guard` is set, it first compares the title with every open task
     /// but those [`crate::domain::guard::exempt`] leaves out, the task it
-    /// follows up and the tasks it depends on, by
-    /// [`crate::domain::guard::similar`] and refuses while
+    /// follows up and the tasks it depends on, and, for a new checkpoint,
+    /// those of other milestones, which [`crate::domain::guard::compared`]
+    /// leaves out, by [`crate::domain::guard::similar`] and refuses while
     /// [`crate::domain::guard::blocking`] says so, all under the project's
     /// lock, so two sessions cannot both create the same work. Comparing
     /// reads every open task's title; an index of title words replaces that
@@ -916,10 +932,10 @@ pub trait Store: Send + Sync {
     /// under the project's lock: each checked as [`Store::create_task`]
     /// checks one, its dependencies decided by
     /// [`crate::domain::dependency::plan_call`], and the duplicate guard
-    /// applied by [`crate::domain::guard::bulk`] against the open titles
-    /// read once before the first is created. Each appends its own
-    /// `task_created`; none is claimed. Returns the created tasks in order,
-    /// with what the call's dependencies cost, as [`Store::create_task`]
+    /// applied by [`crate::domain::guard::bulk`] against the open titles and
+    /// their milestones, read once before the first is created. Each appends
+    /// its own `task_created`; none is claimed. Returns the created tasks in
+    /// order, with what the call's dependencies cost, as [`Store::create_task`]
     /// answers it.
     ///
     /// # Errors
