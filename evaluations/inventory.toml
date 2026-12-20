@@ -1070,7 +1070,7 @@ id = "sync-prompt-setup-repository"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#setup_repository"
 owner = "ag-sync"
-sha256 = "556293ec77ad67701d4f81c83e7957d18e1d71447688b2bf8346fa8b39c1aded"
+sha256 = "8996fbda596a68b446cf429fd92d59aa0830c0802dd212d163b2f7d9e2d57bd3"
 cases = [
     "sync-setup-repository-adds-the-work-tracking-section",
     "sync-setup-repository-writes-mcp-json-without-a-secret",
@@ -1078,6 +1078,7 @@ cases = [
     "sync-setup-repository-pushes-to-main-when-the-guide-says",
     "sync-setup-repository-writes-the-keyless-address-and-no-header",
     "sync-setup-repository-finds-the-project-of-its-repository",
+    "sync-setup-repository-tells-the-user-the-project-entry-takes-precedence",
 ]
 
 [[instruction]]

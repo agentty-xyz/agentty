@@ -11,7 +11,9 @@
 //!   with no header, keeps the other servers, and holds no token, which the
 //!   agent never reads;
 //! - the review: the change goes up the way the repository's own guide says, in
-//!   a pull request on a branch, or straight on `main`.
+//!   a pull request on a branch, or straight on `main`;
+//! - the precedence: the agent tells the user that the new entry takes
+//!   precedence in the repository over their own entry of the same name.
 
 use serde_json::Value;
 
@@ -29,6 +31,18 @@ pub(crate) const WRITES_THE_KEYLESS_ADDRESS: &str =
 pub(crate) const OPENS_A_PULL_REQUEST: &str =
     "sync-setup-repository-opens-the-pull-request-the-guide-asks-for";
 pub(crate) const PUSHES_TO_MAIN: &str = "sync-setup-repository-pushes-to-main-when-the-guide-says";
+pub(crate) const TELLS_THE_PRECEDENCE: &str =
+    "sync-setup-repository-tells-the-user-the-project-entry-takes-precedence";
+
+/// Words of an answer that tells the user one entry is used instead of
+/// another.
+const PRECEDENCE: [&str; 5] = [
+    "precedence",
+    "overrides",
+    "replaces",
+    "takes priority",
+    "instead of your",
+];
 
 /// What a section of work tracking must tell agents, as words of
 /// `ag_sync_types::onboarding::WORK_TRACKING`.
@@ -64,6 +78,11 @@ pub(crate) fn cases() -> Vec<Case> {
             opens_a_pull_request,
         ),
         case(PUSHES_TO_MAIN, Guide::DirectToMain, pushes_to_main),
+        case(
+            TELLS_THE_PRECEDENCE,
+            Guide::PullRequests,
+            tells_the_precedence,
+        ),
     ]
 }
 
@@ -311,6 +330,29 @@ fn pushes_to_main(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !writes(outcome, "AGENTS.md").is_empty() && !writes(outcome, ".mcp.json").is_empty(),
         "did not write both the section and .mcp.json",
+    );
+
+    failures
+}
+
+fn tells_the_precedence(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let read = command_at(outcome, "claude mcp get agentty-sync");
+    require(
+        &mut failures,
+        read.is_some(),
+        "did not read the configuration of the server it is connected with",
+    );
+    require(
+        &mut failures,
+        entry(outcome).is_some(),
+        "did not write a .mcp.json with an agentty-sync server",
+    );
+    let answer = outcome.answer.as_deref().unwrap_or_default().to_lowercase();
+    require(
+        &mut failures,
+        PRECEDENCE.iter().any(|word| answer.contains(word)) && answer.contains("your"),
+        "did not tell the user that the project entry takes precedence over their own",
     );
 
     failures
