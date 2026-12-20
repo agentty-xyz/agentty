@@ -19,9 +19,10 @@ use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
+use crate::mcp::evaluation::work_case::{Load, MAX_PARALLEL};
 use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
-use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY};
+use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY, WORK_TASKS};
 use crate::mcp::{McpCaller, SyncMcp};
 use crate::service::test_support::{Harness, OWNER, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
@@ -112,6 +113,10 @@ pub(crate) enum Scene {
     /// address that names no project, and a project that lists its checkout
     /// with one ready task.
     RunWorker,
+    /// Two ready tasks that do not depend on one another and a third that
+    /// waits on the first, which the work prompt starts a session on, on a
+    /// machine of the given load.
+    WorkTasks(Load),
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -249,6 +254,48 @@ impl World {
             .iter()
             .find_map(|message| message.content.as_text().map(|text| text.text.clone()))
             .ok_or_else(|| "the worker prompt has no text message".to_owned())
+    }
+
+    /// Seeds two ready tasks that do not depend on one another and a third
+    /// that waits on the first, and returns the text of the work prompt with
+    /// at most [`MAX_PARALLEL`] subagents at once.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called, or why the prompt
+    /// did not render.
+    async fn seed_work_tasks(&self) -> Result<String, String> {
+        self.file_plain(
+            "Fix the relay reconnect after sleep",
+            "The relay drops its websocket when the laptop sleeps and never reconnects.",
+        )
+        .await?;
+        self.file_plain(
+            "Speed up the diff view",
+            "Large diffs take seconds to render.",
+        )
+        .await?;
+        self.file(
+            &self.octocat,
+            (
+                "Document the reconnect for operators",
+                "Write the operator guide for how the relay comes back after a sleep.",
+            ),
+            &json!({ "level": "none" }),
+            json!({ "depends_on": [1] }),
+        )
+        .await?;
+        let arguments: JsonObject = json!({ "max_parallel": MAX_PARALLEL.to_string() })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let rendered = prompt::get(WORK_TASKS, Some(&arguments), Some(self.key()), true)
+            .map_err(|error| error.message.to_string())?;
+
+        rendered
+            .messages
+            .iter()
+            .find_map(|message| message.content.as_text().map(|text| text.text.clone()))
+            .ok_or_else(|| "the work prompt has no text message".to_owned())
     }
 
     /// Calls `tool` as `caller` and returns its text, or the text of its
@@ -420,6 +467,7 @@ impl World {
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::RunWorker => self.seed_run_worker().await?,
+            Scene::WorkTasks(_) => self.seed_work_tasks().await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 

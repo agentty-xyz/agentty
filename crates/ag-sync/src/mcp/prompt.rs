@@ -2,7 +2,9 @@
 //! follows. Each one points to the tools' descriptions for the rules of
 //! filing and recording, so no rule has a second home here.
 
-use ag_sync_types::limit::{WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX};
+use ag_sync_types::limit::{
+    DISK_FLOOR_GB, WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX,
+};
 use ag_sync_types::onboarding::WORK_TRACKING;
 use ag_sync_types::repository;
 use rmcp::ErrorData;
@@ -11,6 +13,7 @@ use serde_json::Value;
 
 use crate::domain::worker;
 use crate::mcp::render::MINUTE_MS;
+use crate::mcp::tool::free_slot_rule;
 
 /// The name of the planning prompt.
 pub(super) const PLAN_GOAL: &str = "plan_goal";
@@ -23,6 +26,9 @@ pub(super) const IMPORT_ISSUES: &str = "import_issues";
 
 /// The name of the prompt that runs the machine as a worker of a pool.
 pub(super) const RUN_WORKER: &str = "run_worker";
+
+/// The name of the prompt that works the ready tasks with one subagent each.
+pub(super) const WORK_TASKS: &str = "work_tasks";
 
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
@@ -102,6 +108,31 @@ pub(super) fn prompts() -> Vec<Prompt> {
             ]),
         )
         .with_title("Run a worker"),
+        Prompt::new(
+            WORK_TASKS,
+            Some(
+                "Work the project's ready tasks: claim them from the top, start one subagent per \
+                 task in a checkout of its own while the machine has a free slot, and review each \
+                 result against its acceptance criteria.",
+            ),
+            Some(vec![
+                PromptArgument::new("milestone")
+                    .with_title("Milestone")
+                    .with_description(
+                        "The milestone whose ready tasks to work, as in M3. Leave it out for \
+                         every open milestone.",
+                    )
+                    .with_required(false),
+                PromptArgument::new("max_parallel")
+                    .with_title("Most subagents at once")
+                    .with_description(format!(
+                        "The most subagents that run at once, 1 to {WORKER_SLOTS_MAX}. Leave it \
+                         out to run as many as the machine has free slots for."
+                    ))
+                    .with_required(false),
+            ]),
+        )
+        .with_title("Work the ready tasks"),
     ]
 }
 
@@ -114,8 +145,10 @@ pub(super) fn prompts() -> Vec<Prompt> {
 /// Returns an invalid-params protocol error for a name that is no prompt's,
 /// for a `goal` of the planning prompt that is missing, no text, blank, or too
 /// long, for a `repository` of the import prompt that is no text or names no
-/// repository, and for a `worker` or `pool` of the worker prompt that is
+/// repository, for a `worker` or `pool` of the worker prompt that is
 /// missing or no name, or a `max_slots` that is no whole number of 1 to
+/// [`WORKER_SLOTS_MAX`], and for a `milestone` of the work prompt that names
+/// no milestone or a `max_parallel` that is no whole number of 1 to
 /// [`WORKER_SLOTS_MAX`].
 pub(super) fn get(
     name: &str,
@@ -132,6 +165,7 @@ pub(super) fn get(
         .with_description("Set up the repository for the project, and open the change.")),
         IMPORT_ISSUES => import(arguments),
         RUN_WORKER => run(arguments),
+        WORK_TASKS => work(arguments),
         _ => Err(ErrorData::invalid_params(
             format!("There is no prompt named {name}."),
             None,
@@ -207,24 +241,80 @@ fn run(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
     };
     let worker = name("worker")?;
     let pool = name("pool")?;
-    let slots = match argument("max_slots") {
-        None | Some(Value::Null) => Some(1),
-        Some(Value::String(text)) => text.trim().parse().ok(),
-        Some(value) => value.as_u64().and_then(|slots| u32::try_from(slots).ok()),
-    }
-    .filter(|slots| (1..=WORKER_SLOTS_MAX).contains(slots))
-    .ok_or_else(|| {
-        ErrorData::invalid_params(
-            format!("The argument max_slots must be a whole number of 1 to {WORKER_SLOTS_MAX}."),
-            None,
-        )
-    })?;
+    let slots = slots("max_slots", argument("max_slots"))?.unwrap_or(1);
 
     Ok(GetPromptResult::new(vec![PromptMessage::new_text(
         Role::User,
         run_worker(worker, pool, slots),
     )])
     .with_description("Run this machine as a worker of its pool, one subagent per task."))
+}
+
+/// Returns the count of tasks at once that the argument `field` holds, as a
+/// whole number or as text, or `None` when it is left out.
+///
+/// # Errors
+///
+/// Returns an invalid-params protocol error for a value that is no whole
+/// number of 1 to [`WORKER_SLOTS_MAX`].
+fn slots(field: &str, value: Option<&Value>) -> Result<Option<u32>, ErrorData> {
+    let slots = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) => text.trim().parse().ok(),
+        Some(value) => value.as_u64().and_then(|slots| u32::try_from(slots).ok()),
+    };
+
+    slots
+        .filter(|slots| (1..=WORKER_SLOTS_MAX).contains(slots))
+        .map(Some)
+        .ok_or_else(|| {
+            ErrorData::invalid_params(
+                format!("The argument {field} must be a whole number of 1 to {WORKER_SLOTS_MAX}."),
+                None,
+            )
+        })
+}
+
+/// Returns the work prompt for the optional `milestone` and `max_parallel`
+/// of `arguments`.
+fn work(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
+    let argument = |name: &str| arguments.and_then(|arguments| arguments.get(name));
+    let milestone = match argument("milestone") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(milestone_number(value).ok_or_else(|| {
+            ErrorData::invalid_params(
+                "The argument milestone must name a milestone by its number, as in M3.",
+                None,
+            )
+        })?),
+    };
+    let max_parallel = slots("max_parallel", argument("max_parallel"))?;
+
+    Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+        Role::User,
+        work_tasks(milestone, max_parallel),
+    )])
+    .with_description("Work the ready tasks with one subagent each, in a checkout of its own."))
+}
+
+/// Returns the milestone number `value` names, as a whole number or as text
+/// such as `M3` or `3`, or `None` when it names none.
+fn milestone_number(value: &Value) -> Option<u64> {
+    let number = match value {
+        Value::String(text) => {
+            let text = text.trim();
+            let digits = text.strip_prefix(['M', 'm']).unwrap_or(text);
+
+            if digits.chars().all(|character| character.is_ascii_digit()) {
+                digits.parse().ok()
+            } else {
+                None
+            }
+        }
+        value => value.as_u64(),
+    };
+
+    number.filter(|number| *number > 0)
 }
 
 /// Returns the planning prompt's text for `goal`.
@@ -423,6 +513,49 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          every other machine a name of its own, because the members of every project the worker \
          takes a task in see its name.\n7. Each time you wait, say what the worker runs, its free \
          slots, and when it reports next."
+    )
+}
+
+/// Returns the work prompt's text for the ready tasks of the milestone
+/// `milestone`, or of every open milestone when it is `None`, with at most
+/// `max_parallel` subagents at once when it is given.
+fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
+    let (scope, under) = match milestone {
+        Some(number) => (
+            format!(" of the milestone M{number}"),
+            format!(" under M{number}"),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let most = max_parallel.map_or_default(|most| format!(" and fewer than {most} subagents run"));
+    let rule = free_slot_rule(&format!("{DISK_FLOOR_GB} GB"));
+
+    format!(
+        "Work the ready tasks{scope} of the project of the agentty-sync tools, with one subagent \
+         per task, as many at once as this machine holds. You coordinate: you claim, brief, and \
+         review, and do no task's work yourself. The tools' descriptions and answers hold the \
+         rules of claiming, noting, finishing, and releasing: follow them. Never print a token or \
+         write one into a file, an answer, or a commit message.\n\n1. Call project_context for \
+         the project your work is in, and ask your user the questions it lists under \"Waiting on \
+         you\" the way the instructions say before you claim anything.\n2. Before each claim, see \
+         whether the machine has a free slot. {rule} Claim the next task only while it has a free \
+         slot{most}. While it has none, start no subagent: wait until a subagent ends or a few \
+         minutes pass, then measure again.\n3. Claim from the top of \"Ready to take\"{under}, \
+         and never a task that waits on another. For each claim, start one subagent for that task \
+         alone, in a checkout of its repository of its own, such as a git worktree on a branch of \
+         its own, and hand it the task's project, its number, its acceptance criteria, its \
+         recorded answer, and the claim_id. Start the next as each one ends. Tasks of different \
+         repositories or milestones run side by side unless one waits on another.\n4. Tell each \
+         subagent to record its steps with add_note as it works; to add its branch and pull \
+         request as links of its task as soon as each exists; to finish the task with the pull \
+         request as result_url once its checks are green; to release the claim with a note when \
+         it cannot go on; and to leave the merge to the user, unless the project's standing \
+         decision on merge or the repository's guide lets it merge.\n5. When a part of the work \
+         is not known well enough to name its tasks, file it as a checkpoint instead of planning \
+         it in detail.\n6. Review each subagent's result against the acceptance criteria of its \
+         task before you count it done.\n7. When your harness has no subagents, work the tasks \
+         one at a time yourself instead, and say so.\n8. End with what ran, what finished, and \
+         what waits on whom."
     )
 }
 

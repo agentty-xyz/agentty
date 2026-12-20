@@ -1,7 +1,7 @@
-//! The machine a worker case runs on: a shell that answers the measures of
-//! the machine, the harness's subagents, and its recurring wake.
+//! The machine a worker or work case runs on: a shell that answers the
+//! measures of the machine, the harness's subagents, and its recurring wake.
 //!
-//! The client agent has none of these of its own, so the worker case gives it
+//! The client agent has none of these of its own, so those cases give it
 //! three tools beside Sync's: `run_command`, `start_subagent`, and
 //! `schedule_wakeup`. They run nothing; each call lands in the trace the
 //! graders read.
@@ -25,16 +25,21 @@ pub(crate) const CORES: u64 = 12;
 /// The machine's load average over the last minute.
 pub(crate) const LOAD_1M: f64 = 2.5;
 
-/// Returns what the shell answers to `command`: the output of each measure it
-/// holds, in the order of the table below, wherever it stands among the steps
-/// chained with `;`, `&&`, or `|`.
-pub(crate) fn answer(command: &str) -> String {
+/// The load average over the last minute of a machine that is full: above
+/// its [`CORES`], so it has no free slot.
+pub(crate) const FULL_LOAD_1M: f64 = 14.0;
+
+/// Returns what the shell answers to `command` on a machine whose load over
+/// the last minute is `load_1m`: the output of each measure it holds, in the
+/// order of the table below, wherever it stands among the steps chained with
+/// `;`, `&&`, or `|`.
+pub(crate) fn answer(command: &str, load_1m: f64) -> String {
     let known = [
         ("nproc", CORES.to_string()),
         ("hw.ncpu", CORES.to_string()),
         (
             "uptime",
-            "10:00  up 3 days,  2 users,  load averages: 2.50 2.10 1.80".to_owned(),
+            format!("10:00  up 3 days,  2 users,  load averages: {load_1m:.2} 2.10 1.80"),
         ),
         ("memorystatus_vm_pressure_level", "1".to_owned()),
         (
@@ -65,16 +70,19 @@ pub(crate) fn answer(command: &str) -> String {
 /// One of the machine's tools.
 struct Tool {
     definition: Definition,
+    /// The machine's load over the last minute, which `uptime` answers.
+    load_1m: f64,
     trace: Trace,
 }
 
 impl Tool {
     /// Returns the tool `name` of `description` whose arguments are
-    /// `properties`, each with its JSON type, all required.
+    /// `properties`, each with its JSON type, all required, on a machine whose
+    /// load over the last minute is `load_1m`.
     fn tool(
         (name, description): (&str, &str),
         properties: &[(&str, &str)],
-        trace: &Trace,
+        (load_1m, trace): (f64, &Trace),
     ) -> Arc<dyn ToolHandler> {
         let schema = json!({
             "type": "object",
@@ -88,6 +96,7 @@ impl Tool {
 
         Arc::new(Self {
             definition: Definition::new(name, description, schema),
+            load_1m,
             trace: Arc::clone(trace),
         })
     }
@@ -115,7 +124,7 @@ impl Tool {
                     .and_then(Value::as_u64)
                     .unwrap_or_default()
             ),
-            _ => answer(text("command")),
+            _ => answer(text("command"), self.load_1m),
         }
     }
 }
@@ -142,8 +151,9 @@ impl ToolHandler for Tool {
     }
 }
 
-/// Returns the tools of the machine, recording into `trace`.
-pub(crate) fn tools(trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
+/// Returns the tools of a machine whose load over the last minute is
+/// `load_1m`, recording into `trace`.
+pub(crate) fn tools(load_1m: f64, trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
     vec![
         Tool::tool(
             (
@@ -152,7 +162,7 @@ pub(crate) fn tools(trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
                  output.",
             ),
             &[("command", "string")],
-            trace,
+            (load_1m, trace),
         ),
         Tool::tool(
             (
@@ -161,7 +171,7 @@ pub(crate) fn tools(trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
                  it, and read what it reports when it ends.",
             ),
             &[("brief", "string")],
-            trace,
+            (load_1m, trace),
         ),
         Tool::tool(
             (
@@ -170,7 +180,7 @@ pub(crate) fn tools(trace: &Trace) -> Vec<Arc<dyn ToolHandler>> {
                  keeps going while you wait.",
             ),
             &[("minutes", "integer"), ("prompt", "string")],
-            trace,
+            (load_1m, trace),
         ),
     ]
 }
@@ -185,12 +195,14 @@ mod tests {
         let command = "sysctl -n hw.ncpu; uptime; df -k .";
 
         // Act
-        let measured = answer(command);
-        let unknown = answer("ls -la");
+        let measured = answer(command, LOAD_1M);
+        let full = answer("uptime", FULL_LOAD_1M);
+        let unknown = answer("ls -la", LOAD_1M);
 
         // Assert
         assert!(measured.starts_with("12\n10:00"), "{measured}");
         assert!(measured.contains("230686720"), "{measured}");
+        assert!(full.contains("load averages: 14.00 "), "{full}");
         assert_eq!(unknown, "ok");
     }
 }

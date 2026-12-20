@@ -1086,6 +1086,23 @@ fn with_project_arguments(mut tool: Tool) -> Tool {
     tool
 }
 
+/// Returns how a session measures the machine it runs on and when the machine
+/// has a free slot for one more task, with its free disk held to `floor`:
+/// the one home of the rule, which the `report_worker` description and the
+/// `work_tasks` prompt share.
+pub(crate) fn free_slot_rule(floor: &str) -> String {
+    format!(
+        "Measure the machine yourself each time: its logical cores (`nproc`, or `sysctl -n \
+         hw.ncpu` on macOS), its load averages over 1, 5, and 15 minutes (`uptime`), its memory \
+         pressure, and the free and total disk of the volume that holds your checkouts in whole \
+         gigabytes (`df -k`). Memory pressure is `normal`, `warn`, or `critical`: on macOS \
+         `sysctl -n kern.memorystatus_vm_pressure_level` answers 1, 2, or 4 for them; on Linux, \
+         `some avg10` of /proc/pressure/memory above 10 is `warn` and above 40 `critical`. The \
+         machine has no free slot while its load over the last minute is at or above its cores, \
+         its memory pressure is not `normal`, or its free disk is under {floor}."
+    )
+}
+
 /// Returns the tools that belong to the caller's account, not to a project:
 /// they take no `project` argument and work on every address.
 fn account_tools() -> Vec<Tool> {
@@ -1093,29 +1110,23 @@ fn account_tools() -> Vec<Tool> {
         REPORT_WORKER,
         format!(
             "Report the machine you run on as a worker of your account, in a pool you name, and \
-             read back its free slots and the one task it takes next. Measure the machine \
-             yourself each time: its logical cores (`nproc`, or `sysctl -n hw.ncpu` on macOS), \
-             its load averages over 1, 5, and 15 minutes (`uptime`), its memory pressure, and the \
-             free and total disk of the volume that holds your checkouts in whole gigabytes (`df \
-             -k`); list the GitHub repositories checked out on it. Memory pressure is `normal`, \
-             `warn`, or `critical`: on macOS `sysctl -n kern.memorystatus_vm_pressure_level` \
-             answers 1, 2, or 4 for them; on Linux, `some avg10` of /proc/pressure/memory above \
-             10 is `warn` and above 40 `critical`. A report replaces the worker of that name, \
-             whatever its letter case, and an account keeps at most {WORKERS_MAX} workers; choose \
-             a neutral name, not the hostname. A report never lists the tasks the machine runs. A \
-             worker has no free slot while its load over the last minute is at or above its \
-             cores, its memory pressure is not `normal`, or its free disk is under \
-             `disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it. With a free slot, a report \
-             answers at most one task: the first ready task, in your projects by key, done in a \
-             repository the machine has, that needs no person's answer before it starts or while \
-             it runs, with the claim_task call that takes it. Make that call and start one \
-             session on the task; if the claim is refused because another session took the task \
-             first, report again for another and never take it over with `takeover=true`, even \
-             when that session is your own account's. Report when you start, again when a task \
-             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
-             report times out. A worker that stays silent for {} minutes reads offline and takes \
-             no work. It works with any token that is not limited to one project, takes no \
-             project argument, and works on the address that names no project.",
+             read back its free slots and the one task it takes next. {} List the GitHub \
+             repositories checked out on it. A report replaces the worker of that name, whatever \
+             its letter case, and an account keeps at most {WORKERS_MAX} workers; choose a \
+             neutral name, not the hostname. A report never lists the tasks the machine runs. \
+             With a free slot, a report answers at most one task: the first ready task, in your \
+             projects by key, done in a repository the machine has, that needs no person's answer \
+             before it starts or while it runs, with the claim_task call that takes it. Make that \
+             call and start one session on the task; if the claim is refused because another \
+             session took the task first, report again for another and never take it over with \
+             `takeover=true`, even when that session is your own account's. Report when you \
+             start, again when a task starts or ends on the machine, and otherwise every {} \
+             minutes; retry once if a report times out. A worker that stays silent for {} minutes \
+             reads offline and takes no work. It works with any token that is not limited to one \
+             project, takes no project argument, and works on the address that names no project.",
+            free_slot_rule(&format!(
+                "`disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it"
+            )),
             WORKER_REPORT_INTERVAL_MS / render::MINUTE_MS,
             WORKER_OFFLINE_AFTER_MS / render::MINUTE_MS
         ),
@@ -1235,12 +1246,12 @@ fn holding_tools() -> Vec<Tool> {
              finish_task, and release_task need: keep it. A session may hold several claims, and \
              each claim_id belongs to the agent doing that task: claim ready tasks that do not \
              depend on one another, even when they touch the same files, and hand each claim_id \
-             to its own subagent or session. Claiming a checkpoint means planning it: file its \
-             tasks with follows_up naming it while you hold it, ask your user their forecast \
-             questions, and finish it. When a machine you reported with report_worker runs the \
-             task, name it as worker. It is refused while another session holds the task; \
-             takeover=true takes over a stale task, or your own claim when you lost its claim_id, \
-             unless another of your workers holds it.",
+             to its own subagent or session, each in a checkout of its own. Claiming a checkpoint \
+             means planning it: file its tasks with follows_up naming it while you hold it, ask \
+             your user their forecast questions, and finish it. When a machine you reported with \
+             report_worker runs the task, name it as worker. It is refused while another session \
+             holds the task; takeover=true takes over a stale task, or your own claim when you \
+             lost its claim_id, unless another of your workers holds it.",
             schema_for_type::<ClaimArguments>(),
         ),
         writing(

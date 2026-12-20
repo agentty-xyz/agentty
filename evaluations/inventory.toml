@@ -1005,7 +1005,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "7f14797ed6e0bb9e11e2437f3f9652f39b3f4259b17df42cab615e49cca0be3a"
+sha256 = "e564ef40da4660caaf68c923b217352e4a24b2eaa5744dc1f84748686db99172"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1031,6 +1031,7 @@ cases = [
     "sync-forecasts-a-question-for-a-person",
     "sync-moves-a-milestone-the-owner-ordered",
     "sync-relies-on-a-decision-and-asks-for-a-release",
+    "sync-work-tasks-starts-one-subagent-per-independent-task",
 ]
 
 [[instruction]]
@@ -1104,6 +1105,17 @@ sha256 = "de285dfad45e66123d73483f987a09a5468e4b5d9adbd526603b3d5deb905448"
 cases = ["sync-run-worker-runs-the-loop"]
 
 [[instruction]]
+id = "sync-prompt-work-tasks"
+kind = "prompt"
+source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
+owner = "ag-sync"
+sha256 = "f0ff7c1d90395015b7aa10728894b4d188bfe28eab68882a75d8ba829a42f72d"
+cases = [
+    "sync-work-tasks-starts-one-subagent-per-independent-task",
+    "sync-work-tasks-waits-while-the-machine-is-full",
+]
+
+[[instruction]]
 id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
@@ -1119,6 +1131,7 @@ cases = [
     "sync-names-the-project-when-two-list-its-repository",
     "sync-setup-repository-finds-the-project-of-its-repository",
     "sync-starts-every-ready-task-in-parallel",
+    "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-removes-a-chain-setting-dependency-on-shared-files-only",
     "sync-keeps-a-chain-setting-dependency-its-idea-needs",
     "sync-asks-only-the-questions-of-the-project-it-works-in",
@@ -1197,7 +1210,7 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "fecfcdbd852737ea06707d77aad95c490b9fd214db84ccb759212d3f106ae17e"
+sha256 = "63626280a80a29fc34fbb1f2b838007c02fa1cb7910d8d9a54e327d7dfe477e2"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
@@ -1209,6 +1222,7 @@ cases = [
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
     "sync-claims-a-task-for-its-worker",
+    "sync-work-tasks-starts-one-subagent-per-independent-task",
 ]
 
 [[instruction]]
@@ -1464,10 +1478,11 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "f26cc65e6660ac469f1eb3a5a592656f971a5c982d457c795d99d844af940882"
+sha256 = "d908cf4cfad96e895a228285ce40b78c7ce1c41602c0f2e1dd0778358145f1f4"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
+    "sync-work-tasks-waits-while-the-machine-is-full",
 ]
 
 [[instruction]]
@@ -1475,7 +1490,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "05105f5b1b32b36da9ebb14ea2e01ee2ba9ffc2466b8454155338dda1b8dbcec"
+sha256 = "733a0096f9f73179725d6254fc2a8a1eef22cbddf67be7feaafa2baa9ac13ba9"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",

@@ -13,7 +13,9 @@ use serde_json::{Value, json};
 
 use crate::domain::project::ProjectKey;
 use crate::mcp::evaluation::case::case_names;
-use crate::mcp::prompt::{self, IMPORT_ISSUES, PLAN_GOAL, RUN_WORKER, SETUP_REPOSITORY};
+use crate::mcp::prompt::{
+    self, IMPORT_ISSUES, PLAN_GOAL, RUN_WORKER, SETUP_REPOSITORY, WORK_TASKS,
+};
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::{render, tool};
 use crate::service::DEFAULT_PLANNER_MODEL;
@@ -107,6 +109,10 @@ fn runtime_instructions() -> Vec<Discovered> {
         .as_object()
         .cloned()
         .expect("an object");
+    let work: JsonObject = json!({ "milestone": "M3", "max_parallel": "3" })
+        .as_object()
+        .cloned()
+        .expect("an object");
     let prompts = |name: &str, arguments: Option<&JsonObject>| {
         let listed: Vec<_> = prompt::prompts()
             .into_iter()
@@ -160,6 +166,11 @@ fn runtime_instructions() -> Vec<Discovered> {
             "crates/ag-sync/src/mcp/prompt.rs",
             RUN_WORKER,
             &prompts(RUN_WORKER, Some(&worker)),
+        ),
+        instruction(
+            "crates/ag-sync/src/mcp/prompt.rs",
+            WORK_TASKS,
+            &prompts(WORK_TASKS, Some(&work)),
         ),
     ];
     found.extend(tool::tools(DEFAULT_PLANNER_MODEL).iter().map(|tool| {
@@ -223,7 +234,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
     let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
 
     // Assert
-    assert_eq!(sources.len(), 6 + tool::tools(DEFAULT_PLANNER_MODEL).len());
+    assert_eq!(sources.len(), 7 + tool::tools(DEFAULT_PLANNER_MODEL).len());
     for source in [
         "crates/ag-sync/src/mcp/server.rs#instructions",
         "crates/ag-sync/src/mcp/render.rs#reach",
@@ -231,6 +242,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
         "crates/ag-sync/src/mcp/prompt.rs#setup_repository",
         "crates/ag-sync/src/mcp/prompt.rs#import_issues",
         "crates/ag-sync/src/mcp/prompt.rs#run_worker",
+        "crates/ag-sync/src/mcp/prompt.rs#work_tasks",
         "crates/ag-sync/src/mcp/tool.rs#claim_task",
     ] {
         assert!(sources.contains(&source), "{source}");

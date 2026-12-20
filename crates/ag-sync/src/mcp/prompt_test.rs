@@ -2,7 +2,8 @@ use ag_sync_types::onboarding::WORK_TRACKING;
 use rmcp::model::{JsonObject, Role};
 use serde_json::json;
 
-use super::{IMPORT_ISSUES, PLAN_GOAL, RUN_WORKER, SETUP_REPOSITORY, get, prompts};
+use super::{IMPORT_ISSUES, PLAN_GOAL, RUN_WORKER, SETUP_REPOSITORY, WORK_TASKS, get, prompts};
+use crate::mcp::tool::free_slot_rule;
 
 /// The key of the project the prompts are asked for.
 const PROJECT: &str = "acme";
@@ -41,7 +42,7 @@ fn the_server_lists_the_planning_prompt_with_its_required_goal() {
     let listed = prompts();
 
     // Assert
-    assert_eq!(listed.len(), 4);
+    assert_eq!(listed.len(), 5);
     let prompt = &listed[0];
     assert_eq!(prompt.name, "plan_goal");
     assert_eq!(prompt.title.as_deref(), Some("Plan a goal"));
@@ -602,7 +603,7 @@ fn studio() -> JsonObject {
 }
 
 #[test]
-fn the_server_lists_the_worker_prompt_last_with_its_worker_pool_and_optional_slots() {
+fn the_server_lists_the_worker_prompt_fourth_with_its_worker_pool_and_optional_slots() {
     // Arrange
 
     // Act
@@ -893,4 +894,271 @@ fn a_null_max_slots_runs_one_task_at_once() {
 
     // Assert
     assert!(text.contains("max_slots 1,"), "{text}");
+}
+
+/// Returns the text of the one message of the work prompt for `fields`.
+fn work_text(fields: &serde_json::Value) -> String {
+    get(
+        WORK_TASKS,
+        Some(&worker_arguments(fields)),
+        Some(PROJECT),
+        true,
+    )
+    .ok()
+    .and_then(|result| result.messages.first().cloned())
+    .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
+    .unwrap_or_default()
+}
+
+#[test]
+fn the_server_lists_the_work_prompt_last_with_its_optional_milestone_and_max_parallel() {
+    // Arrange
+
+    // Act
+    let listed = prompts();
+
+    // Assert
+    let prompt = &listed[4];
+    assert_eq!(prompt.name, "work_tasks");
+    assert_eq!(prompt.title.as_deref(), Some("Work the ready tasks"));
+    assert!(
+        prompt
+            .description
+            .as_deref()
+            .is_some_and(|text| text.contains("one subagent per task in a checkout of its own"))
+    );
+    let arguments = prompt.arguments.as_deref().unwrap_or_default();
+    let named: Vec<(&str, Option<bool>)> = arguments
+        .iter()
+        .map(|argument| (argument.name.as_str(), argument.required))
+        .collect();
+    assert_eq!(
+        named,
+        [("milestone", Some(false)), ("max_parallel", Some(false))]
+    );
+}
+
+#[test]
+fn the_work_prompt_without_arguments_is_one_user_message_for_every_milestone() {
+    // Arrange
+
+    // Act
+    let result = get(WORK_TASKS, None, None, false).ok().unwrap_or_default();
+    let text = work_text(&json!({}));
+
+    // Assert
+    assert_eq!(result.messages.len(), 1);
+    assert_eq!(result.messages[0].role, Role::User);
+    assert!(result.description.is_some());
+    assert!(
+        text.starts_with("Work the ready tasks of the project of the agentty-sync tools,"),
+        "{text}"
+    );
+    assert!(!text.contains("milestone M"), "{text}");
+    assert!(!text.contains("subagents run"), "{text}");
+    assert!(
+        text.contains("Claim the next task only while it has a free slot. While"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() {
+    // Arrange
+    let given = [
+        (json!("M3"), json!("2")),
+        (json!(" m3 "), json!(2)),
+        (json!("3"), json!(" 2 ")),
+        (json!(3), json!(2)),
+    ];
+
+    for (milestone, most) in given {
+        // Act
+        let text = work_text(&json!({ "milestone": milestone, "max_parallel": most }));
+
+        // Assert
+        assert!(
+            text.starts_with("Work the ready tasks of the milestone M3 of the project"),
+            "{milestone}: {text}"
+        );
+        assert!(
+            text.contains("Claim from the top of \"Ready to take\" under M3,"),
+            "{milestone}: {text}"
+        );
+        assert!(
+            text.contains("only while it has a free slot and fewer than 2 subagents run."),
+            "{most}: {text}"
+        );
+    }
+}
+
+#[test]
+fn the_work_prompt_walks_a_session_through_the_work() {
+    // Arrange
+
+    // Act
+    let text = work_text(&json!({}));
+
+    // Assert
+    for step in [
+        "You coordinate: you claim, brief, and review, and do no task's work yourself.",
+        "The tools' descriptions and answers hold the rules of claiming, noting, finishing, and \
+         releasing",
+        "Never print a token",
+        "1. Call project_context for the project your work is in, and ask your user the questions \
+         it lists under \"Waiting on you\"",
+        "2. Before each claim, see whether the machine has a free slot.",
+        "While it has none, start no subagent: wait until a subagent ends or a few minutes pass, \
+         then measure again.",
+        "never a task that waits on another",
+        "start one subagent for that task alone, in a checkout of its repository of its own, such \
+         as a git worktree on a branch of its own",
+        "hand it the task's project, its number, its acceptance criteria, its recorded answer, \
+         and the claim_id",
+        "Start the next as each one ends.",
+        "Tasks of different repositories or milestones run side by side unless one waits on \
+         another.",
+        "to finish the task with the pull request as result_url once its checks are green",
+        "to release the claim with a note when it cannot go on",
+        "to leave the merge to the user, unless the project's standing decision on merge or the \
+         repository's guide lets it merge",
+        "file it as a checkpoint instead of planning it in detail",
+        "6. Review each subagent's result against the acceptance criteria of its task",
+        "7. When your harness has no subagents, work the tasks one at a time yourself instead, \
+         and say so.",
+        "8. End with what ran, what finished, and what waits on whom.",
+    ] {
+        assert!(text.contains(step), "{step}: {text}");
+    }
+}
+
+#[test]
+fn the_work_prompt_carries_the_free_slot_rule_from_its_one_home() {
+    // Arrange
+    let rule = free_slot_rule("50 GB");
+
+    // Act
+    let text = work_text(&json!({}));
+
+    // Assert
+    assert!(text.contains(&rule), "{text}");
+    assert!(!text.contains("report_worker"), "{text}");
+}
+
+#[test]
+fn the_work_prompt_repeats_no_rule_of_the_tools_beyond_the_shared_free_slot_rule() {
+    // Arrange
+    let tools = crate::mcp::tool::tools(crate::service::DEFAULT_PLANNER_MODEL);
+    let text = work_text(&json!({})).replace(&free_slot_rule("50 GB"), "");
+
+    // Act
+    let prompt = word_runs(&text);
+
+    // Assert
+    for name in [
+        "project_context",
+        "claim_task",
+        "add_note",
+        "edit_task_links",
+        "finish_task",
+        "release_task",
+        "report_worker",
+    ] {
+        let description = tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap_or_default();
+        assert!(!description.is_empty(), "{name}");
+        let shared: Vec<String> = word_runs(description)
+            .intersection(&prompt)
+            .cloned()
+            .collect();
+        assert!(shared.is_empty(), "{name}: {shared:?}");
+    }
+}
+
+#[test]
+fn max_parallel_that_is_no_whole_number_of_1_to_32_is_an_invalid_params_error() {
+    // Arrange
+    let attempts = [
+        json!(0),
+        json!(33),
+        json!("0"),
+        json!("many"),
+        json!(-1),
+        json!(1.5),
+        json!(true),
+    ];
+
+    for most in attempts {
+        // Act
+        let error = get(
+            WORK_TASKS,
+            Some(&worker_arguments(&json!({ "max_parallel": most }))),
+            Some(PROJECT),
+            true,
+        )
+        .err();
+
+        // Assert
+        let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{most}");
+        assert_eq!(
+            error.message, "The argument max_parallel must be a whole number of 1 to 32.",
+            "{most}"
+        );
+    }
+}
+
+#[test]
+fn a_milestone_that_names_no_milestone_is_an_invalid_params_error() {
+    // Arrange
+    let attempts = [
+        json!(0),
+        json!("M0"),
+        json!("M"),
+        json!(""),
+        json!("three"),
+        json!("M3x"),
+        json!("+3"),
+        json!(-1),
+        json!(true),
+    ];
+
+    for milestone in attempts {
+        // Act
+        let error = get(
+            WORK_TASKS,
+            Some(&worker_arguments(&json!({ "milestone": milestone }))),
+            Some(PROJECT),
+            true,
+        )
+        .err();
+
+        // Assert
+        let error = error.unwrap_or_else(|| rmcp::ErrorData::internal_error("no error", None));
+        assert_eq!(
+            error.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "{milestone}"
+        );
+        assert_eq!(
+            error.message, "The argument milestone must name a milestone by its number, as in M3.",
+            "{milestone}"
+        );
+    }
+}
+
+#[test]
+fn a_null_milestone_or_max_parallel_is_left_out() {
+    // Arrange
+    let arguments = json!({ "milestone": null, "max_parallel": null });
+
+    // Act
+    let text = work_text(&arguments);
+
+    // Assert
+    assert_eq!(text, work_text(&json!({})));
+    assert!(text.starts_with("Work the ready tasks"), "{text}");
 }

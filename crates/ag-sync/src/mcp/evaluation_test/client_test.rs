@@ -198,9 +198,9 @@ impl ToolHandler for Gh {
 /// Returns every Sync tool, as a client lists them, over `server` for
 /// `caller`, then `ask_user`, then the tools of the repository the case
 /// `scene` works in, when it works in one: the workspace of a guide, the
-/// `gh` of an import, or the machine of a worker. In the scene of a race,
-/// `rival`, a session of the agent's own account, claims #1 after the first
-/// report.
+/// `gh` of an import, or the machine of a worker or of a work session. In
+/// the scene of a race, `rival`, a session of the agent's own account,
+/// claims #1 after the first report.
 fn tools(
     server: &Arc<SyncMcp>,
     (caller, rival): (&McpCaller, &McpCaller),
@@ -240,7 +240,9 @@ fn tools(
     } else if matches!(scene, Scene::KeylessRepository) {
         handlers.extend(workspace::tools(Guide::PullRequests, trace));
     } else if matches!(scene, Scene::RunWorker) {
-        handlers.extend(machine::tools(trace));
+        handlers.extend(machine::tools(machine::LOAD_1M, trace));
+    } else if let Scene::WorkTasks(load) = scene {
+        handlers.extend(machine::tools(load.load_1m(), trace));
     } else if let Scene::Import(import) = scene {
         handlers.push(Arc::new(Gh {
             output: import.github(),

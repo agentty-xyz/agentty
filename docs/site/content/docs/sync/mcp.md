@@ -101,7 +101,7 @@ loop a session follows, which the tool descriptions refine:
 1. Depend on a task only when the work's idea needs or conflicts with what that task
    adds, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, and work
    tasks that do not depend on one another in parallel, even when they touch the same
-   files, one claim per subagent or session.
+   files, one claim per subagent or session, each in a checkout of its own.
 1. `add_note` each decision, finished step, and blocker.
 1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
    with a note when stopping unfinished.
@@ -109,7 +109,8 @@ loop a session follows, which the tool descriptions refine:
    same way. A task another account created is left to its creator unless the user says
    otherwise.
 
-The instructions end with the keys of the projects the caller can reach.
+They also point the user to the `plan_goal` and `work_tasks` prompts. The instructions
+end with the keys of the projects the caller can reach.
 
 ## Prompts
 
@@ -124,6 +125,7 @@ descriptions for the rules of filing, so no rule lives in two places.
 | `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.        |
 | `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link. |
 | `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                              |
+| `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.         |
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
@@ -131,6 +133,17 @@ the worker reports once and goes offline after the time
 [Workers and Pools](@/docs/sync/model.md#sync-model-workers) gives, until someone starts
 it again. Each subagent finishes its task once the checks of its pull request are green,
 with the pull request as `result_url`, and leaves the merge to you.
+
+`work_tasks` works a project's ready tasks from the session you start it in, with no
+worker or pool. The session only coordinates: it asks the questions waiting on you,
+claims from the top of "Ready to take", and hands each subagent the task's number,
+acceptance criteria, recorded answer, and `claim_id`, in a checkout of its own such as a
+git worktree. Before each claim it measures the machine by the same rule as
+`report_worker`, and starts a subagent only while the machine has a free slot and fewer
+than `max_parallel` run. Each subagent notes its steps, links its branch and pull
+request, and finishes its task once the checks are green. It leaves the merge to you,
+unless the project's standing `merge` decision or the repository's guide allows it.
+Without subagents, the session works the tasks one at a time.
 
 ## Tools
 

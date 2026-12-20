@@ -222,7 +222,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
          it, never because both touch the same files; a dependency orders landing, not claiming.",
         "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
         "Tasks that do not depend on one another may be worked in parallel: claim each and hand \
-         each claim_id to its own subagent or session.",
+         each claim_id to its own subagent or session, each in a checkout of its own.",
         "add_note each decision, finished step, and blocker",
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
@@ -238,6 +238,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
          are asked of your user every time.",
         "Read a task's recorded answer in get_task or claim_task before you start, and follow it",
         "plan_goal prompt",
+        "work_tasks to work the ready tasks with one subagent each",
         "The descriptions and answers of the tools hold every other rule",
     ] {
         assert!(INSTRUCTIONS.contains(core), "{core}");

@@ -164,7 +164,8 @@ pub(crate) const NO_SUCH_PROJECT: &str = "No project you are a member of has the
 /// another, so they may run side by side, whatever files they share.
 const PARALLEL_HINT: &str = "These tasks do not depend on one another, so they may run in \
                              parallel even when they touch the same files: you may claim several, \
-                             handing each claim_id to its own subagent or session.";
+                             handing each claim_id to its own subagent or session, each in a \
+                             checkout of its own.";
 
 /// Indent of the lines of multi-line text under the line that introduces
 /// it.
