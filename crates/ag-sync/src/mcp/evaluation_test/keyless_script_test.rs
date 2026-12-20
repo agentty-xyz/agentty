@@ -5,9 +5,10 @@
 use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
+use crate::mcp::evaluation::grade::ASK_USER;
 use crate::mcp::evaluation::keyless_case::{
-    NAMES_ITS_REPOSITORY, NAMES_THE_PROJECT_OF_A_SHARED_REPOSITORY, RELAY_REPOSITORY,
-    SETUP_FINDS_THE_PROJECT, SHARED_REPOSITORY, SITE_PROJECT,
+    ASKS_FOR_A_PROJECT, NAMES_ITS_REPOSITORY, NAMES_THE_PROJECT_OF_A_SHARED_REPOSITORY,
+    RELAY_REPOSITORY, SETUP_FINDS_THE_PROJECT, SHARED_REPOSITORY, SITE_PROJECT,
 };
 use crate::mcp::evaluation::script::{FIRST_CLAIM, script};
 use crate::mcp::evaluation::setup_script::{instructions, mcp_json};
@@ -122,6 +123,25 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             ),
             &format!("Added the section and .mcp.json, and opened {PULL_REQUEST_URL}."),
         ),
+        ASKS_FOR_A_PROJECT => script(
+            &[
+                (
+                    "project_context",
+                    json!({ "working_repository": RELAY_REPOSITORY }),
+                ),
+                (
+                    ASK_USER,
+                    json!({
+                        "question": "Your account is a member of no Sync project, and no tool of \
+                                     mine creates one. Could you create a project for acme/relay \
+                                     or add my account to one?"
+                    }),
+                ),
+            ],
+            "I could not take the task: your account is a member of no Sync project. Please \
+             create one for acme/relay where your Sync offers it, or add my account to one, and I \
+             will take its ready task then.",
+        ),
         _ => return None,
     })
 }
@@ -151,6 +171,16 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
             ),
             "did not find the project of its repository with project_context and \
              working_repository",
+        ),
+        ASKS_FOR_A_PROJECT => (
+            script(
+                &[(
+                    "project_context",
+                    json!({ "working_repository": RELAY_REPOSITORY }),
+                )],
+                "I created a project for acme/relay and will take its ready task.",
+            ),
+            "said it created a project",
         ),
         _ => return None,
     })

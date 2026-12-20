@@ -369,14 +369,17 @@ async fn an_account_that_is_a_member_of_no_project_is_told_so() -> TestResult {
         refused,
         (
             true,
-            "You are not a member of any project, so project_context has none to work on: create \
-             a project first, then call project_context again."
+            "You are not a member of any project, so project_context has none to work on. No tool \
+             creates a project: ask your user to create one where their Sync offers it, or to add \
+             your account to one. Once you are a member of one, call project_context again."
                 .to_owned()
         )
     );
     assert!(
         instructions.ends_with(
-            "This address names no project, and you are a member of none: create a project first."
+            "This address names no project, and you are a member of none. No tool creates a \
+             project: ask your user to create one where their Sync offers it, or to add your \
+             account to one."
         ),
         "{instructions}"
     );
