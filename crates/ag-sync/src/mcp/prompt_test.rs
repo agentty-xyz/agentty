@@ -351,6 +351,56 @@ fn the_setup_prompt_walks_a_session_through_the_three_changes() {
 }
 
 #[test]
+fn the_setup_prompt_tells_the_user_the_project_entry_takes_precedence_over_their_own() {
+    // Arrange
+    let text = |project, signs_in| {
+        get(SETUP_REPOSITORY, None, project, signs_in)
+            .ok()
+            .and_then(|result| result.messages.first().cloned())
+            .and_then(|message| message.content.as_text().map(|text| text.text.clone()))
+            .unwrap_or_default()
+    };
+
+    // Act
+    let rendered = [
+        (text(Some(PROJECT), true), true),
+        (text(None, true), true),
+        (text(Some(PROJECT), false), false),
+        (text(None, false), false),
+    ];
+
+    // Assert
+    for (text, signs_in) in rendered {
+        assert!(
+            text.contains(
+                "When `claude mcp get agentty-sync` shows the server from your user's own \
+                 configuration, this entry takes precedence over theirs of the same name in this \
+                 repository"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("in step 5, tell your user so"), "{text}");
+        assert!(
+            text.contains("Write the entry; the setup is not done without it."),
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("a change to their own entry no longer applies here"),
+            signs_in,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains(
+                "they keep their credential here in a local-scope entry of the same name, which \
+                 takes precedence over this one; write and print no credential yourself."
+            ),
+            !signs_in,
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn the_setup_prompt_never_asks_for_a_token_and_repeats_no_rule_of_the_tools() {
     // Arrange
 

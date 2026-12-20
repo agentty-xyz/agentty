@@ -42,8 +42,11 @@ Every tool takes two optional arguments that choose the project of a call:
 
 A client that is checked into a repository should use `/mcp` with no key, so the same
 `.mcp.json` works for every project and every member. The `setup_repository` prompt
-writes that entry without a credential and leaves each member's token to the member's
-own client configuration.
+writes that entry without a credential. In Claude Code, a project entry takes precedence
+over a member's own entry of the same name in that repository, its headers included, and
+the prompt tells the user so. A member whose token travels in a header keeps it in a
+local-scope entry of the same name (`claude mcp add --scope local ...`), which takes
+precedence over the project entry.
 
 ## Connect an Agent
 

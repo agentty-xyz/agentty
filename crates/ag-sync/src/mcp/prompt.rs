@@ -304,6 +304,17 @@ fn setup_repository(project: Option<&str>, signs_in: bool) -> String {
          `agentty-sync` entry already, keep its `headers` as they are and replace the rest with \
          this one; add no `headers` when it has none."
     };
+    let precedence = if signs_in {
+        "When `claude mcp get agentty-sync` shows the server from your user's own configuration, \
+         this entry takes precedence over theirs of the same name in this repository: in step 5, \
+         tell your user so, and that a change to their own entry no longer applies here."
+    } else {
+        "When `claude mcp get agentty-sync` shows the server from your user's own configuration, \
+         this entry takes precedence over theirs of the same name in this repository, their \
+         `headers` included: in step 5, tell your user so, and that they keep their credential \
+         here in a local-scope entry of the same name, which takes precedence over this one; write \
+         and print no credential yourself."
+    };
 
     format!(
         "Set up the repository you work in for {named} of the agentty-sync tools, so that its \
@@ -325,8 +336,8 @@ fn setup_repository(project: Option<&str>, signs_in: bool) -> String {
          Sync's address that names no project, `https://<sync host>/mcp`: read the host from \
          the configuration of the `agentty-sync` server you are connected with: run `claude mcp get \
          agentty-sync`, drop a trailing `/<key>` from its URL, and ask the user only when it \
-         shows no URL. Write the entry; the setup is not done without it. {credential} Never read \
-         a token variable.\n4. Open the change for review the way the guide of step 1 says: \
+         shows no URL. Write the entry; the setup is not done without it. {credential} {precedence} \
+         Never read a token variable.\n4. Open the change for review the way the guide of step 1 says: \
          commit both files on the branch you created, with its commit message and hooks, and open \
          its pull request, or commit and push to the default branch when the guide says so. \
          Bypass no hook.\n5. End by saying what you changed and \
