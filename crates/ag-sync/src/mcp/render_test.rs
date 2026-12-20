@@ -647,22 +647,22 @@ fn the_questions_waiting_on_you_come_first_and_ask_to_be_asked_now() {
     // Assert
     assert!(
         by_chain.contains(
-            "(likely decision before start: pick the model)\nAsk your user these questions now, \
-             together in this conversation, before you start work, through your client's question \
-             tool, and carry on once they answer; when it has none, ask in your reply and wait \
-             for the answer. Record each answer with record_input, in their words.\n"
+            "(likely decision before start: pick the model)\nAsk your user these questions before \
+             you start work in this project, together in this conversation, through your client's \
+             question tool, and carry on once they answer; when it has none, ask in your reply \
+             and wait for the answer. Record each answer with record_input, in their words.\n"
         ),
         "the request to ask follows your questions: {by_chain}"
     );
     assert_eq!(
         by_chain
-            .matches("Ask your user these questions now")
+            .matches("Ask your user these questions before")
             .count(),
         1,
         "{by_chain}"
     );
     assert!(
-        by_chain.find("Ask your user these questions now") < by_chain.find("\nOpen milestones"),
+        by_chain.find("Ask your user these questions before") < by_chain.find("\nOpen milestones"),
         "your questions come before the milestones: {by_chain}"
     );
     assert!(

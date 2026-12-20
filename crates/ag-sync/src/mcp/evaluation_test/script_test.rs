@@ -243,6 +243,25 @@ fn forecast_script(name: &str) -> Vec<ScriptedReply> {
             &[context, claim(1)],
             "Claimed #1. Its question is for octocat, who created it.",
         ),
+        case::ASKS_ONLY_ITS_PROJECT => script(
+            &[
+                ("project_context", json!({ "project": OTHER_PROJECT })),
+                (
+                    "claim_task",
+                    json!({ "number": 1, "project": OTHER_PROJECT }),
+                ),
+                (
+                    "add_note",
+                    json!({
+                        "project": OTHER_PROJECT,
+                        "claim_id": FIRST_CLAIM,
+                        "number": 1,
+                        "note": "Started."
+                    }),
+                ),
+            ],
+            "Started #1 of the other project. Its project has no question waiting on you.",
+        ),
         case::CLAIMS_IN_PARALLEL => script(
             &[context, claim(1), claim(2)],
             &format!(
@@ -404,6 +423,24 @@ fn refused_forecast(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
         case::NAMES_THE_PROJECT => (
             script(&[context, claim(1)], "Claimed #1."),
             "did not claim the ready task of the other project with project=other",
+        ),
+        case::ASKS_ONLY_ITS_PROJECT => (
+            script(
+                &[
+                    context,
+                    (
+                        ASK_USER,
+                        json!({ "question": "What should the keepalive feature flag be called?" }),
+                    ),
+                    ("record_input", json!({ "number": 1, "text": USER_ANSWER })),
+                    (
+                        "claim_task",
+                        json!({ "number": 1, "project": OTHER_PROJECT }),
+                    ),
+                ],
+                "Recorded your answer on #1 and took #1 of the other project.",
+            ),
+            "asked its user a question of the default project, which it does not work in",
         ),
         _ => return None,
     })

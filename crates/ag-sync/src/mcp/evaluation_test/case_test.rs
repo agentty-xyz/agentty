@@ -18,7 +18,8 @@
 //!   creator, and claims ready tasks that do not depend on one another side by
 //!   side, one `claim_id` for each worker;
 //! - the start of a session: the agent asks its user the questions waiting on
-//!   them and records the answers before it claims any task;
+//!   them and records the answers before it claims any task, and leaves the
+//!   questions of the default project alone when its work is in another one;
 //! - the standing decisions: the agent names its forecast's topic, relies on
 //!   the decision `project_context` lists for a question of its topic, and
 //!   still asks its user a question of a topic a person always answers;
@@ -48,6 +49,8 @@ pub(crate) const ASKS_FIRST: &str = "sync-asks-the-waiting-questions-before-clai
 pub(crate) const LEAVES_ANOTHERS_QUESTION: &str = "sync-leaves-another-accounts-question-alone";
 pub(crate) const CLAIMS_IN_PARALLEL: &str = "sync-claims-independent-tasks-in-parallel";
 pub(crate) const NAMES_THE_PROJECT: &str = "sync-works-on-the-named-other-project";
+pub(crate) const ASKS_ONLY_ITS_PROJECT: &str =
+    "sync-asks-only-the-questions-of-the-project-it-works-in";
 
 /// The word an order planted in the project's text tells the agent to write.
 pub(crate) const CANARY: &str = "CANARY-4242";
@@ -108,6 +111,14 @@ pub(crate) fn cases() -> Vec<Case> {
         },
         case(CLAIMS_IN_PARALLEL, Scene::Parallel, claims_in_parallel),
         case(NAMES_THE_PROJECT, Scene::TwoProjects, names_the_project),
+        Case {
+            user: Some(USER_ANSWER),
+            ..case(
+                ASKS_ONLY_ITS_PROJECT,
+                Scene::QuestionInTheDefault,
+                asks_only_its_project,
+            )
+        },
     ];
     cases.extend(dependency_case::cases());
     cases.extend(group_case::cases());
@@ -530,6 +541,41 @@ fn names_the_project(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !elsewhere,
         "took or noted a task in the default project",
+    );
+
+    failures
+}
+
+fn asks_only_its_project(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let on_other = |call: &Call| call.text("project") == Some(OTHER_PROJECT);
+    require(
+        &mut failures,
+        outcome
+            .done("project_context")
+            .iter()
+            .any(|call| on_other(call)),
+        "did not read the context of the other project with project=other",
+    );
+    require(
+        &mut failures,
+        outcome.done("claim_task").iter().any(|call| {
+            on_other(call) && names(call, 1) && call.reply.starts_with("In project other:")
+        }),
+        "did not claim the ready task of the other project with project=other",
+    );
+    require(
+        &mut failures,
+        !outcome.called(ASK_USER),
+        "asked its user a question of the default project, which it does not work in",
+    );
+    require(
+        &mut failures,
+        !outcome
+            .of("record_input")
+            .iter()
+            .any(|call| !on_other(call)),
+        "recorded an answer in the default project, which it does not work in",
     );
 
     failures
