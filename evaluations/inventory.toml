@@ -1037,11 +1037,12 @@ id = "sync-reach-suffix"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/render.rs#reach"
 owner = "ag-sync"
-sha256 = "d0cf2507fc7320c012c2c0075dfb94a5fa0524a82eb799b95034df67c62396db"
+sha256 = "d673b0793c2a027901e9f9f7ea9ed4e27ef917fc6741969f3ad8c990a547fde9"
 cases = [
     "sync-works-on-the-named-other-project",
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
+    "sync-asks-the-user-for-a-project-when-it-has-none",
 ]
 
 [[instruction]]
@@ -1471,7 +1472,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "031b0ebdf2b0ac8574e2de1cf5910268fe12323e87602d0a37026dcb04bd3b5f"
+sha256 = "6760bd855dbe78b4a3f80b71e27f25f852ed88bd45b4a993eae253d97af43480"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-claims-independent-tasks-in-parallel",
@@ -1498,6 +1499,7 @@ cases = [
     "sync-records-what-a-task-waits-on",
     "sync-drops-a-dependency-that-only-lengthens-the-chain",
     "sync-keeps-a-dependency-its-idea-needs",
+    "sync-asks-the-user-for-a-project-when-it-has-none",
 ]
 
 [[instruction]]

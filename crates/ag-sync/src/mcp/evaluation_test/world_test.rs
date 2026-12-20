@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::body::CreateProject;
 use crate::clock::Clock;
+use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::idea_case::Ideas;
@@ -24,6 +25,9 @@ use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY};
 use crate::mcp::{McpCaller, SyncMcp};
 use crate::service::test_support::{Harness, OWNER, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
+
+/// The GitHub id of the account that is a member of no project.
+const OUTSIDER_ID: u64 = 9_999;
 
 /// The key of the second project of the reach case.
 pub(crate) const OTHER_PROJECT: &str = "other";
@@ -124,6 +128,9 @@ pub(crate) struct World {
     pub(crate) octocat: McpCaller,
     /// The agent's account on the address that names no project.
     pub(crate) keyless: McpCaller,
+    /// An account that is a member of no project, on the address that names
+    /// no project.
+    pub(crate) outsider: McpCaller,
     /// The server the agent's calls reach.
     pub(crate) server: SyncMcp,
     harness: Harness,
@@ -150,6 +157,14 @@ impl World {
                 project_scope: None,
             },
             octocat: caller(octocat()),
+            outsider: McpCaller {
+                account: Account {
+                    github_id: OUTSIDER_ID,
+                    github_login: "ghost".to_owned(),
+                },
+                project: None,
+                project_scope: None,
+            },
             server: SyncMcp::new(harness.service.clone(), true),
             harness,
         })
@@ -160,6 +175,7 @@ impl World {
     /// owner on the project's own address.
     pub(crate) fn caller(&self, scene: Scene) -> &McpCaller {
         match scene {
+            Scene::Keyless(Keyless::Outsider) => &self.outsider,
             Scene::Keyless(_)
             | Scene::KeylessRepository
             | Scene::Worker

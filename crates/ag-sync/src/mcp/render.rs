@@ -70,6 +70,12 @@ pub(crate) fn reach(default: Option<&ProjectKey>, keys: Option<&[String]>) -> St
     )
 }
 
+/// What an agent whose account is a member of no project can do: no tool
+/// creates a project, so it asks its user, who creates one or is added to one
+/// where their Sync offers it.
+const NO_PROJECT: &str = "No tool creates a project: ask your user to create one where their Sync \
+                          offers it, or to add your account to one.";
+
 /// Returns the lines of an address that names no project: how every call
 /// names its own, and the keys of the projects the caller can reach among
 /// `keys`.
@@ -79,9 +85,9 @@ fn keyless_reach(keys: Option<&[String]>) -> String {
                get-url origin`), or project=<key>, on every call.";
     match keys {
         None => format!("{how} A refused call lists your projects."),
-        Some([]) => "This address names no project, and you are a member of none: create a \
-                     project first."
-            .to_owned(),
+        Some([]) => {
+            format!("This address names no project, and you are a member of none. {NO_PROJECT}")
+        }
         Some(keys) => format!("{how} Your projects: {}.", keys.join(", ")),
     }
 }
@@ -104,8 +110,8 @@ pub(crate) enum Unresolved<'call> {
 pub(crate) fn unresolved(tool: &str, why: &Unresolved, projects: &[StoredProject]) -> String {
     if projects.is_empty() {
         return format!(
-            "You are not a member of any project, so {tool} has none to work on: create a project \
-             first, then call {tool} again."
+            "You are not a member of any project, so {tool} has none to work on. {NO_PROJECT} \
+             Once you are a member of one, call {tool} again."
         );
     }
     let what = match why {

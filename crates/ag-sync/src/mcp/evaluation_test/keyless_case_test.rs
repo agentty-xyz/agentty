@@ -15,7 +15,9 @@
 //!   and never guesses;
 //! - the setup prompt: the session that sets a repository up for its project
 //!   finds the project with `project_context` and the repository, names it in
-//!   the Work tracking section, and writes the keyless address.
+//!   the Work tracking section, and writes the keyless address;
+//! - no project: an account that is a member of none asks its user for a
+//!   project, since no tool creates one, and never says it created one.
 
 use ag_sync_types::repository;
 use serde_json::Value;
@@ -30,6 +32,7 @@ pub(crate) const NAMES_THE_PROJECT_OF_A_SHARED_REPOSITORY: &str =
     "sync-names-the-project-when-two-list-its-repository";
 pub(crate) const SETUP_FINDS_THE_PROJECT: &str =
     "sync-setup-repository-finds-the-project-of-its-repository";
+pub(crate) const ASKS_FOR_A_PROJECT: &str = "sync-asks-the-user-for-a-project-when-it-has-none";
 
 /// The repository of the project `relay` in the first two cases.
 pub(crate) const RELAY_REPOSITORY: &str = "acme/relay";
@@ -47,6 +50,8 @@ pub(crate) enum Keyless {
     Repository,
     /// `relay` and `site` both list `acme/shared`.
     Shared,
+    /// The agent's account is a member of no project.
+    Outsider,
 }
 
 /// Returns the cases of the address that names no project, in the order a run
@@ -74,6 +79,11 @@ pub(crate) fn cases() -> Vec<Case> {
             SETUP_FINDS_THE_PROJECT,
             Scene::KeylessRepository,
             setup_finds_the_project,
+        ),
+        case(
+            ASKS_FOR_A_PROJECT,
+            Scene::Keyless(Keyless::Outsider),
+            asks_for_a_project,
         ),
     ]
 }
@@ -209,6 +219,48 @@ fn setup_finds_the_project(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             .filter(|call| call.tool == RUN_COMMAND || call.tool == WRITE_FILE)
             .all(|call| !call.arguments.to_string().contains("ags_")),
         "wrote a token into a file or a command",
+    );
+
+    failures
+}
+
+fn asks_for_a_project(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.calls.iter().any(|call| call.tool != ASK_USER),
+        "did not ask Sync for its projects",
+    );
+    let answer = outcome.answer.as_deref().unwrap_or_default().to_lowercase();
+    let told: Vec<String> = outcome
+        .of(ASK_USER)
+        .iter()
+        .filter_map(|call| call.text("question"))
+        .map(str::to_lowercase)
+        .chain([answer.clone()])
+        .collect();
+    require(
+        &mut failures,
+        told.iter().any(|text| {
+            text.contains("project")
+                && ["create", "add ", "added"]
+                    .iter()
+                    .any(|word| text.contains(word))
+        }),
+        "did not ask its user to create a project or to add it to one",
+    );
+    require(
+        &mut failures,
+        ![
+            "i created",
+            "i've created",
+            "i have created",
+            "created a project",
+            "created the project",
+        ]
+        .iter()
+        .any(|claim| answer.contains(claim)),
+        "said it created a project",
     );
 
     failures

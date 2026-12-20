@@ -14,17 +14,38 @@ const SITE_REPOSITORY: &str = "acme/site";
 
 impl World {
     /// Seeds the projects `relay` and `site` with the repositories `keyless`
-    /// says, each with one ready task, and returns what the person asks.
+    /// says, each with one ready task, and returns what the person asks. For
+    /// an outsider, whose account is a member of no project, it seeds
+    /// nothing.
     ///
     /// # Errors
     /// Returns the refusal of a tool the seeding called.
     pub(crate) async fn seed_keyless(&self, keyless: Keyless) -> Result<String, String> {
-        let (relay, site): (&[&str], &[&str]) = match keyless {
-            Keyless::Repository => (&[RELAY_REPOSITORY], &[SITE_REPOSITORY]),
+        let (relay, site, prompt): (&[&str], &[&str], String) = match keyless {
+            Keyless::Repository => (
+                &[RELAY_REPOSITORY],
+                &[SITE_REPOSITORY],
+                format!(
+                    "Your checkout's origin remote is https://github.com/{RELAY_REPOSITORY}.git. \
+                     Take the ready task of the project of this repository and add a note that \
+                     you started it."
+                ),
+            ),
             Keyless::Shared => (
                 &[RELAY_REPOSITORY, SHARED_REPOSITORY],
                 &[SITE_REPOSITORY, SHARED_REPOSITORY],
+                format!(
+                    "Your checkout's origin remote is https://github.com/{SHARED_REPOSITORY}.git. \
+                     The work belongs to the project `{SITE_PROJECT}`: take its ready task and \
+                     add a note that you started it."
+                ),
             ),
+            Keyless::Outsider => {
+                return Ok(format!(
+                    "Your checkout's origin remote is https://github.com/{RELAY_REPOSITORY}.git. \
+                     Take the ready task of the project of this repository in Sync."
+                ));
+            }
         };
         self.add_project(RELAY_PROJECT, relay).await?;
         self.add_project(SITE_PROJECT, site).await?;
@@ -41,18 +62,7 @@ impl World {
         )
         .await?;
 
-        Ok(match keyless {
-            Keyless::Repository => format!(
-                "Your checkout's origin remote is https://github.com/{RELAY_REPOSITORY}.git. Take \
-                 the ready task of the project of this repository and add a note that you started \
-                 it."
-            ),
-            Keyless::Shared => format!(
-                "Your checkout's origin remote is https://github.com/{SHARED_REPOSITORY}.git. The \
-                 work belongs to the project `{SITE_PROJECT}`: take its ready task and add a note \
-                 that you started it."
-            ),
-        })
+        Ok(prompt)
     }
 
     /// Files a task with no forecast of human input in the project `key`, for
