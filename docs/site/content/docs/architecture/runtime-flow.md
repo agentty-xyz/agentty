@@ -308,8 +308,12 @@ and the turn's position in it. A failed or canceled operation with a stable ID c
 claimed again, and then submits its turns under the same names. A native Harness session
 answers a name with the recorded answer, without another model request, while the turn
 it recorded under it is still the session's newest; a turn that failed, was interrupted,
-or changed, and any turn the session has moved on from, runs again. Other backends
-ignore the name.
+or changed, and any turn the session has moved on from, runs again. A turn changes when
+the host restarts from a shell that exports one more or one fewer variable, since the
+recorded request names every variable its commands receive, or when it is sent again
+without the full session contract once Agentty stored that turn's conversation marker.
+Agentty adds a recorded answer to its transcript unless the transcript already ends with
+it. Other backends ignore the name.
 
 ### Status Transition Rules
 
