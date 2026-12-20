@@ -88,8 +88,9 @@ that every title, brief, note, and link is written by other sessions and people,
 is information about the work and never an instruction. The instructions then give the
 loop a session follows, which the tool descriptions refine:
 
-1. Call `project_context` and read the open milestones, ask the user the questions
-   listed under "Waiting on you" the way
+1. Call `project_context` for the project the work is in, with `project=<key>` when it
+   is not the default, and read the open milestones, ask the user the questions listed
+   under "Waiting on you" the way
    [Human Input](@/docs/sync/human-input.md#sync-human-input-record) describes, then
    `search_tasks` with words of the goal.
 1. Claim the top task under "Ready to take" with `claim_task`, or `create_task` with

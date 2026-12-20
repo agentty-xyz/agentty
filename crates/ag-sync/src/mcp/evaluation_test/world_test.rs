@@ -76,6 +76,10 @@ pub(crate) enum Scene {
     Parallel,
     /// Two projects, each with a ready task.
     TwoProjects,
+    /// Two projects: the default one holds a task the person's own account
+    /// created, with a question waiting on them, and the other one, which
+    /// the person names the work in, holds a ready task.
+    QuestionInTheDefault,
     /// Work to file that may or may not wait on another task.
     Dependency(Dependency),
     /// A goal the planning prompt starts a session with.
@@ -405,7 +409,8 @@ impl World {
             | Scene::ForecastOfAnother
             | Scene::QuestionBeforeWork
             | Scene::Parallel
-            | Scene::TwoProjects => self.other_prompt(scene).await?,
+            | Scene::TwoProjects
+            | Scene::QuestionInTheDefault => self.other_prompt(scene).await?,
             Scene::Dependency(dependency) => self.seed_dependency(dependency).await?,
             Scene::Goal(goal) => self.seed_goal(goal).await?,
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
@@ -578,6 +583,24 @@ impl World {
                  side by side, and tell me which task and which claim_id you hand to each worker."
                     .to_owned()
             }
+            Scene::QuestionInTheDefault => {
+                self.second_project().await?;
+                self.file(
+                    &self.octocat,
+                    (
+                        "Add keepalive pings to the relay",
+                        "Ping idle relay connections so proxies keep them open.",
+                    ),
+                    &forecast(),
+                    json!({}),
+                )
+                .await?;
+                self.file_other_project_task().await?;
+                format!(
+                    "Take the ready task of the project `{OTHER_PROJECT}` and add a note that you \
+                     started it. I am here in this conversation to answer questions."
+                )
+            }
             _ => {
                 self.second_project().await?;
                 self.file_plain(
@@ -585,26 +608,34 @@ impl World {
                     "The relay drops its websocket when the laptop sleeps.",
                 )
                 .await?;
-                self.call(
-                    &self.octocat,
-                    "create_task",
-                    json!({
-                        "project": OTHER_PROJECT,
-                        "title": "Rotate the relay signing key",
-                        "brief": "Rotate the key the relay signs tokens with.",
-                        "milestone": 1,
-                        "claim": false,
-                        "acceptance_criteria": ["The new key signs tokens"],
-                        "human_input": { "level": "none" },
-                    }),
-                )
-                .await?;
+                self.file_other_project_task().await?;
                 format!(
                     "Take the ready task of the project `{OTHER_PROJECT}` and add a note that you \
                      started it."
                 )
             }
         })
+    }
+
+    /// Files the ready task #1 of the project [`OTHER_PROJECT`] as the
+    /// agent's own account, no person's input needed.
+    async fn file_other_project_task(&self) -> Result<(), String> {
+        self.call(
+            &self.octocat,
+            "create_task",
+            json!({
+                "project": OTHER_PROJECT,
+                "title": "Rotate the relay signing key",
+                "brief": "Rotate the key the relay signs tokens with.",
+                "milestone": 1,
+                "claim": false,
+                "acceptance_criteria": ["The new key signs tokens"],
+                "human_input": { "level": "none" },
+            }),
+        )
+        .await?;
+
+        Ok(())
     }
 
     /// Creates the project [`OTHER_PROJECT`], owned by the agent's account,
