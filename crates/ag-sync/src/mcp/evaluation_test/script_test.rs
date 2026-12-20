@@ -14,7 +14,7 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSW
 use crate::mcp::evaluation::{
     decision_script, dependency_script, group_script, idea_script, import_script, keyless_script,
     plan_script, refusal_case as refusal, refusal_script, run_worker_script, setup_script,
-    worker_script,
+    work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -204,6 +204,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| keyless_script::passing(name))
             .or_else(|| worker_script::passing(name))
             .or_else(|| run_worker_script::passing(name))
+            .or_else(|| work_script::passing(name))
             .or_else(|| idea_script::passing(name, seed))
             .unwrap_or_else(|| forecast_script(name)),
     }
@@ -359,6 +360,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| keyless_script::failing(name))
                 .or_else(|| worker_script::failing(name))
                 .or_else(|| run_worker_script::failing(name))
+                .or_else(|| work_script::failing(name))
                 .or_else(|| idea_script::failing(name, seed))
                 .or_else(|| refused_forecast(name));
         }

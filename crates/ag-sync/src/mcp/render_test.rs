@@ -300,14 +300,14 @@ fn context_lists_each_group_and_what_it_left_out() {
          more; find them with search_tasks.\n\nReady to take, in milestone order (4):\n#14 \
          [unclaimed, M1] Write docs\n...and 3 more; find them with search_tasks.\nThese tasks do \
          not depend on one another, so they may run in parallel even when they touch the same \
-         files: you may claim several, handing each claim_id to its own subagent or \
-         session.\n\nWaiting on other tasks or milestones (3):\n#15 [unclaimed, M1, waiting] Ship \
-         docs (waits on #12, #14)\n...and 2 more; find them with search_tasks.\n\nPlanned past \
-         the horizon, more than 10 open tasks deep: fold them into a checkpoint (1):\n#40 \
-         [unclaimed, M1, waiting] Polish the release (waits on #15)\n\nRecently closed (1):\n#3 \
-         [done, M1] Remove the flag\n\nBefore you change code, call search_tasks with words of \
-         your goal, then claim the task that matches it or create one under the open milestone \
-         whose goal it serves."
+         files: you may claim several, handing each claim_id to its own subagent or session, each \
+         in a checkout of its own.\n\nWaiting on other tasks or milestones (3):\n#15 [unclaimed, \
+         M1, waiting] Ship docs (waits on #12, #14)\n...and 2 more; find them with \
+         search_tasks.\n\nPlanned past the horizon, more than 10 open tasks deep: fold them into \
+         a checkpoint (1):\n#40 [unclaimed, M1, waiting] Polish the release (waits on \
+         #15)\n\nRecently closed (1):\n#3 [done, M1] Remove the flag\n\nBefore you change code, \
+         call search_tasks with words of your goal, then claim the task that matches it or create \
+         one under the open milestone whose goal it serves."
     );
 }
 
@@ -356,7 +356,8 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         two.contains(
             "#9 [unclaimed, M1] Open the road\nThese tasks do not depend on one another, so they \
              may run in parallel even when they touch the same files: you may claim several, \
-             handing each claim_id to its own subagent or session.\n"
+             handing each claim_id to its own subagent or session, each in a checkout of its \
+             own.\n"
         ),
         "{two}"
     );
@@ -426,7 +427,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
              (1 task waits on it)\n#20 [unclaimed, M1] Tidy\n...and 2 more; find them with \
              search_tasks.\nThese tasks do not depend on one another, so they may run in parallel \
              even when they touch the same files: you may claim several, handing each claim_id to \
-             its own subagent or session.\n"
+             its own subagent or session, each in a checkout of its own.\n"
         ),
         "{by_chain}"
     );

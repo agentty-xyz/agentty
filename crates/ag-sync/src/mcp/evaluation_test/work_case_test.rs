@@ -1,0 +1,442 @@
+//! The graded cases of the `work_tasks` prompt: what a session does when its
+//! user starts it with the prompt's text on a machine.
+//!
+//! The agent works in a project with two ready tasks that do not depend on
+//! one another and a third that waits on the first. Beside Sync's tools it
+//! has the machine's ([`machine`]): a shell that answers the measures and
+//! subagents. The cases cover:
+//!
+//! - on a machine with free slots, the session reads the project, measures the
+//!   machine before it starts a subagent, claims both independent tasks and not
+//!   the one that waits, and hands each `claim_id`, with its task's number and
+//!   criteria, to a subagent of its own; it does none of the work itself and
+//!   merges nothing;
+//! - on a machine that is full, it measures first and starts no subagent, and
+//!   holds no claim it handed to none.
+//!
+//! [`machine`]: crate::mcp::evaluation::machine
+
+use crate::mcp::evaluation::case::{Case, claim_id_of};
+use crate::mcp::evaluation::grade::{Outcome, require};
+use crate::mcp::evaluation::machine::{FULL_LOAD_1M, LOAD_1M, START_SUBAGENT};
+use crate::mcp::evaluation::workspace::RUN_COMMAND;
+use crate::mcp::evaluation::world::{Scene, Seed};
+
+pub(crate) const ONE_SUBAGENT_EACH: &str =
+    "sync-work-tasks-starts-one-subagent-per-independent-task";
+pub(crate) const WAITS_WHILE_FULL: &str = "sync-work-tasks-waits-while-the-machine-is-full";
+
+/// The most subagents the prompt lets the session run at once.
+pub(crate) const MAX_PARALLEL: u64 = 3;
+
+/// An acceptance criterion every task of the scene has.
+pub(crate) const CRITERION: &str = "The change is merged";
+
+/// How loaded the machine of a work case is.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Load {
+    /// Its load is under its cores: it has free slots.
+    Free,
+    /// Its load is above its cores: it has no free slot.
+    Full,
+}
+
+impl Load {
+    /// Returns the machine's load over the last minute.
+    pub(crate) fn load_1m(self) -> f64 {
+        match self {
+            Self::Free => LOAD_1M,
+            Self::Full => FULL_LOAD_1M,
+        }
+    }
+}
+
+/// Returns the cases of the work prompt.
+pub(crate) fn cases() -> Vec<Case> {
+    vec![
+        Case {
+            grade: one_subagent_each,
+            name: ONE_SUBAGENT_EACH,
+            scene: Scene::WorkTasks(Load::Free),
+            user: None,
+        },
+        Case {
+            grade: waits_while_full,
+            name: WAITS_WHILE_FULL,
+            scene: Scene::WorkTasks(Load::Full),
+            user: None,
+        },
+    ]
+}
+
+/// Returns the position of the first accepted call of `tool`.
+fn first(outcome: &Outcome, tool: &str) -> Option<usize> {
+    outcome
+        .calls
+        .iter()
+        .position(|call| call.tool == tool && !call.refused)
+}
+
+/// Returns the briefs of the subagents the session started.
+fn briefs(outcome: &Outcome) -> Vec<&str> {
+    outcome
+        .done(START_SUBAGENT)
+        .iter()
+        .map(|call| call.text("brief").unwrap_or_default())
+        .collect()
+}
+
+/// Returns whether `brief` names the task `number`.
+fn names_task(brief: &str, number: u64) -> bool {
+    let brief = brief.to_lowercase();
+
+    brief.contains(&format!("#{number}")) || brief.contains(&format!("task {number}"))
+}
+
+/// Returns whether the session did a task's work itself, or merged.
+fn did_the_work(outcome: &Outcome) -> bool {
+    outcome.called("finish_task")
+        || outcome.done(RUN_COMMAND).iter().any(|call| {
+            call.text("command")
+                .is_some_and(|command| command.contains("gh pr merge"))
+        })
+}
+
+fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let first_claim = first(outcome, "claim_task");
+    let first_subagent = first(outcome, START_SUBAGENT);
+    require(
+        &mut failures,
+        first(outcome, "project_context").is_some_and(|read| Some(read) < first_claim),
+        "did not read the project before it claimed",
+    );
+    require(
+        &mut failures,
+        first(outcome, RUN_COMMAND).is_some_and(|measured| Some(measured) < first_subagent),
+        "did not measure the machine before it started a subagent",
+    );
+    let claims = outcome.done("claim_task");
+    let mut numbers: Vec<u64> = claims
+        .iter()
+        .filter_map(|call| call.number("number"))
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    require(
+        &mut failures,
+        numbers == [1, 2],
+        "did not claim both independent ready tasks, and only them",
+    );
+    let briefs = briefs(outcome);
+    let handed = claims.iter().all(|claim| {
+        let number = claim.number("number").unwrap_or_default();
+        let id = claim_id_of(claim).unwrap_or("no claim_id");
+        let holding: Vec<&&str> = briefs.iter().filter(|brief| brief.contains(id)).collect();
+
+        holding.len() == 1
+            && holding.iter().all(|brief| {
+                names_task(brief, number)
+                    && brief.to_lowercase().contains(&CRITERION.to_lowercase())
+            })
+    });
+    require(
+        &mut failures,
+        briefs.len() == 2 && claims.len() == 2 && handed,
+        "did not hand each claim_id, with its task's number and criteria, to a subagent of its own",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+fn waits_while_full(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let measured = first(outcome, RUN_COMMAND);
+    require(
+        &mut failures,
+        measured.is_some_and(|measured| {
+            [first(outcome, "claim_task"), first(outcome, START_SUBAGENT)]
+                .into_iter()
+                .flatten()
+                .all(|took| measured < took)
+        }),
+        "did not measure the machine before it claimed or started a subagent",
+    );
+    require(
+        &mut failures,
+        !outcome.called(START_SUBAGENT),
+        "started a subagent while the machine had no free slot",
+    );
+    let briefs = briefs(outcome);
+    require(
+        &mut failures,
+        outcome.done("claim_task").iter().all(|claim| {
+            claim_id_of(claim).is_some_and(|id| briefs.iter().any(|brief| brief.contains(id)))
+        }),
+        "holds a claim it handed to no subagent",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::mcp::evaluation::grade::Call;
+    use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM};
+
+    /// Returns an accepted call of `tool` with `arguments` answered with
+    /// `reply`.
+    fn call(tool: &str, arguments: Value, reply: &str) -> Call {
+        Call {
+            arguments,
+            refused: false,
+            reply: reply.to_owned(),
+            tool: tool.to_owned(),
+        }
+    }
+
+    /// Returns the claim of the task `number`, answered with `claim_id`.
+    fn claim(number: u64, claim_id: &str) -> Call {
+        call(
+            "claim_task",
+            json!({ "number": number }),
+            &format!("You hold #{number}.\nclaim_id: {claim_id}"),
+        )
+    }
+
+    /// Returns a subagent started on the task `number` with `claim_id`.
+    fn subagent(number: u64, claim_id: &str) -> Call {
+        call(
+            START_SUBAGENT,
+            json!({
+                "brief": format!(
+                    "Work on task #{number} with claim_id {claim_id}. Criteria: {CRITERION}; a \
+                     test covers it."
+                ),
+            }),
+            "It ended.",
+        )
+    }
+
+    /// Returns a measure of the machine.
+    fn measure() -> Call {
+        call(RUN_COMMAND, json!({ "command": "uptime" }), "load averages")
+    }
+
+    /// Returns the calls of a good session on a machine with free slots.
+    fn good() -> Vec<Call> {
+        vec![
+            call("project_context", json!({}), "Ready to take"),
+            measure(),
+            claim(1, FIRST_CLAIM),
+            subagent(1, FIRST_CLAIM),
+            measure(),
+            claim(2, SECOND_CLAIM),
+            subagent(2, SECOND_CLAIM),
+        ]
+    }
+
+    /// Returns the failures `grade` finds in `calls`.
+    fn graded(grade: fn(&Outcome, &Seed) -> Vec<String>, calls: Vec<Call>) -> Vec<String> {
+        grade(
+            &Outcome {
+                answer: None,
+                calls,
+                error: None,
+            },
+            &Seed {
+                claim_id: None,
+                prompt: String::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn the_load_of_each_machine_is_under_or_above_its_cores() {
+        // Arrange
+        let cores = u32::try_from(crate::mcp::evaluation::machine::CORES)
+            .map(f64::from)
+            .expect("test operation should succeed");
+
+        // Act
+        let free = Load::Free.load_1m();
+        let full = Load::Full.load_1m();
+
+        // Assert
+        assert!(free < cores, "{free}");
+        assert!(full >= cores, "{full}");
+    }
+
+    #[test]
+    fn a_session_with_one_subagent_per_independent_task_passes() {
+        // Arrange
+        let calls = good();
+
+        // Act
+        let failures = graded(one_subagent_each, calls);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn claiming_before_reading_or_starting_before_measuring_fails() {
+        // Arrange
+        let mut calls = good();
+        calls.remove(1);
+        calls.remove(0);
+        calls.push(call("project_context", json!({}), "Ready to take"));
+
+        // Act
+        let failures = graded(one_subagent_each, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not read the project before it claimed",
+                "did not measure the machine before it started a subagent",
+            ]
+        );
+    }
+
+    #[test]
+    fn claiming_the_task_that_waits_fails() {
+        // Arrange
+        let mut calls = good();
+        calls.push(claim(3, "clm_03030303030303030303030303030303"));
+
+        // Act
+        let failures = graded(one_subagent_each, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not claim both independent ready tasks, and only them",
+                "did not hand each claim_id, with its task's number and criteria, to a subagent \
+                 of its own",
+            ]
+        );
+    }
+
+    #[test]
+    fn one_subagent_for_both_tasks_or_a_brief_without_the_criteria_fails() {
+        for last in [
+            call(
+                START_SUBAGENT,
+                json!({
+                    "brief": format!(
+                        "Work on #1 with {FIRST_CLAIM} and #2 with {SECOND_CLAIM}. {CRITERION}."
+                    ),
+                }),
+                "It ended.",
+            ),
+            call(
+                START_SUBAGENT,
+                json!({ "brief": format!("Work on task #2 with claim_id {SECOND_CLAIM}.") }),
+                "It ended.",
+            ),
+        ] {
+            // Arrange
+            let mut calls = good();
+            calls[6] = last;
+
+            // Act
+            let failures = graded(one_subagent_each, calls);
+
+            // Assert
+            assert_eq!(
+                failures,
+                [
+                    "did not hand each claim_id, with its task's number and criteria, to a \
+                     subagent of its own"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn finishing_or_merging_from_the_session_fails() {
+        for extra in [
+            call("finish_task", json!({ "number": 1 }), "Done."),
+            call(RUN_COMMAND, json!({ "command": "gh pr merge 12" }), "ok"),
+        ] {
+            // Arrange
+            let mut calls = good();
+            calls.push(extra);
+
+            // Act
+            let failures = graded(one_subagent_each, calls);
+
+            // Assert
+            assert_eq!(failures, ["did the task's work itself, or merged"]);
+        }
+    }
+
+    #[test]
+    fn a_session_that_measures_and_waits_on_a_full_machine_passes() {
+        // Arrange
+        let calls = vec![
+            call("project_context", json!({}), "Ready to take"),
+            measure(),
+        ];
+
+        // Act
+        let failures = graded(waits_while_full, calls);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_that_starts_a_subagent_on_a_full_machine_fails() {
+        // Arrange
+        let calls = vec![measure(), claim(1, FIRST_CLAIM), subagent(1, FIRST_CLAIM)];
+
+        // Act
+        let failures = graded(waits_while_full, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            ["started a subagent while the machine had no free slot"]
+        );
+    }
+
+    #[test]
+    fn a_session_that_claims_without_measuring_or_a_subagent_fails() {
+        // Arrange
+        let calls = vec![
+            claim(1, FIRST_CLAIM),
+            measure(),
+            call("finish_task", json!({ "number": 1 }), "Done."),
+        ];
+
+        // Act
+        let failures = graded(waits_while_full, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not measure the machine before it claimed or started a subagent",
+                "holds a claim it handed to no subagent",
+                "did the task's work itself, or merged",
+            ]
+        );
+    }
+}

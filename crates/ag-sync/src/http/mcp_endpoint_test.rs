@@ -358,7 +358,7 @@ async fn the_official_client_lists_no_idea_tool_for_a_project_that_does_not_plan
 }
 
 #[tokio::test]
-async fn the_official_client_lists_and_gets_the_planning_setup_import_and_worker_prompts()
+async fn the_official_client_lists_the_prompts_and_gets_the_planning_setup_import_and_worker_ones()
 -> TestResult {
     // Arrange
     let (harness, token) = with_token().await?;
@@ -403,11 +403,12 @@ async fn the_official_client_lists_and_gets_the_planning_setup_import_and_worker
     client.cancel().await?;
 
     // Assert
-    assert_eq!(prompts.len(), 4);
+    assert_eq!(prompts.len(), 5);
     assert_eq!(prompts[0].name, "plan_goal");
     assert_eq!(prompts[1].name, "setup_repository");
     assert_eq!(prompts[2].name, "import_issues");
     assert_eq!(prompts[3].name, "run_worker");
+    assert_eq!(prompts[4].name, "work_tasks");
     let worker_text = worker.messages[0]
         .content
         .as_text()

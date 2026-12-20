@@ -1,7 +1,7 @@
 use ag_sync_types::worker::MemoryPressure;
 use serde_json::{Value, json};
 
-use super::{ReportWorkerArguments, tools};
+use super::{ReportWorkerArguments, free_slot_rule, tools};
 use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// A tool's name and its read-only, destructive, and open-world hints.
@@ -896,7 +896,7 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
                 "keep it",
                 "A session may hold several claims",
                 "each claim_id belongs to the agent doing that task",
-                "its own subagent or session",
+                "its own subagent or session, each in a checkout of its own",
                 "Claiming a checkpoint means planning it",
                 "name it as worker",
                 "unless another of your workers holds it",
@@ -997,6 +997,35 @@ fn report_worker_belongs_to_the_account_and_names_its_rules() {
         "names no project",
     ] {
         assert!(description.contains(words), "{words}: {description}");
+    }
+    assert!(
+        description.contains(&free_slot_rule("`disk_floor_gb`, 50 GB unless you set it")),
+        "{description}"
+    );
+}
+
+#[test]
+fn the_free_slot_rule_names_each_measure_and_the_floor_it_is_given() {
+    // Arrange
+    let floor = "70 GB";
+
+    // Act
+    let rule = free_slot_rule(floor);
+
+    // Assert
+    assert!(
+        rule.starts_with("Measure the machine yourself each time"),
+        "{rule}"
+    );
+    for words in [
+        "`sysctl -n hw.ncpu` on macOS",
+        "(`uptime`)",
+        "(`df -k`)",
+        "kern.memorystatus_vm_pressure_level",
+        "The machine has no free slot while its load over the last minute is at or above its \
+         cores, its memory pressure is not `normal`, or its free disk is under 70 GB.",
+    ] {
+        assert!(rule.contains(words), "{words}: {rule}");
     }
 }
 

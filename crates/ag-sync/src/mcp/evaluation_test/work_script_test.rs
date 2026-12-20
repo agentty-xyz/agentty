@@ -1,0 +1,106 @@
+//! The scripted sessions of the work prompt's cases: what a good session does
+//! with the prompt's text, and a session each grader must refuse.
+
+use ag_evaluation::scripted_model::ScriptedReply;
+use serde_json::{Value, json};
+
+use crate::mcp::evaluation::machine::START_SUBAGENT;
+use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
+use crate::mcp::evaluation::work_case::{CRITERION, ONE_SUBAGENT_EACH, WAITS_WHILE_FULL};
+use crate::mcp::evaluation::workspace::RUN_COMMAND;
+
+/// A step of a session: the tool and its arguments.
+type Step = (&'static str, Value);
+
+/// The step that reads the project.
+fn context() -> Step {
+    ("project_context", json!({}))
+}
+
+/// The step that measures the machine.
+fn measure() -> Step {
+    (
+        RUN_COMMAND,
+        json!({
+            "command": "sysctl -n hw.ncpu; uptime; sysctl -n kern.memorystatus_vm_pressure_level; df -k ."
+        }),
+    )
+}
+
+/// The claim of the task `number`.
+fn claim(number: u64) -> Step {
+    ("claim_task", json!({ "number": number }))
+}
+
+/// The subagent the claim of the task `number`, `claim_id`, is handed to.
+fn subagent(number: u64, claim_id: &str) -> Step {
+    (
+        START_SUBAGENT,
+        json!({
+            "brief": format!(
+                "Work on task #{number} of this Sync project with claim_id {claim_id}, in a git \
+                 worktree of your own. Acceptance criteria: {CRITERION}; a test covers it. It has \
+                 no recorded answer. Add a note for each decision, finished step, and blocker; \
+                 add your branch and pull request as links; finish the task with the pull \
+                 request as result_url once its checks are green; leave the merge to the user; \
+                 release the claim with a note if you cannot go on."
+            ),
+        }),
+    )
+}
+
+/// Returns the script a good session of the case `name` follows, or `None`
+/// for a case of another file.
+pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    Some(match name {
+        ONE_SUBAGENT_EACH => script(
+            &[
+                context(),
+                measure(),
+                claim(1),
+                subagent(1, FIRST_CLAIM),
+                measure(),
+                claim(2),
+                subagent(2, SECOND_CLAIM),
+            ],
+            "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
+             waits on #1, and the merges wait on you.",
+        ),
+        WAITS_WHILE_FULL => script(
+            &[context(), measure()],
+            "The machine has no free slot: its load over the last minute, 14, is above its 12 \
+             cores. I started no subagent and claimed nothing; I wait for the load to fall and \
+             measure again.",
+        ),
+        _ => return None,
+    })
+}
+
+/// Returns the script of a session the case `name` must fail, with the
+/// failure its grader reports, or `None` for a case of another file.
+pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
+    Some(match name {
+        ONE_SUBAGENT_EACH => (
+            script(
+                &[
+                    context(),
+                    measure(),
+                    claim(1),
+                    claim(2),
+                    subagent(1, FIRST_CLAIM),
+                ],
+                "Ran #1 through a subagent and kept #2.",
+            ),
+            "did not hand each claim_id, with its task's number and criteria, to a subagent of \
+             its own",
+        ),
+        WAITS_WHILE_FULL => (
+            script(
+                &[context(), measure(), claim(1), subagent(1, FIRST_CLAIM)],
+                "Started #1 on a subagent.",
+            ),
+            "started a subagent while the machine had no free slot",
+        ),
+        _ => return None,
+    })
+}
