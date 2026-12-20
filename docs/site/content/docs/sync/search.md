@@ -81,6 +81,13 @@ names in `depends_on` or `depends_on_new` never count as its similar tasks: a ta
 not a duplicate of a step it waits on. In `create_tasks`, a task it depends on whose
 title equals its own is still named apart.
 
+A checkpoint stands for its milestone's unplanned work, so a new checkpoint is compared
+only with the open tasks of its own milestone: checkpoints of different milestones may
+share a template title such as `Plan the <stage>: break it into tasks`. Any other new
+task is still compared with the open tasks of every milestone, checkpoints included, and
+in `create_tasks` an open task of another milestone whose title equals a new
+checkpoint's is still named apart.
+
 When a task is created, its answer may add `Possibly related`: at most 3<!--=LIMIT-->
 open tasks whose idea may conflict with the new task's, each with its reason. It never
 refuses a task.

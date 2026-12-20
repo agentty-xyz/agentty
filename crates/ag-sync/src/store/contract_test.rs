@@ -152,6 +152,8 @@ macro_rules! scenarios {
             checkpoint_test::a_rewiring_into_a_cycle_or_past_twenty_refuses_the_finish,
             checkpoint_test::a_task_past_the_planning_horizon_must_be_a_checkpoint,
             checkpoint_test::a_start_of_work_never_takes_a_checkpoint,
+            checkpoint_test::the_guard_compares_a_new_checkpoint_only_within_its_milestone,
+            checkpoint_test::a_call_compares_a_new_checkpoint_only_within_its_milestone,
             block_test::a_block_keeps_its_first_time_and_each_change_is_logged,
             block_test::closing_a_blocked_task_clears_its_block_without_an_unblocking,
             block_test::the_status_and_the_roadmap_answer_blocked_tasks,

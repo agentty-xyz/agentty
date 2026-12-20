@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 use ag_sync_types::model::{TaskKind, TaskState, TaskSummary};
 
 use crate::domain::guard::{
-    Blocked, CallBlocked, Guarded, MAX_SIMILAR, blocking, bulk, call_refusal, check_named,
-    check_siblings, common_words, exempt, matching, similar, words, words_match,
+    Blocked, CallBlocked, Guarded, MAX_SIMILAR, OpenTask, blocking, bulk, call_refusal,
+    check_named, check_siblings, common_words, compared, exempt, matching, similar, words,
+    words_match,
 };
 use crate::domain::refusal::{CallDuplicates, Refusal};
 
@@ -392,8 +393,9 @@ fn the_reported_pairs_pass_and_a_true_duplicate_is_still_refused() {
     assert_eq!(found, [14]);
 }
 
-/// Returns a task of a call titled `title`, naming `not_duplicates`,
-/// following up `follows_up`, and depending on `depends_on`.
+/// Returns a task of a call in milestone 1 titled `title`, naming
+/// `not_duplicates`, following up `follows_up`, and depending on
+/// `depends_on`.
 fn guarded<'call>(
     title: &'call str,
     not_duplicates: &'call [u64],
@@ -405,15 +407,36 @@ fn guarded<'call>(
         not_duplicates,
         follows_up,
         depends_on,
+        kind: TaskKind::Task,
+        milestone: 1,
+    }
+}
+
+/// Returns a task of a call of `kind` in milestone `milestone` titled
+/// `title`, naming no task.
+fn filed(title: &str, kind: TaskKind, milestone: u64) -> Guarded<'_> {
+    Guarded {
+        kind,
+        milestone,
+        ..guarded(title, &[], None, &[])
+    }
+}
+
+/// Returns open task `number` of milestone `milestone` titled `title`.
+const fn open(number: u64, title: &str, milestone: u64) -> OpenTask<'_> {
+    OpenTask {
+        number,
+        title,
+        milestone,
     }
 }
 
 /// Open tasks of a project that the calls below are guarded against.
-const OPEN: [(u64, &str); 4] = [
-    (3, "Add login rate limit"),
-    (4, "Release notes"),
-    (7, "Rate limit login attempts"),
-    (8, "Release Notes"),
+const OPEN: [OpenTask<'static>; 4] = [
+    open(3, "Add login rate limit", 1),
+    open(4, "Release notes", 1),
+    open(7, "Rate limit login attempts", 1),
+    open(8, "Release Notes", 1),
 ];
 
 #[test]
@@ -481,12 +504,12 @@ fn an_equal_title_is_listed_apart_unless_it_is_named() {
 #[test]
 fn a_task_it_depends_on_is_never_its_similar_task() {
     // Arrange
-    let open = [(4, "Research the cell-level model")];
+    let research = [open(4, "Research the cell-level model", 1)];
     let title = "Plan the cell-level stage from the model research";
 
     // Act
-    let refused = bulk(&[guarded(title, &[], None, &[])], &open);
-    let passed = bulk(&[guarded(title, &[], None, &[4])], &open);
+    let refused = bulk(&[guarded(title, &[], None, &[])], &research);
+    let passed = bulk(&[guarded(title, &[], None, &[4])], &research);
     let equal = bulk(&[guarded("release notes", &[], None, &[4, 8])], &OPEN);
 
     // Assert
@@ -512,6 +535,134 @@ fn a_task_it_depends_on_is_never_its_similar_task() {
     assert!(exempt(4, None, &[4]));
     assert!(exempt(8, Some(8), &[]));
     assert!(!exempt(3, Some(8), &[4]));
+}
+
+/// Open tasks of a small project with one checkpoint per milestone: too few
+/// titles for any word to be common.
+const STAGES: [OpenTask<'static>; 4] = [
+    open(4, "Research the cell-level model", 2),
+    open(5, "Plan the digestion stage: break it into tasks", 3),
+    open(6, "Plan the hormones stage: break it into tasks", 4),
+    open(7, "Plan the organ function stage: break it into tasks", 5),
+];
+
+/// Returns `STAGES` as pairs of a number and a title.
+fn stage_titles() -> impl Iterator<Item = (u64, &'static str)> {
+    STAGES.iter().map(|task| (task.number, task.title))
+}
+
+#[test]
+fn a_small_project_refuses_template_checkpoints_by_words_alone() {
+    // Act
+    let common = common_words(STAGES.iter().map(|task| task.title));
+    let found = similar(
+        "Plan the skin stage: break it into tasks",
+        stage_titles(),
+        &common,
+    );
+
+    // Assert
+    assert!(common.is_empty());
+    assert_eq!(found, [6, 5, 7]);
+}
+
+#[test]
+fn a_new_checkpoint_is_compared_only_with_tasks_of_its_milestone() {
+    // Act
+    let passed = bulk(
+        &[
+            filed(
+                "Plan the skin stage: break it into tasks",
+                TaskKind::Checkpoint,
+                7,
+            ),
+            filed(
+                "Plan the cell-level stage from the model research",
+                TaskKind::Checkpoint,
+                7,
+            ),
+        ],
+        &STAGES,
+    );
+
+    // Assert
+    assert_eq!(passed, Ok(()));
+    assert!(compared(TaskKind::Checkpoint, 3, 3));
+    assert!(!compared(TaskKind::Checkpoint, 3, 4));
+    assert!(compared(TaskKind::Task, 3, 4));
+    assert!(compared(TaskKind::Bug, 3, 4));
+}
+
+#[test]
+fn a_checkpoint_repeating_one_of_its_milestone_is_still_refused() {
+    // Act
+    let refused = bulk(
+        &[filed(
+            "Plan the hormones stage tasks",
+            TaskKind::Checkpoint,
+            4,
+        )],
+        &STAGES,
+    );
+
+    // Assert
+    assert_eq!(
+        refused,
+        Err(vec![CallBlocked {
+            blocking: vec![6],
+            equal: Vec::new(),
+            named: Vec::new(),
+            position: 1,
+        }])
+    );
+}
+
+#[test]
+fn a_new_task_is_still_compared_with_checkpoints_of_other_milestones() {
+    // Act
+    let refused = bulk(
+        &[filed(
+            "Plan the digestion stage: break it into tasks first",
+            TaskKind::Task,
+            4,
+        )],
+        &STAGES,
+    );
+
+    // Assert
+    assert_eq!(
+        refused,
+        Err(vec![CallBlocked {
+            blocking: vec![5, 6, 7],
+            equal: Vec::new(),
+            named: Vec::new(),
+            position: 1,
+        }])
+    );
+}
+
+#[test]
+fn an_equal_title_in_another_milestone_is_still_listed() {
+    // Act
+    let refused = bulk(
+        &[filed(
+            "plan the digestion stage: break it into tasks",
+            TaskKind::Checkpoint,
+            6,
+        )],
+        &STAGES,
+    );
+
+    // Assert
+    assert_eq!(
+        refused,
+        Err(vec![CallBlocked {
+            blocking: Vec::new(),
+            equal: vec![5],
+            named: Vec::new(),
+            position: 1,
+        }])
+    );
 }
 
 #[test]

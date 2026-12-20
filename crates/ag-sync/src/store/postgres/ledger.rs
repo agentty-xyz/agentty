@@ -1355,25 +1355,34 @@ impl Ledger {
     /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
     /// that names no task of the project, and while an open task whose
     /// title is similar is missing from it. The task it follows up and the
-    /// tasks it depends on are left out by [`guard::exempt`].
+    /// tasks it depends on are left out by [`guard::exempt`], and a new
+    /// checkpoint is compared only with its milestone's by
+    /// [`guard::compared`].
     pub(crate) async fn guard(
         &mut self,
         task: &NewTask,
         not_duplicates: &[u64],
     ) -> Result<(), SyncError> {
         guard::check_named(not_duplicates, self.next_number)?;
-        let open: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT number, title FROM tasks WHERE project_id = $1 AND status = 'open'",
+        let open: Vec<(i64, String, i64)> = sqlx::query_as(
+            "SELECT t.number, t.title, m.number FROM tasks t JOIN milestones m ON m.id = \
+             t.milestone_id WHERE t.project_id = $1 AND t.status = 'open'",
         )
         .bind(self.project)
         .fetch_all(&mut *self.transaction)
         .await?;
-        let common = guard::common_words(open.iter().map(|(_, title)| title.as_str()));
+        let common = guard::common_words(open.iter().map(|(_, title, _)| title.as_str()));
         let similar = guard::similar(
             &task.draft.title,
             open.iter()
-                .map(|(number, title)| (number.cast_unsigned(), title.as_str()))
-                .filter(|(number, _)| !guard::exempt(*number, task.follows_up, &task.depends_on)),
+                .filter(|(number, _, milestone)| {
+                    guard::compared(
+                        task.kind.kind,
+                        task.draft.milestone,
+                        milestone.cast_unsigned(),
+                    ) && !guard::exempt(number.cast_unsigned(), task.follows_up, &task.depends_on)
+                })
+                .map(|(number, title, _)| (number.cast_unsigned(), title.as_str())),
             &common,
         );
         let Some(blocked) = guard::blocking(similar, not_duplicates) else {
@@ -1524,15 +1533,20 @@ impl Ledger {
             statuses.get(&other).copied()
         })?;
         let costs = self.check_call_horizon(tasks, &dependencies).await?;
-        let open: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT number, title FROM tasks WHERE project_id = $1 AND status = 'open'",
+        let open: Vec<(i64, String, i64)> = sqlx::query_as(
+            "SELECT t.number, t.title, m.number FROM tasks t JOIN milestones m ON m.id = \
+             t.milestone_id WHERE t.project_id = $1 AND t.status = 'open'",
         )
         .bind(self.project)
         .fetch_all(&mut *self.transaction)
         .await?;
-        let open: Vec<(u64, &str)> = open
+        let open: Vec<guard::OpenTask<'_>> = open
             .iter()
-            .map(|(number, title)| (number.cast_unsigned(), title.as_str()))
+            .map(|(number, title, milestone)| guard::OpenTask {
+                number: number.cast_unsigned(),
+                title: title.as_str(),
+                milestone: milestone.cast_unsigned(),
+            })
             .collect();
         let new: Vec<guard::Guarded<'_>> = tasks
             .iter()
@@ -1541,6 +1555,8 @@ impl Ledger {
                 not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
                 follows_up: planned.task.follows_up,
                 depends_on: planned.task.depends_on.as_slice(),
+                kind: planned.task.kind.kind,
+                milestone: planned.task.draft.milestone,
             })
             .collect();
         let Err(blocked) = guard::bulk(&new, &open) else {

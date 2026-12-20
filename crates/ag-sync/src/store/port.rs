@@ -884,8 +884,9 @@ pub trait Store: Send + Sync {
     /// the names of the creator's workers, read in the same step. When
     /// `task.guard` is set, it first compares the title with every open task
     /// but those [`crate::domain::guard::exempt`] leaves out, the task it
-    /// follows up and the tasks it depends on, by
-    /// [`crate::domain::guard::similar`] and refuses while
+    /// follows up and the tasks it depends on, and, for a new checkpoint,
+    /// those of other milestones, which [`crate::domain::guard::compared`]
+    /// leaves out, by [`crate::domain::guard::similar`] and refuses while
     /// [`crate::domain::guard::blocking`] says so, all under the project's
     /// lock, so two sessions cannot both create the same work. Comparing
     /// reads every open task's title; an index of title words replaces that
@@ -916,10 +917,10 @@ pub trait Store: Send + Sync {
     /// under the project's lock: each checked as [`Store::create_task`]
     /// checks one, its dependencies decided by
     /// [`crate::domain::dependency::plan_call`], and the duplicate guard
-    /// applied by [`crate::domain::guard::bulk`] against the open titles
-    /// read once before the first is created. Each appends its own
-    /// `task_created`; none is claimed. Returns the created tasks in order,
-    /// with what the call's dependencies cost, as [`Store::create_task`]
+    /// applied by [`crate::domain::guard::bulk`] against the open titles and
+    /// their milestones, read once before the first is created. Each appends
+    /// its own `task_created`; none is claimed. Returns the created tasks in
+    /// order, with what the call's dependencies cost, as [`Store::create_task`]
     /// answers it.
     ///
     /// # Errors
