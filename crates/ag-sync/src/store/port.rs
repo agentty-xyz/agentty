@@ -24,6 +24,7 @@ use crate::domain::claim::ClaimRequest;
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
+use crate::domain::guard;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
@@ -612,6 +613,20 @@ pub struct PlannedTask {
     pub depends_on_new: Vec<u64>,
     /// The task, unclaimed, behind its own duplicate guard.
     pub task: NewTask,
+}
+
+impl PlannedTask {
+    /// Returns the task as [`crate::domain::guard::bulk`] reads it.
+    pub fn guarded(&self) -> guard::Guarded<'_> {
+        guard::Guarded {
+            title: self.task.draft.title.as_str(),
+            not_duplicates: self.task.guard.as_deref().unwrap_or_default(),
+            follows_up: self.task.follows_up,
+            depends_on: self.task.depends_on.as_slice(),
+            kind: self.task.kind.kind,
+            milestone: self.task.draft.milestone,
+        }
+    }
 }
 
 /// What a change that may add dependencies wrote, with what each dependency

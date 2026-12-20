@@ -3112,17 +3112,7 @@ impl Ledger {
             .iter()
             .map(|planned| planned.task.draft.title.as_str())
             .collect();
-        let new: Vec<guard::Guarded<'_>> = tasks
-            .iter()
-            .map(|planned| guard::Guarded {
-                title: planned.task.draft.title.as_str(),
-                not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
-                follows_up: planned.task.follows_up,
-                depends_on: planned.task.depends_on.as_slice(),
-                kind: planned.task.kind.kind,
-                milestone: planned.task.draft.milestone,
-            })
-            .collect();
+        let new: Vec<guard::Guarded<'_>> = tasks.iter().map(PlannedTask::guarded).collect();
         if let Err(blocked) = guard::bulk(&new, &open) {
             return Err(guard::call_refusal(blocked, &titles, |number| {
                 self.entry(number)

@@ -1548,17 +1548,7 @@ impl Ledger {
                 milestone: milestone.cast_unsigned(),
             })
             .collect();
-        let new: Vec<guard::Guarded<'_>> = tasks
-            .iter()
-            .map(|planned| guard::Guarded {
-                title: planned.task.draft.title.as_str(),
-                not_duplicates: planned.task.guard.as_deref().unwrap_or_default(),
-                follows_up: planned.task.follows_up,
-                depends_on: planned.task.depends_on.as_slice(),
-                kind: planned.task.kind.kind,
-                milestone: planned.task.draft.milestone,
-            })
-            .collect();
+        let new: Vec<guard::Guarded<'_>> = tasks.iter().map(PlannedTask::guarded).collect();
         let Err(blocked) = guard::bulk(&new, &open) else {
             return Ok((dependencies, costs));
         };
