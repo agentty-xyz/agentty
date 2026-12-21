@@ -549,6 +549,122 @@ fn retries_report_their_cause_and_wait_as_progress() {
     }
 }
 
+/// Returns a `model_request_completed` event of the child answering the
+/// `delegate` call `call_id`.
+fn child_request(call_id: &str) -> RunEventKind {
+    event(json!({
+        "type": "model_request_completed",
+        "cost": null,
+        "delegate_call_id": call_id,
+        "model": "anthropic/claude-haiku-5-5",
+        "usage": {
+            "input": 10,
+            "output": 2,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 0
+        }
+    }))
+}
+
+/// Returns a `delegate_tool_call` event of the child answering the
+/// `delegate` call `call_id`.
+fn child_tool_call(call_id: &str) -> RunEventKind {
+    event(json!({
+        "type": "delegate_tool_call",
+        "call_id": call_id,
+        "activity": {"duration_ms": 3, "name": "read", "status": "completed", "summary": "read"}
+    }))
+}
+
+#[test]
+fn a_delegate_call_is_one_row_with_its_question_check_and_child_counts() {
+    // Arrange
+    let question = r#"{"question": "Where is the base branch verified?"}"#;
+    let outcomes = [
+        (
+            json!({"type": "delegate", "corrections": 0, "not_found": false, "verified": true}),
+            "verified, 2 requests, 1 tool calls · Where is the base branch verified?",
+        ),
+        (
+            json!({"type": "delegate", "corrections": 1, "not_found": false, "verified": false}),
+            "unverified after a correction, 2 requests, 1 tool calls · Where is the base branch \
+             verified?",
+        ),
+        (
+            json!({"type": "delegate", "corrections": 0, "not_found": true, "verified": false}),
+            "not found, 2 requests, 1 tool calls · Where is the base branch verified?",
+        ),
+    ];
+
+    for (outcome, expected) in outcomes {
+        let mut projector = RunProjector::new();
+
+        // Act
+        let events = project(
+            &mut projector,
+            [
+                requested(4, "delegate", question),
+                child_request("call-4"),
+                child_tool_call("call-4"),
+                child_request("call-4"),
+                answered(
+                    4,
+                    "delegate",
+                    "completed",
+                    "{}",
+                    &json!({"outcome": outcome}),
+                ),
+            ],
+        );
+
+        // Assert
+        // The child's requests and tool calls add no rows and no output.
+        assert_eq!(events.len(), 2, "{events:?}");
+        let projected_rows = rows(&events);
+        assert_eq!(projected_rows[0].kind, ActivityKind::Tool);
+        assert_eq!(projected_rows[0].name, "delegate");
+        assert_eq!(projected_rows[0].status, ActivityStatus::Running);
+        assert_eq!(
+            projected_rows[0].facts.target.as_deref(),
+            Some("Where is the base branch verified?")
+        );
+        assert_eq!(projected_rows[1].id, projected_rows[0].id);
+        assert_eq!(projected_rows[1].status, ActivityStatus::Completed);
+        assert_eq!(projected_rows[1].facts.target.as_deref(), Some(expected));
+    }
+}
+
+#[test]
+fn a_delegate_call_without_an_answer_fails_with_its_reason() {
+    // Arrange
+    let result = json!({
+        "error": "the helper reached its request limit",
+        "hint": "Answer from what you know.",
+        "status": "limit_reached"
+    })
+    .to_string();
+
+    // Act
+    let row = answered_row(
+        "delegate",
+        r#"{"question": "Where is it?"}"#,
+        "rejected",
+        &result,
+        &json!({}),
+    );
+
+    // Assert
+    assert_eq!(row.status, ActivityStatus::Failed);
+    assert_eq!(row.facts.failure, Some(ActivityFailure::Rejected));
+    assert_eq!(row.facts.target.as_deref(), Some("Where is it?"));
+    assert_eq!(
+        row.facts.reason.as_deref(),
+        Some("the helper reached its request limit")
+    );
+}
+
 #[test]
 fn notices_come_before_the_output_of_the_same_event() {
     // Arrange

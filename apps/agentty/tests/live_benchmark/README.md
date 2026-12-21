@@ -122,6 +122,8 @@ Leave both unset to run every case on every configured harness provider. Other s
 - `AGENTTY_BENCHMARK_SPEND_LIMIT` (default `10`) is the most one invocation spends, in
   US dollars, such as `2.50`; `none` runs without a limit. See
   [Spend limit](#spend-limit).
+- `AGENTTY_BENCHMARK_DELEGATION` (default `off`) lists the delegation modes each case
+  runs in; see [Delegation](#delegation).
 
 ### Spend limit
 
@@ -130,10 +132,11 @@ Before it starts each run, the benchmark adds up the `cost` of the finished runs
 CLI's subscription paid for. Once that reaches the limit, it starts no further run.
 While a limit is set, each harness run gets what is left of it as its `--max-cost-usd`
 cap, so the harness stops the session before a model request that would pass the limit;
-a run stopped there (`outcome` `cost_cap`) also starts no further run. The last request
-may still cost more than the harness estimated and take the total past the limit. An
-agent CLI reports its cost only when the session ends, so it is never stopped for its
-cost, and its run may take the total past the limit.
+a delegated helper's request that would pass it ends only that `delegate` call. A run
+stopped this way (`outcome` `cost_cap`) also starts no further run. The last request may
+still cost more than the harness estimated and take the total past the limit. An agent
+CLI reports its cost only when the session ends, so it is never stopped for its cost,
+and its run may take the total past the limit.
 
 A run whose summary holds neither figure, or that wrote no summary, has an unknown cost,
 never zero. It prints `WARN` and, while a limit is set, the benchmark starts no further
@@ -145,6 +148,44 @@ costs nothing: its summary's `outcome` is `failed` or `cost_cap`, with no `reque
 input or output `tokens`, and no `unreported_requests`. An agent CLI run never counts as
 free this way, because its summary lists no requests. The total is a lower bound when a
 run's cost is unknown or its usage went partly unreported.
+
+## Delegation
+
+`AGENTTY_BENCHMARK_DELEGATION` takes a comma-separated list of modes for the
+experimental `--delegate` flag of `agentty run`. Each selected case runs once per listed
+mode and repetition, so one case on one commit compares:
+
+- `off`: without the `delegate` tool, the default.
+- `same`: with the tool, answered by the run's own model.
+- `smaller`: with the tool, answered by the provider's smaller model through
+  `--delegate-model`.
+
+| Provider    | Smaller model        |
+| ----------- | -------------------- |
+| `anthropic` | `claude-haiku-5-5`   |
+| `openai`    | `gpt-6-luna`         |
+| `chatgpt`   | `chatgpt/gpt-6-luna` |
+| `kimi`      | `kimi-k3.1-pro`      |
+| `qwen`      | `qwen3.8-flash`      |
+
+A smaller model must be a current entry of the provider's harness catalog that makes
+tool calls and costs less by list price than the provider's default model; a test in
+`ag-agent` checks the table in `crates/ag-agent/tests/support/benchmark_models.rs`
+against the catalog. `muse` and `openai-compatible` have no such model, a run whose
+model already is the smaller one has none either, and an agent CLI never delegates; each
+prints `SKIP` for the modes it cannot run and still runs the others.
+
+With the variable unset, the output and the records are as without delegation. With it
+set, each `RUN` line ends with `delegation=<mode>`, and each record holds the mode as
+`delegation_mode` and the model named for delegated questions as `delegate_model`. From
+the run's summary a record always holds `delegation`, `turn_usage`, with the tokens and
+cost of the session's own requests as `lead` and with the helpers' added as `total`,
+`delegate_calls` with each call's `status`, `corrections`, `model_requests`, and
+`tool_calls`, and `requests`, whose entries are marked `delegated` and name the `model`
+that answered. A log is named `<provider>-<case>-<mode>-<repetition>.log` except in
+`off`, which keeps `<provider>-<case>-<repetition>.log`. When the variable is set, the
+process prints one `SUMMARY delegation=<mode>` line with the mode's `passed` and `total`
+runs before the overall `SUMMARY` line.
 
 ## Results
 

@@ -8,6 +8,11 @@
 mod answer;
 mod case;
 mod clone;
+mod delegation;
+// `ag-agent` owns the model table so its catalog test runs on a packaged
+// crate; this benchmark reads the same file.
+#[path = "../../../../crates/ag-agent/tests/support/benchmark_models.rs"]
+mod model;
 mod provider;
 mod spend;
 mod summary;
@@ -24,6 +29,7 @@ use serde_json::{Map, Value, json};
 
 use crate::case::{CASES, Case, RunOutcome};
 use crate::clone::{BASE_BRANCH, DynError, UNPROTECTED_REVISION_VARIABLE, clone_repository, git};
+use crate::delegation::{DelegationMode, MODES_ENV, ModeTally};
 use crate::provider::Provider;
 use crate::spend::{
     PlannedRun, SPEND_LIMIT_VARIABLE, SpendLimit, cost_cap_arguments, run_within_limit,
@@ -48,6 +54,7 @@ const ROLE_SETTINGS: [(SettingName, SettingName); 3] = [
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), DynError> {
     let config = Config::from_env()?;
+    let mut mode_tally = ModeTally::default();
     let mut stdout = io::stdout().lock();
     let mut results = File::options()
         .create(true)
@@ -55,14 +62,16 @@ async fn main() -> Result<(), DynError> {
         .open(&config.results)?;
     let mut runs = Vec::new();
     for repetition in 1..=config.repetitions {
-        for &provider in &config.providers {
+        for run in &config.runs {
+            let on_harness = run.provider.agent() == AgentKind::Harness;
             for &case in &config.cases {
                 runs.push(PlannedRun {
                     case: case.name,
-                    input: (provider, case, repetition),
-                    provider: provider.as_str(),
-                    reports_requests: provider.agent() == AgentKind::Harness,
-                    takes_cost_cap: provider.agent() == AgentKind::Harness,
+                    input: (run, case, repetition),
+                    label: run.mode.run_label(config.compares_delegation),
+                    provider: run.provider.as_str(),
+                    reports_requests: on_harness,
+                    takes_cost_cap: on_harness,
                 });
             }
         }
@@ -73,11 +82,19 @@ async fn main() -> Result<(), DynError> {
         config.spend_limit,
         &mut results,
         &mut stdout,
-        async |&(provider, case, repetition): &(Provider, &Case, usize), cost_cap| {
-            run_case(&config, provider, case, repetition, cost_cap).await
+        async |&(run, case, repetition): &(&ProviderRun, &Case, usize), cost_cap| {
+            let record = run_case(&config, run, case, repetition, cost_cap).await?;
+            mode_tally.record(run.mode, record["passed"] == true);
+
+            Ok::<_, DynError>(record)
         },
     )
     .await?;
+    if config.compares_delegation {
+        for line in mode_tally.lines() {
+            writeln!(stdout, "{line}")?;
+        }
+    }
     let passed = outcome.tally.passed();
     let total = outcome.tally.total();
     writeln!(
@@ -100,26 +117,87 @@ async fn main() -> Result<(), DynError> {
     Ok(())
 }
 
+/// One provider in one delegation mode.
+struct ProviderRun {
+    /// Model that answers delegated questions, when the mode names one.
+    child_model: Option<String>,
+    mode: DelegationMode,
+    provider: Provider,
+}
+
+impl ProviderRun {
+    /// Returns the runs of `provider` in each of `modes` it supports, and
+    /// one `SKIP` note for each mode it does not.
+    fn plan(provider: Provider, modes: &[DelegationMode]) -> (Vec<Self>, Vec<String>) {
+        let on_harness = provider.agent() == AgentKind::Harness;
+        let mut runs = Vec::new();
+        let mut notes = Vec::new();
+        for &mode in modes {
+            match mode.child_model(on_harness, &provider.model(), provider.smaller_model()) {
+                Ok(child_model) => runs.push(Self {
+                    child_model,
+                    mode,
+                    provider,
+                }),
+                Err(reason) => notes.push(format!(
+                    "SKIP provider={} delegation={} {reason}",
+                    provider.as_str(),
+                    mode.as_str()
+                )),
+            }
+        }
+
+        (runs, notes)
+    }
+
+    /// Returns the log file of `case`'s `repetition` in this run, under
+    /// `output`. A run without delegation keeps the log name it always had.
+    fn log_path(&self, output: &Path, case: &Case, repetition: usize) -> PathBuf {
+        let mode_suffix = match self.mode {
+            DelegationMode::Off => String::new(),
+            mode => format!("-{}", mode.as_str()),
+        };
+
+        output.join("logs").join(format!(
+            "{}-{}{mode_suffix}-{repetition}.log",
+            self.provider.as_str(),
+            case.name
+        ))
+    }
+}
+
+/// What each run keeps besides its log and record.
+struct Artifacts {
+    /// Whether scratch directories stay for the terminal UI to open.
+    keep: bool,
+    /// Whether each run records its provider exchanges beside its log.
+    record_exchanges: bool,
+}
+
 /// What the benchmark runs, read from the environment.
 struct Config {
     /// Whether a revision from before the expected answers were hidden may
     /// run, although its clone spells them out.
     allow_unprotected: bool,
+    /// What each run leaves behind besides its log and record.
+    artifacts: Artifacts,
     cases: Vec<&'static Case>,
-    /// Whether scratch directories stay for the terminal UI to open.
-    keep: bool,
+    /// Whether [`MODES_ENV`] selects delegation modes, set to a value that
+    /// is not blank: runs and records then name their mode, and the summary
+    /// breaks pass counts down by mode.
+    compares_delegation: bool,
     /// OTLP traces URL every run exports to, when set.
     otlp_endpoint: Option<String>,
     /// Directory holding run logs.
     output: PathBuf,
-    providers: Vec<Provider>,
-    /// Whether each run records its provider exchanges beside its log.
-    record_exchanges: bool,
     repetitions: usize,
     /// JSON Lines file each run's record is appended to.
     results: PathBuf,
     /// Commit of this repository the scratch clones check out.
     revision: String,
+    /// Every selected provider in every delegation mode it supports, in the
+    /// order runs go through them.
+    runs: Vec<ProviderRun>,
     /// Repository the scratch clones come from.
     source: PathBuf,
     /// Most the invocation may spend before it starts no further run.
@@ -128,7 +206,8 @@ struct Config {
 
 impl Config {
     /// Reads the selection and outputs, skipping agent CLIs and providers
-    /// whose credentials are unset unless one was selected by name.
+    /// whose credentials are unset unless one was selected by name, and the
+    /// delegation modes a selected provider cannot run.
     fn from_env() -> Result<Self, DynError> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
@@ -173,6 +252,19 @@ impl Config {
         if providers.is_empty() {
             return Err("no provider selected or configured; see the benchmark README".into());
         }
+        let delegation_selection = env::var(MODES_ENV).ok();
+        let modes = DelegationMode::parse_list(delegation_selection.as_deref())?;
+        let mut runs = Vec::new();
+        for provider in providers {
+            let (provider_runs, notes) = ProviderRun::plan(provider, &modes);
+            runs.extend(provider_runs);
+            for note in notes {
+                writeln!(stderr, "{note}")?;
+            }
+        }
+        if runs.is_empty() {
+            return Err(format!("no selected provider runs a mode of {MODES_ENV}").into());
+        }
         let case_filter = env::var("AGENTTY_BENCHMARK_CASE").ok();
         let cases = CASES
             .iter()
@@ -194,11 +286,15 @@ impl Config {
 
         Ok(Self {
             allow_unprotected: env::var_os(UNPROTECTED_REVISION_VARIABLE).is_some(),
+            artifacts: Artifacts {
+                keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
+                record_exchanges: env::var_os("AGENTTY_BENCHMARK_EXCHANGES").is_some(),
+            },
             cases,
-            keep: env::var_os("AGENTTY_BENCHMARK_KEEP").is_some(),
+            compares_delegation: delegation_selection
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
             otlp_endpoint: env::var("AGENTTY_BENCHMARK_OTLP_ENDPOINT").ok(),
-            providers,
-            record_exchanges: env::var_os("AGENTTY_BENCHMARK_EXCHANGES").is_some(),
             repetitions: env::var("AGENTTY_BENCHMARK_REPETITIONS")
                 .ok()
                 .and_then(|value| value.parse().ok())
@@ -207,23 +303,35 @@ impl Config {
                 .map_or_else(|| output.join("results.jsonl"), PathBuf::from),
             output,
             revision,
+            runs,
             source,
             spend_limit,
         })
     }
 }
 
-/// Runs `case` on `provider` in a fresh scratch clone and Agentty root,
-/// capping its harness model requests at `cost_cap` micro-USD when given,
-/// and returns its record: the selection, pass/fail with the reason, and
-/// every field of the run's summary.
+/// Warns that `revision` predates the hidden expected answers, so a session
+/// can read them in its clone.
+fn warn_unprotected(revision: &str) -> io::Result<()> {
+    writeln!(
+        io::stderr().lock(),
+        "WARN revision {revision} predates the hidden expected answers: the session can read them \
+         in its clone, and they are scored against today's"
+    )
+}
+
+/// Runs `case` on the provider of `run` in its delegation mode, in a fresh
+/// scratch clone and Agentty root, capping its harness model requests at
+/// `cost_cap` micro-USD when given, and returns its record: the selection,
+/// pass/fail with the reason, and every field of the run's summary.
 async fn run_case(
     config: &Config,
-    provider: Provider,
+    run: &ProviderRun,
     case: &Case,
     repetition: usize,
     cost_cap: Option<u64>,
 ) -> Result<Value, DynError> {
+    let provider = run.provider;
     let scratch = tempfile::Builder::new()
         .prefix("agentty-benchmark-")
         .tempdir()?;
@@ -236,22 +344,13 @@ async fn run_case(
         config.allow_unprotected,
     )?;
     if !clone.protected {
-        writeln!(
-            io::stderr().lock(),
-            "WARN revision {} predates the hidden expected answers: the session can read them in \
-             its clone, and they are scored against today's",
-            config.revision
-        )?;
+        warn_unprotected(&config.revision)?;
     }
     let agent = provider.agent().to_string();
     let model = provider.model();
     seed_settings(&agentty_root, &project, &agent, &model).await?;
     let summary_path = scratch.path().join("summary.json");
-    let log_path = config.output.join("logs").join(format!(
-        "{}-{}-{repetition}.log",
-        provider.as_str(),
-        case.name
-    ));
+    let log_path = run.log_path(&config.output, case, repetition);
     let log = File::create(&log_path)?;
 
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentty"));
@@ -264,6 +363,7 @@ async fn run_case(
         .args(cost_cap_arguments(cost_cap))
         .args(["--answer-questions", "fail", "--json-out"])
         .arg(&summary_path)
+        .args(run.mode.run_arguments(run.child_model.as_deref()))
         .env("AGENTTY_ROOT", &agentty_root)
         .envs(provider.credentials()?)
         .stdout(Stdio::from(log.try_clone()?))
@@ -271,7 +371,7 @@ async fn run_case(
     if let Some(endpoint) = &config.otlp_endpoint {
         command.args(["--otlp-endpoint", endpoint]);
     }
-    if config.record_exchanges {
+    if config.artifacts.record_exchanges {
         command.env(
             "AG_HARNESS_EXCHANGE_DIR",
             log_path.with_extension("exchanges"),
@@ -319,7 +419,11 @@ async fn run_case(
         .cloned()
         .unwrap_or_default(),
     );
-    if config.keep {
+    if config.compares_delegation {
+        record.insert("delegate_model".to_string(), json!(run.child_model));
+        record.insert("delegation_mode".to_string(), json!(run.mode.as_str()));
+    }
+    if config.artifacts.keep {
         let kept = scratch.keep();
         record.insert("scratch".to_string(), json!(kept));
     }

@@ -230,6 +230,46 @@ fn tool_calls_show_while_their_arguments_stream_until_their_request_completes() 
 }
 
 #[test]
+fn a_delegated_child_request_commits_nothing_the_run_streams() {
+    // Arrange
+    let mut projector = OutputProjector::default();
+    let mut child_request = json!({
+        "type": "model_request_completed",
+        "cost": null,
+        "delegate_call_id": "call-1",
+        "model": "anthropic/claude-haiku-5-5",
+        "usage": {
+            "input": 1,
+            "output": 1,
+            "cache_read": 0,
+            "cache_write": null,
+            "reasoning": 0,
+            "unreported_requests": 0
+        }
+    });
+    project(
+        &mut projector,
+        [started(3, "tool_call"), arguments(3, "{\"path\":")],
+    );
+
+    // Act
+    let after_child = project(&mut projector, [event(child_request.take())]);
+    let after_own = project(&mut projector, [request_completed()]);
+
+    // Assert
+    // The child's request leaves the call's preparation line open; only the
+    // run's own request completes it.
+    assert_eq!(after_child, []);
+    assert_eq!(
+        after_own,
+        [OutputEvent::Completed {
+            id: 3,
+            text: String::new(),
+        }]
+    );
+}
+
+#[test]
 fn final_output_replaces_the_committed_answer_it_streamed_as() {
     // Arrange
     let mut projector = OutputProjector::default();
@@ -582,5 +622,26 @@ fn compactions_that_changed_the_context_are_noted_once() {
             None,
             None,
         ]
+    );
+}
+
+#[test]
+fn a_dropped_delegate_model_is_noted_by_the_id_users_pick_it_by() {
+    // Arrange
+    let dropped = event(json!({
+        "type": "delegate_model_dropped",
+        "message": "delegate model `anthropic/claude-haiku-5-5` was dropped",
+        "model": "anthropic/claude-haiku-5-5"
+    }));
+
+    // Act
+    let notice = turn_notice(&dropped);
+
+    // Assert
+    assert_eq!(
+        notice,
+        Some(TurnNotice::DelegateModelDropped {
+            model: "claude-haiku-5-5".to_string()
+        })
     );
 }

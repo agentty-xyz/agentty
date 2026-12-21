@@ -43,6 +43,13 @@ pub enum TurnNotice {
         /// The caches kept per session, named for the user, such as `Cargo`.
         caches: Vec<String>,
     },
+    /// The model the turn named for delegated questions no longer qualifies
+    /// for the session's model after a model switch, so the session's model
+    /// answers them, at its prices.
+    DelegateModelDropped {
+        /// The dropped model, as sessions record models.
+        model: String,
+    },
     /// The model's final response stayed cut off at its output limit after
     /// the turn asked it to continue, so the turn's answer is the partial
     /// one it got to.
