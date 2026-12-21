@@ -12,7 +12,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
 use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
-use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
+use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
@@ -36,7 +36,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request};
+use crate::domain::review::{Due, Outcome, Request, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
@@ -564,6 +564,29 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             apply_review_preset(project, milestone, actor, at_ms)
+        )
+    }
+
+    async fn review_records(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        limit: usize,
+    ) -> Result<Vec<ReviewRecord>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            review_records(project, lens, limit)
+        )
+    }
+
+    async fn review_standing(&self, project: &ProjectAccess) -> Result<Vec<Standing>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            review_standing(project)
         )
     }
 

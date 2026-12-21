@@ -13,7 +13,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue;
 use ag_sync_types::proposal::{Proposal, Snapshot};
-use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
+use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
 use ag_sync_types::worker::WorkerReport;
@@ -34,7 +34,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request};
+use crate::domain::review::{Due, Outcome, Request, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
 use crate::domain::secret::SecretHash;
@@ -1280,6 +1280,30 @@ pub trait Store: Send + Sync {
         at_ms: u64,
     ) -> Result<Vec<ReviewSchedule>, SyncError>;
 
+    /// Returns the latest records of the project's `lens`, newest first, at
+    /// most `limit`.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` for a project the caller is no member
+    /// of.
+    async fn review_records(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        limit: usize,
+    ) -> Result<Vec<ReviewRecord>, SyncError>;
+
+    /// Returns where each lens that has a record stands: its latest record,
+    /// and which tasks of its findings are still open, in the order of
+    /// [`ag_sync_types::review::Lens::ALL`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` for a project the caller is no member
+    /// of.
+    async fn review_standing(&self, project: &ProjectAccess) -> Result<Vec<Standing>, SyncError>;
+
     /// Returns at most `limit` enabled review schedules of every project
     /// that are due at `now_ms`, as [`ag_sync_types::review::is_due`] decides
     /// without a change of dependencies, the one never scheduled first and
@@ -1704,7 +1728,9 @@ pub trait Store: Send + Sync {
 
     /// Marks task `number` done with `finish` as `actor` when `proof` is
     /// the hash of its live claim, ends the claim, and appends
-    /// `task_finished` with the summary. A `finish` whose `criteria_met`
+    /// `task_finished` with the summary. A review's `finish` also creates the
+    /// owner's decisions for its proposals, stores its record, and appends
+    /// `review_recorded`, in the same step. A `finish` whose `criteria_met`
     /// names each of the task's acceptance criteria confirms them, by
     /// [`crate::domain::task::Finish::confirms`]. When that leaves its
     /// milestone no open task, the same step closes the milestone, as

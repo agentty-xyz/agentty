@@ -26,7 +26,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
-use ag_sync_types::review::ReviewSchedule;
+use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
@@ -55,6 +55,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
+use crate::domain::review::Standing;
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
 use crate::domain::task::{
@@ -170,6 +171,20 @@ pub struct SpikeFinding {
     pub task: TaskSummary,
 }
 
+/// One lens as a project's context lists it: how its latest review went and
+/// when the next is due.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LensHealth {
+    /// When the next review is due, in milliseconds since the Unix epoch;
+    /// none for a lens whose schedule is off, or that has none.
+    pub due_at_ms: Option<u64>,
+    /// The lens.
+    pub lens: Lens,
+    /// Its latest record and the tasks of its findings still open; none
+    /// before its first review.
+    pub standing: Option<Standing>,
+}
+
 /// A project's context, for an agent about to start work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Context {
@@ -243,6 +258,9 @@ pub struct Context {
     /// What the unanswered questions that stop work leave to do, whoever
     /// created them.
     pub runway: Runway,
+    /// How each lens other than the board stands, in the order of the lenses:
+    /// those with an enabled schedule or a record.
+    pub reviews: Vec<LensHealth>,
     /// The forecast of the question that blocks soonest, in words, when one
     /// stops work.
     pub runway_what: Option<String>,
@@ -392,6 +410,8 @@ pub struct FinishedWork {
     /// [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), that no
     /// session holds and that wait on nothing now, by number.
     pub ready: Vec<TaskSummary>,
+    /// For a review, the record its finish stored.
+    pub review: Option<ReviewRecord>,
     /// The tasks it depends on that were not done when it finished, by
     /// number.
     pub still_open: Vec<TaskSummary>,
@@ -973,6 +993,23 @@ impl SyncService {
             RoadmapLimits::ANSWER,
             domain_roadmap::read_time(staleness),
         ))
+    }
+
+    /// Returns how the board of `project` reads now, which the daily record of
+    /// the board lens keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn board_health(&self, project: &ProjectAccess) -> Result<BoardHealth, SyncError> {
+        let staleness = self.staleness();
+        let overview = self.store.overview(project, 0, 0, staleness).await?;
+        let (_, parallel) = self
+            .parallel_work(project, &overview, RoadmapLimits::ANSWER)
+            .await?;
+
+        Ok(health::of(&overview, staleness, &parallel))
     }
 
     /// Returns the status of the project `project` names: its
@@ -2218,7 +2255,7 @@ impl SyncService {
     ) -> Result<TaskDetail, SyncError> {
         let actor = Account::from_actor(&request.actor)?;
         if let Err(error) = self
-            .finish_task(
+            .finish_reviewed(
                 project,
                 &actor,
                 number,
@@ -2229,7 +2266,7 @@ impl SyncService {
                     false,
                     request.outcome,
                 ),
-                request.criteria_met.as_deref(),
+                (request.criteria_met.as_deref(), request.review.clone()),
             )
             .await
         {
@@ -2819,7 +2856,6 @@ impl SyncService {
         waiting.truncate(CONTEXT_GROUP_ROWS);
         let (milestones, more_milestones) = context_milestones(&overview, &lanes);
         let queue_creators = queue_creators(&overview, &queue.rows);
-        let decisions = self.store.decisions(project).await?;
         let (spikes, more_spikes, spike_findings) =
             self.spike_groups(project, &overview, staleness).await?;
 
@@ -2836,7 +2872,7 @@ impl SyncService {
                 unclaimed,
             },
             blocked,
-            decisions,
+            decisions: self.store.decisions(project).await?,
             health: health::of(&overview, staleness, &parallel),
             milestone_statuses: overview
                 .milestones
@@ -2863,12 +2899,42 @@ impl SyncService {
             ready_to_plan,
             ready: order,
             resume,
+            reviews: self.lens_health(project).await?,
             runway,
             runway_what,
             spike_findings,
             spikes,
             waiting,
         })
+    }
+
+    /// Returns how each lens other than the board stands in `project`: the
+    /// lenses with an enabled schedule or a record, in the order of the
+    /// lenses.
+    async fn lens_health(&self, project: &ProjectAccess) -> Result<Vec<LensHealth>, SyncError> {
+        let schedules = self.store.review_schedules(project).await?;
+        let mut standing = self.store.review_standing(project).await?;
+
+        Ok(Lens::ALL
+            .into_iter()
+            .filter(|lens| *lens != Lens::Board)
+            .filter_map(|lens| {
+                let due_at_ms = schedules
+                    .iter()
+                    .find(|kept| kept.schedule.lens == lens && kept.schedule.enabled)
+                    .map(|kept| kept.schedule.next_due_at_ms.unwrap_or_default());
+                let standing = standing
+                    .iter()
+                    .position(|found| found.lens == lens)
+                    .map(|position| standing.swap_remove(position));
+
+                (due_at_ms.is_some() || standing.is_some()).then_some(LensHealth {
+                    due_at_ms,
+                    lens,
+                    standing,
+                })
+            })
+            .collect())
     }
 
     /// Returns the open spikes of `project`'s `overview`, cut to
@@ -3883,11 +3949,42 @@ impl SyncService {
         finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
         criteria_met: Option<&[u64]>,
     ) -> Result<FinishedWork, SyncError> {
+        self.finish_reviewed(
+            project,
+            caller,
+            number,
+            claim_id,
+            finish,
+            (criteria_met, None),
+        )
+        .await
+    }
+
+    /// Finishes task `number` as [`Self::finish_task`] does, and for a
+    /// review with `review`, what it found: the report it needs, which no
+    /// other kind takes. Finishing a review stores its record, and each of
+    /// its proposals becomes a decision of the project's owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn finish_reviewed(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        claim_id: &str,
+        finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
+        (criteria_met, review): (Option<&[u64]>, Option<Report>),
+    ) -> Result<FinishedWork, SyncError> {
         let (summary, result_url, nothing_needed, outcome) = finish;
         let finish = Finish {
             nothing_needed,
             criteria_met: criteria_met.map(<[u64]>::to_vec),
-            ..Finish::new(summary, result_url)?.with_outcome(outcome)
+            ..Finish::new(summary, result_url)?
+                .with_outcome(outcome)
+                .with_review(review)
         };
         let now_ms = self.clock.now_ms();
         let closed = self
@@ -3921,10 +4018,21 @@ impl SyncService {
             (Vec::new(), Vec::new())
         };
 
+        let review = match detail.task.review {
+            Some(kept) => self
+                .store
+                .review_records(project, kept.lens, 1)
+                .await?
+                .into_iter()
+                .find(|record| record.task == Some(number)),
+            None => None,
+        };
+
         Ok(FinishedWork {
             closed_milestone: closed.milestone.as_ref().map(Milestone::to_api),
             dependents: open_dependents,
             produced,
+            review,
             ready: dependents
                 .into_iter()
                 .filter(|dependent| {
@@ -4722,6 +4830,10 @@ mod tests;
 #[cfg(test)]
 #[path = "service_edit_test.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "service_review_test.rs"]
+mod review_tests;
 
 #[cfg(test)]
 #[path = "service_spike_test.rs"]

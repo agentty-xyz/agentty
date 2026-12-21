@@ -9,6 +9,7 @@ use ag_sync_types::limit::{
     DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
 };
 use ag_sync_types::model::{SpikeOutcome, TaskKind, TaskLink};
+use ag_sync_types::review::{Commit, Finding, Outcome, Proposal, ProposalKind, Report, Severity};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
@@ -229,6 +230,167 @@ impl OutcomeArgument {
             Self::Confirmed => SpikeOutcome::Confirmed,
             Self::Refuted => SpikeOutcome::Refuted,
             Self::Inconclusive => SpikeOutcome::Inconclusive,
+        }
+    }
+}
+
+/// How serious a finding or a proposal of a review is, as an argument names
+/// it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SeverityArgument {
+    /// Needs work soon: a vulnerability, a broken guarantee, or a fault that
+    /// grows. A vulnerability is always high.
+    High,
+    /// Worth planning.
+    Medium,
+    /// Worth doing when it is cheap.
+    Low,
+}
+
+impl SeverityArgument {
+    /// Returns the severity it names.
+    fn severity(self) -> Severity {
+        match self {
+            Self::High => Severity::High,
+            Self::Medium => Severity::Medium,
+            Self::Low => Severity::Low,
+        }
+    }
+}
+
+/// What came of a finding of a review, as an argument names it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FindingState {
+    /// The review filed a task, bug, or spike for it, with `follows_up`
+    /// naming the review, while it held the review.
+    Filed,
+    /// An earlier review found it, and its task is still open.
+    StillOpen,
+}
+
+/// One thing a review found, as `finish_task` takes it.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct FindingArgument {
+    /// How serious it is.
+    pub(crate) severity: SeverityArgument,
+    /// What came of it.
+    pub(crate) state: FindingState,
+    /// The number of the task that carries it: the one the review filed, or
+    /// the earlier one that is still open.
+    pub(crate) task: u64,
+    /// What it is, one line of 1 to 200 characters.
+    pub(crate) title: String,
+}
+
+/// The commit of a repository that a review read.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct CommitArgument {
+    /// The commit's hash, 1 to 64 characters.
+    pub(crate) commit: String,
+    /// The repository, as `owner/name`.
+    pub(crate) repository: String,
+}
+
+/// What kind of decision a proposal of a review asks the owner for, as an
+/// argument names it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProposalKindArgument {
+    /// A milestone the project does not have yet.
+    NewMilestone,
+    /// A different order of the milestones.
+    Reorder,
+    /// Canceling a milestone, or work in it.
+    Cancel,
+    /// A different priority for a milestone.
+    Priority,
+}
+
+impl ProposalKindArgument {
+    /// Returns the kind it names.
+    fn kind(self) -> ProposalKind {
+        match self {
+            Self::NewMilestone => ProposalKind::NewMilestone,
+            Self::Reorder => ProposalKind::Reorder,
+            Self::Cancel => ProposalKind::Cancel,
+            Self::Priority => ProposalKind::Priority,
+        }
+    }
+}
+
+/// A change of the roadmap that a review proposes, as `finish_task` takes
+/// it: never done by the review, always decided by the project's owner.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ProposalArgument {
+    /// What kind of decision it asks for.
+    pub(crate) kind: ProposalKindArgument,
+    /// The number of the open milestone it concerns; required for every kind
+    /// but `new_milestone`, which goes in the review's home milestone and
+    /// names none.
+    #[serde(default)]
+    pub(crate) milestone: Option<u64>,
+    /// How serious the matter is.
+    pub(crate) severity: SeverityArgument,
+    /// What is proposed and why, plain text of 1 to 1000 characters.
+    pub(crate) text: String,
+    /// The proposal in one line of 1 to 200 characters.
+    pub(crate) title: String,
+}
+
+/// What a review found, as `finish_task` takes it. Give it empty for a lens
+/// with nothing wrong: a clean lens is recorded too.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub(crate) struct ReviewArgument {
+    /// The commits you read, at most 20, one for each repository.
+    #[serde(default)]
+    pub(crate) commits: Vec<CommitArgument>,
+    /// What you found, each with the task that carries it: at most 50 with
+    /// the proposals.
+    #[serde(default)]
+    pub(crate) findings: Vec<FindingArgument>,
+    /// The roadmap changes you propose, at most 5. Each becomes a decision
+    /// under the owner's "Waiting on you", and a finding of the record.
+    #[serde(default)]
+    pub(crate) proposals: Vec<ProposalArgument>,
+}
+
+impl ReviewArgument {
+    /// Returns the report it names.
+    pub(crate) fn report(self) -> Report {
+        Report {
+            commits: self
+                .commits
+                .into_iter()
+                .map(|commit| Commit {
+                    commit: commit.commit,
+                    repository: commit.repository,
+                })
+                .collect(),
+            findings: self
+                .findings
+                .into_iter()
+                .map(|finding| Finding {
+                    outcome: match finding.state {
+                        FindingState::Filed => Outcome::Filed(finding.task),
+                        FindingState::StillOpen => Outcome::StillOpen(finding.task),
+                    },
+                    severity: finding.severity.severity(),
+                    title: finding.title,
+                })
+                .collect(),
+            proposals: self
+                .proposals
+                .into_iter()
+                .map(|proposal| Proposal {
+                    kind: proposal.kind.kind(),
+                    milestone: proposal.milestone,
+                    severity: proposal.severity.severity(),
+                    text: proposal.text,
+                    title: proposal.title,
+                })
+                .collect(),
         }
     }
 }
@@ -651,6 +813,10 @@ pub(crate) struct FinishArguments {
     /// takes it.
     #[serde(default)]
     pub(crate) outcome: Option<OutcomeArgument>,
+    /// What a review found; a review is finished only with it, empty for a
+    /// clean lens, and no other kind takes it.
+    #[serde(default)]
+    pub(crate) review: Option<ReviewArgument>,
     /// For a checkpoint that needs no task: finish it without producing
     /// one, and say why in the summary.
     #[serde(default)]
@@ -1429,12 +1595,19 @@ fn holding_tools() -> Vec<Tool> {
              naming the spike before you finish it; when its result changes the milestone's \
              direction, file one checkpoint instead, with follows_up naming the spike, \
              human_input of kind decision due before_start, and a brief that states the question \
-             as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A task \
-             with acceptance criteria is finished only with criteria_met naming every one of \
-             them, and is refused while one is unmet: finish the work, or correct the criteria \
-             with edit_task when what done means changed. A done task never reopens. When it is \
-             the last open task of its milestone, Sync closes the milestone by itself, as done, \
-             and the answer says so: do not call close_milestone for it.",
+             as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A review \
+             is finished with review, what it found, and leads to no pull request: file each \
+             task, bug, or spike a finding calls for with follows_up naming the review while you \
+             hold it, inside the milestones that exist, then list it as a finding with \
+             state=filed and its task; list an earlier finding that is still open with \
+             state=still_open. A change of the roadmap itself, a new milestone, a reorder, a \
+             cancel, or a priority, is never filed as a task: give it as a proposal, and it \
+             becomes the owner's decision. Give an empty review for a clean lens: a clean result \
+             is recorded too. A task with acceptance criteria is finished only with criteria_met \
+             naming every one of them, and is refused while one is unmet: finish the work, or \
+             correct the criteria with edit_task when what done means changed. A done task never \
+             reopens. When it is the last open task of its milestone, Sync closes the milestone \
+             by itself, as done, and the answer says so: do not call close_milestone for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(

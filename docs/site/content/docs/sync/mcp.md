@@ -192,7 +192,9 @@ works on the caller's account and no project, and are not repeated below.
 with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
 level, `watch` or `act`, with each signal that reaches one and the figure behind it. The
 signals and their thresholds are in
-[Board health](@/docs/sync/model.md#sync-model-health).
+[Board health](@/docs/sync/model.md#sync-model-health). When a lens is scheduled or was
+reviewed, the line continues with `Reviews:` and how each lens stands, as
+[Reading How Lenses Stand](@/docs/sync/reviews.md#sync-reviews-health) says.
 
 A stale task that the calling account holds is listed under "Yours to resume", before
 "Ready to take", and not under "In progress": each row gives the holder's session label,
@@ -238,7 +240,7 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it. |
 | `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.                                                                                                                                                          |
-| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`.                                                                                                                         |
+| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).   |
 | `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                       |
 | `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                 |
 | `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                                                                                                            |

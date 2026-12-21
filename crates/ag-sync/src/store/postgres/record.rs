@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
+use ag_sync_types::health::BoardHealth;
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
@@ -24,7 +25,10 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink, TaskState,
 };
 use ag_sync_types::proposal::Proposal;
-use ag_sync_types::review::{Lens, ReviewSchedule, ReviewTask, Schedule, sort as sort_schedules};
+use ag_sync_types::review::{
+    Commit, Finding, Lens, Outcome, ReviewRecord, ReviewSchedule, ReviewTask, Schedule, Severity,
+    sort as sort_schedules,
+};
 use ag_sync_types::roadmap::{ReadDependency, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use sqlx::postgres::PgRow;
@@ -162,6 +166,18 @@ macro_rules! decision_columns {
 
 pub(crate) use decision_columns;
 
+/// The statement that selects the records of `review_records`, `$filter` being
+/// the clause that picks them.
+macro_rules! review_records {
+    ($filter:literal) => {
+        concat!(
+            "SELECT id, lens, task_number, at_ms, clean, commits, still_open, board FROM \
+             review_records ",
+            $filter
+        )
+    };
+}
+
 /// The columns of `review_schedules rs` joined to `milestones m` that
 /// [`review_schedule_of`] reads, up to the filter.
 macro_rules! review_schedules {
@@ -211,6 +227,150 @@ pub(crate) async fn review_schedule(
     .await?;
 
     row.as_ref().map(review_schedule_of).transpose()
+}
+
+/// Returns the latest `limit` records of the project's `lens` whose row is
+/// `project`, newest first, each with its findings.
+pub(crate) async fn review_records(
+    connection: &mut PgConnection,
+    project: i64,
+    lens: Lens,
+    limit: i64,
+) -> Result<Vec<ReviewRecord>, SyncError> {
+    let rows = sqlx::query(review_records!(
+        "WHERE project_id = $1 AND lens = $2 ORDER BY id DESC LIMIT $3"
+    ))
+    .bind(project)
+    .bind(lens.as_str())
+    .bind(limit)
+    .fetch_all(&mut *connection)
+    .await?;
+
+    records_with_findings(connection, project, &rows).await
+}
+
+/// Returns the latest record of each lens of the project whose row is
+/// `project` that has one, in the order of the lenses, each with its
+/// findings.
+pub(crate) async fn latest_review_records(
+    connection: &mut PgConnection,
+    project: i64,
+) -> Result<Vec<ReviewRecord>, SyncError> {
+    let rows = sqlx::query(review_records!(
+        "WHERE project_id = $1 AND id IN (SELECT max(id) FROM review_records WHERE project_id = \
+         $1 GROUP BY lens)"
+    ))
+    .bind(project)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut records = records_with_findings(connection, project, &rows).await?;
+    records.sort_by_key(|record| Lens::ALL.iter().position(|lens| *lens == record.lens));
+
+    Ok(records)
+}
+
+/// Returns the tasks that the findings of the project's records name and that
+/// are still open, each with the lens of the record: ascending by task.
+pub(crate) async fn open_review_tasks(
+    connection: &mut PgConnection,
+    project: i64,
+) -> Result<Vec<(Lens, u64)>, SyncError> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT DISTINCT r.lens, f.task_number FROM review_findings f JOIN review_records r ON \
+         r.project_id = f.project_id AND r.id = f.record_id JOIN tasks t ON t.project_id = \
+         f.project_id AND t.number = f.task_number WHERE f.project_id = $1 AND t.status = 'open' \
+         ORDER BY f.task_number",
+    )
+    .bind(project)
+    .fetch_all(connection)
+    .await?;
+
+    rows.into_iter()
+        .map(|(lens, task)| {
+            Ok((
+                Lens::parse(&lens).ok_or_else(undecodable)?,
+                task.cast_unsigned(),
+            ))
+        })
+        .collect()
+}
+
+/// Returns the records that `rows` of [`review_records!`] hold, in their
+/// order, with the findings that `review_findings` keeps for them.
+async fn records_with_findings(
+    connection: &mut PgConnection,
+    project: i64,
+    rows: &[PgRow],
+) -> Result<Vec<ReviewRecord>, SyncError> {
+    let mut ids: Vec<i64> = Vec::with_capacity(rows.len());
+    for row in rows {
+        ids.push(column(row, "id")?);
+    }
+    let found = sqlx::query(
+        "SELECT record_id, severity, title, outcome, task_number FROM review_findings WHERE \
+         project_id = $1 AND record_id = ANY($2) ORDER BY record_id, position",
+    )
+    .bind(project)
+    .bind(&ids)
+    .fetch_all(connection)
+    .await?;
+    let mut findings: HashMap<i64, Vec<Finding>> = HashMap::new();
+    for row in &found {
+        let record: i64 = column(row, "record_id")?;
+        findings.entry(record).or_default().push(finding_of(row)?);
+    }
+
+    rows.iter()
+        .zip(ids)
+        .map(|(row, id)| review_record_of(row, findings.remove(&id).unwrap_or_default()))
+        .collect()
+}
+
+/// Returns the finding a row of `review_findings` holds.
+fn finding_of(row: &PgRow) -> Result<Finding, SyncError> {
+    let severity: String = column(row, "severity")?;
+    let outcome: String = column(row, "outcome")?;
+    let task: i64 = column(row, "task_number")?;
+    let task = task.cast_unsigned();
+
+    Ok(Finding {
+        outcome: finding_outcome_from(&outcome, task)?,
+        severity: Severity::parse(&severity).ok_or_else(undecodable)?,
+        title: column(row, "title")?,
+    })
+}
+
+/// Returns the outcome named `name` of a finding about `task`, as
+/// `review_findings` keeps it. A name no outcome spells is undecodable.
+pub(crate) fn finding_outcome_from(name: &str, task: u64) -> Result<Outcome, SyncError> {
+    match name {
+        "filed" => Ok(Outcome::Filed(task)),
+        "still_open" => Ok(Outcome::StillOpen(task)),
+        "proposed" => Ok(Outcome::Proposed(task)),
+        _ => Err(undecodable()),
+    }
+}
+
+/// Returns the record a row of `review_records` holds, which
+/// [`review_records!`] selects, with its `findings`.
+fn review_record_of(row: &PgRow, findings: Vec<Finding>) -> Result<ReviewRecord, SyncError> {
+    let lens: String = column(row, "lens")?;
+    let at_ms: i64 = column(row, "at_ms")?;
+    let task: Option<i64> = column(row, "task_number")?;
+    let commits: Json<Vec<Commit>> = column(row, "commits")?;
+    let still_open: Json<Vec<u64>> = column(row, "still_open")?;
+    let board: Option<Json<BoardHealth>> = column(row, "board")?;
+
+    Ok(ReviewRecord {
+        at_ms: at_ms.cast_unsigned(),
+        board: board.map(|Json(board)| board),
+        clean: column(row, "clean")?,
+        commits: commits.0,
+        findings,
+        lens: Lens::parse(&lens).ok_or_else(undecodable)?,
+        still_open: still_open.0,
+        task: task.map(i64::cast_unsigned),
+    })
 }
 
 /// Returns the last finished review of `lens` of the project whose row is

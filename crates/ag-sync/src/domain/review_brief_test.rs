@@ -1,5 +1,5 @@
 use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
-use ag_sync_types::review::Lens;
+use ag_sync_types::review::{Commit, Lens};
 
 use super::{CLOSED_READ, EVENTS_READ, Input, brief};
 use crate::domain::event::Event;
@@ -50,6 +50,7 @@ fn input<'a>(
 ) -> Input<'a> {
     Input {
         closed,
+        commits: &[],
         events,
         last: Some(Reviewed {
             at_ms: 100,
@@ -126,6 +127,37 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
          - M2 milestone_created: Reviews\n\
          - M3 milestone_moved: Spikes\n\
          - M9 milestone_canceled:"
+    );
+}
+
+#[test]
+fn the_commits_the_last_review_read_follow_the_point_it_reached() {
+    // Arrange
+    let commits = [
+        Commit {
+            commit: "0a1b2c3".to_owned(),
+            repository: "octocat/app".to_owned(),
+        },
+        Commit {
+            commit: "4d5e6f7".to_owned(),
+            repository: "octocat/site".to_owned(),
+        },
+    ];
+    let named = Input {
+        commits: &commits,
+        ..input(&[], &[], &[], &[])
+    };
+
+    // Act
+    let text = brief(&named);
+
+    // Assert
+    assert!(
+        text.contains(
+            "`list_changes` after=40.\nIt read these commits; start each repository's changes \
+             from its own:\n- octocat/app at 0a1b2c3\n- octocat/site at 4d5e6f7\nSync's records"
+        ),
+        "{text}"
     );
 }
 

@@ -1,6 +1,6 @@
 +++
 title = "Project Health Review Schedules"
-description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, and why a milestone that holds reviews never closes by itself."
+description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, how a finished review leaves a record by severity and routes its roadmap proposals to the owner, and why a milestone that holds reviews never closes by itself."
 weight = 7
 [extra]
 api_reference = true
@@ -92,7 +92,8 @@ and its `next_due_at_ms` is empty or has passed. The scheduler runs on every sto
 a round that cannot reach the store is tried again a minute later.
 
 - The `board` lens files no task. Its review is computed from Sync's own records, so the
-  schedule only moves on.
+  schedule only moves on, and Sync keeps
+  [the day's record of how the board reads](#sync-reviews-board).
 - Every other lens files one `review` task in the schedule's milestone, titled with the
   lens, such as "Security review". The project's owner creates it, with the session
   label `review schedule`, no acceptance criteria, and no human input. It is unclaimed:
@@ -112,7 +113,8 @@ characters:
 
 - The scope of the schedule, then `since_seq=S`, the event the last finished review of
   the lens had reached, or 0 when it has none; `list_changes` with `after=S` reads
-  everything since.
+  everything since. The commit of each repository that review read follows, when it
+  named any.
 - The tasks done since, up to eight, with their result links, and how many there are,
   counting at least the latest 50.
 - The spikes finished since and their outcomes.
@@ -125,6 +127,102 @@ characters:
 and its time box. A review keeps its kind: `create_task`, `create_tasks`, and
 `edit_task_kind` refuse `review`, and a review never becomes another kind; to drop one,
 cancel it. `search_tasks` finds reviews with `kind` set to `review`.
+
+## Finish a Review
+
+<a id="sync-reviews-finish"></a>
+
+A review ends in a record, not in landed work. The holder finishes it with `finish_task`
+and `review`, what it found, and gives no `result_url`; a pull request is refused. A
+review is finished only with `review`, and no other kind takes it. An empty `review` is
+a lens with nothing wrong, which Sync records as clean.
+
+| Field       | Meaning                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findings`  | What the review found, at most 50<!--=REVIEW_FINDINGS_MAX--> with the proposals: a `severity`, a one-line `title`, a `state`, and the `task` that carries it. |
+| `commits`   | The commit of each repository the review read, at most 20<!--=REVIEW_COMMITS_MAX-->, each 1 to 64<!--=REVIEW_COMMIT_MAX_CHARS--> characters.                  |
+| `proposals` | Changes of the roadmap the review proposes, at most 5<!--=REVIEW_PROPOSALS_MAX-->; see [Proposals](#sync-reviews-proposals).                                  |
+
+A finding's `severity` is `high`, `medium`, or `low`. Its `state` says what came of it:
+
+- `filed`: the review filed a task, bug, or spike for it, with `follows_up` naming the
+  review, while it held the review. Sync refuses a filed finding whose task does not
+  follow the review up or is no longer open, naming the finding, and finishes nothing.
+- `still_open`: an earlier review found it, and its task is still an open task of the
+  project.
+
+A refused finish changes nothing: the review stays held and open, and no record,
+decision, or event is made.
+
+## The Record
+
+<a id="sync-reviews-record"></a>
+
+The finish stores one record for the lens, in the same step that closes the review, and
+appends one `review_recorded` event, with the lens's name as its body, just before the
+review's `task_finished`. The record holds:
+
+| Field        | Meaning                                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lens`       | The lens, and `task` the review that made the record.                                                                                                                   |
+| `at_ms`      | When the review finished.                                                                                                                                               |
+| `clean`      | Whether the review found nothing: no finding and no proposal. Sync sets it; the review never does.                                                                      |
+| `findings`   | Each finding with its severity, title, and task, then one `proposed` finding for each proposal's decision.                                                              |
+| `commits`    | The commits the review read.                                                                                                                                            |
+| `still_open` | The tasks that earlier records of the lens named and that are still open, which this review did not report. Sync computes them, up to 100<!--=REVIEW_STILL_OPEN_MAX-->. |
+
+Records are kept in the order they were made, and the latest one of each lens is how
+that lens stands. The `finish_task` answer says what was recorded, what stays open, and
+which decisions wait for the owner.
+
+## Proposals
+
+<a id="sync-reviews-proposals"></a>
+
+A review never changes the roadmap. It proposes, and the owner decides. A proposal has a
+`kind`, a `severity`, a one-line `title`, a `text` of 1 to
+1,000<!--=REVIEW_PROPOSAL_TEXT_MAX_CHARS--> characters, and the `milestone` it concerns:
+
+| `kind`          | Asks the owner whether to           | `milestone`                                                 |
+| --------------- | ----------------------------------- | ----------------------------------------------------------- |
+| `new_milestone` | Create the proposed milestone.      | Left out: the decision goes in the review's home milestone. |
+| `reorder`       | Reorder the milestones as proposed. | The open milestone it concerns.                             |
+| `cancel`        | Cancel a milestone, or work in it.  | The open milestone it concerns.                             |
+| `priority`      | Change a milestone's priority.      | The open milestone it concerns.                             |
+
+At most 5<!--=REVIEW_PROPOSALS_MAX--> proposals fit in one review. Each becomes a
+`checkpoint` task in the same step as the finish: the project's owner, who created the
+review, creates it, it follows up the review, it needs a required decision before anyone
+starts it, and it is filed in the milestone it concerns, so it lists under the owner's
+"Waiting on you" in `project_context`. The owner answers it like any question to a
+person, and the record keeps it as a `proposed` finding.
+
+## The Board Record
+
+<a id="sync-reviews-board"></a>
+
+Each day the `board` lens is due, Sync stores one record of how the board reads, with
+its level and signals as [Board health](@/docs/sync/model.md#sync-model-health) defines
+them, and no task and no event. The records are the trend of how the board moved. A day
+that Sync could not read the board keeps none.
+
+## Reading How Lenses Stand
+
+<a id="sync-reviews-health"></a>
+
+`project_context` extends its `Health:` line with `Reviews:` and one part for each lens
+that is scheduled or was reviewed, in the order of the lenses and without the `board`
+lens, which `Health:` itself reads:
+
+```text
+Health: ok. Reviews: security: 1 high, 2 low, 2 open, reviewed 12-10, due in 4d; docs: clean, reviewed 12-02, due now
+```
+
+A part reads what the latest record found by severity, or `clean`, or
+`not reviewed yet`; how many tasks of its findings are `open`; the day it was
+`reviewed`, as month and day in UTC; and when the next review is due, `due now` or
+`due in Nd`, left out for a lens whose schedule is off. The `Reviews:` part is left out
+when no lens is scheduled or reviewed.
 
 ## Home Milestones
 

@@ -3157,6 +3157,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
     let finish = |claim_id: &str| FinishTask {
         criteria_met: None,
         outcome: None,
+        review: None,
         actor: actor(),
         claim_id: claim_id.to_owned(),
         result_url: Some("https://github.com/acme/app/pull/1".to_owned()),
@@ -3252,6 +3253,7 @@ async fn the_holders_use_cases_need_an_actor_and_a_project() -> TestResult {
     let finish = FinishTask {
         criteria_met: None,
         outcome: None,
+        review: None,
         actor: anonymous.clone(),
         claim_id: held.claim_id.clone(),
         result_url: None,

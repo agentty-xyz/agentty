@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use ag_sync_types::model::MemberRole;
-use ag_sync_types::review::{Lens, Schedule};
+use ag_sync_types::review::{Lens, Report, Schedule};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
@@ -17,6 +17,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::token::{NewToken, Token};
 use crate::service::test_support::octocat;
 use crate::store::Store;
+use crate::store::contract::review_record_test::{finish_review, hold, seed_review};
 use crate::store::contract::support_test::{
     Joinable, Noticed, TestResult, at, claim, create_tasks, key, new_task, seed,
 };
@@ -27,8 +28,8 @@ use crate::store::contract::{
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, review_due_test,
-    review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, status_test, task_test,
-    token_test, work_test, work_time_test, worker_test,
+    review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, spike_test,
+    status_test, task_test, token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -214,7 +215,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 8);
+    assert_eq!(migrations, 9);
 
     Ok(())
 }
@@ -255,7 +256,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 8);
+    assert_eq!(migrations, 9);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -342,8 +343,74 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 8);
+    assert_eq!(migrations, 9);
     assert_eq!(after.entry.task.review, None);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_records_survive_a_reopen()
+-> TestResult {
+    // Arrange: a populated file in the state before the migration, which has
+    // no table for review records and no record of the migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Kept"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "DROP TABLE review_record",
+        "DELETE FROM _sqlx_migrations WHERE description = 'review record'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let after = reopened.task(&key()?, 1, None).await?;
+    let records = reopened.review_records(&key()?, Lens::Security, 5).await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Assert
+    assert_eq!(after, before);
+    assert_eq!(records, Vec::new());
+    assert_eq!(migrations, 9);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_records_of_finished_reviews_outlive_the_store_in_the_order_they_were_made()
+-> TestResult {
+    // Arrange: two finished reviews of one lens, and a board record.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed_review(&store, Lens::Docs, 1_000).await?;
+    hold(&store, 1).await?;
+    finish_review(&store, 1, Report::default(), 2_000).await?;
+    let before = store.review_records(&key()?, Lens::Docs, 5).await?;
+    let standing = store.review_standing(&key()?).await?;
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let after = reopened.review_records(&key()?, Lens::Docs, 5).await?;
+    let again = reopened.review_standing(&key()?).await?;
+
+    // Assert
+    assert_eq!(before.len(), 1);
+    assert_eq!(after, before);
+    assert_eq!(again, standing);
 
     Ok(())
 }

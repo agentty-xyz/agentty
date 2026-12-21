@@ -14,7 +14,9 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
-use ag_sync_types::review::{Lens, ReviewTask};
+use ag_sync_types::review::{
+    Finding, Lens, Outcome as FindingOutcome, ReviewRecord, ReviewTask, Severity,
+};
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
@@ -30,14 +32,15 @@ use crate::domain::dependency::Cost;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pair, Pairs, Prior, Reason, Related};
+use crate::domain::review::Standing;
 use crate::domain::task::TaskStatus;
 use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FinishedWork, GrantedClaim,
-    MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
-    SpikeFinding,
+    LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder, SearchAnswer,
+    SearchHit, SpikeFinding,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -213,6 +216,7 @@ fn bare_context() -> Context {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        reviews: Vec::new(),
         spike_findings: Vec::new(),
         spikes: Vec::new(),
         more_spikes: 0,
@@ -458,6 +462,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        reviews: Vec::new(),
         spike_findings: Vec::new(),
         spikes: Vec::new(),
         more_spikes: 0,
@@ -520,6 +525,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         ready: order,
         runway: Runway::default(),
         runway_what: None,
+        reviews: Vec::new(),
         spike_findings: Vec::new(),
         spikes: Vec::new(),
         more_spikes: 0,
@@ -942,6 +948,7 @@ fn an_empty_owner_queue_says_none() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        reviews: Vec::new(),
         spike_findings: Vec::new(),
         spikes: Vec::new(),
         more_spikes: 0,
@@ -1421,6 +1428,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        reviews: Vec::new(),
         spike_findings: Vec::new(),
         spikes: Vec::new(),
         more_spikes: 0,
@@ -2445,6 +2453,7 @@ fn notes_finishes_and_releases_confirm_what_changed() {
     // Arrange
     let finished_task = FinishedWork {
         closed_milestone: None,
+        review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
         ready: Vec::new(),
@@ -2960,6 +2969,7 @@ fn a_finish_or_close_that_confirmed_its_criteria_says_so_and_one_without_says_no
     };
     let work = |task: Task| FinishedWork {
         closed_milestone: None,
+        review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
         ready: Vec::new(),
@@ -3033,6 +3043,7 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
     };
     let finished_task = |milestone: Option<Milestone>| FinishedWork {
         closed_milestone: milestone,
+        review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
         ready: Vec::new(),
@@ -3380,6 +3391,7 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
     };
     let finished_work = FinishedWork {
         closed_milestone: None,
+        review: None,
         dependents: vec![TaskSummary {
             waits_on: Some(vec![21]),
             ..summary(30, TaskState::Unclaimed, "Ship search")
@@ -4563,4 +4575,134 @@ fn a_time_box_with_whole_hours_or_minutes_left_drops_the_zero_part() {
     // Assert
     assert!(hours.contains("time box 4 hours, 2h left)"), "{hours}");
     assert!(minutes.contains("time box 4 hours, 7m left)"), "{minutes}");
+}
+
+/// Returns the record of `lens` made at `at_ms` that holds `findings`.
+fn record_of(lens: Lens, at_ms: u64, findings: Vec<Finding>) -> ReviewRecord {
+    ReviewRecord {
+        at_ms,
+        board: None,
+        clean: findings.is_empty(),
+        commits: Vec::new(),
+        findings,
+        lens,
+        still_open: Vec::new(),
+        task: Some(7),
+    }
+}
+
+/// Returns a finding of `severity` that is `outcome`.
+fn finding(severity: Severity, outcome: FindingOutcome) -> Finding {
+    Finding {
+        outcome,
+        severity,
+        title: "A finding".to_owned(),
+    }
+}
+
+#[test]
+fn the_health_line_reads_how_each_lens_stands_after_the_board() {
+    // Arrange
+    let reviewed_at = 1_765_000_000_000;
+    let now = reviewed_at + 2 * DAY_MS;
+    let lens = |lens, due_at_ms, standing| LensHealth {
+        due_at_ms,
+        lens,
+        standing,
+    };
+    let security = Standing {
+        latest: record_of(
+            Lens::Security,
+            reviewed_at,
+            vec![
+                finding(Severity::High, FindingOutcome::Filed(3)),
+                finding(Severity::Low, FindingOutcome::Filed(4)),
+                finding(Severity::Low, FindingOutcome::Filed(5)),
+            ],
+        ),
+        lens: Lens::Security,
+        open: vec![3, 4],
+    };
+    let docs = Standing {
+        latest: record_of(Lens::Docs, reviewed_at, Vec::new()),
+        lens: Lens::Docs,
+        open: Vec::new(),
+    };
+    let context_of = |reviews: Vec<LensHealth>| Context {
+        read_at_ms: now,
+        reviews,
+        ..bare_context()
+    };
+
+    // Act
+    let none = context(&context_of(Vec::new()), ALONE, "octocat");
+    let text = context(
+        &context_of(vec![
+            lens(Lens::Security, Some(now + 3 * DAY_MS - 1), Some(security)),
+            lens(Lens::Docs, Some(now), Some(docs)),
+            lens(Lens::Design, Some(now + 1), None),
+            lens(Lens::Delivery, None, None),
+        ]),
+        ALONE,
+        "octocat",
+    );
+
+    // Assert
+    assert!(none.contains("\nHealth: ok\n"), "{none}");
+    assert!(
+        text.contains(
+            "\nHealth: ok. Reviews: security: 1 high, 2 low, 2 open, reviewed 12-06, due in 3d; \
+             docs: clean, reviewed 12-06, due now; design: not reviewed yet, due in 1d; delivery: \
+             not reviewed yet.\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_finished_review_says_what_it_recorded_what_stays_open_and_what_waits_for_the_owner() {
+    // Arrange
+    let work = |review: ReviewRecord| FinishedWork {
+        closed_milestone: None,
+        review: Some(review),
+        dependents: Vec::new(),
+        produced: Vec::new(),
+        ready: Vec::new(),
+        still_open: Vec::new(),
+        task: whole_task(TaskState::Done),
+    };
+    let clean = record_of(Lens::Docs, 1, Vec::new());
+    let found = ReviewRecord {
+        still_open: vec![5, 9],
+        ..record_of(
+            Lens::Security,
+            1,
+            vec![
+                finding(Severity::Medium, FindingOutcome::Filed(6)),
+                finding(Severity::High, FindingOutcome::Filed(7)),
+                finding(Severity::Medium, FindingOutcome::Proposed(8)),
+            ],
+        )
+    };
+
+    // Act
+    let clean_text = finished(&work(clean));
+    let found_text = finished(&work(found));
+
+    // Assert
+    assert!(
+        clean_text.contains("\nReview recorded: docs is clean."),
+        "{clean_text}"
+    );
+    assert!(
+        !clean_text.contains("Still open") && !clean_text.contains("Decisions"),
+        "{clean_text}"
+    );
+    assert!(
+        found_text.contains(
+            "\nReview recorded: security has 1 high, 2 medium.\nStill open from earlier reviews: \
+             #5 and #9.\nDecisions for the owner, under Waiting on you: #8."
+        ),
+        "{found_text}"
+    );
 }

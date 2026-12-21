@@ -19,6 +19,7 @@ use ag_sync_types::model::{
     TaskSummary,
 };
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
+use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
 use ag_sync_types::time_box;
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
@@ -33,8 +34,8 @@ use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::service::{
-    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, MilestoneRead, NoteAdded,
-    ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, LensHealth,
+    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -209,7 +210,11 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
             context.open_bugs
         );
     }
-    let _ = writeln!(text, "{}", health_line(&context.health));
+    let _ = writeln!(
+        text,
+        "{}",
+        health_line(&context.health, &context.reviews, context.read_at_ms)
+    );
     runway(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Own);
     standing_decisions(&mut text, context);
@@ -332,10 +337,66 @@ fn time_box_state(ends_at_ms: Option<u64>, now_ms: u64) -> String {
 /// Most drifting milestones the health line names; it counts the rest.
 const HEALTH_MILESTONES_NAMED: usize = 5;
 
-/// Returns the one line that says how the board reads: its level, then each
-/// signal that reaches `watch` or `act` with the figure that raised it. A
-/// board that raises nothing reads `Health: ok`.
-fn health_line(health: &BoardHealth) -> String {
+/// Returns the one line that says how the project reads: how the board
+/// reads, then how each lens stands. The board's part is its level, then each
+/// signal that reaches `watch` or `act` with the figure that raised it; a
+/// board that raises nothing reads `Health: ok`. The lenses' part, left out
+/// when no lens is scheduled or reviewed, follows as `Reviews:`.
+fn health_line(health: &BoardHealth, reviews: &[LensHealth], now_ms: u64) -> String {
+    let board = board_health_text(health);
+    if reviews.is_empty() {
+        return board;
+    }
+    let lenses: Vec<String> = reviews
+        .iter()
+        .map(|review| lens_text(review, now_ms))
+        .collect();
+
+    format!(
+        "{}. Reviews: {}.",
+        board.trim_end_matches('.'),
+        lenses.join("; ")
+    )
+}
+
+/// Returns how one lens stands: what its latest review found, how many
+/// tasks of its findings are still open, when it was reviewed, and when the
+/// next review is due.
+fn lens_text(review: &LensHealth, now_ms: u64) -> String {
+    let mut parts = Vec::new();
+    match &review.standing {
+        Some(standing) if standing.latest.clean => parts.push("clean".to_owned()),
+        Some(standing) => parts.extend(Severity::ALL.into_iter().filter_map(|severity| {
+            let count = standing.latest.count(severity);
+
+            (count > 0).then(|| format!("{count} {}", severity.as_str()))
+        })),
+        None => parts.push("not reviewed yet".to_owned()),
+    }
+    if let Some(standing) = &review.standing {
+        if !standing.open.is_empty() {
+            parts.push(format!("{} open", standing.open.len()));
+        }
+        let day = rfc3339(standing.latest.at_ms);
+        parts.push(format!("reviewed {}", day.get(5..10).unwrap_or_default()));
+    }
+    if let Some(due_at_ms) = review.due_at_ms {
+        parts.push(if due_at_ms <= now_ms {
+            "due now".to_owned()
+        } else {
+            format!(
+                "due in {}d",
+                (due_at_ms - now_ms).div_ceil(24 * 60 * 60 * 1_000)
+            )
+        });
+    }
+
+    format!("{}: {}", review.lens.as_str(), parts.join(", "))
+}
+
+/// Returns how the board reads: its level, then each signal that reaches
+/// `watch` or `act` with the figure that raised it.
+fn board_health_text(health: &BoardHealth) -> String {
     let raised = health.raised();
     if raised.is_empty() {
         return format!("Health: {}", health.level.as_str());
@@ -1720,6 +1781,9 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
     } else if task.kind == TaskKind::Spike {
         text.push_str("\nIt produced no follow-up task.");
     }
+    if let Some(record) = &finished.review {
+        review_recorded(&mut text, record);
+    }
     if !finished.dependents.is_empty() {
         text.push_str("\nThe tasks that depended on it, with what they wait on now:");
         for dependent in &finished.dependents {
@@ -1741,6 +1805,61 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
     push_closed_milestone(&mut text, finished.closed_milestone.as_ref());
 
     text
+}
+
+/// Appends what a finished review's record holds: its findings by severity
+/// or that the lens is clean, the earlier findings still open, and the
+/// decisions it left for the owner.
+fn review_recorded(text: &mut String, record: &ReviewRecord) {
+    if record.clean {
+        let _ = write!(
+            text,
+            "\nReview recorded: {} is clean.",
+            record.lens.as_str()
+        );
+    } else {
+        let counts: Vec<String> = Severity::ALL
+            .into_iter()
+            .filter_map(|severity| {
+                let count = record.count(severity);
+
+                (count > 0).then(|| format!("{count} {}", severity.as_str()))
+            })
+            .collect();
+        let _ = write!(
+            text,
+            "\nReview recorded: {} has {}.",
+            record.lens.as_str(),
+            counts.join(", ")
+        );
+    }
+    if !record.still_open.is_empty() {
+        let open: Vec<String> = record
+            .still_open
+            .iter()
+            .map(|task| format!("#{task}"))
+            .collect();
+        let _ = write!(
+            text,
+            "\nStill open from earlier reviews: {}.",
+            joined(&open)
+        );
+    }
+    let proposed: Vec<String> = record
+        .findings
+        .iter()
+        .filter_map(|finding| match finding.outcome {
+            Outcome::Proposed(task) => Some(format!("#{task}")),
+            Outcome::Filed(_) | Outcome::StillOpen(_) => None,
+        })
+        .collect();
+    if !proposed.is_empty() {
+        let _ = write!(
+            text,
+            "\nDecisions for the owner, under Waiting on you: {}.",
+            joined(&proposed)
+        );
+    }
 }
 
 /// Returns the answer of `release_task`.

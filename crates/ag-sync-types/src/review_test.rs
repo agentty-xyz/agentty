@@ -1,13 +1,15 @@
 use serde_json::json;
 
+use crate::health::BoardHealth;
 use crate::limit::{
-    REVIEW_COMMIT_MAX_CHARS, REVIEW_COMMITS_MAX, REVIEW_FINDINGS_MAX, REVIEW_SCOPE_MAX_CHARS,
-    REVIEW_STILL_OPEN_MAX, TITLE_MAX_CHARS,
+    REVIEW_COMMIT_MAX_CHARS, REVIEW_COMMITS_MAX, REVIEW_FINDINGS_MAX,
+    REVIEW_PROPOSAL_TEXT_MAX_CHARS, REVIEW_PROPOSALS_MAX, REVIEW_SCOPE_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use crate::model::TaskKind;
 use crate::review::{
-    Commit, Finding, Lens, Outcome, ReviewRecord, ReviewSchedule, ReviewTask, Schedule,
-    ScheduleEdit, Severity, check_finish, check_schedule, is_due, next_due, preset, sort,
+    Commit, Finding, Lens, Outcome, Proposal, ProposalKind, Report, ReviewRecord, ReviewSchedule,
+    ReviewTask, Schedule, ScheduleEdit, Severity, check_finish, check_schedule, is_due, next_due,
+    preset, sort,
 };
 
 /// Result type for tests.
@@ -40,6 +42,7 @@ fn finding(title: &str) -> Finding {
 fn record() -> ReviewRecord {
     ReviewRecord {
         at_ms: 9_000,
+        board: None,
         clean: false,
         commits: vec![Commit {
             commit: "4ba12ca42".to_owned(),
@@ -48,20 +51,33 @@ fn record() -> ReviewRecord {
         findings: vec![finding("An advisory affects the parser")],
         lens: Lens::Security,
         still_open: vec![12],
-        task: 40,
+        task: Some(40),
     }
 }
 
-fn clean_record() -> ReviewRecord {
-    ReviewRecord {
-        clean: true,
-        findings: Vec::new(),
-        ..record()
+fn report() -> Report {
+    Report {
+        commits: vec![Commit {
+            commit: "4ba12ca42".to_owned(),
+            repository: "octocat/hello".to_owned(),
+        }],
+        findings: vec![finding("An advisory affects the parser")],
+        proposals: Vec::new(),
     }
 }
 
-fn finish(record: &ReviewRecord) -> Result<Option<ReviewRecord>, String> {
-    check_finish(40, TaskKind::Review, Some(record), None)
+fn proposal(kind: ProposalKind, milestone: Option<u64>) -> Proposal {
+    Proposal {
+        kind,
+        milestone,
+        severity: Severity::High,
+        text: "Split the milestone in two.".to_owned(),
+        title: "Split M7".to_owned(),
+    }
+}
+
+fn finish(report: &Report) -> Result<Option<Report>, String> {
+    check_finish(40, TaskKind::Review, Some(report), None)
 }
 
 #[test]
@@ -290,7 +306,7 @@ fn the_next_review_counts_from_the_last_one_and_never_backfills() {
 }
 
 #[test]
-fn finishing_a_review_without_a_record_is_refused() {
+fn finishing_a_review_without_a_report_is_refused() {
     // Act
     let checked = check_finish(40, TaskKind::Review, None, None);
 
@@ -298,8 +314,8 @@ fn finishing_a_review_without_a_record_is_refused() {
     assert_eq!(
         checked,
         Err(
-            "record must be set to finish review #40: say what the review found, or that the lens \
-             is clean"
+            "review must be set to finish review #40: say what the review found, or give an empty \
+             review for a clean lens"
                 .to_owned()
         )
     );
@@ -308,11 +324,11 @@ fn finishing_a_review_without_a_record_is_refused() {
 #[test]
 fn finishing_a_review_with_a_pull_request_is_refused() {
     // Act
-    let checked = check_finish(40, TaskKind::Review, Some(&record()), Some(PULL));
-    let report = check_finish(
+    let checked = check_finish(40, TaskKind::Review, Some(&report()), Some(PULL));
+    let kept = check_finish(
         40,
         TaskKind::Review,
-        Some(&record()),
+        Some(&report()),
         Some("https://example.com/report"),
     );
 
@@ -325,11 +341,11 @@ fn finishing_a_review_with_a_pull_request_is_refused() {
                 .to_owned()
         )
     );
-    assert_eq!(report, Ok(Some(record())));
+    assert_eq!(kept, Ok(Some(report())));
 }
 
 #[test]
-fn only_a_review_takes_a_record() {
+fn only_a_review_takes_a_report() {
     // Arrange
     let kinds = [
         TaskKind::Task,
@@ -340,14 +356,14 @@ fn only_a_review_takes_a_record() {
 
     for kind in kinds {
         // Act
-        let with = check_finish(40, kind, Some(&record()), None);
+        let with = check_finish(40, kind, Some(&report()), None);
         let without = check_finish(40, kind, None, Some(PULL));
 
         // Assert
         assert_eq!(
             with,
             Err(format!(
-                "record is for a review only, and #40 is a {}: finish it without record",
+                "review is for a review only, and #40 is a {}: finish it without review",
                 kind.as_str()
             ))
         );
@@ -356,63 +372,34 @@ fn only_a_review_takes_a_record() {
 }
 
 #[test]
-fn a_clean_record_carries_no_findings_and_a_record_with_findings_is_not_clean() {
+fn an_empty_report_is_a_clean_lens_and_a_proposed_finding_is_refused() {
     // Arrange
-    let dirty_and_clean = ReviewRecord {
-        clean: true,
-        ..record()
-    };
-    let empty_and_dirty = ReviewRecord {
-        clean: false,
-        findings: Vec::new(),
-        ..record()
+    let proposed = Report {
+        findings: vec![Finding {
+            outcome: Outcome::Proposed(9),
+            ..finding("A reorder")
+        }],
+        ..Report::default()
     };
 
     // Act
-    let clean = finish(&clean_record());
-    let contradicting = finish(&dirty_and_clean);
-    let empty = finish(&empty_and_dirty);
+    let clean = finish(&Report::default());
+    let refused = finish(&proposed);
 
     // Assert
-    assert_eq!(clean, Ok(Some(clean_record())));
+    assert_eq!(clean, Ok(Some(Report::default())));
     assert_eq!(
-        contradicting,
+        refused,
         Err(
-            "record.clean must be false when the record lists findings: a clean review finds \
-             nothing"
-                .to_owned()
-        )
-    );
-    assert_eq!(
-        empty,
-        Err(
-            "record.clean must be true when the record lists no findings: record a clean lens as \
-             clean"
+            "review.findings: finding 1 is proposed, which only a proposal is: list it in \
+             review.proposals"
                 .to_owned()
         )
     );
 }
 
 #[test]
-fn a_record_made_for_another_task_is_refused() {
-    // Arrange
-    let other = ReviewRecord {
-        task: 41,
-        ..record()
-    };
-
-    // Act
-    let checked = finish(&other);
-
-    // Assert
-    assert_eq!(
-        checked,
-        Err("record.task must be 40, the review that finishes, and it is 41".to_owned())
-    );
-}
-
-#[test]
-fn a_record_outside_its_limits_is_refused_naming_the_field() {
+fn a_report_outside_its_limits_is_refused_naming_the_field() {
     // Arrange
     let findings = (0..=REVIEW_FINDINGS_MAX)
         .map(|position| finding(&format!("Finding {position}")))
@@ -423,63 +410,71 @@ fn a_record_outside_its_limits_is_refused_naming_the_field() {
     };
     let cases = [
         (
-            ReviewRecord {
+            Report {
                 findings,
-                ..record()
+                ..report()
             },
-            "record.findings must list at most 50 entries".to_owned(),
+            "review.findings must list at most 50 entries".to_owned(),
         ),
         (
-            ReviewRecord {
-                still_open: vec![1; REVIEW_STILL_OPEN_MAX + 1],
-                ..record()
+            Report {
+                findings: vec![finding("Fine"); REVIEW_FINDINGS_MAX],
+                proposals: vec![proposal(ProposalKind::Cancel, Some(2))],
+                ..report()
             },
-            "record.still_open must list at most 100 entries".to_owned(),
+            "review.findings must list at most 50 entries".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
+                proposals: vec![proposal(ProposalKind::Cancel, Some(2)); REVIEW_PROPOSALS_MAX + 1],
+                ..Report::default()
+            },
+            "review.proposals must list at most 5 entries".to_owned(),
+        ),
+        (
+            Report {
                 commits: vec![commit("abc", "octocat/hello"); REVIEW_COMMITS_MAX + 1],
-                ..record()
+                ..report()
             },
-            "record.commits must list at most 20 entries".to_owned(),
+            "review.commits must list at most 20 entries".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
                 findings: vec![finding(" \n ")],
-                ..record()
+                ..report()
             },
-            "record.findings: title of finding 1 must be 1 to 200 characters".to_owned(),
+            "review.findings: title of finding 1 must be 1 to 200 characters".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
                 findings: vec![finding("Fine"), finding(&"x".repeat(TITLE_MAX_CHARS + 1))],
-                ..record()
+                ..report()
             },
-            "record.findings: title of finding 2 must be 1 to 200 characters".to_owned(),
+            "review.findings: title of finding 2 must be 1 to 200 characters".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
                 commits: vec![commit("", "octocat/hello")],
-                ..record()
+                ..report()
             },
-            "record.commits: commit 1 must be 1 to 64 characters".to_owned(),
+            "review.commits: commit 1 must be 1 to 64 characters".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
                 commits: vec![commit(
                     &"a".repeat(REVIEW_COMMIT_MAX_CHARS + 1),
                     "octocat/hello",
                 )],
-                ..record()
+                ..report()
             },
-            "record.commits: commit 1 must be 1 to 64 characters".to_owned(),
+            "review.commits: commit 1 must be 1 to 64 characters".to_owned(),
         ),
         (
-            ReviewRecord {
+            Report {
                 commits: vec![commit("abc", " ")],
-                ..record()
+                ..report()
             },
-            "record.commits: repository of commit 1 must be 1 to 200 characters".to_owned(),
+            "review.commits: repository of commit 1 must be 1 to 200 characters".to_owned(),
         ),
     ];
 
@@ -493,9 +488,60 @@ fn a_record_outside_its_limits_is_refused_naming_the_field() {
 }
 
 #[test]
-fn a_record_at_its_limits_is_kept_with_its_text_cleaned() {
+fn a_proposal_outside_its_text_or_its_milestone_rule_is_refused_naming_the_field() {
     // Arrange
-    let full = ReviewRecord {
+    let with_proposal = |proposal: Proposal| Report {
+        proposals: vec![proposal],
+        ..Report::default()
+    };
+    let cases = [
+        (
+            with_proposal(Proposal {
+                text: " ".to_owned(),
+                ..proposal(ProposalKind::Cancel, Some(2))
+            }),
+            "review.proposals: text of proposal 1 must be 1 to 1000 characters".to_owned(),
+        ),
+        (
+            with_proposal(Proposal {
+                title: String::new(),
+                ..proposal(ProposalKind::Cancel, Some(2))
+            }),
+            "review.proposals: title of proposal 1 must be 1 to 200 characters".to_owned(),
+        ),
+        (
+            with_proposal(proposal(ProposalKind::NewMilestone, Some(2))),
+            "review.proposals: milestone of proposal 1 must be left out: a new milestone goes in \
+             the review's home milestone"
+                .to_owned(),
+        ),
+        (
+            with_proposal(proposal(ProposalKind::Reorder, None)),
+            "review.proposals: milestone of proposal 1 must name the milestone it concerns: its \
+             number, from 1"
+                .to_owned(),
+        ),
+        (
+            with_proposal(proposal(ProposalKind::Priority, Some(0))),
+            "review.proposals: milestone of proposal 1 must name the milestone it concerns: its \
+             number, from 1"
+                .to_owned(),
+        ),
+    ];
+
+    for (case, expected) in cases {
+        // Act
+        let checked = finish(&case);
+
+        // Assert
+        assert_eq!(checked, Err(expected));
+    }
+}
+
+#[test]
+fn a_report_at_its_limits_is_kept_with_its_text_cleaned() {
+    // Arrange
+    let full = Report {
         commits: vec![
             Commit {
                 commit: "a".repeat(REVIEW_COMMIT_MAX_CHARS),
@@ -503,17 +549,23 @@ fn a_record_at_its_limits_is_kept_with_its_text_cleaned() {
             };
             REVIEW_COMMITS_MAX
         ],
-        findings: vec![finding(&"x".repeat(TITLE_MAX_CHARS)); REVIEW_FINDINGS_MAX],
-        still_open: vec![1; REVIEW_STILL_OPEN_MAX],
-        ..record()
+        findings: vec![finding(&"x".repeat(TITLE_MAX_CHARS)); REVIEW_FINDINGS_MAX - 1],
+        proposals: vec![Proposal {
+            text: "y".repeat(REVIEW_PROPOSAL_TEXT_MAX_CHARS),
+            ..proposal(ProposalKind::Cancel, Some(2))
+        }],
     };
-    let messy = ReviewRecord {
+    let messy = Report {
         commits: vec![Commit {
             commit: " 4ba12ca42\n".to_owned(),
             repository: "\toctocat/hello ".to_owned(),
         }],
         findings: vec![finding("  An advisory\naffects the parser\t")],
-        ..record()
+        proposals: vec![Proposal {
+            text: "  Split\nthe milestone\n\n\nin two.  ".to_owned(),
+            title: " Split\tM7 \n".to_owned(),
+            ..proposal(ProposalKind::NewMilestone, None)
+        }],
     };
 
     // Act
@@ -522,24 +574,131 @@ fn a_record_at_its_limits_is_kept_with_its_text_cleaned() {
 
     // Assert
     assert_eq!(kept, Ok(Some(full)));
-    assert_eq!(cleaned, Ok(Some(record())));
+    assert_eq!(
+        cleaned,
+        Ok(Some(Report {
+            proposals: vec![Proposal {
+                text: "Split\nthe milestone\n\n\nin two.".to_owned(),
+                ..proposal(ProposalKind::NewMilestone, None)
+            }],
+            ..report()
+        }))
+    );
 }
 
 #[test]
-fn a_record_leaves_out_what_it_does_not_hold() -> TestResult {
+fn a_record_is_clean_only_when_the_report_holds_nothing() {
+    // Arrange
+    let reported = Report {
+        proposals: vec![proposal(ProposalKind::Reorder, Some(4))],
+        ..report()
+    };
+
+    // Act
+    let clean = Report::default().record(Lens::Docs, 40, 9_000, vec![12], &[]);
+    let found = reported.record(Lens::Security, 40, 9_000, vec![12], &[77]);
+
+    // Assert
+    assert_eq!(
+        clean,
+        ReviewRecord {
+            at_ms: 9_000,
+            board: None,
+            clean: true,
+            commits: Vec::new(),
+            findings: Vec::new(),
+            lens: Lens::Docs,
+            still_open: vec![12],
+            task: Some(40),
+        }
+    );
+    assert_eq!(
+        found,
+        ReviewRecord {
+            findings: vec![
+                finding("An advisory affects the parser"),
+                Finding {
+                    outcome: Outcome::Proposed(77),
+                    severity: Severity::High,
+                    title: "Split M7".to_owned(),
+                },
+            ],
+            ..record()
+        }
+    );
+    assert_eq!(found.count(Severity::High), 1);
+    assert_eq!(found.count(Severity::Medium), 1);
+    assert_eq!(found.count(Severity::Low), 0);
+}
+
+#[test]
+fn the_daily_board_record_holds_the_board_and_no_task() {
+    // Arrange
+    let board = BoardHealth {
+        stale_claims: 2,
+        ..BoardHealth::default()
+    };
+
+    // Act
+    let daily = ReviewRecord::of_board(board.clone(), 9_000);
+
+    // Assert
+    assert_eq!(daily.lens, Lens::Board);
+    assert_eq!(daily.task, None);
+    assert_eq!(daily.board, Some(board));
+    assert!(daily.clean);
+    assert_eq!(daily.findings, Vec::new());
+}
+
+#[test]
+fn proposals_name_their_kind_and_the_question_they_ask() -> TestResult {
+    // Act
+    let names = ProposalKind::ALL.map(ProposalKind::as_str);
+    let json = serde_json::to_value(ProposalKind::ALL)?;
+    let questions = ProposalKind::ALL.map(ProposalKind::question);
+
+    // Assert
+    assert_eq!(names, ["new_milestone", "reorder", "cancel", "priority"]);
+    assert_eq!(json, json!(names));
+    assert!(
+        questions
+            .iter()
+            .all(|question| question.starts_with("Decide"))
+    );
+    assert_eq!(
+        serde_json::from_value::<[ProposalKind; 4]>(json)?,
+        ProposalKind::ALL
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_record_and_a_report_leave_out_what_they_do_not_hold() -> TestResult {
     // Arrange
     let bare = ReviewRecord {
+        at_ms: 9_000,
+        board: None,
+        clean: true,
         commits: Vec::new(),
+        findings: Vec::new(),
+        lens: Lens::Security,
         still_open: Vec::new(),
-        ..clean_record()
+        task: Some(40),
     };
 
     // Act
     let full_json = serde_json::to_value(record())?;
     let bare_json = serde_json::to_value(&bare)?;
     let read: ReviewRecord = serde_json::from_value(json!({
-        "at_ms": 9_000, "clean": true, "lens": "docs", "task": 40
+        "at_ms": 9_000, "clean": true, "lens": "docs"
     }))?;
+    let empty_report = serde_json::to_value(Report::default())?;
+    let read_report: Report = serde_json::from_value(json!({}))?;
+    let full_report = serde_json::to_value(Report {
+        proposals: vec![proposal(ProposalKind::Priority, Some(3))],
+        ..Report::default()
+    })?;
 
     // Assert
     assert_eq!(
@@ -566,10 +725,23 @@ fn a_record_leaves_out_what_it_does_not_hold() -> TestResult {
         read,
         ReviewRecord {
             lens: Lens::Docs,
+            task: None,
             ..bare
         }
     );
     assert_eq!(serde_json::from_value::<ReviewRecord>(full_json)?, record());
+    assert_eq!(empty_report, json!({}));
+    assert_eq!(read_report, Report::default());
+    assert_eq!(
+        full_report,
+        json!({ "proposals": [{
+            "kind": "priority",
+            "milestone": 3,
+            "severity": "high",
+            "text": "Split the milestone in two.",
+            "title": "Split M7"
+        }] })
+    );
 
     Ok(())
 }

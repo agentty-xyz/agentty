@@ -5,7 +5,7 @@
 
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::model::{EventKind, MilestoneStatus, TaskKind};
-use ag_sync_types::review::{Lens, ReviewSchedule, ReviewTask, Schedule};
+use ag_sync_types::review::{Lens, Report, ReviewSchedule, ReviewTask, Schedule};
 
 use super::support_test::{TestResult, admin, at, claim, create_tasks, key, seed};
 use crate::clock::test_support::TEST_NOW_MS;
@@ -42,6 +42,7 @@ fn schedule(lens: Lens, milestone: u64) -> Schedule {
 /// delta counts from `since_seq` and `since_ms`.
 fn request(brief: &str, since_seq: u64, since_ms: u64) -> Request {
     Request {
+        board: None,
         brief: brief.to_owned(),
         since_ms,
         since_seq,
@@ -98,7 +99,7 @@ async fn finish(store: &dyn Store, number: u64, at_ms: u64) -> TestResult<u64> {
             number,
             SecretHash::of(&format!("clm_{number}")),
             &hubot(),
-            Finish::new("Reviewed", None)?,
+            Finish::new("Reviewed", None)?.with_review(Some(Report::default())),
             at_ms,
         )
         .await?;

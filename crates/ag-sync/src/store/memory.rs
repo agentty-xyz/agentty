@@ -21,7 +21,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
-use ag_sync_types::review::{self as schedules, Lens, ReviewSchedule, Schedule};
+use ag_sync_types::review::{self as schedules, Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use ag_sync_types::worker::WorkerReport;
@@ -45,7 +45,7 @@ use crate::domain::notice::{
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request, Reviewed};
+use crate::domain::review::{Due, Facts, Outcome, Request, Reviewed, Standing};
 use crate::domain::roster::{self, RosterMember};
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -1121,6 +1121,47 @@ impl Store for MemoryStore {
         Ok(ledger.review_schedules.clone())
     }
 
+    async fn review_records(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        limit: usize,
+    ) -> Result<Vec<ReviewRecord>, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .ledger(project)?
+            .review_records
+            .iter()
+            .rev()
+            .filter(|record| record.lens == lens)
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    async fn review_standing(&self, project: &ProjectAccess) -> Result<Vec<Standing>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+
+        Ok(Lens::ALL
+            .into_iter()
+            .filter_map(|lens| {
+                let latest = ledger
+                    .review_records
+                    .iter()
+                    .rev()
+                    .find(|record| record.lens == lens)?;
+
+                Some(Standing {
+                    latest: latest.clone(),
+                    lens,
+                    open: ledger.lens_open_tasks(lens).into_iter().collect(),
+                })
+            })
+            .collect())
+    }
+
     async fn due_reviews(&self, now_ms: u64, limit: usize) -> Result<Vec<Due>, SyncError> {
         let state = self.state();
         let mut due: Vec<Due> = state
@@ -1173,6 +1214,11 @@ impl Store for MemoryStore {
             if skipped != Outcome::NotDue
                 && let Some(kept) = &current
             {
+                if let (Outcome::Computed, Some(board)) = (&skipped, &request.board) {
+                    ledger
+                        .review_records
+                        .push(ReviewRecord::of_board(board.clone(), now_ms));
+                }
                 ledger.keep_review_schedule(review::advance(kept, now_ms));
             }
 
@@ -1767,6 +1813,30 @@ impl Store for MemoryStore {
             .collect();
         checkpoint::check_finish(&task, &produced, &finish)?;
         finish.check_spike(&task)?;
+        let review = finish.check_review(&task)?;
+        let planned = review
+            .as_ref()
+            .map(|report| {
+                let needs = review::needs(report);
+                let facts = Facts {
+                    milestones: needs
+                        .milestones
+                        .iter()
+                        .filter_map(|found| {
+                            ledger.milestone(*found).map(|kept| (*found, kept.clone()))
+                        })
+                        .collect(),
+                    produced: produced.clone(),
+                    statuses: needs
+                        .tasks
+                        .iter()
+                        .filter_map(|other| ledger.status_of(*other).map(|status| (*other, status)))
+                        .collect(),
+                };
+
+                review::plan(&task, report, &facts, at_ms)
+            })
+            .transpose()?;
         let confirmed = finish.confirms(&task)?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             link::check_result(&ledger.links_of(number), finish.result_url.as_deref())?;
@@ -1778,6 +1848,26 @@ impl Store for MemoryStore {
             checkpoint::rewire(number, &open, &ledger.open_graph().edges)?
         };
         task.check_gate(&project.project.key, When::AtLanding)?;
+        if let (Some(report), Some(plan)) = (review, planned) {
+            let earlier = ledger.lens_open_tasks(plan.lens);
+            let proposed: Vec<u64> = plan
+                .proposals
+                .into_iter()
+                .map(|proposal| ledger.insert(proposal))
+                .collect();
+            let still_open = review::still_open(&earlier, &report);
+            ledger
+                .review_records
+                .push(report.record(plan.lens, number, at_ms, still_open, &proposed));
+            ledger.append(
+                Subject::task(number),
+                EventKind::ReviewRecorded,
+                actor,
+                session.clone(),
+                Some(plan.lens.as_str().to_owned()),
+                at_ms,
+            );
+        }
         let summary = finish.summary.clone();
         ledger.close(number, TaskStatus::Done, &finish, confirmed, at_ms);
         ledger.append(
@@ -2573,6 +2663,7 @@ impl State {
             links: HashMap::new(),
             events: Vec::new(),
             ideas: Vec::new(),
+            review_records: Vec::new(),
             review_schedules: Vec::new(),
             runs: BTreeMap::new(),
             invitations: Vec::new(),
@@ -2674,6 +2765,8 @@ pub(super) struct Ledger {
     pub(super) claims: HashMap<u64, LiveClaim>,
     /// Its standing decisions, ordered by topic.
     pub(super) decisions: Vec<StandingDecision>,
+    /// Its review records, oldest first.
+    pub(super) review_records: Vec<ReviewRecord>,
     /// Its review schedules, ordered by lens.
     pub(super) review_schedules: Vec<ReviewSchedule>,
     /// Every task's dependencies.
@@ -2893,6 +2986,17 @@ impl Ledger {
                 })
             })
             .max_by_key(|reviewed| reviewed.seq)
+    }
+
+    /// Returns the tasks that the findings of the lens's records name and
+    /// that are still open.
+    fn lens_open_tasks(&self, lens: Lens) -> BTreeSet<u64> {
+        self.review_records
+            .iter()
+            .filter(|record| record.lens == lens)
+            .flat_map(|record| record.findings.iter().map(|finding| finding.outcome.task()))
+            .filter(|task| self.status_of(*task) == Some(TaskStatus::Open))
+            .collect()
     }
 
     /// Returns whether a review of `lens` is open.

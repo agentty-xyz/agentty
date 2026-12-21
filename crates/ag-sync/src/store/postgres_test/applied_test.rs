@@ -19,7 +19,7 @@ use crate::store::postgres::store::MIGRATOR;
 /// byte in a migration, or a migration that replaces one, fails here before it
 /// can reach such a database. Add the line of a new migration; never change
 /// one.
-const PINNED: [(i64, &str); 8] = [
+const PINNED: [(i64, &str); 9] = [
     (1, "38b9afc7e2cc0330d6949088888de9f22343e40ee8fc37de4ba9c42842238ba26a5dec4e30c4a3406a8f20a6a9eb9907"),
     (2, "53eef0cb518c7c764cbec2ffb50af17bbe9fe553631e43e364cb0557fea15426945f70bc5b8765ba8e9dcc15abb0c4e6"),
     (3, "90ae0cac0fb4bc916416257e1e7d5a9299929c3458515da0f6084ebe65f5d332994ecbea557dd729387b97e0dadb233b"),
@@ -28,6 +28,7 @@ const PINNED: [(i64, &str); 8] = [
     (6, "3617a4aa9019a9a06cb1cd2fd054fc34a4a785e5d0b531e60ac9fe9a528699e8f189bc6c2ad7e38536c9ecc5f6b79431"),
     (7, "63a9fd4245b632e928e4993df903d8baf6dbe984dbea9eb9ea813289adbf3f35094560b591b1edbd3cb50e5da56724df"),
     (8, "0d89cebf85a09e55577eab1ae5e25e347842ea614f58730884b77a13cf7e2c139d9a1279c68ad9b0034c1297f0c5b6bd"),
+    (9, "c31f62a65bf708c15a32b3caac2cb01f479f137a77e1465c7a1e16a7027e9d7515cd5469e9a14a9396ba9e687a1f805d"),
 ];
 
 #[test]

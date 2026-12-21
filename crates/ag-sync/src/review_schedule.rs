@@ -17,6 +17,7 @@ use crate::domain::refusal::SyncError;
 use crate::domain::review::{Due, Outcome, Request};
 use crate::domain::review_brief::{self, CLOSED_READ, EVENTS_READ, Input};
 use crate::domain::task::Staleness;
+use crate::service::SyncService;
 use crate::store::Store;
 
 /// How many due schedules one read takes.
@@ -53,17 +54,23 @@ pub struct Worker {
     /// How long a round that the store interrupted waits before it runs
     /// again.
     retry_after: Duration,
+    /// Reads how the board reads, which the board lens records.
+    service: Arc<SyncService>,
     store: Arc<dyn Store>,
 }
 
 impl Worker {
     /// Returns a worker that files the due reviews of `store`, reading time
-    /// from `clock`, and runs again `retry_after` after a round the store
-    /// interrupted.
-    pub fn new((store, clock): (Arc<dyn Store>, Arc<dyn Clock>), retry_after: Duration) -> Self {
+    /// from `clock` and the board's health from `service`, and runs again
+    /// `retry_after` after a round the store interrupted.
+    pub fn new(
+        (store, clock, service): (Arc<dyn Store>, Arc<dyn Clock>, Arc<SyncService>),
+        retry_after: Duration,
+    ) -> Self {
         Self {
             clock,
             retry_after,
+            service,
             store,
         }
     }
@@ -145,7 +152,8 @@ impl Worker {
 
     /// Returns what the filing of `due` carries: the delta since the lens's
     /// last review, read from the project, and the point it counts from. The
-    /// board lens files no task and reads nothing.
+    /// board lens files no task: it carries how the board reads now, which
+    /// the store records.
     ///
     /// # Errors
     ///
@@ -156,6 +164,7 @@ impl Worker {
         let lens = due.schedule.lens;
         if lens == Lens::Board {
             return Ok(Request {
+                board: Some(self.service.board_health(access).await?),
                 brief: String::new(),
                 since_ms,
                 since_seq,
@@ -175,8 +184,15 @@ impl Worker {
             .iter()
             .map(|entry| (entry.milestone.number, entry.milestone.title.clone()))
             .collect();
+        let commits = self
+            .store
+            .review_records(access, lens, 1)
+            .await?
+            .pop()
+            .map_or_else(Vec::new, |latest| latest.commits);
         let brief = review_brief::brief(&Input {
             closed: &overview.closed,
+            commits: &commits,
             events: &changes.events,
             last: due.last,
             lens,
@@ -186,6 +202,7 @@ impl Worker {
         });
 
         Ok(Request {
+            board: None,
             brief,
             since_seq,
             since_ms,
