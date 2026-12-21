@@ -700,7 +700,7 @@ async fn finish_the_last_task(harness: &Harness, title: &str) -> TestResult<u64>
             &octocat(),
             created.task.number,
             &created.claim_id.unwrap_or_default(),
-            ("Done", None, false),
+            ("Done", None, false, None),
             None,
         )
         .await?;

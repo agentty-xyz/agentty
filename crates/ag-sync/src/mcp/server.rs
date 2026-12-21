@@ -22,7 +22,7 @@ use super::tool::{
     EditDependenciesArguments, EditKindArguments, EditLinksArguments, EditMilestoneArguments,
     EditMilestoneDependenciesArguments, EditRepositoriesArguments, FinishArguments,
     GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
-    MoveMilestoneArguments, NoteArguments, RecordInputArguments, ReleaseArguments,
+    MoveMilestoneArguments, NoteArguments, OutcomeArgument, RecordInputArguments, ReleaseArguments,
     ReportWorkerArguments, SearchArguments, SearchState, SetMilestoneArguments,
     SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
     UnblockArguments,
@@ -730,6 +730,7 @@ impl SyncMcp {
                     &arguments.summary,
                     arguments.result_url.as_deref(),
                     arguments.nothing_needed,
+                    arguments.outcome.map(OutcomeArgument::outcome),
                 ),
                 Some(&arguments.criteria_met),
             )

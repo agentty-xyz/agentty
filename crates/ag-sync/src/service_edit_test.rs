@@ -749,7 +749,7 @@ async fn a_follow_up_names_the_closed_task_it_follows_and_the_runway_reads_the_o
             &octocat(),
             1,
             &held.claim_id.unwrap_or_default(),
-            ("Reconnected", None, false),
+            ("Reconnected", None, false, None),
             None,
         )
         .await?;
@@ -812,7 +812,7 @@ async fn a_milestone_read_shows_closed_tasks_even_when_open_ones_fill_the_group(
             &octocat(),
             1,
             &held.claim_id.unwrap_or_default(),
-            ("Done", None, false),
+            ("Done", None, false, None),
             None,
         )
         .await?;

@@ -1525,6 +1525,7 @@ impl Store for MemoryStore {
             .map(|produced| (produced.number, produced.status))
             .collect();
         checkpoint::check_finish(&task, &produced, &finish)?;
+        finish.check_spike(&task)?;
         let confirmed = finish.confirms(&task)?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             link::check_result(&ledger.links_of(number), finish.result_url.as_deref())?;
@@ -3349,6 +3350,7 @@ impl Ledger {
             task.status = status;
             task.criteria_confirmed = confirmed;
             task.result_url.clone_from(&finish.result_url);
+            task.spike_outcome = finish.outcome;
             task.summary = Some(finish.summary.clone());
         }
     }

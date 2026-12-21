@@ -290,6 +290,10 @@ pub struct FinishTask {
     /// out, or `None`, it confirms nothing and refuses nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criteria_met: Option<Vec<u64>>,
+    /// What a spike found out, which finishing one needs and no other kind
+    /// takes; see [`ag_sync_types::model::Task::spike_outcome`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<ag_sync_types::model::SpikeOutcome>,
     /// See [`ag_sync_types::model::Task::result_url`].
     #[serde(default)]
     pub result_url: Option<String>,

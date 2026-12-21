@@ -1,7 +1,8 @@
+use ag_sync_types::model::SpikeOutcome;
 use ag_sync_types::worker::MemoryPressure;
 use serde_json::{Value, json};
 
-use super::{ReportWorkerArguments, free_slot_rule, tools};
+use super::{OutcomeArgument, ReportWorkerArguments, free_slot_rule, tools};
 use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// A tool's name and its read-only, destructive, and open-world hints.
@@ -1099,5 +1100,31 @@ fn the_arguments_of_report_worker_make_the_report_they_name() {
         bare.map(|bare| (bare.repositories, bare.disk_floor_gb))
             .ok(),
         Some((Vec::new(), None))
+    );
+}
+
+#[test]
+fn each_outcome_argument_names_its_spike_outcome() {
+    // Arrange
+    let names = ["confirmed", "refuted", "inconclusive"];
+
+    // Act
+    let outcomes: Vec<SpikeOutcome> = names
+        .iter()
+        .map(|name| {
+            serde_json::from_value::<OutcomeArgument>(json!(name))
+                .expect("a named outcome parses")
+                .outcome()
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            SpikeOutcome::Confirmed,
+            SpikeOutcome::Refuted,
+            SpikeOutcome::Inconclusive,
+        ]
     );
 }

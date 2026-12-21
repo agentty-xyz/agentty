@@ -377,7 +377,12 @@ async fn the_status_bounds_stale_and_active_tasks_apart() -> TestResult {
             &octocat(),
             stale + 2,
             &finished.claim_id,
-            ("Shipped", Some("https://github.com/acme/app/pull/9"), false),
+            (
+                "Shipped",
+                Some("https://github.com/acme/app/pull/9"),
+                false,
+                None,
+            ),
             None,
         )
         .await?;
@@ -1783,7 +1788,7 @@ async fn a_created_task_lists_the_open_tasks_close_in_meaning_and_is_never_refus
             &octocat(),
             1,
             &held.claim_id.unwrap_or_default(),
-            ("Done", None, false),
+            ("Done", None, false, None),
             None,
         )
         .await?;
@@ -2344,7 +2349,7 @@ async fn a_claim_says_what_it_waits_on_and_a_finish_what_it_made_ready() -> Test
             &octocat(),
             2,
             &waiting.claim_id,
-            ("Built", None, false),
+            ("Built", None, false, None),
             None,
         )
         .await?;
@@ -2477,7 +2482,12 @@ async fn agents_create_claim_note_finish_and_release() -> TestResult {
             &octocat(),
             1,
             &claim_id,
-            ("Added search", Some("https://example.com/pull/1"), false),
+            (
+                "Added search",
+                Some("https://example.com/pull/1"),
+                false,
+                None,
+            ),
             None,
         )
         .await?;
@@ -2586,7 +2596,14 @@ async fn agent_input_is_validated_before_the_store() -> TestResult {
         .add_note(project, &octocat(), 1, &claim_id, " ")
         .await;
     let empty_summary = service
-        .finish_task(project, &octocat(), 1, &claim_id, ("", None, false), None)
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &claim_id,
+            ("", None, false, None),
+            None,
+        )
         .await;
     let long_release = service
         .release_task(project, &octocat(), 1, &claim_id, Some(&long_note))
@@ -2967,6 +2984,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
     };
     let finish = |claim_id: &str| FinishTask {
         criteria_met: None,
+        outcome: None,
         actor: actor(),
         claim_id: claim_id.to_owned(),
         result_url: Some("https://github.com/acme/app/pull/1".to_owned()),
@@ -3061,6 +3079,7 @@ async fn the_holders_use_cases_need_an_actor_and_a_project() -> TestResult {
     };
     let finish = FinishTask {
         criteria_met: None,
+        outcome: None,
         actor: anonymous.clone(),
         claim_id: held.claim_id.clone(),
         result_url: None,
@@ -3407,7 +3426,7 @@ async fn a_checkpoints_finish_answers_what_it_produced_and_the_context_lists_che
             &octocat(),
             11,
             &held.claim_id.unwrap_or_default(),
-            ("Planned", None, false),
+            ("Planned", None, false, None),
             None,
         )
         .await?;
@@ -3619,7 +3638,7 @@ async fn a_finished_task_names_no_dependent_ready_that_waits_on_a_milestone() ->
             &octocat(),
             2,
             &claim.claim_id,
-            ("Fixed.", None, false),
+            ("Fixed.", None, false, None),
             None,
         )
         .await?;
@@ -3734,7 +3753,7 @@ async fn every_write_that_may_change_a_tasks_text_wakes_the_embedder() -> TestRe
             &octocat(),
             held.task.number,
             held.claim_id.as_deref().unwrap_or_default(),
-            ("Done", None, false),
+            ("Done", None, false, None),
             None,
         )
         .await?;

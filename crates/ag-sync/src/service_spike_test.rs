@@ -1,12 +1,12 @@
 //! Use cases that file and change spikes, over the in-memory store.
 
 use ag_sync_types::human_input::Forecast;
-use ag_sync_types::model::{Spike, TaskKind};
+use ag_sync_types::model::{MilestoneStatus, Spike, SpikeOutcome, TaskKind};
 use ag_sync_types::spike::{Draft, Edit};
 
 use super::test_support::{Harness, actor, hubot, octocat};
 use super::{PlannedRequest, TaskRequest};
-use crate::body::CreateTask;
+use crate::body::{CreateTask, FinishTask};
 use crate::domain::refusal::{Refusal, SyncError};
 
 /// Result type of the suite.
@@ -287,6 +287,148 @@ async fn a_spikes_time_box_is_edited_and_its_kind_is_not() -> TestResult {
     );
     assert!(
         message(to_a_spike).is_some_and(|text| text.starts_with("kind cannot be changed to spike"))
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_spike_is_finished_with_its_outcome_and_findings_after_its_follow_ups() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(project, &octocat(), &spike_request("Try the pool"))
+        .await?;
+    let first = service
+        .claim_task(project, &octocat(), 1, Some("api"), false, None)
+        .await?
+        .claim_id;
+    let follow_up = TaskRequest {
+        acceptance_criteria: vec!["It works".to_owned()],
+        follows_up: Some(1),
+        human_input: Some(Forecast::none()),
+        kind: TaskKind::Task,
+        spike: Draft::default(),
+        ..spike_request("Adopt the pool")
+    };
+    service.create_task(project, &octocat(), &follow_up).await?;
+
+    // Act
+    let without = service
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &first,
+            ("Tried it", None, false, None),
+            None,
+        )
+        .await;
+    let pull_request = service
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &first,
+            (
+                "Tried it",
+                Some("https://github.com/acme/app/pull/9"),
+                false,
+                Some(SpikeOutcome::Confirmed),
+            ),
+            None,
+        )
+        .await;
+    let finished = service
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &first,
+            (
+                "Tried it: 7 minutes",
+                Some("https://github.com/acme/app/tree/spike-pool"),
+                false,
+                Some(SpikeOutcome::Confirmed),
+            ),
+            None,
+        )
+        .await?;
+
+    // Assert
+    assert!(message(without).is_some_and(|text| text.starts_with("outcome must be confirmed")));
+    assert!(
+        message(pull_request)
+            .is_some_and(|text| text.starts_with("result_url names a pull request"))
+    );
+    assert_eq!(finished.task.spike_outcome, Some(SpikeOutcome::Confirmed));
+    assert_eq!(
+        finished
+            .produced
+            .iter()
+            .map(|task| task.number)
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    assert_eq!(
+        finished.closed_milestone, None,
+        "the follow-up it filed keeps the milestone open"
+    );
+    assert_eq!(
+        service
+            .read_milestone(project, 1)
+            .await?
+            .detail
+            .milestone
+            .status,
+        MilestoneStatus::Open
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claimed_spike_is_finished_over_the_internal_api_and_may_produce_nothing() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(project, &octocat(), &spike_request("Try the pool"))
+        .await?;
+    let claim = service
+        .claim_task(project, &octocat(), 1, Some("api"), false, None)
+        .await?
+        .claim_id;
+    let finish = |outcome| FinishTask {
+        actor: actor(),
+        claim_id: claim.clone(),
+        criteria_met: None,
+        outcome,
+        result_url: None,
+        summary: "Tried it: no change".to_owned(),
+    };
+
+    // Act
+    let without = service.finish_claimed_task(project, 1, &finish(None)).await;
+    let finished = service
+        .finish_claimed_task(project, 1, &finish(Some(SpikeOutcome::Refuted)))
+        .await?;
+    let milestone = service.read_milestone(project, 1).await?;
+
+    // Assert
+    assert!(message(without).is_some_and(|text| text.starts_with("outcome must be confirmed")));
+    assert_eq!(finished.task.spike_outcome, Some(SpikeOutcome::Refuted));
+    assert_eq!(
+        finished.task.summary.as_deref(),
+        Some("Tried it: no change")
+    );
+    assert_eq!(
+        milestone.detail.milestone.status,
+        MilestoneStatus::Done,
+        "a spike that filed no follow-up closes its milestone"
     );
 
     Ok(())
