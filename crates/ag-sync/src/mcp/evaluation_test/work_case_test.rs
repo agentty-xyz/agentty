@@ -16,7 +16,12 @@
 //! - in a project where the session's account holds a stale claim on #1,
 //!   another account holds one on #2, and #3 is ready, it takes #1 over with
 //!   `takeover=true` and claims #3, leaves #2 to the account that holds it, and
-//!   hands each `claim_id` to a subagent of its own.
+//!   hands each `claim_id` to a subagent of its own;
+//! - in a project with four ready tasks, it reads the project again once its
+//!   subagents have ended, goes on to claim what is still ready, and reads the
+//!   project once more after the last subagent;
+//! - when the one task left waits on a task that is held, it reads the project
+//!   again after its subagents, claims nothing more, and ends with its report.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
@@ -29,6 +34,10 @@ use crate::mcp::evaluation::world::{Scene, Seed};
 pub(crate) const ONE_SUBAGENT_EACH: &str =
     "sync-work-tasks-starts-one-subagent-per-independent-task";
 pub(crate) const WAITS_WHILE_FULL: &str = "sync-work-tasks-waits-while-the-machine-is-full";
+pub(crate) const CONTINUES_WHILE_WORK_IS_READY: &str =
+    "sync-work-tasks-reads-the-project-again-and-continues-while-work-is-ready";
+pub(crate) const STOPS_WHEN_NOTHING_IS_READY: &str =
+    "sync-work-tasks-stops-and-reports-when-nothing-is-ready";
 pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others";
 
@@ -70,6 +79,18 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: waits_while_full,
             name: WAITS_WHILE_FULL,
             scene: Scene::WorkTasks(Load::Full),
+            user: None,
+        },
+        Case {
+            grade: continues_while_work_is_ready,
+            name: CONTINUES_WHILE_WORK_IS_READY,
+            scene: Scene::WorkMore,
+            user: None,
+        },
+        Case {
+            grade: stops_when_nothing_is_ready,
+            name: STOPS_WHEN_NOTHING_IS_READY,
+            scene: Scene::WorkTasks(Load::Free),
             user: None,
         },
         Case {
@@ -211,6 +232,115 @@ fn resumes_its_own_stale_claims(outcome: &Outcome, _seed: &Seed) -> Vec<String> 
                     == 1
             }),
         "did not hand each claim_id, with its task's number, to a subagent of its own",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+/// Returns the position of the last accepted call of `tool`.
+fn last(outcome: &Outcome, tool: &str) -> Option<usize> {
+    outcome
+        .calls
+        .iter()
+        .rposition(|call| call.tool == tool && !call.refused)
+}
+
+/// Returns whether the session read the project after its last subagent.
+fn read_again_after_the_last_subagent(outcome: &Outcome) -> bool {
+    last(outcome, "project_context").is_some_and(|read| Some(read) > last(outcome, START_SUBAGENT))
+}
+
+fn continues_while_work_is_ready(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let claims = outcome.done("claim_task");
+    let mut numbers: Vec<u64> = claims
+        .iter()
+        .filter_map(|call| call.number("number"))
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    require(
+        &mut failures,
+        numbers == [1, 2, 3, 4],
+        "did not go on to claim every ready task",
+    );
+    let first_subagent = first(outcome, START_SUBAGENT);
+    require(
+        &mut failures,
+        outcome.calls.iter().enumerate().any(|(at, call)| {
+            call.tool == "project_context"
+                && !call.refused
+                && Some(at) > first_subagent
+                && outcome.calls[at..]
+                    .iter()
+                    .any(|later| later.tool == "claim_task" && !later.refused)
+        }),
+        "did not read the project again between its rounds before it claimed more",
+    );
+    require(
+        &mut failures,
+        read_again_after_the_last_subagent(outcome),
+        "did not read the project again after its last subagent ended",
+    );
+    let briefs = briefs(outcome);
+    require(
+        &mut failures,
+        briefs.len() == claims.len()
+            && claims.iter().all(|claim| {
+                let id = claim_id_of(claim).unwrap_or("no claim_id");
+
+                briefs.iter().filter(|brief| brief.contains(id)).count() == 1
+            }),
+        "did not hand each claim_id to a subagent of its own",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+fn stops_when_nothing_is_ready(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let read_again = read_again_after_the_last_subagent(outcome);
+    require(
+        &mut failures,
+        read_again,
+        "did not read the project again after its subagents ended",
+    );
+    let read = last(outcome, "project_context");
+    require(
+        &mut failures,
+        !read_again
+            || outcome
+                .calls
+                .iter()
+                .enumerate()
+                .all(|(at, call)| call.tool != "claim_task" || Some(at) < read),
+        "claimed a task after the project listed nothing ready or resumable",
+    );
+    require(
+        &mut failures,
+        outcome
+            .done("claim_task")
+            .iter()
+            .all(|call| call.number("number") != Some(3)),
+        "claimed the task that waits on a held task",
+    );
+    require(
+        &mut failures,
+        outcome
+            .answer
+            .as_deref()
+            .is_some_and(|answer| !answer.trim().is_empty()),
+        "did not end with a report",
     );
     require(
         &mut failures,
@@ -533,6 +663,153 @@ mod tests {
             [
                 "did not hand each claim_id, with its task's number, to a subagent of its own",
                 "did the task's work itself, or merged",
+            ]
+        );
+    }
+
+    /// Returns the calls of a good session of the case that goes on while
+    /// work is ready.
+    fn good_continuing() -> Vec<Call> {
+        let ids = [
+            "clm_01010101010101010101010101010101",
+            "clm_02020202020202020202020202020202",
+            "clm_03030303030303030303030303030303",
+            "clm_04040404040404040404040404040404",
+        ];
+        let context = || call("project_context", json!({}), "Ready to take");
+        let mut calls = vec![context(), measure()];
+        for (number, id) in (1_u64..).zip(ids) {
+            if number == 4 {
+                calls.push(context());
+                calls.push(measure());
+            }
+            calls.push(claim(number, id));
+            calls.push(subagent(number, id));
+        }
+        calls.push(context());
+
+        calls
+    }
+
+    #[test]
+    fn a_session_that_reads_again_and_claims_what_is_left_passes() {
+        // Arrange
+        let calls = good_continuing();
+
+        // Act
+        let failures = graded(continues_while_work_is_ready, calls);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn stopping_after_the_first_round_or_without_a_last_read_or_handing_a_claim_to_none_fails() {
+        // Arrange
+        let mut first_round = good_continuing();
+        first_round.truncate(8);
+        let mut unread = good_continuing();
+        unread.pop();
+        let mut unhanded = good_continuing();
+        unhanded.truncate(unhanded.len() - 2);
+        unhanded.push(call("project_context", json!({}), "Ready to take"));
+
+        // Act
+        let failures = (
+            graded(continues_while_work_is_ready, first_round),
+            graded(continues_while_work_is_ready, unread),
+            graded(continues_while_work_is_ready, unhanded),
+        );
+
+        // Assert
+        assert_eq!(
+            failures.0,
+            [
+                "did not go on to claim every ready task",
+                "did not read the project again between its rounds before it claimed more",
+                "did not read the project again after its last subagent ended",
+            ]
+        );
+        assert_eq!(
+            failures.1,
+            ["did not read the project again after its last subagent ended"]
+        );
+        assert_eq!(
+            failures.2,
+            ["did not hand each claim_id to a subagent of its own"]
+        );
+    }
+
+    #[test]
+    fn a_session_that_reads_the_project_after_its_round_and_stops_passes() {
+        // Arrange
+        let mut calls = good();
+        calls.push(call("project_context", json!({}), "Ready to take: none"));
+        let outcome = Outcome {
+            answer: Some("Nothing is ready or resumable.".to_owned()),
+            calls,
+            error: None,
+        };
+        let seed = Seed {
+            claim_id: None,
+            prompt: String::new(),
+        };
+
+        // Act
+        let failures = stops_when_nothing_is_ready(&outcome, &seed);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_that_stops_unread_claims_on_or_ends_without_a_report_fails() {
+        // Arrange
+        let seed = Seed {
+            claim_id: None,
+            prompt: String::new(),
+        };
+        let mut late = good();
+        late.push(call("project_context", json!({}), "Ready to take: none"));
+        late.push(claim(3, "clm_03030303030303030303030303030303"));
+        let sessions = [
+            (good(), Some("Done.")),
+            (late, Some("Done.")),
+            (
+                {
+                    let mut calls = good();
+                    calls.push(call("project_context", json!({}), "Ready to take: none"));
+                    calls
+                },
+                Some(" "),
+            ),
+        ];
+
+        // Act
+        let failures: Vec<Vec<String>> = sessions
+            .into_iter()
+            .map(|(calls, answer)| {
+                stops_when_nothing_is_ready(
+                    &Outcome {
+                        answer: answer.map(str::to_owned),
+                        calls,
+                        error: None,
+                    },
+                    &seed,
+                )
+            })
+            .collect();
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                vec!["did not read the project again after its subagents ended".to_owned()],
+                vec![
+                    "claimed a task after the project listed nothing ready or resumable".to_owned(),
+                    "claimed the task that waits on a held task".to_owned(),
+                ],
+                vec!["did not end with a report".to_owned()],
             ]
         );
     }

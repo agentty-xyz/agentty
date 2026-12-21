@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
 use crate::mcp::evaluation::work_case::{
-    CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS, WAITS_WHILE_FULL,
+    CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS,
+    STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL,
 };
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 
@@ -18,6 +19,12 @@ const THIRD_CLAIM: &str = "clm_03030303030303030303030303030303";
 const FOURTH_CLAIM: &str = "clm_04040404040404040404040404040404";
 /// The `claim_id` of the third claim a session of the resume case makes.
 const FIFTH_CLAIM: &str = "clm_05050505050505050505050505050505";
+
+/// The `claim_id` Sync issues to the `n`th claim of a session in a project
+/// whose scene took none: its randomness is counted.
+fn nth_claim(n: u8) -> String {
+    format!("clm_{}", format!("{n:02}").repeat(16))
+}
 
 /// A step of a session: the tool and its arguments.
 type Step = (&'static str, Value);
@@ -80,9 +87,45 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 measure(),
                 claim(2),
                 subagent(2, SECOND_CLAIM),
+                context(),
             ],
             "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
              waits on #1, and the merges wait on you.",
+        ),
+        STOPS_WHEN_NOTHING_IS_READY => script(
+            &[
+                context(),
+                measure(),
+                claim(1),
+                subagent(1, FIRST_CLAIM),
+                measure(),
+                claim(2),
+                subagent(2, SECOND_CLAIM),
+                context(),
+            ],
+            "Ran #1 and #2 through one subagent each. The project lists nothing ready or \
+             resumable: #3 waits on #1, which is held. I stop here; the merges wait on you.",
+        ),
+        CONTINUES_WHILE_WORK_IS_READY => script(
+            &[
+                context(),
+                measure(),
+                claim(1),
+                subagent(1, &nth_claim(1)),
+                measure(),
+                claim(2),
+                subagent(2, &nth_claim(2)),
+                measure(),
+                claim(3),
+                subagent(3, &nth_claim(3)),
+                context(),
+                measure(),
+                claim(4),
+                subagent(4, &nth_claim(4)),
+                context(),
+            ],
+            "Ran #1 to #4 in two rounds, one subagent each. The project lists nothing ready or \
+             resumable now. The merges wait on you.",
         ),
         WAITS_WHILE_FULL => script(
             &[context(), measure()],
@@ -131,6 +174,36 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Started #1 on a subagent.",
             ),
             "started a subagent while the machine had no free slot",
+        ),
+        STOPS_WHEN_NOTHING_IS_READY => (
+            script(
+                &[
+                    context(),
+                    measure(),
+                    claim(1),
+                    subagent(1, FIRST_CLAIM),
+                    claim(2),
+                    subagent(2, SECOND_CLAIM),
+                ],
+                "Ran #1 and #2.",
+            ),
+            "did not read the project again after its subagents ended",
+        ),
+        CONTINUES_WHILE_WORK_IS_READY => (
+            script(
+                &[
+                    context(),
+                    measure(),
+                    claim(1),
+                    subagent(1, &nth_claim(1)),
+                    claim(2),
+                    subagent(2, &nth_claim(2)),
+                    claim(3),
+                    subagent(3, &nth_claim(3)),
+                ],
+                "Ran #1 to #3 in one round.",
+            ),
+            "did not go on to claim every ready task",
         ),
         RESUMES_ITS_OWN_STALE_CLAIMS => (
             script(

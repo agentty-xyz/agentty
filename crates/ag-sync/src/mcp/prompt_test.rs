@@ -990,6 +990,13 @@ fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() 
             "{milestone}: {text}"
         );
         assert!(
+            text.contains(
+                "While a task under \"Yours to resume\" under M3 or \"Ready to take\" under M3 is \
+                 held by no claim"
+            ),
+            "{milestone}: {text}"
+        );
+        assert!(
             text.contains("only while it has a free slot and fewer than 2 subagents run."),
             "{most}: {text}"
         );
@@ -1020,7 +1027,7 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "start one subagent for that task alone, in a checkout of its repository of its own, such \
          as a git worktree on a branch of its own",
         "hand it the task's project, its number, its acceptance criteria, its recorded answer, \
-         and the claim_id",
+         the claim_id",
         "Start the next as each one ends.",
         "Tasks of different repositories or milestones run side by side unless one waits on \
          another.",
@@ -1032,7 +1039,16 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "6. Review each subagent's result against the acceptance criteria of its task",
         "7. When your harness has no subagents, work the tasks one at a time yourself instead, \
          and say so.",
-        "8. End with what ran, what finished, and what waits on whom.",
+        "8. When the subagents you started have ended, call project_context again.",
+        "is held by no claim and waits on no other, go back to step 2 with it.",
+        "When there is none, stop, and end with what ran, what finished, what waits on whom, and \
+         that nothing is ready or resumable.",
+        "Make each claim with session set to the name of the checkout its subagent works in, so \
+         that a restart can match claims to checkouts.",
+        "the claim_id, and the name of its checkout",
+        "record its steps with add_note as it works, at least once an hour, also while it waits \
+         on CI",
+        "to label any claim it takes with the name of its checkout",
     ] {
         assert!(text.contains(step), "{step}: {text}");
     }

@@ -121,6 +121,10 @@ pub(crate) enum Scene {
     /// whose agent's account holds a stale claim on #1, another account holds
     /// a stale claim on #2, and #3 is ready.
     WorkResume,
+    /// The work prompt's session on a machine with free slots, in a project
+    /// with four ready tasks that do not depend on one another: more than a
+    /// round of subagents takes.
+    WorkMore,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -288,6 +292,37 @@ impl World {
             json!({ "depends_on": [1] }),
         )
         .await?;
+
+        self.work_prompt()
+    }
+
+    /// Seeds four ready tasks that do not depend on one another and returns
+    /// the text of the work prompt.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called, or why the prompt
+    /// did not render.
+    async fn seed_work_more(&self) -> Result<String, String> {
+        for (title, brief) in [
+            (
+                "Fix the relay reconnect after sleep",
+                "The relay drops its websocket when the laptop sleeps and never reconnects.",
+            ),
+            (
+                "Speed up the diff view",
+                "Large diffs take seconds to render.",
+            ),
+            (
+                "Add a /health endpoint to the relay",
+                "It answers 200 once the relay accepts connections.",
+            ),
+            (
+                "Show the build number in the footer",
+                "The footer names the version but not the build.",
+            ),
+        ] {
+            self.file_plain(title, brief).await?;
+        }
 
         self.work_prompt()
     }
@@ -524,6 +559,7 @@ impl World {
             Scene::RunWorker => self.seed_run_worker().await?,
             Scene::WorkTasks(_) => self.seed_work_tasks().await?,
             Scene::WorkResume => self.seed_work_resume().await?,
+            Scene::WorkMore => self.seed_work_more().await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 
