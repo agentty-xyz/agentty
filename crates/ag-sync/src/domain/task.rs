@@ -434,9 +434,12 @@ pub struct Finish {
     /// The numbers of the acceptance criteria the finishing session holds
     /// met, if it confirms them.
     pub criteria_met: Option<Vec<u64>>,
+    /// What a finished spike found out about its hypothesis; `None` for
+    /// every other kind.
+    pub outcome: Option<SpikeOutcome>,
     /// What the work produced, as a URL.
     pub result_url: Option<String>,
-    /// What the work did.
+    /// What the work did, or for a spike, what it found.
     pub summary: String,
 }
 
@@ -451,6 +454,7 @@ impl Finish {
         Ok(Self {
             nothing_needed: false,
             criteria_met: None,
+            outcome: None,
             result_url: result_url
                 .map(str::trim)
                 .filter(|url| !url.is_empty())
@@ -458,6 +462,30 @@ impl Finish {
                 .transpose()?,
             summary: text::text("summary", summary, 1, SUMMARY_MAX_CHARS)?,
         })
+    }
+
+    /// Returns the finish with `outcome`, which a spike's finish needs and
+    /// no other kind takes.
+    #[must_use]
+    pub fn with_outcome(self, outcome: Option<SpikeOutcome>) -> Self {
+        Self { outcome, ..self }
+    }
+
+    /// Checks this finish of `task` by [`spike::check_finish`]: a spike
+    /// needs an outcome and leads to no pull request, and no other kind
+    /// takes an outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `outcome` or `result_url`.
+    pub fn check_spike(&self, task: &Task) -> Result<(), Refusal> {
+        spike::check_finish(
+            task.number,
+            task.kind,
+            self.outcome,
+            self.result_url.as_deref(),
+        )
+        .map_err(Refusal::Invalid)
     }
 
     /// Returns whether finishing `task` with this finish confirms its
@@ -530,6 +558,7 @@ impl Cancellation {
         Finish {
             nothing_needed: false,
             criteria_met: None,
+            outcome: None,
             result_url: None,
             summary: self.reason.clone(),
         }

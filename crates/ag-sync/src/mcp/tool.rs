@@ -8,7 +8,7 @@ use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use ag_sync_types::limit::{
     DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
 };
-use ag_sync_types::model::{TaskKind, TaskLink};
+use ag_sync_types::model::{SpikeOutcome, TaskKind, TaskLink};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
@@ -161,6 +161,30 @@ impl KindArgument {
             Self::Bug => TaskKind::Bug,
             Self::Checkpoint => TaskKind::Checkpoint,
             Self::Spike => TaskKind::Spike,
+        }
+    }
+}
+
+/// What a finished spike found out about its hypothesis, as an argument
+/// names it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum OutcomeArgument {
+    /// The signal showed the hypothesis holds.
+    Confirmed,
+    /// The signal showed the hypothesis does not hold.
+    Refuted,
+    /// The spike could not tell either way.
+    Inconclusive,
+}
+
+impl OutcomeArgument {
+    /// Returns the outcome it names.
+    pub(crate) fn outcome(self) -> SpikeOutcome {
+        match self {
+            Self::Confirmed => SpikeOutcome::Confirmed,
+            Self::Refuted => SpikeOutcome::Refuted,
+            Self::Inconclusive => SpikeOutcome::Inconclusive,
         }
     }
 }
@@ -574,9 +598,15 @@ pub(crate) struct FinishArguments {
     /// The task's number.
     pub(crate) number: u64,
     /// What the work produced, such as its pull request: an `http://` or
-    /// `https://` URL.
+    /// `https://` URL. A spike leads to no pull request: give its branch, or
+    /// leave it out.
     #[serde(default)]
     pub(crate) result_url: Option<String>,
+    /// What a spike found out about its hypothesis, `confirmed`, `refuted`, or
+    /// `inconclusive`; a spike is finished only with it, and no other kind
+    /// takes it.
+    #[serde(default)]
+    pub(crate) outcome: Option<OutcomeArgument>,
     /// For a checkpoint that needs no task: finish it without producing
     /// one, and say why in the summary.
     #[serde(default)]
@@ -588,7 +618,8 @@ pub(crate) struct FinishArguments {
     pub(crate) criteria_met: Vec<u64>,
     /// What the finished work did, as concise Markdown read on the web: short
     /// paragraphs or a list, code spans for identifiers; 1 to 2000
-    /// characters.
+    /// characters. For a spike, its findings: what was tried, what was seen
+    /// against the signal, and what it means.
     pub(crate) summary: String,
 }
 
@@ -1363,12 +1394,15 @@ fn holding_tools() -> Vec<Tool> {
              summary. The gate that ends an experiment or a change of direction is finished once \
              a person decided: on go or change, file the tasks it produces first; on stop, \
              cancel_task the tasks that depended on it first, then finish it with \
-             nothing_needed=true. A task with acceptance criteria is finished only with \
-             criteria_met naming every one of them, and is refused while one is unmet: finish the \
-             work, or correct the criteria with edit_task when what done means changed. A done \
-             task never reopens. When it is the last open task of its milestone, Sync closes the \
-             milestone by itself, as done, and the answer says so: do not call close_milestone \
-             for it.",
+             nothing_needed=true. A spike is finished with its outcome, confirmed, refuted, or \
+             inconclusive, and its findings as the summary, and leads to no pull request: give \
+             its branch as result_url or none. File the tasks a finding calls for with follows_up \
+             naming the spike while you hold it, before you finish it; a confirmed spike may \
+             finish with none. A task with acceptance criteria is finished only with criteria_met \
+             naming every one of them, and is refused while one is unmet: finish the work, or \
+             correct the criteria with edit_task when what done means changed. A done task never \
+             reopens. When it is the last open task of its milestone, Sync closes the milestone \
+             by itself, as done, and the answer says so: do not call close_milestone for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(

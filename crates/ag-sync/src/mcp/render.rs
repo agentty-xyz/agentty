@@ -175,6 +175,9 @@ const PARALLEL_HINT: &str = "These tasks do not depend on one another, so they m
 /// it.
 const INDENT: &str = "    ";
 
+/// The label of the link that names the branch a spike pushed its work to.
+const SPIKE_BRANCH_LABEL: &str = "spike branch";
+
 /// Returns the line that starts the answers of the reads: when Sync read.
 fn read_at(read_at_ms: u64) -> String {
     format!("Read at {}.\n", rfc3339(read_at_ms))
@@ -771,6 +774,17 @@ fn spike_lines(text: &mut String, task: &Task, read_at_ms: u64) {
     for line in &spike.out_of_scope {
         let _ = writeln!(text, "- {line}");
     }
+}
+
+/// Returns the target of the latest link of `task` that carries the label of
+/// a spike's branch, if it has one.
+fn spike_branch(task: &Task) -> Option<&str> {
+    task.links
+        .as_deref()?
+        .iter()
+        .rev()
+        .find(|link| link.label.as_deref() == Some(SPIKE_BRANCH_LABEL))
+        .map(|link| link.target.as_str())
 }
 
 /// Appends a task's links, one a line, the latest last, if it has any.
@@ -1538,8 +1552,14 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
         "Finished #{} {}. Its claim has ended.",
         task.number, task.title
     );
+    if let Some(outcome) = task.spike_outcome {
+        let _ = write!(text, "\nOutcome: {}.", outcome.as_str());
+    }
     if let Some(result_url) = &task.result_url {
         let _ = write!(text, "\nResult: {result_url}");
+    }
+    if let Some(branch) = spike_branch(task) {
+        let _ = write!(text, "\nSpike branch: {branch}");
     }
     if task.criteria_confirmed {
         let _ = write!(text, "\n{}", confirmed_line(task.acceptance_criteria.len()));
@@ -1565,6 +1585,8 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
             .map(|produced| format!("#{}", produced.number))
             .collect();
         let _ = write!(text, "\nIt produced {}.", joined(&produced));
+    } else if task.kind == TaskKind::Spike {
+        text.push_str("\nIt produced no follow-up task.");
     }
     if !finished.dependents.is_empty() {
         text.push_str("\nThe tasks that depended on it, with what they wait on now:");
@@ -2259,6 +2281,10 @@ fn task_line(task: &TaskSummary) -> String {
     if task.kind != TaskKind::Task {
         marks.push(task.kind.as_str().to_owned());
     }
+    marks.extend(
+        task.spike_outcome
+            .map(|outcome| outcome.as_str().to_owned()),
+    );
     marks.push(format!("M{}", task.milestone));
     marks.extend(task.repository.clone());
     let roadmap = RoadmapState::of(task.state, &unmet, task.blocked.is_some());
@@ -2424,14 +2450,17 @@ fn numbered(text: &mut String, heading: &str, criteria: &[String]) {
 /// Appends a closed task's outcome: what finished work did, or why a
 /// canceled task was canceled.
 fn outcome(text: &mut String, task: &Task) {
+    if let Some(spike_outcome) = task.spike_outcome {
+        let _ = writeln!(text, "Outcome: {}", spike_outcome.as_str());
+    }
     if let Some(result_url) = &task.result_url {
         let _ = writeln!(text, "Result: {result_url}");
     }
     if let Some(summary) = &task.summary {
-        text.push_str(if task.state == TaskState::Canceled {
-            "Reason:\n"
-        } else {
-            "Summary:\n"
+        text.push_str(match (task.state, task.kind) {
+            (TaskState::Canceled, _) => "Reason:\n",
+            (_, TaskKind::Spike) => "Findings:\n",
+            _ => "Summary:\n",
         });
         indented(text, summary);
     }

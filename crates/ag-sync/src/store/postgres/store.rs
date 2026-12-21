@@ -1955,6 +1955,7 @@ impl Store for PostgresStore {
         let task = ledger.entry(number).await?.task;
         let produced = ledger.produced(number).await?;
         checkpoint::check_finish(&task, &produced, &finish)?;
+        finish.check_spike(&task)?;
         let confirmed = finish.confirms(&task)?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             let links = ledger.links(number).await?;

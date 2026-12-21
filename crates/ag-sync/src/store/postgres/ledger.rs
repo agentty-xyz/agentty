@@ -16,7 +16,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
-    StandingDecision, TaskKind, TaskLink,
+    SpikeOutcome, StandingDecision, TaskKind, TaskLink,
 };
 use ag_sync_types::roadmap::Unmet;
 use sqlx::types::Json;
@@ -1878,8 +1878,8 @@ impl Ledger {
         self.end_claim(number, at_ms).await?;
         sqlx::query(
             "UPDATE tasks SET status = $3, closed_at_ms = $4, summary = $5, result_url = $6, \
-             criteria_confirmed = $7, blocked_reason = NULL, blocked_at_ms = NULL, embedding = \
-             NULL, embedding_model = NULL WHERE project_id = $1 AND number = $2",
+             criteria_confirmed = $7, spike_outcome = $8, blocked_reason = NULL, blocked_at_ms = \
+             NULL, embedding = NULL, embedding_model = NULL WHERE project_id = $1 AND number = $2",
         )
         .bind(self.project)
         .bind(bound(number))
@@ -1888,6 +1888,7 @@ impl Ledger {
         .bind(finish.summary)
         .bind(finish.result_url)
         .bind(confirmed)
+        .bind(finish.outcome.map(SpikeOutcome::as_str))
         .execute(&mut *self.transaction)
         .await?;
 

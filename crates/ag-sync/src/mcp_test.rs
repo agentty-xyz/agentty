@@ -2024,6 +2024,101 @@ async fn a_holders_first_note_after_the_time_box_carries_the_notice_and_logs_one
 }
 
 #[tokio::test]
+async fn an_agent_finishes_a_spike_with_its_outcome_findings_and_the_follow_ups_it_filed()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let spike = |title: &str| json!({ "title": title, "brief": "", "milestone": 1, "claim": true, "kind": "spike", "human_input": { "level": "none" }, "links": [{ "label": "spike branch", "target": "https://github.com/acme/app/tree/spike-pool" }], "spike": { "hypothesis": "A fixed pool halves the build time", "signal": "The cold build takes under ten minutes", "time_box_hours": 8 } });
+    let created = fixture.ok("create_task", spike("Try the pool")).await?;
+    let claim_id = claim_id_of(&created)?;
+    let finish = |outcome: Value, result_url: Value| json!({ "number": 1, "claim_id": claim_id, "summary": "Tried it: the cold build took 7 minutes", "outcome": outcome, "result_url": result_url });
+
+    // Act
+    let without = fixture
+        .call(
+            &fixture.octocat,
+            "finish_task",
+            finish(Value::Null, Value::Null),
+        )
+        .await?;
+    let pull_request = fixture
+        .call(
+            &fixture.octocat,
+            "finish_task",
+            finish(
+                json!("confirmed"),
+                json!("https://github.com/acme/app/pull/9"),
+            ),
+        )
+        .await?;
+    let unknown = fixture
+        .call(
+            &fixture.octocat,
+            "finish_task",
+            finish(json!("maybe"), Value::Null),
+        )
+        .await?;
+    fixture
+        .ok(
+            "create_task",
+            json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": "Adopt the pool", "brief": "Goal", "milestone": 1, "claim": false, "follows_up": 1 }),
+        )
+        .await?;
+    let finished = fixture
+        .ok("finish_task", finish(json!("confirmed"), Value::Null))
+        .await?;
+    let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let found = fixture
+        .ok("search_tasks", json!({ "query": "pool", "kind": "spike" }))
+        .await?;
+    let lone = fixture.ok("create_task", spike("Try the cache")).await?;
+    let lone_finished = fixture
+        .ok(
+            "finish_task",
+            json!({ "number": 3, "claim_id": claim_id_of(&lone)?, "summary": "Nothing to adopt", "outcome": "inconclusive" }),
+        )
+        .await?;
+
+    // Assert
+    assert!(
+        without.0 && without.1.contains("outcome must be confirmed"),
+        "{without:?}"
+    );
+    assert!(
+        pull_request.0 && pull_request.1.contains("result_url names a pull request"),
+        "{pull_request:?}"
+    );
+    assert!(unknown.0, "{unknown:?}");
+    assert!(
+        finished.starts_with(
+            "Finished #1 Try the pool. Its claim has ended.\nOutcome: confirmed.\nSpike branch: \
+             https://github.com/acme/app/tree/spike-pool\nIt produced #2."
+        ),
+        "{finished}"
+    );
+    assert!(!finished.contains("is closed as"), "{finished}");
+    assert!(
+        read.contains("Outcome: confirmed\n") && read.contains("Findings:\n    Tried it:"),
+        "{read}"
+    );
+    assert!(
+        read.contains("Followed up by:\n#2 [unclaimed, M1] Adopt the pool (follows #1)"),
+        "{read}"
+    );
+    assert!(
+        found.contains("#1 [done, spike, confirmed, M1] Try the pool"),
+        "{found}"
+    );
+    assert!(
+        lone_finished.contains("Outcome: inconclusive.")
+            && lone_finished.contains("It produced no follow-up task."),
+        "{lone_finished}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_plan_needs_criteria_for_each_task_that_is_no_checkpoint_and_names_the_position()
 -> TestResult {
     // Arrange

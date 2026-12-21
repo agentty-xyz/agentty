@@ -1,25 +1,27 @@
 //! A spike: its experiment is kept and read back by every store, the
 //! account that created or holds it changes the experiment while it is open,
-//! its kind never changes, and the first write of its holder after its time
-//! box ends records that it passed, once.
+//! its kind never changes, the first write of its holder after its time box
+//! ends records that it passed, once, and it finishes with an outcome and its
+//! findings, after the follow-ups its holder filed.
 
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::model::{EventKind, Spike, SpikeOutcome, TaskKind};
+use ag_sync_types::model::{EventKind, MilestoneStatus, Spike, SpikeOutcome, TaskKind, TaskState};
 use ag_sync_types::spike::Edit;
 
 use super::support_test::{
-    TestResult, admin, at, cancellation, claim, create_tasks, key, new_task, seed,
+    TestResult, admin, at, cancellation, claim, create_tasks, key, new_milestone, new_task,
+    new_task_in, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::KindChange;
+use crate::domain::task::{Finish, KindChange};
 use crate::domain::time_box::Passed;
 use crate::service::test_support::{hubot, octocat};
-use crate::store::{Edited, NewTask, PlannedTask, Store};
+use crate::store::{ClosedTask, Edited, NewTask, PlannedTask, Store};
 
 /// The experiment the scenarios file.
 fn experiment() -> Spike {
@@ -488,6 +490,204 @@ pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_account
     assert_eq!(
         events,
         [("hubot".to_owned(), Some("api".to_owned()), after(9))]
+    );
+
+    Ok(())
+}
+
+/// Finishes spike `number`, which `octocat` holds with the claim
+/// `clm_<number>`, with `findings`, `outcome`, and `result_url`.
+async fn finish_spike(
+    store: &dyn Store,
+    number: u64,
+    outcome: Option<SpikeOutcome>,
+    result_url: Option<&str>,
+) -> Result<ClosedTask, SyncError> {
+    store
+        .finish_task(
+            &key()?,
+            number,
+            SecretHash::of(&format!("clm_{number}")),
+            &octocat(),
+            Finish::new("Tried it: the cold build took 7 minutes", result_url)?
+                .with_outcome(outcome),
+            TEST_NOW_MS + 10,
+        )
+        .await
+}
+
+/// Returns the message of an invalid-value refusal, or the answer.
+fn refusal<T: std::fmt::Debug>(answer: Result<T, SyncError>) -> String {
+    match answer {
+        Err(SyncError::Refused(Refusal::Invalid(message))) => message,
+        other => format!("not an invalid-value refusal: {other:?}"),
+    }
+}
+
+pub(crate) async fn a_spike_finishes_only_with_an_outcome_and_no_pull_request(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    store
+        .create_task(&key()?, new_spike("Try the pool")?)
+        .await?;
+    create_tasks(store, &["Plain task"]).await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    store
+        .claim_task(&key()?, 2, claim(octocat(), "clm_2", at(0), false)?)
+        .await?;
+    let pull_request = "https://github.com/acme/app/pull/9";
+
+    // Act
+    let without = refusal(finish_spike(store, 1, None, None).await);
+    let with_pull_request =
+        refusal(finish_spike(store, 1, Some(SpikeOutcome::Confirmed), Some(pull_request)).await);
+    let open = shown(store, 1).await?;
+    let plain = refusal(finish_spike(store, 2, Some(SpikeOutcome::Refuted), None).await);
+    let finished = finish_spike(
+        store,
+        1,
+        Some(SpikeOutcome::Refuted),
+        Some("https://github.com/acme/app/tree/spike-pool"),
+    )
+    .await?;
+    let read = store.task(&key()?, 1, None).await?;
+    let done = shown(store, 1).await?;
+    let listed = store
+        .search(
+            &key()?,
+            &SearchQuery::new("Try the pool Plain task", Scope::All, None)?,
+        )
+        .await?;
+
+    // Assert
+    assert!(
+        without.starts_with("outcome must be confirmed, refuted, or inconclusive"),
+        "{without}"
+    );
+    assert!(
+        with_pull_request.starts_with("result_url names a pull request"),
+        "{with_pull_request}"
+    );
+    assert!(plain.starts_with("outcome is for a spike only"), "{plain}");
+    assert_eq!(open.outcome, None);
+    assert_eq!(
+        finished.entry.task.spike_outcome,
+        Some(SpikeOutcome::Refuted)
+    );
+    assert_eq!(done.outcome, Some(SpikeOutcome::Refuted));
+    assert_eq!(
+        done.spike,
+        Some(experiment()),
+        "the experiment stays as filed"
+    );
+    assert_eq!(
+        read.entry.task.summary.as_deref(),
+        Some("Tried it: the cold build took 7 minutes")
+    );
+    assert_eq!(
+        read.entry.task.result_url.as_deref(),
+        Some("https://github.com/acme/app/tree/spike-pool")
+    );
+    assert_eq!(read.entry.state(at(0)), TaskState::Done);
+    let mut outcomes: Vec<_> = listed
+        .found
+        .iter()
+        .map(|found| (found.entry.task.number, found.entry.task.spike_outcome))
+        .collect();
+    outcomes.sort_by_key(|(number, _)| *number);
+    assert_eq!(outcomes, [(1, Some(SpikeOutcome::Refuted)), (2, None)]);
+
+    Ok(())
+}
+
+pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish_with_none(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    store
+        .create_milestone(&key()?, new_milestone("Research")?)
+        .await?;
+    store
+        .create_task(&key()?, new_spike("Try the pool")?)
+        .await?;
+    store
+        .create_task(
+            &key()?,
+            NewTask {
+                draft: new_task_in("Try the cache", 2)?.draft,
+                ..new_spike("Try the cache")?
+            },
+        )
+        .await?;
+    let follow_up = |title: &str, milestone: u64, number: u64| -> TestResult<NewTask> {
+        Ok(NewTask {
+            follows_up: Some(number),
+            ..new_task_in(title, milestone)?
+        })
+    };
+    let unheld = store
+        .create_task(&key()?, follow_up("Adopt the pool", 1, 1)?)
+        .await;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    store
+        .claim_task(&key()?, 2, claim(octocat(), "clm_2", at(0), false)?)
+        .await?;
+    let stranger = store
+        .create_task(
+            &key()?,
+            NewTask {
+                creator: hubot(),
+                ..follow_up("Adopt the pool", 1, 1)?
+            },
+        )
+        .await;
+
+    // Act
+    store
+        .create_task(&key()?, follow_up("Adopt the pool", 1, 1)?)
+        .await?;
+    let ahead = finish_spike(store, 1, Some(SpikeOutcome::Confirmed), None).await?;
+    let last = finish_spike(store, 2, Some(SpikeOutcome::Confirmed), None).await?;
+    let produced = store.task(&key()?, 1, Some(10)).await?;
+    let milestones = store.milestones(&key()?).await?;
+
+    // Assert
+    assert!(
+        matches!(&unheld, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a spike you do not hold")),
+        "{unheld:?}"
+    );
+    assert!(
+        matches!(&stranger, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a spike you do not hold")),
+        "{stranger:?}"
+    );
+    assert_eq!(
+        ahead.milestone, None,
+        "the follow-up filed while it was held keeps its milestone open"
+    );
+    let closed = last.milestone.expect("the lone spike closes its milestone");
+    assert_eq!(closed.number, 2);
+    assert_eq!(closed.status, MilestoneStatus::Done);
+    assert_eq!(
+        milestones
+            .iter()
+            .map(|milestone| (milestone.number, milestone.status))
+            .collect::<Vec<_>>(),
+        [(1, MilestoneStatus::Open), (2, MilestoneStatus::Done)]
+    );
+    assert_eq!(
+        produced
+            .follow_ups
+            .iter()
+            .map(|task| (task.task.number, task.state(at(0))))
+            .collect::<Vec<_>>(),
+        [(3, TaskState::Unclaimed)]
     );
 
     Ok(())

@@ -274,7 +274,7 @@ impl Snapshot {
                     &octocat(),
                     number,
                     &claim.claim_id,
-                    ("Done.", None, task.kind == TaskKind::Checkpoint),
+                    ("Done.", None, task.kind == TaskKind::Checkpoint, None),
                     (!met.is_empty()).then_some(met.as_slice()),
                 )
                 .await

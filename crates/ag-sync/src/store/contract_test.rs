@@ -191,6 +191,8 @@ macro_rules! scenarios {
             spike_test::a_spike_keeps_its_kind,
             spike_test::the_holders_first_write_after_the_box_records_it_once_until_it_is_raised,
             spike_test::a_claim_notes_the_box_for_its_new_holder_and_another_accounts_edit_does_not,
+            spike_test::a_spike_finishes_only_with_an_outcome_and_no_pull_request,
+            spike_test::a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish_with_none,
             link_test::links_keep_their_order_and_each_change_is_logged,
             link_test::a_held_task_answers_its_latest_link_on_the_board_and_the_status,
             link_test::a_task_created_with_links_appends_its_creation_alone,

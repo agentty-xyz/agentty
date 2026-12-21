@@ -280,6 +280,20 @@ acceptance criteria or a forecast due at landing; it names a forecast as a task 
 Its throwaway code stays on a branch, linked with the label `spike branch` like any
 other link. A planner's proposal never files a spike.
 
+A spike is finished with `finish_task`, which needs an `outcome` and a summary. The
+outcome says what the experiment found about its hypothesis: `confirmed`, `refuted`, or
+`inconclusive`. The summary is its findings: what was tried, what was seen against the
+signal, and what it means. The `result_url`, if any, is the spike's branch; a pull
+request is refused, and no other kind takes an outcome. Every read of the task and every
+list of tasks show the outcome.
+
+The tasks a finding calls for are filed while the spike is held, with `follows_up`
+naming it, so that the milestone stays open for them: finishing a spike closes its
+milestone only when no task under it is left open. A confirmed spike may finish with no
+follow-up, and finishing leaves the spike done, with nothing to rewire, unlike a
+checkpoint. The answer of `finish_task` lists the outcome, the follow-ups, and the
+`spike branch` link.
+
 The account that created a spike or holds it changes its hypothesis, signal, time box,
 and out-of-scope lines with `edit_task` while it is open, each change an event in the
 log. A spike keeps its kind: it never becomes a task, a bug, or a checkpoint, and no

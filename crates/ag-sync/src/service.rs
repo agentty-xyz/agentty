@@ -21,8 +21,8 @@ use ag_sync_types::limit::{
 };
 use ag_sync_types::model::{
     self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
-    Parallel, ProjectStatus, Roadmap, RoadmapScope, StatusMilestone, TaskCounts, TaskDetail,
-    TaskState, TaskSummary,
+    Parallel, ProjectStatus, Roadmap, RoadmapScope, SpikeOutcome, StatusMilestone, TaskCounts,
+    TaskDetail, TaskState, TaskSummary,
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
@@ -348,8 +348,8 @@ pub struct FinishedWork {
     /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
     /// what they wait on after its finish; empty for any other task.
     pub dependents: Vec<TaskSummary>,
-    /// For a checkpoint, the tasks it produced, the open ones first, at
-    /// most [`TASK_FOLLOW_UPS`](ag_sync_types::limit::TASK_FOLLOW_UPS);
+    /// For a checkpoint or a spike, the tasks it produced, the open ones
+    /// first, at most [`TASK_FOLLOW_UPS`](ag_sync_types::limit::TASK_FOLLOW_UPS);
     /// empty for any other task.
     pub produced: Vec<TaskSummary>,
     /// The tasks that depend on it, of the first
@@ -2072,7 +2072,12 @@ impl SyncService {
                 &actor,
                 number,
                 &request.claim_id,
-                (&request.summary, request.result_url.as_deref(), false),
+                (
+                    &request.summary,
+                    request.result_url.as_deref(),
+                    false,
+                    request.outcome,
+                ),
                 request.criteria_met.as_deref(),
             )
             .await
@@ -3671,7 +3676,9 @@ impl SyncService {
     /// left: the tasks that depend on it that are now ready to take, of the
     /// first [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), and
     /// the tasks it depends on that were still open. Naming each of its
-    /// acceptance criteria in `criteria_met` confirms them.
+    /// acceptance criteria in `criteria_met` confirms them. A spike is
+    /// finished with the outcome of its experiment, the last of `finish`,
+    /// which no other kind takes.
     ///
     /// # Errors
     ///
@@ -3683,14 +3690,14 @@ impl SyncService {
         caller: &Account,
         number: u64,
         claim_id: &str,
-        finish: (&str, Option<&str>, bool),
+        finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
         criteria_met: Option<&[u64]>,
     ) -> Result<FinishedWork, SyncError> {
-        let (summary, result_url, nothing_needed) = finish;
+        let (summary, result_url, nothing_needed, outcome) = finish;
         let finish = Finish {
             nothing_needed,
             criteria_met: criteria_met.map(<[u64]>::to_vec),
-            ..Finish::new(summary, result_url)?
+            ..Finish::new(summary, result_url)?.with_outcome(outcome)
         };
         let now_ms = self.clock.now_ms();
         let closed = self
@@ -3707,7 +3714,9 @@ impl SyncService {
         self.embedding_wake.notify_one();
         let detail = self.detail(project, number, Some(0)).await?;
         let dependents = detail.dependents.unwrap_or_default();
-        let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Checkpoint {
+        let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Spike {
+            (detail.follow_ups.unwrap_or_default(), Vec::new())
+        } else if detail.task.kind == model::TaskKind::Checkpoint {
             (
                 detail.follow_ups.unwrap_or_default(),
                 dependents
