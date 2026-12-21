@@ -295,7 +295,7 @@ async fn the_official_client_initializes_lists_and_calls_tools() -> TestResult {
         instructions.ends_with("\n\nDefault project: acme. You are a member of no other project."),
         "{instructions}"
     );
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     for tool in tools.iter().filter(|tool| tool.name != "report_worker") {
         assert!(
             tool.input_schema
@@ -352,7 +352,7 @@ async fn the_official_client_lists_no_idea_tool_for_a_project_that_does_not_plan
     }
 
     // Assert
-    assert_eq!(listed, [(2, 31, false, false), (0, 29, true, true)]);
+    assert_eq!(listed, [(2, 32, false, false), (0, 30, true, true)]);
 
     Ok(())
 }
@@ -779,7 +779,7 @@ async fn the_official_client_works_on_the_sessionless_protocol() -> TestResult {
     client.cancel().await?;
 
     // Assert
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     assert!(
         text_of(&context).starts_with("Read at 2026-11-24T10:00:00Z.\nProject acme: Acme"),
         "{}",
@@ -1209,7 +1209,7 @@ async fn the_official_client_works_in_the_project_of_its_repository_on_the_keyle
         instructions.contains("working_repository=owner/name"),
         "{instructions}"
     );
-    assert_eq!(tools.len(), 31);
+    assert_eq!(tools.len(), 32);
     assert!(unnamed.0, "{}", unnamed.1);
     assert!(
         unnamed

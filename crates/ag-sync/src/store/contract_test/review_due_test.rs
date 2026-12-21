@@ -7,10 +7,13 @@ use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::model::{EventKind, MilestoneStatus, TaskKind};
 use ag_sync_types::review::{Lens, Report, ReviewSchedule, ReviewTask, Schedule};
 
-use super::support_test::{TestResult, admin, at, claim, create_tasks, key, seed};
+use super::support_test::{
+    Joinable, STRANGER, TestResult, admin, at, claim, create_tasks, key, seed,
+};
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::review::{Due, Outcome, Request, Reviewed};
+use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Reviewed};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange};
 use crate::domain::time_box::Passed;
@@ -550,4 +553,255 @@ async fn note(store: &dyn Store, at_ms: u64) -> TestResult<Option<Passed>> {
         .await?;
 
     Ok(noted.passed)
+}
+
+/// Returns the member `hubot` asking for a review because of `reason`.
+fn asking(reason: &str) -> Requester {
+    Requester {
+        account: hubot(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// Returns the member account `STRANGER` of the seeded project, once it
+/// joined.
+async fn joined(store: &dyn Joinable) -> TestResult<ProjectAccess> {
+    store.join(&key()?.project, STRANGER).await?;
+
+    Ok(ProjectAccess {
+        member: STRANGER,
+        project: key()?.project,
+    })
+}
+
+/// Any member asks for the review of a scheduled lens: it is filed at once as
+/// for a due schedule, created by the owner, its event naming who asked and
+/// why, and the schedule's next review moves on.
+pub(crate) async fn a_member_asks_for_a_review_and_it_is_filed_at_once_with_the_reason_in_its_event(
+    store: &dyn Joinable,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    keep(store, &schedule(Lens::Security, 1)).await?;
+    let member = joined(store).await?;
+    let before = events(store).await?;
+
+    // Act
+    let unscheduled = store.lens_review(&member, Lens::Docs).await?;
+    let scheduled = store.lens_review(&member, Lens::Security).await?;
+    let filed = store
+        .file_requested_review(
+            &member,
+            Lens::Security,
+            &asking("A new crate"),
+            &request("Scope and delta", 3, 4),
+            TEST_NOW_MS,
+        )
+        .await?;
+    let moved = kept(store, Lens::Security).await?;
+    let log = store.changes(&key()?, before, 10).await?.events;
+
+    // Assert
+    assert_eq!(unscheduled, None);
+    assert_eq!(
+        scheduled,
+        Some(Due {
+            last: None,
+            project: key()?.project,
+            schedule: schedule(Lens::Security, 1),
+        })
+    );
+    let Requested::Filed(entry) = filed else {
+        return Err(SyncError::Internal(
+            format!("expected a filed review, got {filed:?}").into(),
+        ));
+    };
+    let task = &entry.task;
+    assert_eq!(task.kind, TaskKind::Review);
+    assert_eq!(
+        task.review,
+        Some(ReviewTask {
+            lens: Lens::Security,
+            since_ms: 4,
+            since_seq: 3,
+            time_box_hours: 4,
+        })
+    );
+    assert_eq!(
+        (task.title.as_str(), task.brief.as_str(), task.milestone),
+        ("Security review", "Scope and delta", 1)
+    );
+    assert_eq!(
+        (task.created_by.as_str(), task.created_by_github_id),
+        ("octocat", Some(octocat().github_id)),
+        "the owner creates it, so what it proposes reaches the owner"
+    );
+    assert_eq!(entry.hold, None);
+    assert_eq!(
+        moved.schedule.next_due_at_ms,
+        Some(TEST_NOW_MS + 14 * DAY_MS),
+        "the lens's next review counts from the early one"
+    );
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(
+        (
+            log[0].kind,
+            log[0].task,
+            log[0].actor.as_str(),
+            log[0].session.as_deref(),
+            log[0].body.as_deref()
+        ),
+        (
+            EventKind::TaskCreated,
+            Some(1),
+            "octocat",
+            Some("review schedule"),
+            Some("requested early by hubot: A new crate")
+        )
+    );
+
+    Ok(())
+}
+
+/// A second ask names the review that is open and files nothing; a finished
+/// review is the lens's last; and an account that left finds no project.
+pub(crate) async fn a_second_ask_names_the_open_review_and_a_stranger_finds_no_project(
+    store: &dyn Joinable,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    keep(store, &schedule(Lens::Security, 1)).await?;
+    let member = joined(store).await?;
+    store
+        .file_requested_review(
+            &member,
+            Lens::Security,
+            &asking("A new crate"),
+            &request("First", 0, 0),
+            TEST_NOW_MS,
+        )
+        .await?;
+    let after_first = events(store).await?;
+
+    // Act
+    let second = store
+        .file_requested_review(
+            &member,
+            Lens::Security,
+            &asking("Another"),
+            &request("Second", 0, 0),
+            TEST_NOW_MS + HOUR_MS,
+        )
+        .await?;
+    let after_second = events(store).await?;
+    let finished_seq = finish(store, 1, TEST_NOW_MS + 2 * HOUR_MS).await?;
+    let reviewed = store.lens_review(&member, Lens::Security).await?;
+    store.leave(&key()?.project, STRANGER).await?;
+    let read = store.lens_review(&member, Lens::Security).await;
+    let filed = store
+        .file_requested_review(
+            &member,
+            Lens::Security,
+            &asking("Late"),
+            &request("Late", 0, 0),
+            TEST_NOW_MS,
+        )
+        .await;
+
+    // Assert
+    assert_eq!(second, Requested::Open(1));
+    assert_eq!(after_second, after_first, "the second filed nothing");
+    assert_eq!(
+        reviewed.and_then(|reviewed| reviewed.last),
+        Some(Reviewed {
+            at_ms: TEST_NOW_MS + 2 * HOUR_MS,
+            seq: finished_seq,
+            task: 1,
+        })
+    );
+    for refused in [read.map(|_| ()), filed.map(|_| ())] {
+        assert!(
+            matches!(refused, Err(SyncError::Refused(Refusal::ProjectNotFound))),
+            "{refused:?}"
+        );
+    }
+
+    Ok(())
+}
+
+/// The board lens, a lens without an enabled schedule, a brief outside its
+/// limits, and a home milestone that closed are refused, and a refusal files
+/// nothing and leaves the schedule as it was.
+pub(crate) async fn a_request_for_the_board_an_unscheduled_lens_or_a_closed_home_is_refused(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    keep(store, &schedule(Lens::Security, 1)).await?;
+    keep(store, &schedule(Lens::Board, 1)).await?;
+    keep(
+        store,
+        &Schedule {
+            enabled: false,
+            ..schedule(Lens::Docs, 1)
+        },
+    )
+    .await?;
+    let before = events(store).await?;
+    let ask = |lens, brief: String| {
+        let request = request(&brief, 0, 0);
+
+        async move {
+            store
+                .file_requested_review(&key()?, lens, &asking("Why"), &request, TEST_NOW_MS)
+                .await
+        }
+    };
+
+    // Act
+    let board = ask(Lens::Board, String::new()).await;
+    let disabled = ask(Lens::Docs, "Brief".to_owned()).await;
+    let unscheduled = ask(Lens::Design, "Brief".to_owned()).await;
+    let long = ask(Lens::Security, "x".repeat(4_001)).await;
+    store
+        .close_milestone(
+            &key()?,
+            1,
+            (MilestoneStatus::Canceled, None),
+            &octocat(),
+            TEST_NOW_MS,
+        )
+        .await?;
+    let closed_at = events(store).await?;
+    let closed = ask(Lens::Security, "Brief".to_owned()).await;
+
+    // Assert
+    for refused in [&board, &disabled, &unscheduled] {
+        assert!(
+            matches!(refused, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("lens")),
+            "{refused:?}"
+        );
+    }
+    assert!(
+        matches!(&long, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("brief")),
+        "{long:?}"
+    );
+    assert!(
+        matches!(
+            &closed,
+            Err(SyncError::Refused(Refusal::MilestoneClosed {
+                number: 1,
+                ..
+            }))
+        ),
+        "{closed:?}"
+    );
+    assert_eq!(closed_at, before + 1, "only the close was appended");
+    assert_eq!(events(store).await?, closed_at);
+    assert_eq!(
+        kept(store, Lens::Security).await?.schedule.next_due_at_ms,
+        None
+    );
+
+    Ok(())
 }

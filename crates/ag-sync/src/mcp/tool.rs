@@ -47,6 +47,9 @@ pub(crate) const FINISH_TASK: &str = "finish_task";
 /// Ends a claim without finishing.
 pub(crate) const RELEASE_TASK: &str = "release_task";
 
+/// Asks for a lens's review before its schedule files it.
+pub(crate) const REQUEST_REVIEW: &str = "request_review";
+
 /// Reads the project's events after a `seq`.
 pub(crate) const LIST_CHANGES: &str = "list_changes";
 
@@ -1212,6 +1215,18 @@ pub(crate) struct GetIdeaArguments {
     pub(crate) id: String,
 }
 
+/// Arguments of `request_review`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RequestReviewArguments {
+    /// The lens to review: `security`, `structure`, `docs`, `design`, or
+    /// `delivery`. The project must keep an enabled schedule of it.
+    pub(crate) lens: String,
+    /// Why the review is needed before its schedule files it, on one line of
+    /// 1 to 300 characters; the review's brief carries it.
+    pub(crate) reason: String,
+}
+
 /// Arguments of `cancel_task`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CancelArguments {
@@ -1615,6 +1630,17 @@ fn holding_tools() -> Vec<Tool> {
             "Stop holding a task without finishing it, with a note on where the work stands, so \
              that another session can take it. The task becomes unclaimed.",
             schema_for_type::<ReleaseArguments>(),
+        ),
+        writing(
+            REQUEST_REVIEW,
+            "Ask for the review of a lens now, when the project's state calls for it before its \
+             schedule does, such as a large change of dependencies: it files the lens's review \
+             task at once, in the schedule's milestone, with your reason and the changes since \
+             the lens's last review in its brief, and counts the lens's next scheduled review \
+             from now. It files nothing while a review of the lens is open: the answer names that \
+             review. The board lens and a lens with no enabled schedule are refused; only the \
+             project's owner sets a schedule. Any member may ask.",
+            schema_for_type::<RequestReviewArguments>(),
         ),
         reading(
             LIST_CHANGES,

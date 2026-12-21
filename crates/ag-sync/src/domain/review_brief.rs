@@ -10,7 +10,7 @@ use ag_sync_types::review::{Commit, Lens};
 use ag_sync_types::text as clean;
 
 use crate::domain::event::Event;
-use crate::domain::review::Reviewed;
+use crate::domain::review::{Requester, Reviewed};
 use crate::domain::task::{TaskEntry, TaskStatus};
 
 /// How many tasks, bugs, or milestones a list of the brief names; the rest
@@ -31,6 +31,9 @@ pub const CLOSED_READ: usize = 50;
 /// What the delta of a review is read from.
 #[derive(Clone, Copy, Debug)]
 pub struct Input<'a> {
+    /// The member who asked for the review before its time, with the reason,
+    /// or none for a review the schedule filed.
+    pub asked: Option<&'a Requester>,
     /// The done and canceled tasks closed latest, newest first, at most
     /// [`CLOSED_READ`].
     pub closed: &'a [TaskEntry],
@@ -45,6 +48,9 @@ pub struct Input<'a> {
     pub last: Option<Reviewed>,
     /// The number and title of every milestone.
     pub milestones: &'a [(u64, String)],
+    /// Whether the lens's schedule reviews on a large change of the project's
+    /// dependencies, which marks a review a member asked for.
+    pub on_dependency_change: bool,
     /// Every open task.
     pub open: &'a [TaskEntry],
     /// What the review reads and looks for, the schedule's template.
@@ -65,6 +71,18 @@ pub fn brief(input: &Input<'_>) -> String {
         let _ = write!(text, " {}", input.scope.trim());
     }
     text.push_str("\n\n");
+    if let Some(asked) = input.asked {
+        let _ = writeln!(
+            text,
+            "Asked for early by {}: {}",
+            clean::line(&asked.account.github_login),
+            clean::line(&asked.reason)
+        );
+        if input.on_dependency_change {
+            text.push_str("triggered: dependency change\n");
+        }
+        text.push('\n');
+    }
     match input.last {
         Some(last) => {
             let _ = writeln!(

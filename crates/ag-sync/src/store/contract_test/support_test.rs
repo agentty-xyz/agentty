@@ -155,6 +155,7 @@ pub(crate) fn claim(
 /// a claim or the guard, filed under M1.
 pub(crate) fn new_task(title: &str) -> TestResult<NewTask> {
     Ok(NewTask {
+        body: None,
         kind: KindChange::default(),
         links: Vec::new(),
         claim: None,

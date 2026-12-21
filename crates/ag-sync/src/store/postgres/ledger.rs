@@ -33,7 +33,7 @@ use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey};
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus, follow_up_body};
+use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
 use crate::domain::{checkpoint, dependency, guard, repository};
 use crate::store::postgres::invitation;
@@ -1228,18 +1228,18 @@ impl Ledger {
         Ok(home)
     }
 
-    /// Returns whether a review of `lens` is open.
-    pub(crate) async fn has_open_review(&mut self, lens: Lens) -> Result<bool, SyncError> {
-        let open: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM tasks WHERE project_id = $1 AND kind = 'review' AND \
-             review_lens = $2 AND status = 'open')",
+    /// Returns the number of the open review of `lens`, if one is open.
+    pub(crate) async fn open_review(&mut self, lens: Lens) -> Result<Option<u64>, SyncError> {
+        let open: Option<i64> = sqlx::query_scalar(
+            "SELECT number FROM tasks WHERE project_id = $1 AND kind = 'review' AND review_lens = \
+             $2 AND status = 'open' ORDER BY number LIMIT 1",
         )
         .bind(self.project)
         .bind(lens.as_str())
-        .fetch_one(&mut *self.transaction)
+        .fetch_optional(&mut *self.transaction)
         .await?;
 
-        Ok(open)
+        Ok(open.map(i64::cast_unsigned))
     }
 
     /// Returns the tasks that the findings of the lens's records name and
@@ -1864,7 +1864,7 @@ impl Ledger {
                 EventKind::TaskCreated,
                 &task.creator,
                 task.event_session(),
-                task.follows_up.map(follow_up_body),
+                task.event_body(),
                 task.staleness.now_ms,
             )
             .await?;

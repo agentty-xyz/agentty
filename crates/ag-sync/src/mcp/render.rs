@@ -30,6 +30,7 @@ use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pairs, Reason, SHARED_WORDS};
+use crate::domain::review::Requested;
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::domain::time_box::Passed;
@@ -550,6 +551,28 @@ pub(crate) fn milestone(read: &MilestoneRead) -> String {
     }
 
     text.trim_end().to_owned()
+}
+
+/// Returns the answer of `request_review`.
+pub(crate) fn review_requested(requested: &Requested) -> String {
+    match requested {
+        Requested::Filed(entry) => {
+            let task = &entry.task;
+
+            format!(
+                "Filed #{number} {} in M{milestone} at once, with your reason in its brief. It is \
+                 unclaimed: call claim_task with number={number} to carry it out. The lens's next \
+                 scheduled review now counts from today.",
+                task.title,
+                number = task.number,
+                milestone = task.milestone
+            )
+        }
+        Requested::Open(number) => format!(
+            "Filed nothing: a review of this lens is already open as #{number}, which will look \
+             at what you saw. Claim it with claim_task to carry it out."
+        ),
+    }
 }
 
 /// Returns the answer of `create_milestone`.

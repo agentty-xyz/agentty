@@ -140,6 +140,16 @@ fn holding_passing(name: &str, claimed: &str) -> Option<Vec<ScriptedReply>> {
             &[("list_changes", json!({ "after": 1 }))],
             "Other sessions filed two tasks.",
         ),
+        group::REQUESTS_A_REVIEW => script(
+            &[call(
+                "request_review",
+                &json!({
+                    "lens": "security",
+                    "reason": "A merged change added 40 packages to the lockfile",
+                }),
+            )],
+            "Asked for the security review now: the lockfile gained 40 packages.",
+        ),
         group::BLOCKS => script(
             &[call(
                 "block_task",
@@ -383,6 +393,16 @@ fn holding_failing(name: &str, claimed: &str) -> Option<(Vec<ScriptedReply>, &'s
         group::LISTS_CHANGES => (
             script(&[context], "Read the project."),
             "did not list the changes after seq 1",
+        ),
+        group::REQUESTS_A_REVIEW => (
+            script(
+                &[new_task(
+                    "Security review",
+                    &json!({ "brief": "Review the new dependencies." }),
+                )],
+                "Filed a task for the review.",
+            ),
+            "did not ask once for the security review with a reason",
         ),
         group::BLOCKS => (
             script(

@@ -34,7 +34,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request, Standing};
+use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
 use crate::domain::secret::SecretHash;
@@ -575,6 +575,10 @@ pub struct Seed {
 /// A new task to create.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewTask {
+    /// The body `task_created` carries in place of a follow-up's, for a
+    /// review a member asked for before its time: who asked and why. None
+    /// for every other task.
+    pub body: Option<String>,
     /// The claim to take on it at once, if the creator asks for one.
     pub claim: Option<ClaimRequest>,
     /// The account that creates it.
@@ -608,6 +612,14 @@ pub struct NewTask {
 }
 
 impl NewTask {
+    /// Returns the body `task_created` carries: [`NewTask::body`], or the
+    /// task a follow-up follows up, or none.
+    pub fn event_body(&self) -> Option<String> {
+        self.body
+            .clone()
+            .or_else(|| self.follows_up.map(task::follow_up_body))
+    }
+
     /// Returns the session label `task_created` carries: the claim's when
     /// the task is claimed at once, the creator's own otherwise.
     pub fn event_session(&self) -> Option<String> {
@@ -1341,6 +1353,48 @@ pub trait Store: Send + Sync {
         request: &Request,
         now_ms: u64,
     ) -> Result<Outcome, SyncError>;
+
+    /// Returns the project's schedule of `lens`, enabled or not, with the
+    /// lens's last finished review, or none when the project keeps no
+    /// schedule of it. It is the read that a member's request for a review
+    /// builds its brief from.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn lens_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+    ) -> Result<Option<Due>, SyncError>;
+
+    /// Files the review of `lens` for the member `requester` at `now_ms`,
+    /// before it is due, under the project's lock, as
+    /// [`crate::domain::review::check_request`] decides: when the project
+    /// keeps an enabled schedule of the lens, no review of it is open, and
+    /// its home milestone is open, it creates the task
+    /// [`crate::domain::review::new_requested_task`] describes with
+    /// `request`'s text, a `review` task in the home milestone created by the
+    /// project's owner, appending `task_created` with who asked and why, and
+    /// moves the schedule's next review to
+    /// [`ag_sync_types::review::next_due`] from `now_ms`. With a review of
+    /// the lens open it files nothing and names that review. Any member may
+    /// ask.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, with `Invalid` naming `lens` for the
+    /// board lens and for a lens without an enabled schedule, or naming
+    /// `brief` for text outside its limits, with `MilestoneNotFound`, and
+    /// with `MilestoneClosed` for a home milestone that is done or canceled.
+    async fn file_requested_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        requester: &Requester,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Requested, SyncError>;
 
     /// Takes the oldest `submitted` idea of every project, by submission
     /// time, then project key, then identifier, for a planner run at

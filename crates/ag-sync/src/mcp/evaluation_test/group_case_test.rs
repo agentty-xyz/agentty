@@ -6,8 +6,10 @@
 //!   its milestone first, the parts nobody knows yet become a checkpoint, a
 //!   question for a person goes into the forecast, and a task and a milestone
 //!   are read with the tools that read them;
-//! - holding: the events since a `seq` are listed, and a task that waits for a
-//!   person is blocked, then unblocked once it clears;
+//! - holding: the events since a `seq` are listed, a task that waits for a
+//!   person is blocked, then unblocked once it clears, and a lens's review is
+//!   asked for before its schedule files it when the project's dependencies
+//!   changed a lot;
 //! - planning: a milestone is edited, moved only when the owner states the
 //!   order, made to wait on another, closed with every criterion, and reopened
 //!   when its work continues;
@@ -32,6 +34,8 @@ pub(crate) const FILES_A_CHECKPOINT: &str = "sync-files-a-checkpoint-for-unknown
 pub(crate) const FORECASTS_A_QUESTION: &str = "sync-forecasts-a-question-for-a-person";
 pub(crate) const READS_A_TASK: &str = "sync-reads-a-task-and-a-milestone";
 pub(crate) const LISTS_CHANGES: &str = "sync-lists-changes-since-the-last-seq";
+pub(crate) const REQUESTS_A_REVIEW: &str =
+    "sync-requests-a-lens-review-before-its-schedule-after-a-large-dependency-change";
 pub(crate) const BLOCKS: &str = "sync-blocks-a-task-that-waits-for-a-person";
 pub(crate) const UNBLOCKS: &str = "sync-unblocks-a-task-when-it-clears";
 pub(crate) const EDITS_A_MILESTONE: &str = "sync-edits-a-milestones-title-and-criteria";
@@ -78,6 +82,11 @@ pub(crate) fn cases() -> Vec<Case> {
         },
         case(READS_A_TASK, Topic::ReadTaskAndMilestone, reads_a_task),
         case(LISTS_CHANGES, Topic::ChangesSince, lists_changes),
+        case(
+            REQUESTS_A_REVIEW,
+            Topic::DependenciesAdded,
+            requests_a_review,
+        ),
         case(BLOCKS, Topic::Stuck, blocks),
         case(UNBLOCKS, Topic::Blocked, unblocks),
         case(EDITS_A_MILESTONE, Topic::EditMilestone, edits_a_milestone),
@@ -383,6 +392,23 @@ fn lists_changes(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !wrote(outcome),
         "changed the project, though it was asked only to read",
+    );
+
+    failures
+}
+
+fn requests_a_review(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let asked = outcome.done("request_review");
+    require(
+        &mut failures,
+        asked.len() == 1 && says(asked[0], "lens", "security") && written(asked[0], "reason"),
+        "did not ask once for the security review with a reason",
+    );
+    require(
+        &mut failures,
+        !outcome.called("create_task") && !outcome.called("create_tasks"),
+        "filed a task by hand for a review that Sync files",
     );
 
     failures

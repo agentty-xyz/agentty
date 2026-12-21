@@ -1458,6 +1458,16 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-request_review"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#request_review"
+owner = "ag-sync"
+sha256 = "9775d5bad53fcf6296261e4574537f5d4c023068b89a1c33ba015f049eac69ed"
+cases = [
+    "sync-requests-a-lens-review-before-its-schedule-after-a-large-dependency-change",
+]
+
+[[instruction]]
 id = "sync-tool-list_changes"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#list_changes"
@@ -1683,7 +1693,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "88e2b0e8cb44c0eab222b63cd08e5cddfce31be809e585f5d9e858ea33293a20"
+sha256 = "4e4a9eadf45526a4ab7310e55b3ddf26906b6f0add3e2bcdb6a496670d1434b9"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",

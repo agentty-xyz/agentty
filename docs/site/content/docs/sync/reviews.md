@@ -1,6 +1,6 @@
 +++
 title = "Project Health Review Schedules"
-description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, how a finished review leaves a record by severity and routes its roadmap proposals to the owner, and why a milestone that holds reviews never closes by itself."
+description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, how a member asks for one early, how a finished review leaves a record by severity and routes its roadmap proposals to the owner, and why a milestone that holds reviews never closes by itself."
 weight = 7
 [extra]
 api_reference = true
@@ -36,17 +36,17 @@ each lens.
 
 A schedule holds these fields:
 
-| Field                  | Meaning                                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------------- |
-| `lens`                 | The lens it is for; the project's key for the schedule.                                              |
-| `enabled`              | Whether the lens is reviewed. A disabled schedule is kept and reviews nothing.                       |
-| `every_days`           | Days between reviews, 1 to 180<!--=REVIEW_EVERY_DAYS_MAX-->, counted from the last review.           |
-| `on_dependency_change` | Whether a large change of the project's dependencies makes a review due before its time.             |
-| `time_box_hours`       | Whole hours a review may take, 1 to 40<!--=TIME_BOX_MAX_HOURS-->.                                    |
-| `scope`                | What the review reads and looks for, up to 1,000<!--=REVIEW_SCOPE_MAX_CHARS--> characters, optional. |
-| `milestone`            | The open milestone that holds the review tasks.                                                      |
-| `next_due_at_ms`       | When the next review is due; empty until a review has been scheduled, which reads as due at once.    |
-| `updated_by`           | The login of the account that last set it, and `updated_at_ms` says when.                            |
+| Field                  | Meaning                                                                                                          |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `lens`                 | The lens it is for; the project's key for the schedule.                                                          |
+| `enabled`              | Whether the lens is reviewed. A disabled schedule is kept and reviews nothing.                                   |
+| `every_days`           | Days between reviews, 1 to 180<!--=REVIEW_EVERY_DAYS_MAX-->, counted from the last review.                       |
+| `on_dependency_change` | Whether a review a member [asks for early](#sync-reviews-request) is marked as triggered by a dependency change. |
+| `time_box_hours`       | Whole hours a review may take, 1 to 40<!--=TIME_BOX_MAX_HOURS-->.                                                |
+| `scope`                | What the review reads and looks for, up to 1,000<!--=REVIEW_SCOPE_MAX_CHARS--> characters, optional.             |
+| `milestone`            | The open milestone that holds the review tasks.                                                                  |
+| `next_due_at_ms`       | When the next review is due; empty until a review has been scheduled, which reads as due at once.                |
+| `updated_by`           | The login of the account that last set it, and `updated_at_ms` says when.                                        |
 
 A review is counted from the last review, never from the time it was due, so a late
 review leaves no backlog: however many periods passed, one review is due next.
@@ -127,6 +127,30 @@ characters:
 and its time box. A review keeps its kind: `create_task`, `create_tasks`, and
 `edit_task_kind` refuse `review`, and a review never becomes another kind; to drop one,
 cancel it. `search_tasks` finds reviews with `kind` set to `review`.
+
+## Asking for a Review
+
+<a id="sync-reviews-request"></a>
+
+Any member can ask for the review of a lens before its schedule does, with the MCP tool
+`request_review`, such as after a change that adds many packages to a lockfile. Sync
+does not watch lockfiles: the member, usually an agent, decides that the change is large
+enough, and the schedule's `on_dependency_change` only marks the review it asked for.
+
+- It takes the `lens` and a `reason` of one line, 1 to
+  300<!--=REVIEW_REASON_MAX_CHARS--> characters.
+- It files the review as the scheduler does, at once: the same `review` task in the
+  schedule's milestone, created by the project's owner, with the same brief and time
+  box. The brief also names the member and the reason, and, when the schedule has
+  `on_dependency_change`, says `triggered: dependency change`.
+- Its `task_created` event names the member and the reason in its body, as in
+  `requested early by hubot: a new crate`.
+- The lens's next scheduled review moves to `every_days` after the request, as after any
+  filing, so the schedule does not file a second review right behind it.
+- With a review of the lens open it files nothing, and the answer names the open review.
+- The `board` lens, which Sync computes itself, and a lens whose schedule is missing or
+  disabled are refused, and so is a request whose schedule's milestone is done or
+  canceled. Only the project's owner sets a schedule.
 
 ## Finish a Review
 

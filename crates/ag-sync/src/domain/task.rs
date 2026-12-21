@@ -901,6 +901,13 @@ pub fn follow_up_body(number: u64) -> String {
     format!("follows up #{number}")
 }
 
+/// Returns the body of the `task_created` event of a review the member
+/// `login` asked for before its time: who asked and why, as in
+/// `requested early by hubot: a new dependency`.
+pub fn requested_body(login: &str, reason: &str) -> String {
+    format!("requested early by {login}: {reason}")
+}
+
 /// Returns the held tasks among `entries` as a project's status shows them
 /// at `staleness`, by the state each reads as, so a closed task is never
 /// one of them, whatever its claim: the stale ones, the longest quiet first, at

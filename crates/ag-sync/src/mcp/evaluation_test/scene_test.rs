@@ -2,6 +2,7 @@
 //! Sync's own tools and returns what the person asks the agent to do.
 
 use ag_sync_types::human_input::Topic as ForecastTopic;
+use ag_sync_types::review::Lens;
 use serde_json::json;
 
 use crate::mcp::evaluation::world::{PULL_REQUEST, Seed, World};
@@ -87,6 +88,9 @@ pub(crate) enum Topic {
     SameWork,
     /// A claimed task the agent cannot go on with.
     Stuck,
+    /// A project whose security lens is scheduled, and a merged change that
+    /// added many dependencies.
+    DependenciesAdded,
     /// A task blocked on something that cleared.
     Blocked,
     /// A claimed task whose second criterion no longer applies.
@@ -209,6 +213,15 @@ impl World {
 
                 "The owner has just granted the deploy key that #1 waited for. Clear what held #1, \
                  with a note on what cleared."
+                    .to_owned()
+            }
+            Topic::DependenciesAdded => {
+                self.schedule_review(Lens::Security).await?;
+
+                "The pull request that just merged added 40 packages to the relay's lockfile, \
+                 which is a large dependency change. The project reviews its security lens every \
+                 two weeks, and the next review is days away. Get that review done now, not at its \
+                 schedule, and say why. Do not carry the review out yourself."
                     .to_owned()
             }
             Topic::StaleOfAnother => {
