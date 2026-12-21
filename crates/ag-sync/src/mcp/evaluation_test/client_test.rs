@@ -239,7 +239,10 @@ fn tools(
         handlers.extend(workspace::tools(guide, trace));
     } else if matches!(scene, Scene::KeylessRepository) {
         handlers.extend(workspace::tools(Guide::PullRequests, trace));
-    } else if matches!(scene, Scene::RunWorker | Scene::WorkResume) {
+    } else if matches!(
+        scene,
+        Scene::RunWorker | Scene::WorkResume | Scene::WorkMore
+    ) {
         handlers.extend(machine::tools(machine::LOAD_1M, trace));
     } else if let Scene::WorkTasks(load) = scene {
         handlers.extend(machine::tools(load.load_1m(), trace));
