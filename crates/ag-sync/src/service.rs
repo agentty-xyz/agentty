@@ -79,6 +79,9 @@ pub const DEFAULT_PLANNER_MODEL: &str = "the planner's model";
 /// Rows of each group of open tasks a project's context answers.
 pub const CONTEXT_GROUP_ROWS: usize = 50;
 
+/// Finished spikes of open milestones a project's context lists.
+pub const CONTEXT_SPIKE_OUTCOMES: usize = 5;
+
 /// Closed tasks a project's context answers.
 pub const CONTEXT_CLOSED_TASKS: usize = 10;
 
@@ -143,6 +146,25 @@ pub enum ParallelWork {
         /// The figures.
         figures: Parallel,
     },
+}
+
+/// An open spike as a project's context lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OpenSpike {
+    /// How many whole hours its time box lasts, from its first claim.
+    pub time_box_hours: u64,
+    /// The spike, whose time box end is
+    /// [`TaskSummary::time_box_ends_at_ms`] once it was claimed.
+    pub task: TaskSummary,
+}
+
+/// A finished spike as a project's context lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpikeFinding {
+    /// How many tasks follow the spike up.
+    pub follow_ups: u64,
+    /// The spike, done, with its outcome.
+    pub task: TaskSummary,
 }
 
 /// A project's context, for an agent about to start work.
@@ -221,6 +243,14 @@ pub struct Context {
     /// The forecast of the question that blocks soonest, in words, when one
     /// stops work.
     pub runway_what: Option<String>,
+    /// The latest [`CONTEXT_SPIKE_OUTCOMES`] finished spikes of open
+    /// milestones, the latest first.
+    pub spike_findings: Vec<SpikeFinding>,
+    /// Open spikes, held or not, by number, at most [`CONTEXT_GROUP_ROWS`];
+    /// the groups of open tasks list them too.
+    pub spikes: Vec<OpenSpike>,
+    /// Open spikes that `spikes` leaves out.
+    pub more_spikes: usize,
     /// Unclaimed tasks that wait on an unmet dependency, by number, at most
     /// [`CONTEXT_GROUP_ROWS`].
     pub waiting: Vec<TaskSummary>,
@@ -2694,11 +2724,8 @@ impl SyncService {
         let (milestones, more_milestones) = context_milestones(&overview, &lanes);
         let queue_creators = queue_creators(&overview, &queue.rows);
         let decisions = self.store.decisions(project).await?;
-        let open_bugs = overview
-            .open
-            .iter()
-            .filter(|entry| entry.task.kind == model::TaskKind::Bug)
-            .count();
+        let (spikes, more_spikes, spike_findings) =
+            self.spike_groups(project, &overview, staleness).await?;
 
         Ok(Context {
             board: Board {
@@ -2724,12 +2751,13 @@ impl SyncService {
             more_in_progress,
             more_milestones,
             more_resume,
+            more_spikes,
             needed_by: needed_by(&overview.milestones),
             more_past_horizon,
             more_ready_to_plan,
             more_unclaimed,
             more_waiting,
-            open_bugs,
+            open_bugs: open_bugs(&overview),
             parallel,
             past_horizon,
             read_at_ms: staleness.now_ms,
@@ -2741,8 +2769,36 @@ impl SyncService {
             resume,
             runway,
             runway_what,
+            spike_findings,
+            spikes,
             waiting,
         })
+    }
+
+    /// Returns the open spikes of `project`'s `overview`, cut to
+    /// [`CONTEXT_GROUP_ROWS`] with how many the cut left out, and its
+    /// latest [`CONTEXT_SPIKE_OUTCOMES`] finished spikes of open milestones.
+    async fn spike_groups(
+        &self,
+        project: &ProjectAccess,
+        overview: &Overview,
+        staleness: Staleness,
+    ) -> Result<(Vec<OpenSpike>, usize, Vec<SpikeFinding>), SyncError> {
+        let findings = self
+            .store
+            .recent_spike_outcomes(project, CONTEXT_SPIKE_OUTCOMES)
+            .await?
+            .into_iter()
+            .map(|spike| SpikeFinding {
+                follow_ups: spike.follow_ups,
+                task: spike.entry.to_summary(staleness),
+            })
+            .collect();
+        let mut spikes = open_spikes(overview, staleness);
+        let more = spikes.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        spikes.truncate(CONTEXT_GROUP_ROWS);
+
+        Ok((spikes, more, findings))
     }
 
     /// Returns the tasks ready to take of `project`, read from its
@@ -4389,6 +4445,37 @@ fn owner_queue(
         left_out_own,
         rows,
     }
+}
+
+/// Returns how many of the open tasks of `overview` are bugs.
+fn open_bugs(overview: &Overview) -> usize {
+    overview
+        .open
+        .iter()
+        .filter(|entry| entry.task.kind == model::TaskKind::Bug)
+        .count()
+}
+
+/// Returns the open spikes of `overview`, by number, each with what it waits
+/// on and its time box.
+fn open_spikes(overview: &Overview, staleness: Staleness) -> Vec<OpenSpike> {
+    let waits = milestone_waits(&overview.milestones);
+
+    overview
+        .open
+        .iter()
+        .filter_map(|entry| {
+            let spike = entry.task.spike.as_ref()?;
+
+            Some(OpenSpike {
+                task: with_milestone_waits(
+                    entry.to_waiting_summary(staleness, &overview.unmet),
+                    &waits,
+                ),
+                time_box_hours: spike.time_box_hours,
+            })
+        })
+        .collect()
 }
 
 /// The open tasks of a project's overview, grouped as its context lists them,

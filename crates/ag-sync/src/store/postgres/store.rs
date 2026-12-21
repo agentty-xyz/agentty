@@ -56,10 +56,10 @@ use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{invitation, record, roster, worker};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing, Listed,
-    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
-    PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead,
-    Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
+    FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
+    Noted, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
+    StatusLimits, StatusRead, Store, TakenIdea, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -349,6 +349,17 @@ impl Store for PostgresStore {
             project: stored.project,
             unmet,
         })
+    }
+
+    async fn recent_spike_outcomes(
+        &self,
+        project: &ProjectAccess,
+        limit: usize,
+    ) -> Result<Vec<FinishedSpike>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        record::recent_spike_outcomes(&mut read, stored.id, limit).await
     }
 
     async fn status(

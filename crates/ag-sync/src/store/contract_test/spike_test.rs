@@ -19,10 +19,10 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::Finished;
 use crate::domain::search::{Scope, SearchQuery};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::{Finish, KindChange};
+use crate::domain::task::{Finish, KindChange, TaskStatus};
 use crate::domain::time_box::Passed;
 use crate::service::test_support::{hubot, octocat};
-use crate::store::{ClosedTask, Edited, NewTask, PlannedTask, Store};
+use crate::store::{ClosedTask, Edited, FinishedSpike, NewTask, PlannedTask, Store};
 
 /// The experiment the scenarios file.
 fn experiment() -> Spike {
@@ -772,6 +772,101 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
         matches!(nowhere, Err(SyncError::Refused(Refusal::ProjectNotFound))),
         "{nowhere:?}"
     );
+
+    Ok(())
+}
+
+pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_first_with_their_follow_ups(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    store
+        .create_milestone(&key()?, new_milestone("Research")?)
+        .await?;
+    for title in ["Try the pool", "Try the cache", "Try the index"] {
+        store.create_task(&key()?, new_spike(title)?).await?;
+    }
+    store
+        .create_task(
+            &key()?,
+            NewTask {
+                draft: new_task_in("Try the queue", 2)?.draft,
+                ..new_spike("Try the queue")?
+            },
+        )
+        .await?;
+    store
+        .create_task(&key()?, new_spike("Try the lock")?)
+        .await?;
+    for number in 1..=4 {
+        store
+            .claim_task(
+                &key()?,
+                number,
+                claim(octocat(), &format!("clm_{number}"), at(0), false)?,
+            )
+            .await?;
+    }
+    for title in ["Adopt the pool", "Adopt the pool again"] {
+        store
+            .create_task(
+                &key()?,
+                NewTask {
+                    follows_up: Some(1),
+                    ..new_task_in(title, 1)?
+                },
+            )
+            .await?;
+    }
+    finish_spike(store, 1, Some(SpikeOutcome::Confirmed), None).await?;
+    finish_spike(store, 2, Some(SpikeOutcome::Refuted), None).await?;
+    store
+        .finish_task(
+            &key()?,
+            3,
+            SecretHash::of("clm_3"),
+            &octocat(),
+            Finish::new("Tried it", None)?.with_outcome(Some(SpikeOutcome::Inconclusive)),
+            TEST_NOW_MS + 5,
+        )
+        .await?;
+    let closed_milestone = finish_spike(store, 4, Some(SpikeOutcome::Confirmed), None).await?;
+
+    // Act
+    let all = store.recent_spike_outcomes(&key()?, 10).await?;
+    let latest = store.recent_spike_outcomes(&key()?, 2).await?;
+
+    // Assert
+    let shown = |spikes: &[FinishedSpike]| -> Vec<(u64, Option<SpikeOutcome>, u64)> {
+        spikes
+            .iter()
+            .map(|spike| {
+                (
+                    spike.entry.task.number,
+                    spike.entry.task.spike_outcome,
+                    spike.follow_ups,
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        closed_milestone.milestone.map(|milestone| milestone.number),
+        Some(2),
+        "the spike of the second milestone closed it"
+    );
+    assert_eq!(
+        shown(&all),
+        [
+            (2, Some(SpikeOutcome::Refuted), 0),
+            (1, Some(SpikeOutcome::Confirmed), 2),
+            (3, Some(SpikeOutcome::Inconclusive), 0),
+        ],
+        "latest first, by closing time then number, without the open spike, the spike of the \
+         closed milestone, and the follow-ups"
+    );
+    assert_eq!(shown(&latest), shown(&all)[..2]);
+    assert_eq!(all[0].entry.task.status, TaskStatus::Done);
 
     Ok(())
 }

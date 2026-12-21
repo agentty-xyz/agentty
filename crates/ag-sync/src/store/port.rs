@@ -226,6 +226,15 @@ pub struct MilestoneEntry {
     pub milestone: Milestone,
 }
 
+/// A finished spike with the number of tasks that follow it up.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FinishedSpike {
+    /// The spike, done, with its outcome and findings.
+    pub entry: TaskEntry,
+    /// How many tasks follow it up, whatever their state.
+    pub follow_ups: u64,
+}
+
 /// A project's latest state, for its board and its context.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Overview {
@@ -836,6 +845,20 @@ pub trait Store: Send + Sync {
         number: u64,
         event_limit: Option<usize>,
     ) -> Result<TaskView, SyncError>;
+
+    /// Returns the `limit` most recently finished spikes whose milestone is
+    /// open, the latest first, each with the number of tasks that follow it
+    /// up, read in one read-only transaction. A spike of a closed
+    /// milestone is not among them.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn recent_spike_outcomes(
+        &self,
+        project: &ProjectAccess,
+        limit: usize,
+    ) -> Result<Vec<FinishedSpike>, SyncError>;
 
     /// Returns at most `query.limit` tasks in `query.scope`, best first, as
     /// [`SearchQuery::rank`] ranks them: those that match at least one of the

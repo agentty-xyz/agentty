@@ -12,9 +12,9 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, Listed, MilestoneLimits,
-    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
-    Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
+    Releaser, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
@@ -93,6 +93,14 @@ impl Store for FailingStore {
         _event_limit: usize,
         _staleness: Staleness,
     ) -> Result<Overview, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn recent_spike_outcomes(
+        &self,
+        _project: &ProjectAccess,
+        _limit: usize,
+    ) -> Result<Vec<FinishedSpike>, SyncError> {
         Err(unavailable())
     }
 

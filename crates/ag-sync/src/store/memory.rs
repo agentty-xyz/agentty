@@ -58,9 +58,9 @@ use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
-    Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
-    PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead,
-    Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
+    FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
+    Noted, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
+    StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -169,6 +169,42 @@ impl Store for MemoryStore {
             open,
             project: ledger.project.clone(),
         })
+    }
+
+    async fn recent_spike_outcomes(
+        &self,
+        project: &ProjectAccess,
+        limit: usize,
+    ) -> Result<Vec<FinishedSpike>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let mut finished: Vec<&Task> = ledger
+            .tasks
+            .iter()
+            .filter(|task| task.spike_outcome.is_some())
+            .filter(|task| {
+                ledger.milestones.iter().any(|milestone| {
+                    milestone.number == task.milestone && milestone.status == MilestoneStatus::Open
+                })
+            })
+            .collect();
+        finished.sort_by_key(|task| Reverse((task.closed_at_ms, task.number)));
+        finished.truncate(limit);
+
+        Ok(finished
+            .into_iter()
+            .map(|task| FinishedSpike {
+                entry: ledger.entry_of(task),
+                follow_ups: u64::try_from(
+                    ledger
+                        .tasks
+                        .iter()
+                        .filter(|other| other.follows_up == Some(task.number))
+                        .count(),
+                )
+                .unwrap_or(u64::MAX),
+            })
+            .collect())
     }
 
     async fn status(

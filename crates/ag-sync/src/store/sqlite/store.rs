@@ -45,9 +45,9 @@ use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, Listed, MilestoneLimits,
-    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
-    Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
+    Releaser, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -185,6 +185,19 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             overview(project, closed_limit, event_limit, staleness)
+        )
+    }
+
+    async fn recent_spike_outcomes(
+        &self,
+        project: &ProjectAccess,
+        limit: usize,
+    ) -> Result<Vec<FinishedSpike>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            recent_spike_outcomes(project, limit)
         )
     }
 
