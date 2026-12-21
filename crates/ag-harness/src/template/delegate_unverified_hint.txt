@@ -1,0 +1,1 @@
+The harness could not confirm this answer against the worktree. A location with `"verified": false` does not match its file, and an answer without locations cites nothing. Check the cited places yourself before relying on them.

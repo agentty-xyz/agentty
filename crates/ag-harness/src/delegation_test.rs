@@ -17,15 +17,15 @@ use serde_json::{Value, json};
 use tokio::sync::Notify;
 
 use super::{
-    CHILD_PROMPT, Delegation, INCOMPLETE_ANSWER_NOTE, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT,
-    TURN_LIMIT_HINT, UNANSWERED_HINT,
+    CHILD_PROMPT, Delegation, MODEL_REQUESTS_HINT, TOOL_CALLS_HINT, TURN_LIMIT_HINT,
+    UNANSWERED_HINT,
 };
 use crate::budget::{BudgetLedger, Estimate, Reservation, SharedBudget, Unlimited};
 use crate::catalog::PricingSource;
 use crate::comparison::ComparisonBase;
 use crate::context_budget_fixture::unbounded_context_budget;
 use crate::error::ErrorKind;
-use crate::event::{Item, RunEventKind, ToolCallStatus};
+use crate::event::{Item, RunEventKind, ToolCallOutcome, ToolCallStatus};
 use crate::file_system::MockFileSystem;
 use crate::harness::Harness;
 use crate::lifecycle::{LifecycleEvent, LifecycleEventKind};
@@ -36,9 +36,8 @@ use crate::model::{
     ModelRequest, ModelResponse, TruncatedResponse,
 };
 use crate::repository::Repository;
-use crate::request_option::OutputMode;
 use crate::run::{RunOutcome, RunOutput, RunRequest, Usage};
-use crate::schema_contract::OutputSchema;
+use crate::schema_contract::{self, OutputSchema};
 use crate::tool::{
     ArgumentRepair, ToolCall, ToolContext, ToolDefinition, ToolEffects, ToolError, ToolHandler,
     ToolOutput, ToolSet,
@@ -51,8 +50,11 @@ use crate::usage::Cost;
 /// Provider identifier of the scripted `delegate` call.
 const DELEGATE_CALL: &str = "delegate-1";
 
-/// Answer of the scripted child.
-const ANSWER: &str = "It is declared in Cargo.toml:1.";
+/// Summary of the scripted child's answer.
+const ANSWER: &str = "It is declared in the root manifest.";
+
+/// First line of every file of the fixture repository.
+const MANIFEST_LINE: &str = "[workspace]";
 
 /// Question of the scripted `delegate` call.
 const QUESTION: &str = "Where is the workspace declared?";
@@ -71,9 +73,11 @@ enum Step {
 struct ScriptedModel {
     cost_micro_usd: Option<u64>,
     hanging: Arc<Notify>,
+    /// Whether the model rejects a schema that asks for `locations`, as a
+    /// delegated child's does.
+    rejects_locations: bool,
     requests: Arc<Mutex<Vec<ModelRequest>>>,
     steps: Mutex<VecDeque<Step>>,
-    text_output: bool,
 }
 
 impl ScriptedModel {
@@ -81,9 +85,9 @@ impl ScriptedModel {
         Self {
             cost_micro_usd: None,
             hanging: Arc::new(Notify::new()),
+            rejects_locations: false,
             requests: Arc::new(Mutex::new(Vec::new())),
             steps: Mutex::new(steps.into()),
-            text_output: true,
         }
     }
 }
@@ -120,8 +124,14 @@ impl Model for ScriptedModel {
         }
     }
 
-    fn supports_text_output(&self) -> bool {
-        self.text_output
+    fn validate_schema(&self, schema: &OutputSchema) -> Result<(), ModelError> {
+        if self.rejects_locations && schema.value()["properties"]["locations"].is_object() {
+            return Err(ModelError::UnsupportedOutputSchema {
+                reason: "arrays are not supported".to_string(),
+            });
+        }
+
+        Ok(())
     }
 }
 
@@ -238,6 +248,25 @@ fn text(answer: &str) -> Step {
     Step::Reply(ModelResponse::Text(answer.to_string()))
 }
 
+/// Returns a child's answer `summary` that cites each of `quotes` on the
+/// first line of the manifest.
+fn cites(summary: &str, quotes: &[&str]) -> Step {
+    let locations = quotes
+        .iter()
+        .map(|quote| json!({"path": "Cargo.toml", "line": 1, "quote": quote}))
+        .collect::<Vec<_>>();
+
+    Step::Reply(ModelResponse::Output(
+        json!({"found": true, "locations": locations, "summary": summary}),
+    ))
+}
+
+/// Returns a child's answer `summary` whose one location matches the
+/// manifest.
+fn answers(summary: &str) -> Step {
+    cites(summary, &[MANIFEST_LINE])
+}
+
 /// Returns the delegating model's final answer.
 fn done() -> Step {
     Step::Reply(ModelResponse::Output(json!({})))
@@ -272,12 +301,82 @@ fn delegate_result(events: &[RunEventKind]) -> (String, ToolCallStatus) {
         .expect("delegate call item")
 }
 
-/// Returns the hint of the error result the `delegate` call was answered
-/// with in `events`, or `None` for an answer.
+/// Returns the hint of the result the `delegate` call was answered with in
+/// `events`, or `None` for a verified answer.
 fn delegate_hint(events: &[RunEventKind]) -> Option<String> {
-    let result = serde_json::from_str::<Value>(&delegate_result(events).0).ok()?;
+    delegate_json(events)["hint"].as_str().map(str::to_string)
+}
 
-    result["hint"].as_str().map(str::to_string)
+/// Returns the JSON result the `delegate` call was answered with in
+/// `events`.
+fn delegate_json(events: &[RunEventKind]) -> Value {
+    serde_json::from_str(&delegate_result(events).0).expect("JSON result")
+}
+
+/// Returns the corrections and verification the `delegate` call's item
+/// reports in `events`, or `None` for a call without an answer.
+fn delegate_check(events: &[RunEventKind]) -> Option<(u32, bool)> {
+    events.iter().find_map(|kind| match kind {
+        RunEventKind::ItemCompleted {
+            item: Item::ToolCall(item),
+            ..
+        } if item.call_id == DELEGATE_CALL => match item.outcome {
+            Some(ToolCallOutcome::Delegate {
+                corrections,
+                verified,
+                ..
+            }) => Some((corrections, verified)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Returns whether the `delegate` call's item in `events` and its activity
+/// in `outcome` each report an answer that found nothing.
+fn delegate_not_found(events: &[RunEventKind], outcome: &RunOutcome) -> [bool; 2] {
+    let item = events.iter().any(|kind| {
+        matches!(
+            kind,
+            RunEventKind::ItemCompleted {
+                item: Item::ToolCall(item),
+                ..
+            } if matches!(
+                item.outcome,
+                Some(ToolCallOutcome::Delegate { not_found: true, .. })
+            )
+        )
+    });
+    let activity = outcome.report.tool_calls().iter().any(|activity| {
+        matches!(
+            activity,
+            ToolActivity::Delegate {
+                not_found: true,
+                ..
+            }
+        )
+    });
+
+    [item, activity]
+}
+
+/// Returns the model requests, corrections, and verification of each
+/// `delegate` call `outcome` reports.
+fn delegate_activity(outcome: &RunOutcome) -> Vec<(u64, u32, bool)> {
+    outcome
+        .report
+        .tool_calls()
+        .iter()
+        .filter_map(|activity| match activity {
+            ToolActivity::Delegate {
+                corrections,
+                model_requests,
+                verified,
+                ..
+            } => Some((*model_requests, *corrections, *verified)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Returns how each `delegate` call of `outcome`'s report was answered.
@@ -323,7 +422,7 @@ struct AnsweredRun {
 /// Runs a turn whose model delegates [`QUESTION`] to a child that reads one
 /// file and answers [`ANSWER`].
 async fn answered_run() -> AnsweredRun {
-    let model = ScriptedModel::new(vec![ask(), read_file("read-1"), text(ANSWER), done()]);
+    let model = ScriptedModel::new(vec![ask(), read_file("read-1"), answers(ANSWER), done()]);
     let requests = Arc::clone(&model.requests);
     let lifecycle = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&lifecycle);
@@ -343,7 +442,13 @@ async fn answered_run() -> AnsweredRun {
 #[tokio::test]
 async fn a_delegate_call_is_answered_by_a_read_only_child_counted_in_the_turn() {
     // Arrange
-    let answer = ANSWER;
+    let answer = json!({
+        "locations": [{"line": 1, "path": "Cargo.toml", "quote": MANIFEST_LINE}],
+        "status": "verified",
+        "summary": ANSWER,
+    })
+    .to_string();
+    let answer_schema = schema_contract::delegate_answer_schema().expect("answer schema");
 
     // Act
     let AnsweredRun {
@@ -361,7 +466,20 @@ async fn a_delegate_call_is_answered_by_a_read_only_child_counted_in_the_turn() 
     assert_eq!(tool_names(&requests[0]), ["read", "delegate"]);
     // The child gets its task prompt and the question, and only `read`.
     assert_eq!(tool_names(&requests[1]), ["read"]);
-    assert_eq!(requests[1].output(), &OutputMode::Text);
+    assert_eq!(
+        requests[1].schema().map(OutputSchema::value),
+        Some(answer_schema.value())
+    );
+    // The prompt names every field of the answer, and the tool tells the
+    // delegating model how an unchecked answer is marked.
+    for field in ["summary", "found", "locations", "path", "line", "quote"] {
+        assert!(CHILD_PROMPT.contains(&format!("`{field}`")), "{field}");
+    }
+    assert!(
+        requests[0].tools()[1]
+            .description()
+            .contains("`unverified`")
+    );
     assert_eq!(
         requests[1].messages(),
         [
@@ -373,7 +491,7 @@ async fn a_delegate_call_is_answered_by_a_read_only_child_counted_in_the_turn() 
         requests[3].messages().last(),
         Some(&ModelMessage::ToolResult {
             call_id: DELEGATE_CALL.to_string(),
-            content: answer.to_string(),
+            content: answer.clone(),
             name: "delegate".to_string(),
         })
     );
@@ -390,9 +508,11 @@ async fn a_delegate_call_is_answered_by_a_read_only_child_counted_in_the_turn() 
     assert!(matches!(
         outcome.report.tool_calls(),
         [ToolActivity::Delegate {
+            corrections: 0,
             model_requests: 2,
             outcome: DelegateOutcome::Answered,
             tool_calls: 1,
+            verified: true,
             ..
         }]
     ));
@@ -401,13 +521,277 @@ async fn a_delegate_call_is_answered_by_a_read_only_child_counted_in_the_turn() 
     assert!(
         activity
             .to_string()
-            .starts_with("delegate (answered, 2 requests, 1 tool calls; "),
+            .starts_with("delegate (answered, verified, 2 requests, 1 tool calls; "),
         "{activity}"
     );
     assert_eq!(
         delegate_result(&events),
-        (answer.to_string(), ToolCallStatus::Completed)
+        (answer, ToolCallStatus::Completed)
     );
+    assert_eq!(delegate_check(&events), Some((0, true)));
+}
+
+#[tokio::test]
+async fn a_wrong_quote_gets_one_correction_and_the_corrected_answer_is_verified() {
+    // Arrange
+    let wrong = json!({
+        "found": true,
+        "locations": [{"path": "Cargo.toml", "line": 1, "quote": "[package]"}],
+        "summary": ANSWER,
+    });
+    let model = ScriptedModel::new(vec![
+        ask(),
+        cites(ANSWER, &["[package]"]),
+        read_file("read-1"),
+        answers(ANSWER),
+        done(),
+    ]);
+    let requests = Arc::clone(&model.requests);
+    let harness = harness(model);
+
+    // Act
+    let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    let requests = requests.lock().expect("requests lock");
+    // The correction continues the child's conversation with what the
+    // harness found, and keeps its tool and schema.
+    assert!(matches!(
+        requests[2].messages(),
+        [
+            ModelMessage::System(prompt),
+            ModelMessage::User(question),
+            ModelMessage::Assistant(first),
+            ModelMessage::User(feedback),
+        ] if prompt == CHILD_PROMPT
+            && question == QUESTION
+            && serde_json::from_str::<Value>(first).ok().as_ref() == Some(&wrong)
+            && feedback.contains(
+                "\n- `Cargo.toml` line 1: the quoted text is not at or near that line\n"
+            )
+            && !feedback.contains(MANIFEST_LINE)
+    ));
+    assert_eq!(delegate_not_found(&events, &outcome), [false, false]);
+    assert_eq!(tool_names(&requests[2]), ["read"]);
+    assert_eq!(requests[2].schema(), requests[1].schema());
+    assert_eq!(delegate_json(&events)["status"], "verified");
+    assert_eq!(delegate_hint(&events), None);
+    assert_eq!(delegate_activity(&outcome), [(3, 1, true)]);
+    assert_eq!(delegate_check(&events), Some((1, true)));
+    assert_eq!(outcome.report.tool_calls().len(), 1);
+    let activity = outcome.report.tool_calls()[0].to_string();
+    assert!(activity.starts_with("delegate (answered, verified, 3 requests, 1 tool calls; "));
+}
+
+#[tokio::test]
+async fn a_quote_near_its_cited_line_is_verified_at_the_line_that_holds_it() {
+    // Arrange
+    let miscounted = Step::Reply(ModelResponse::Output(json!({
+        "found": true,
+        "locations": [{"path": "Cargo.toml", "line": 4, "quote": MANIFEST_LINE}],
+        "summary": ANSWER,
+    })));
+    let harness = harness(ScriptedModel::new(vec![ask(), miscounted, done()]));
+
+    // Act
+    let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(
+        delegate_json(&events),
+        json!({
+            "locations": [{"line": 1, "path": "Cargo.toml", "quote": MANIFEST_LINE}],
+            "status": "verified",
+            "summary": ANSWER,
+        })
+    );
+    assert_eq!(delegate_activity(&outcome), [(1, 0, true)]);
+}
+
+#[tokio::test]
+async fn an_answer_that_found_nothing_is_not_found_unless_it_withdraws_what_it_cited() {
+    // Arrange
+    let nothing = || {
+        Step::Reply(ModelResponse::Output(json!({
+            "found": false,
+            "locations": [],
+            "summary": "It is declared in src/missing.rs.",
+        })))
+    };
+    let honest = vec![ask(), nothing(), done()];
+    let withdrawn = vec![ask(), cites(ANSWER, &["[package]"]), nothing(), done()];
+
+    // Act
+    let (honest_events, honest_outcome) = run(
+        &harness(ScriptedModel::new(honest)),
+        delegating(Delegation::new()),
+    )
+    .await;
+    let (withdrawn_events, withdrawn_outcome) = run(
+        &harness(ScriptedModel::new(withdrawn)),
+        delegating(Delegation::new()),
+    )
+    .await;
+
+    // Assert
+    assert!(honest_outcome.result.is_ok() && withdrawn_outcome.result.is_ok());
+    // Nothing found is neither verified nor corrected.
+    let result = delegate_json(&honest_events);
+    assert_eq!(result["status"], "not_found");
+    assert_eq!(result["locations"], json!([]));
+    assert!(delegate_hint(&honest_events).is_some_and(|hint| hint.contains("nothing")));
+    assert_eq!(delegate_activity(&honest_outcome), [(1, 0, false)]);
+    assert_eq!(delegate_check(&honest_events), Some((0, false)));
+    assert_eq!(
+        delegate_not_found(&honest_events, &honest_outcome),
+        [true, true]
+    );
+    assert_eq!(delegate_result(&honest_events).1, ToolCallStatus::Completed);
+    let activity = honest_outcome.report.tool_calls()[0].to_string();
+    assert!(activity.starts_with("delegate (answered, not found, 1 requests, 0 tool calls; "));
+    // A correction answered by dropping the citation keeps the first
+    // answer with its failing location.
+    let result = delegate_json(&withdrawn_events);
+    assert_eq!(result["status"], "unverified");
+    assert_eq!(result["summary"], ANSWER);
+    assert_eq!(
+        result["locations"],
+        json!([{"line": 1, "path": "Cargo.toml", "quote": "[package]", "verified": false}])
+    );
+    assert_eq!(delegate_activity(&withdrawn_outcome), [(2, 1, false)]);
+    assert_eq!(
+        delegate_not_found(&withdrawn_events, &withdrawn_outcome),
+        [false, false]
+    );
+}
+
+#[tokio::test]
+async fn an_answer_still_wrong_after_its_correction_is_returned_unverified() {
+    // Arrange
+    let quotes = [MANIFEST_LINE, "[package]"];
+    let model = ScriptedModel::new(vec![
+        ask(),
+        cites(ANSWER, &quotes),
+        cites(ANSWER, &quotes),
+        done(),
+    ]);
+    let requests = Arc::clone(&model.requests);
+    let harness = harness(model);
+
+    // Act
+    let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    // The child is asked once more, not until it gets it right.
+    assert_eq!(requests.lock().expect("requests lock").len(), 4);
+    let result = delegate_json(&events);
+    assert_eq!(result["status"], "unverified");
+    assert_eq!(result["summary"], ANSWER);
+    assert_eq!(
+        result["locations"],
+        json!([
+            {"line": 1, "path": "Cargo.toml", "quote": MANIFEST_LINE},
+            {"line": 1, "path": "Cargo.toml", "quote": "[package]", "verified": false},
+        ])
+    );
+    assert!(delegate_hint(&events).is_some_and(|hint| hint.contains("Check the cited places")));
+    assert_eq!(delegate_result(&events).1, ToolCallStatus::Completed);
+    assert_eq!(delegate_outcomes(&outcome), [DelegateOutcome::Answered]);
+    assert_eq!(delegate_activity(&outcome), [(2, 1, false)]);
+    assert_eq!(delegate_check(&events), Some((1, false)));
+    let activity = outcome.report.tool_calls()[0].to_string();
+    assert!(activity.starts_with("delegate (answered, unverified, 2 requests, 0 tool calls; "));
+}
+
+#[tokio::test]
+async fn a_correction_that_cannot_run_or_gives_no_answer_leaves_the_first_answer_unverified() {
+    // Arrange
+    let wrong = || cites(ANSWER, &["[package]"]);
+    let failure = || Step::Fail(ModelError::request(io::Error::other("provider down")));
+    let cap = |requests: u32| {
+        Delegation::new().with_max_model_requests(NonZeroU32::MIN.saturating_add(requests - 1))
+    };
+    let run_requests =
+        RunLimits::default().with_max_model_requests(NonZeroU32::MIN.saturating_add(2));
+    let cases = vec![
+        (
+            "the delegation's request cap is spent",
+            cap(1),
+            RunLimits::default(),
+            vec![ask(), wrong(), done()],
+            (1, 0),
+        ),
+        (
+            "the run keeps its last request back",
+            Delegation::new(),
+            run_requests,
+            vec![ask(), wrong(), done()],
+            (1, 0),
+        ),
+        (
+            "the correction stops at the delegation's request cap",
+            cap(2),
+            RunLimits::default(),
+            vec![ask(), wrong(), read_file("read-1"), done()],
+            (2, 1),
+        ),
+        (
+            "the correction fails",
+            Delegation::new(),
+            RunLimits::default(),
+            vec![ask(), wrong(), failure(), done()],
+            (2, 1),
+        ),
+    ];
+
+    for (name, delegation, limits, steps, (child_requests, corrections)) in cases {
+        let harness = harness(ScriptedModel::new(steps));
+
+        // Act
+        let (events, outcome) = run(&harness, delegating(delegation).limits(limits)).await;
+
+        // Assert
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        let result = delegate_json(&events);
+        assert_eq!(result["status"], "unverified", "{name}");
+        assert_eq!(result["locations"][0]["verified"], false, "{name}");
+        assert_eq!(
+            delegate_activity(&outcome),
+            [(child_requests, corrections, false)],
+            "{name}"
+        );
+        assert_eq!(
+            delegate_check(&events),
+            Some((corrections, false)),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_output_is_the_loops_to_correct_and_spends_no_verification_correction() {
+    // Arrange
+    let invalid = Step::Reply(ModelResponse::Output(json!({"summary": ANSWER})));
+    let harness = harness(ScriptedModel::new(vec![
+        ask(),
+        invalid,
+        cites(ANSWER, &["[package]"]),
+        answers(ANSWER),
+        done(),
+    ]));
+
+    // Act
+    let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
+
+    // Assert
+    assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+    assert_eq!(delegate_json(&events)["status"], "verified");
+    // The invalid output is re-requested by the loop; the wrong quote
+    // after it still gets the one correction.
+    assert_eq!(delegate_activity(&outcome), [(3, 1, true)]);
 }
 
 #[tokio::test]
@@ -564,7 +948,8 @@ fn a_delegation_defaults_to_bounded_children_and_answers() {
 async fn a_child_without_an_answer_is_reported_in_the_result_and_the_turn_continues() {
     // Arrange
     let cap_one = Delegation::new().with_max_model_requests(NonZeroU32::MIN);
-    let cap_answer = Delegation::new().with_max_answer_bytes(NonZeroUsize::MIN.saturating_add(4));
+    let cap_answer = Delegation::new().with_max_answer_bytes(NonZeroUsize::MIN.saturating_add(149));
+    let long_answer = "añswer ".repeat(64);
     let failure = || Step::Fail(ModelError::request(io::Error::other("provider down")));
     let cases: Vec<(&str, Delegation, Vec<Step>, DelegateOutcome, u64)> = vec![
         (
@@ -605,7 +990,7 @@ async fn a_child_without_an_answer_is_reported_in_the_result_and_the_turn_contin
         (
             "an answer over the cap",
             cap_answer,
-            vec![ask(), text("añswer"), done()],
+            vec![ask(), answers(&long_answer), done()],
             DelegateOutcome::Answered,
             1,
         ),
@@ -630,12 +1015,22 @@ async fn a_child_without_an_answer_is_reported_in_the_result_and_the_turn_contin
         );
         let (result, status) = delegate_result(&events);
         if expected == DelegateOutcome::Answered {
-            assert_eq!(
-                result,
-                "añsw\n[harness] The helper's answer was cut at 5 bytes."
+            // The result drops its location and cuts the summary to fit,
+            // and is still JSON.
+            assert!(result.len() <= 150, "{result}");
+            let result: Value = serde_json::from_str(&result).expect("answer result");
+            assert_eq!(result["status"], "verified");
+            assert_eq!(result["omitted_locations"], 1);
+            assert!(
+                result["summary"]
+                    .as_str()
+                    .is_some_and(|summary| summary.starts_with("añswer añswer")),
+                "{result}"
             );
             assert_eq!(status, ToolCallStatus::Completed);
+            assert_eq!(delegate_check(&events), Some((0, true)));
         } else {
+            assert_eq!(delegate_check(&events), None, "{name}");
             let result: Value = serde_json::from_str(&result).expect("error result");
             assert_eq!(result["status"], expected.as_str(), "{name}");
             assert!(result["hint"].is_string() && result["error"].is_string());
@@ -647,15 +1042,15 @@ async fn a_child_without_an_answer_is_reported_in_the_result_and_the_turn_contin
 #[tokio::test]
 async fn a_child_that_cannot_start_fails_only_its_call() {
     // Arrange
-    let mut without_text = ScriptedModel::new(vec![ask(), done()]);
-    without_text.text_output = false;
-    let without_text = harness(without_text);
+    let mut without_schema = ScriptedModel::new(vec![ask(), done()]);
+    without_schema.rejects_locations = true;
+    let without_schema = harness(without_schema);
     let without_repository = Harness::new(
         ScriptedModel::new(vec![ask(), done()]),
         unbounded_context_budget(),
     );
 
-    for harness in [without_text, without_repository] {
+    for harness in [without_schema, without_repository] {
         // Act
         let (events, outcome) = run(&harness, delegating(Delegation::new())).await;
 
@@ -686,7 +1081,7 @@ async fn a_childs_requests_and_tool_calls_count_toward_the_runs_limits() {
         (
             "tokens of an earlier child of the same response",
             RunLimits::default().with_max_total_tokens(NonZeroU64::MIN.saturating_add(29)),
-            vec![ask_twice, text("found")],
+            vec![ask_twice, answers("found")],
             vec![DelegateOutcome::Answered, DelegateOutcome::LimitReached],
         ),
         (
@@ -729,7 +1124,7 @@ async fn a_child_leaves_the_run_a_request_and_a_tool_call_to_use_its_answer() {
         (
             "a child that answers within the requests left",
             requests(4),
-            vec![ask(), read_file("read-1"), text("found"), done()],
+            vec![ask(), read_file("read-1"), answers("found"), done()],
             DelegateOutcome::Answered,
             None,
         ),
@@ -753,7 +1148,7 @@ async fn a_child_leaves_the_run_a_request_and_a_tool_call_to_use_its_answer() {
             vec![
                 ask(),
                 read_file("read-1"),
-                text("found"),
+                answers("found"),
                 read_file("read-2"),
                 done(),
             ],
@@ -802,53 +1197,43 @@ async fn a_child_the_budget_ledger_refuses_says_the_run_is_at_its_limit() {
 }
 
 #[tokio::test]
-async fn a_childs_answer_cut_short_at_the_output_limit_is_marked_or_counts_as_none() {
+async fn a_childs_answer_still_cut_short_at_the_output_limit_counts_as_none() {
     // Arrange
     let cut = |answer: &str| {
         Step::Reply(ModelResponse::Truncated(TruncatedResponse::new(
             "length", answer,
         )))
     };
-    let partial = vec![ask(), cut("part "), cut("of "), cut("it"), done()];
+    let partial = vec![
+        ask(),
+        cut("{\"summary\": \"part "),
+        cut("of "),
+        cut("it"),
+        done(),
+    ];
     let blank = vec![ask(), cut(""), cut(" "), cut(""), done()];
 
-    // Act
-    let (partial_events, partial_outcome) = run(
-        &harness(ScriptedModel::new(partial)),
-        delegating(Delegation::new()),
-    )
-    .await;
-    let (blank_events, blank_outcome) = run(
-        &harness(ScriptedModel::new(blank)),
-        delegating(Delegation::new()),
-    )
-    .await;
+    for steps in [partial, blank] {
+        // Act
+        let (events, outcome) = run(
+            &harness(ScriptedModel::new(steps)),
+            delegating(Delegation::new()),
+        )
+        .await;
 
-    // Assert
-    assert!(partial_outcome.result.is_ok() && blank_outcome.result.is_ok());
-    assert_eq!(
-        delegate_outcomes(&partial_outcome),
-        [DelegateOutcome::Answered]
-    );
-    assert_eq!(
-        delegate_result(&partial_events).0,
-        format!("part of it\n{INCOMPLETE_ANSWER_NOTE}")
-    );
-    assert_eq!(
-        delegate_outcomes(&blank_outcome),
-        [DelegateOutcome::NoAnswer]
-    );
-    assert_eq!(
-        delegate_hint(&blank_events).as_deref(),
-        Some(UNANSWERED_HINT)
-    );
+        // Assert
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result);
+        assert_eq!(delegate_outcomes(&outcome), [DelegateOutcome::NoAnswer]);
+        assert_eq!(delegate_activity(&outcome), [(3, 0, false)]);
+        assert_eq!(delegate_hint(&events).as_deref(), Some(UNANSWERED_HINT));
+    }
 }
 
 #[tokio::test]
 async fn a_child_reads_against_the_turns_comparison_base() {
     // Arrange
     let base = ComparisonBase::fixture("repo");
-    let model = ScriptedModel::new(vec![ask(), text("found"), done()]);
+    let model = ScriptedModel::new(vec![ask(), answers("found"), done()]);
     let requests = Arc::clone(&model.requests);
     let harness = harness(model);
     let request = delegating(Delegation::new()).comparison_base(base.clone());
@@ -867,7 +1252,13 @@ async fn a_child_reads_against_the_turns_comparison_base() {
 #[tokio::test]
 async fn a_childs_requests_are_priced_like_the_turns_own_at_the_cost_the_endpoint_reports() {
     // Arrange
-    let mut model = ScriptedModel::new(vec![ask(), text(ANSWER), done()]);
+    // The child answers, and then once more for its correction.
+    let mut model = ScriptedModel::new(vec![
+        ask(),
+        cites(ANSWER, &["[package]"]),
+        answers(ANSWER),
+        done(),
+    ]);
     model.cost_micro_usd = Some(7);
     let harness = harness(model).store(Arc::new(MemoryStore::new()));
     let session = harness
@@ -893,9 +1284,10 @@ async fn a_childs_requests_are_priced_like_the_turns_own_at_the_cost_the_endpoin
 
     // Assert
     let charged = |micro_usd| Some((micro_usd, PricingSource::Endpoint));
-    assert_eq!(costs, [charged(7), charged(7), charged(7)]);
+    assert_eq!(costs, [charged(7); 4]);
+    assert_eq!(delegate_activity(&outcome), [(2, 1, true)]);
     let total = outcome.cost.map(|cost| (cost.micro_usd, cost.pricing));
-    assert_eq!(total, charged(21));
+    assert_eq!(total, charged(28));
     assert_eq!(
         stored.cost.map(|cost| (cost.micro_usd, cost.pricing)),
         total
@@ -915,7 +1307,7 @@ async fn repaired_calls_are_reported_at_the_turns_own_activity_indexes() {
     let steps = vec![
         ask(),
         repaired_read("child-read"),
-        text(ANSWER),
+        answers(ANSWER),
         repaired_read("own-read"),
         done(),
     ];
@@ -947,7 +1339,7 @@ async fn repaired_calls_are_reported_at_the_turns_own_activity_indexes() {
 #[tokio::test]
 async fn a_one_shot_turn_delegates_through_its_options_without_a_session() {
     // Arrange
-    let harness = harness(ScriptedModel::new(vec![ask(), text(ANSWER), done()]));
+    let harness = harness(ScriptedModel::new(vec![ask(), answers(ANSWER), done()]));
     let options = TurnOptions::from_output(schema())
         .with_tools(ToolSet::empty().with_read())
         .with_delegation(Delegation::new());

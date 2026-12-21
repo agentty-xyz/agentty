@@ -807,20 +807,19 @@ fn external_consumer_turn_options_offer_their_latest_tool_set() {
 }
 
 /// Delegates the question about `name.txt`, answers it as the child by
-/// reading the file, and returns the child's answer as the run's output.
+/// reading the file and citing its line, and returns the call's result as
+/// the run's output.
 struct DelegatingModel;
 
 #[async_trait]
 impl Model for DelegatingModel {
-    fn supports_text_output(&self) -> bool {
-        true
-    }
-
     async fn complete(&self, request: ModelRequest) -> Result<ModelCompletion, ModelError> {
         let delegates = request.tools().iter().any(|tool| tool.name() == "delegate");
         let response = match (delegates, request.messages().last()) {
             (true, Some(ModelMessage::ToolResult { content, .. })) => {
-                ModelResponse::Output(json!({"answer": content}))
+                let answer = serde_json::from_str::<serde_json::Value>(content).ok();
+
+                ModelResponse::Output(json!({"answer": answer}))
             }
             (true, _) => ModelResponse::ToolCall(ToolCall::from_json(
                 "call_delegate".to_string(),
@@ -835,7 +834,16 @@ impl Model for DelegatingModel {
                     "nobody"
                 };
 
-                ModelResponse::Text(format!("{found} (name.txt:1)"))
+                // The child miscounts the line by one.
+                ModelResponse::Output(json!({
+                    "found": true,
+                    "locations": [{
+                        "path": "name.txt",
+                        "line": 2,
+                        "quote": format!("The name is {found}."),
+                    }],
+                    "summary": format!("It is {found}."),
+                }))
             }
             (false, _) => ModelResponse::ToolCall(ToolCall::from_json(
                 "call_read".to_string(),
@@ -859,13 +867,13 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     let schema = OutputSchema::new(json!({"type": "object"}))?;
     let options = TurnOptions::from_output(schema.clone()).with_delegation(delegation);
     let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("name.txt"), "The name is Ada.\n")?;
     let harness = Harness::builder()
         .model(Arc::new(DelegatingModel))
         .context_budget(unbounded_context_budget())
         .repository(repository_fixture::repository_with_host_git(
             directory.path(),
         ))
-        .file_system(NameFileSystem)
         .build()?;
 
     // Act
@@ -884,7 +892,11 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     assert_eq!(TurnOptions::from_output(schema).delegation(), None);
     assert_eq!(
         outcome.result?,
-        RunOutput::Json(json!({"answer": "Ada (name.txt:1)"}))
+        RunOutput::Json(json!({"answer": {
+            "locations": [{"line": 1, "path": "name.txt", "quote": "The name is Ada."}],
+            "status": "verified",
+            "summary": "It is Ada.",
+        }}))
     );
     let delegated = outcome
         .report
@@ -899,7 +911,9 @@ async fn external_consumer_delegates_a_question_to_a_read_only_child() -> Result
     assert!(matches!(
         outcome.report.tool_calls(),
         [ag_harness::turn::ToolActivity::Delegate {
+            corrections: 0,
             outcome: ag_harness::turn::DelegateOutcome::Answered,
+            verified: true,
             ..
         }]
     ));
