@@ -70,6 +70,10 @@ pub struct ProjectAccess {
 /// A project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Project {
+    /// The GitHub identifier of the account that created it. It never
+    /// changes: handing the project to another owner leaves it, so it says
+    /// who made the project and not who has it now.
+    pub created_by: u64,
     /// When it was created, in Unix epoch milliseconds.
     pub created_at_ms: u64,
     /// Names the project.
@@ -83,7 +87,7 @@ pub struct Project {
 
 impl Project {
     /// Returns the project `request` describes for the account `owner`,
-    /// created at `created_at_ms`.
+    /// created at `created_at_ms` by the account of `request.actor`.
     ///
     /// # Errors
     ///
@@ -91,6 +95,7 @@ impl Project {
     /// limits.
     pub fn new(owner: u64, request: &CreateProject, created_at_ms: u64) -> Result<Self, Refusal> {
         Ok(Self {
+            created_by: request.actor.github_id,
             created_at_ms,
             id: ProjectId {
                 key: ProjectKey::parse(&request.key)?,

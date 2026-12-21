@@ -131,6 +131,7 @@ macro_rules! scenarios {
             ownership_test::the_owner_hands_the_project_to_a_member_that_every_reader_sees_at_once,
             ownership_test::the_new_owner_alone_manages_the_project_and_the_former_owner_may_leave,
             ownership_test::only_the_owner_hands_ownership_and_only_to_another_member,
+            ownership_test::a_project_keeps_the_account_that_created_it_when_ownership_moves,
             dependency_test::dependencies_are_stored_and_logged_on_the_dependent,
             milestone_dependency_test::a_milestone_is_created_with_its_dependencies_in_one_step,
             milestone_dependency_test::dependencies_are_changed_and_logged_on_the_dependent,

@@ -411,7 +411,8 @@ pub(crate) use idea_columns;
 /// The columns of `projects p` that [`stored_of`] and [`project_of`] read.
 macro_rules! project_columns {
     () => {
-        "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, p.next_event_seq"
+        "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
+         p.created_by_github_id, p.next_event_seq"
     };
 }
 
@@ -555,16 +556,17 @@ pub(crate) async fn insert_project(
 ) -> Result<bool, SyncError> {
     let inserted = sqlx::query(
         "WITH project AS (INSERT INTO projects (owner_github_id, key, name, repositories, \
-         created_at_ms) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key) DO NOTHING RETURNING id, \
-         owner_github_id, created_at_ms) INSERT INTO project_members (project_id, github_id, \
-         role, added_by, added_at_ms) SELECT id, owner_github_id, 'owner', owner_github_id, \
-         created_at_ms FROM project",
+         created_at_ms, created_by_github_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (key) \
+         DO NOTHING RETURNING id, owner_github_id, created_at_ms) INSERT INTO project_members \
+         (project_id, github_id, role, added_by, added_at_ms) SELECT id, owner_github_id, \
+         'owner', owner_github_id, created_at_ms FROM project",
     )
     .bind(project.id.owner.cast_signed())
     .bind(project.id.key.as_str())
     .bind(&project.name)
     .bind(&project.repositories)
     .bind(project.created_at_ms.cast_signed())
+    .bind(project.created_by.cast_signed())
     .execute(connection)
     .await?;
 
@@ -1467,8 +1469,10 @@ pub(crate) fn project_of(row: &PgRow) -> Result<Project, SyncError> {
     let key: String = column(row, "key")?;
     let owner: i64 = column(row, "owner_github_id")?;
     let created_at_ms: i64 = column(row, "created_at_ms")?;
+    let created_by: i64 = column(row, "created_by_github_id")?;
 
     Ok(Project {
+        created_by: created_by.cast_unsigned(),
         created_at_ms: created_at_ms.cast_unsigned(),
         id: ProjectId {
             key: ProjectKey::parse(&key).ok().ok_or_else(undecodable)?,

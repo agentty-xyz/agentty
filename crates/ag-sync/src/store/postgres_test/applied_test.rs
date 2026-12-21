@@ -7,7 +7,7 @@ use ag_sync_types::model::TaskKind;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 use super::database_test::database_test;
-use crate::service::test_support::OWNER;
+use crate::service::test_support::{OWNER, STRANGER};
 use crate::store::Store;
 use crate::store::contract::support_test::{TestResult, key, new_task, seed};
 use crate::store::postgres::PostgresStore;
@@ -19,7 +19,7 @@ use crate::store::postgres::store::MIGRATOR;
 /// byte in a migration, or a migration that replaces one, fails here before it
 /// can reach such a database. Add the line of a new migration; never change
 /// one.
-const PINNED: [(i64, &str); 9] = [
+const PINNED: [(i64, &str); 10] = [
     (1, "38b9afc7e2cc0330d6949088888de9f22343e40ee8fc37de4ba9c42842238ba26a5dec4e30c4a3406a8f20a6a9eb9907"),
     (2, "53eef0cb518c7c764cbec2ffb50af17bbe9fe553631e43e364cb0557fea15426945f70bc5b8765ba8e9dcc15abb0c4e6"),
     (3, "90ae0cac0fb4bc916416257e1e7d5a9299929c3458515da0f6084ebe65f5d332994ecbea557dd729387b97e0dadb233b"),
@@ -29,6 +29,7 @@ const PINNED: [(i64, &str); 9] = [
     (7, "63a9fd4245b632e928e4993df903d8baf6dbe984dbea9eb9ea813289adbf3f35094560b591b1edbd3cb50e5da56724df"),
     (8, "0d89cebf85a09e55577eab1ae5e25e347842ea614f58730884b77a13cf7e2c139d9a1279c68ad9b0034c1297f0c5b6bd"),
     (9, "c31f62a65bf708c15a32b3caac2cb01f479f137a77e1465c7a1e16a7027e9d7515cd5469e9a14a9396ba9e687a1f805d"),
+    (10, "a192675609d2ceba7a84f8baf9c6943eec7f7f710220dde1f1830cfcc20b31da1b41dd0f77f28c9485f7b65178754a80"),
 ];
 
 #[test]
@@ -166,11 +167,10 @@ INSERT INTO events (project_id, seq, task_number, kind, actor, at_ms) SELECT p.i
      t.number, 'task_created', 'octocat', 0 FROM projects p, (VALUES (1), (2), (3)) AS t (number);";
 
 database_test! {
-async fn a_populated_database_applies_the_newest_migration_and_its_old_rows_read_as_before(options) -> TestResult {
-    // Arrange: a database that the service before the newest migration migrated
-    // and filled with the rows of before spikes.
+async fn a_populated_database_applies_the_later_migrations_and_its_old_rows_read_as_before(options) -> TestResult {
+    // Arrange: a database that the service before spikes migrated and filled.
     let mut connection = PgConnection::connect_with(&options).await?;
-    migrated_through(&mut connection, PINNED.len() - 1).await?;
+    migrated_through(&mut connection, 5).await?;
     sqlx::raw_sql(AssertSqlSafe(
         BEFORE_SPIKES.replace("$1", &OWNER.to_string()),
     ))
@@ -187,8 +187,8 @@ async fn a_populated_database_applies_the_newest_migration_and_its_old_rows_read
     store.close().await;
     connection.close().await?;
 
-    // Assert: the new migration is the only one added, and every row reads as
-    // it did, a task of its kind with no spike and no review.
+    // Assert: the later migrations are the only ones added, and every row reads
+    // as it did, a task of its kind with no spike and no review.
     assert_eq!(after.len(), PINNED.len());
     assert_eq!(before, after[..before.len()]);
     let read: Vec<_> = [&plain, &bug, &checkpoint]
@@ -207,6 +207,79 @@ async fn a_populated_database_applies_the_newest_migration_and_its_old_rows_read
             ("Later", TaskKind::Checkpoint, None, None, 1),
         ]
     );
+
+    Ok(())
+}
+}
+
+/// Rows written by the service that migrated through the ninth migration:
+/// project `acme`, created as the account `$1` and owned by the account `$2`
+/// since, with both as members.
+const BEFORE_CREATORS: &str = "\
+INSERT INTO projects (key, name, created_at_ms, owner_github_id, next_task_number, next_event_seq, \
+                               next_milestone_number) VALUES ('acme', 'Acme', 0, $2, 1, 1, 1), \
+                               ('docs', 'Docs', 5, $1, 1, 1, 1);
+INSERT INTO project_members (project_id, github_id, role, added_by, added_at_ms) SELECT id, \
+                               owner_github_id, 'owner', owner_github_id, 0 FROM projects;
+INSERT INTO project_members (project_id, github_id, role, added_by, added_at_ms) SELECT id, $1, \
+                               'member', $2, 0 FROM projects WHERE key = 'acme';";
+
+/// Returns the SQLSTATE of the failure of `outcome`, if it failed.
+fn code(outcome: Result<sqlx::postgres::PgQueryResult, sqlx::Error>) -> Option<String> {
+    outcome.err().and_then(|error| {
+        error
+            .as_database_error()
+            .and_then(|database| database.code().map(|code| code.to_string()))
+    })
+}
+
+database_test! {
+async fn a_populated_database_applies_the_creator_migration_and_each_project_starts_with_its_owner(options) -> TestResult {
+    // Arrange: a database that the service before creators migrated and
+    // filled, with a project handed on after its creation.
+    let mut connection = PgConnection::connect_with(&options).await?;
+    migrated_through(&mut connection, 9).await?;
+    sqlx::raw_sql(AssertSqlSafe(
+        BEFORE_CREATORS
+            .replace("$1", &OWNER.to_string())
+            .replace("$2", &STRANGER.to_string()),
+    ))
+    .execute(&mut connection)
+    .await?;
+    let before = recorded(&mut connection).await?;
+
+    // Act
+    let store = PostgresStore::connect_with(options).await?;
+    let projects = store.member_projects(OWNER).await?;
+    let after = recorded(&mut connection).await?;
+    let unset = sqlx::query(
+        "INSERT INTO projects (key, name, created_at_ms, owner_github_id) VALUES ('x', 'X', 0, 1)",
+    )
+    .execute(&mut connection)
+    .await;
+    let negative = sqlx::query(
+        "UPDATE projects SET created_by_github_id = -1 WHERE key = 'acme'",
+    )
+    .execute(&mut connection)
+    .await;
+    store.close().await;
+    connection.close().await?;
+
+    // Assert: the later migrations are the only ones added, every project
+    // reads with the account that owns it as its creator, and the column is
+    // required and never negative.
+    assert_eq!(after.len(), PINNED.len());
+    assert_eq!(before, after[..before.len()]);
+    let read: Vec<_> = projects
+        .iter()
+        .map(|project| (project.id.key.as_str(), project.id.owner, project.created_by))
+        .collect();
+    assert_eq!(
+        read,
+        [("acme", STRANGER, STRANGER), ("docs", OWNER, OWNER)]
+    );
+    assert_eq!(code(unset), Some("23502".to_owned()), "a project names its creator");
+    assert_eq!(code(negative), Some("23514".to_owned()), "a creator is never negative");
 
     Ok(())
 }

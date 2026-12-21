@@ -26,6 +26,8 @@ A project has:
 - a `name`, the label people see, up to 100<!--=PROJECT_NAME_MAX_CHARS--> characters.
 - the [repositories](#sync-model-repositories) its work is done in.
 - an owner and up to 20<!--=PROJECT_MEMBERS_MAX--> members, the owner included.
+- the account that created it, which stays the same when the owner hands the project to
+  another member.
 
 Creating a project also files its first milestone, `Sync onboarding`, with one open task
 for each listed repository (one task when the project lists none). Each task asks to add

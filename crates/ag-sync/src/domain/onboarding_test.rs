@@ -12,6 +12,7 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, octocat};
 
 fn project(repositories: Vec<String>) -> Result<Project, Refusal> {
     Ok(Project {
+        created_by: OWNER,
         created_at_ms: TEST_NOW_MS,
         id: ProjectId {
             key: ProjectKey::parse("acme")?,

@@ -54,7 +54,7 @@ async fn what_is_stored_outlives_the_connection_and_migrations_apply_once(option
     // Assert
     assert_eq!(view.entry.task.title, "Kept");
     assert_eq!(view.events.len(), 1);
-    assert_eq!(applied, 9);
+    assert_eq!(applied, 10);
 
     Ok(())
 }
@@ -258,8 +258,8 @@ async fn the_schema_keeps_each_key_unique_across_accounts(options) -> TestResult
         .close()
         .await;
     let mut connection = PgConnection::connect_with(&options).await?;
-    let insert = "INSERT INTO projects (owner_github_id, key, name, created_at_ms) VALUES ($1, \
-                  'acme', 'Acme', 0)";
+    let insert = "INSERT INTO projects (owner_github_id, created_by_github_id, key, name, \
+                  created_at_ms) VALUES ($1, $1, 'acme', 'Acme', 0)";
 
     // Act
     let first = sqlx::query(insert)

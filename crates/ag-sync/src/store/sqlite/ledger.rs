@@ -37,6 +37,7 @@ static PROJECT: Table = Table {
         ("name", Text),
         ("created_at_ms", Int),
         ("repositories", Text),
+        ("created_by", Int),
     ],
     key: 1,
     name: "project",
@@ -719,12 +720,13 @@ pub(super) fn dump_workers(
 
 /// Returns the row of `project`.
 fn project_row(project: &Project) -> Result<Row, SqliteError> {
-    Row::new()
+    Ok(Row::new()
         .text(project.id.key.as_str())
         .int(project.id.owner)
         .text(&project.name)
         .int(project.created_at_ms)
-        .json(&project.repositories)
+        .json(&project.repositories)?
+        .int(project.created_by))
 }
 
 /// Reads a project from its row.
@@ -737,11 +739,14 @@ fn project(row: &Row) -> Result<Project, SqliteError> {
     let name = cells.text()?;
     let created_at_ms = cells.int()?;
 
+    let repositories = cells.json()?;
+
     Ok(Project {
+        created_by: cells.int()?,
         created_at_ms,
         id: ProjectId { key, owner },
         name,
-        repositories: cells.json()?,
+        repositories,
     })
 }
 

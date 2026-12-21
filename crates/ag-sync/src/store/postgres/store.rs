@@ -242,10 +242,10 @@ impl Store for PostgresStore {
     ) -> Result<Vec<Listed>, SyncError> {
         let mut read = self.read().await?;
         let rows = sqlx::query(record::projects_joined!(
-            "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, (SELECT \
-             count(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'done') AS done, \
-             (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status = 'canceled') \
-             AS canceled",
+            "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
+             p.created_by_github_id, (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND \
+             t.status = 'done') AS done, (SELECT count(*) FROM tasks t WHERE t.project_id = p.id \
+             AND t.status = 'canceled') AS canceled",
             " ORDER BY p.key, p.owner_github_id"
         ))
         .bind(record::bound(member))
@@ -289,7 +289,8 @@ impl Store for PostgresStore {
     async fn member_projects(&self, member: u64) -> Result<Vec<Project>, SyncError> {
         let mut connection = self.pool.acquire().await?;
         let rows = sqlx::query(record::projects_joined!(
-            "p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id",
+            "p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
+             p.created_by_github_id",
             " ORDER BY p.key, p.owner_github_id"
         ))
         .bind(record::bound(member))
