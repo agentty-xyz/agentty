@@ -704,7 +704,7 @@ impl SyncMcp {
     }
 
     async fn add_note(&self, caller: &On, arguments: NoteArguments) -> Reply {
-        let seq = self
+        let noted = self
             .service
             .add_note(
                 &caller.project,
@@ -715,7 +715,7 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(seq.map(|seq| render::noted(arguments.number, seq)))
+        self.reply(noted.map(|noted| render::noted(arguments.number, &noted)))
     }
 
     async fn finish_task(&self, caller: &On, arguments: FinishArguments) -> Reply {
@@ -969,7 +969,9 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(edited.map(|detail| render::edited(&detail.task, forecast_given)))
+        self.reply(
+            edited.map(|edited| render::edited(&edited.detail.task, forecast_given, edited.passed)),
+        )
     }
 
     async fn edit_task_kind(&self, caller: &On, arguments: EditKindArguments) -> Reply {

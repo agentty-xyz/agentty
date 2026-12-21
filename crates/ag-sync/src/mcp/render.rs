@@ -31,8 +31,9 @@ use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pairs, Reason, SHARED_WORDS};
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
+use crate::domain::time_box::Passed;
 use crate::service::{
-    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, MilestoneRead,
+    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, MilestoneRead, NoteAdded,
     ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
@@ -691,7 +692,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
             let _ = writeln!(text, "Kind: {}", kind.as_str());
         }
     }
-    spike_lines(&mut text, task);
+    spike_lines(&mut text, task, read_at_ms);
     link_lines(&mut text, task.links.as_deref().unwrap_or_default());
     outcome(&mut text, task);
     human_input_lines(
@@ -741,20 +742,26 @@ fn follow_up_lines(text: &mut String, detail: &TaskDetail) {
 
 /// Appends a spike's hypothesis, signal, time box, and exclusions, if the
 /// task is one. The time box ends when it counts from the first claim, so a
-/// spike never claimed says only its hours.
-fn spike_lines(text: &mut String, task: &Task) {
+/// spike never claimed says only its hours; an open one whose box had ended
+/// by `read_at_ms` says how long ago.
+fn spike_lines(text: &mut String, task: &Task, read_at_ms: u64) {
     let Some(spike) = &task.spike else {
         return;
     };
     let _ = writeln!(text, "Hypothesis: {}", spike.hypothesis);
     let _ = writeln!(text, "Signal: {}", spike.signal);
     let hours = spike.time_box_hours;
-    let _ = match task.first_claimed_at_ms {
-        Some(claimed) => writeln!(
+    let open = !matches!(task.state, TaskState::Done | TaskState::Canceled);
+    let _ = match task
+        .first_claimed_at_ms
+        .map(|claimed| time_box::ends_at(claimed, hours))
+    {
+        Some(ends_at) if open && read_at_ms >= ends_at => writeln!(
             text,
-            "Time box: {hours} hours, ends {}",
-            rfc3339(time_box::ends_at(claimed, hours))
+            "Time box: {hours} hours, passed {} ago",
+            elapsed(read_at_ms - ends_at)
         ),
+        Some(ends_at) => writeln!(text, "Time box: {hours} hours, ends {}", rfc3339(ends_at)),
         None => writeln!(text, "Time box: {hours} hours, from its first claim"),
     };
     if spike.out_of_scope.is_empty() {
@@ -787,11 +794,12 @@ fn link_text(link: &TaskLink) -> String {
 }
 
 /// Returns the answer of `edit_task`: the task's title, as stored.
-pub(crate) fn edited(task: &Task, forecast_given: bool) -> String {
+pub(crate) fn edited(task: &Task, forecast_given: bool, passed: Option<Passed>) -> String {
     let mut text = format!("#{} is titled: {}.", task.number, task.title);
     if let Some(forecast) = task.human_input.as_ref().filter(|_| forecast_given) {
         let _ = write!(text, "\nHuman input: {}", forecast.forecast().words());
     }
+    time_box_notice(&mut text, task.number, passed);
 
     text
 }
@@ -1473,6 +1481,7 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
             false,
         );
     }
+    time_box_notice(&mut text, task.number, claimed.passed);
     text.push_str(&claim_lines(task.number, &claimed.claim_id));
 
     text
@@ -1487,8 +1496,39 @@ fn with_states(tasks: &[TaskSummary]) -> Vec<String> {
 }
 
 /// Returns the answer of `add_note`.
-pub(crate) fn noted(number: u64, seq: u64) -> String {
-    format!("Added the note to #{number} as seq {seq}.")
+pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
+    let mut text = format!("Added the note to #{number} as seq {}.", noted.seq);
+    time_box_notice(&mut text, number, noted.passed);
+
+    text
+}
+
+/// Appends the notice that the time box of task `number` passed, when a
+/// write of its holder found it did, to `text`.
+fn time_box_notice(text: &mut String, number: u64, passed: Option<Passed>) {
+    let Some(passed) = passed else {
+        return;
+    };
+    let _ = write!(
+        text,
+        "\nTime box passed: the time box of #{number} ended {} ago. Finish it with an outcome \
+         (inconclusive is fine), or raise the box with edit_task and say why in a note.",
+        elapsed(passed.over_ms())
+    );
+}
+
+/// Returns `duration_ms` as whole hours and minutes, such as `1h20m`, `3h`,
+/// or `45m`; under a minute it is `under 1m`.
+fn elapsed(duration_ms: u64) -> String {
+    let minutes = duration_ms / 60_000;
+    let (hours, minutes) = (minutes / 60, minutes % 60);
+
+    match (hours, minutes) {
+        (0, 0) => "under 1m".to_owned(),
+        (0, minutes) => format!("{minutes}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, minutes) => format!("{hours}h{minutes}m"),
+    }
 }
 
 /// Returns the answer of `finish_task`.

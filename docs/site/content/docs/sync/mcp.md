@@ -229,6 +229,24 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                  |
 | `unblock_task` | Clears a block, with an optional note.                                                                                                       |
 
+A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes), tells
+its holder when the box has passed: the holder's first write after the end, which is
+`add_note`, `claim_task` (a takeover included), or `edit_task`, appends one
+`time_box_passed` event in the same step and answers a "Time box passed" notice. The
+notice says how long ago the box ended and asks the holder to finish the task with an
+outcome, where inconclusive is fine, or to raise the box with `edit_task` and say why in
+a note.
+
+- The box counts from the task's first claim and runs through takeovers and releases.
+- Only the account that holds the task is told, and a closed task never is. A write of
+  another account, such as the creator's `edit_task`, adds no event.
+- Later writes add no second event and carry no notice. A box that was raised is noticed
+  again only once its new end passes, and an `edit_task` that raises it past now is
+  judged by the new end.
+- `get_task` shows an open task's box as "Time box: 4 hours, passed 1h20m ago" once it
+  has passed. No job and no email tells the holder: it hears Sync through the answers of
+  its own writes.
+
 ### Correcting a Task
 
 | Tool                     | Does                                                                                                                                     |

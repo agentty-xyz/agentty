@@ -50,16 +50,17 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{
     self, Cancellation, Finish, Hold, KindChange, Staleness, Task, TaskEntry, TaskStatus,
 };
+use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Filing, Listed,
-    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
-    Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
-    TIMING_EVENT_KINDS, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
+    Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
+    PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead,
+    Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -702,7 +703,7 @@ impl Store for MemoryStore {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Edited, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let entry = ledger.entry(number)?;
@@ -770,8 +771,12 @@ impl Store for MemoryStore {
                 );
             }
         }
+        let passed = ledger.note_time_box(number, actor, at_ms)?;
 
-        Ok(ledger.entry(number)?)
+        Ok(Edited {
+            entry: ledger.entry(number)?,
+            passed,
+        })
     }
 
     async fn change_task_kind(
@@ -1464,9 +1469,11 @@ impl Store for MemoryStore {
         let request = claim::check_worker(request, &workers)?;
         let decision = claim::decide(&ledger.entry(number)?, &request, &project.project.key)?;
         let replaced = ledger.grant(number, &request, decision);
+        let passed = ledger.note_time_box(number, &request.account, request.staleness.now_ms)?;
 
         Ok(Claimed {
             entry: ledger.entry(number)?,
+            passed,
             replaced,
         })
     }
@@ -1479,20 +1486,22 @@ impl Store for MemoryStore {
         actor: &Account,
         note: String,
         at_ms: u64,
-    ) -> Result<u64, SyncError> {
+    ) -> Result<Noted, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let session = ledger.proven_session(number, &proof)?;
         ledger.touch(number, at_ms);
-
-        Ok(ledger.append(
+        let seq = ledger.append(
             Subject::task(number),
             EventKind::NoteAdded,
             actor,
             session,
             Some(note),
             at_ms,
-        ))
+        );
+        let passed = ledger.note_time_box(number, actor, at_ms)?;
+
+        Ok(Noted { passed, seq })
     }
 
     async fn finish_task(
@@ -3274,6 +3283,38 @@ impl Ledger {
         claim::check_proof(&entry.task, live.map(|live| &live.id_hash), proof)?;
 
         Ok(entry.hold.and_then(|hold| hold.session))
+    }
+
+    /// Appends `time_box_passed` for task `number` as `actor` at `at_ms`
+    /// when [`time_box::due`] says its write found the box passed, and
+    /// returns what it found.
+    fn note_time_box(
+        &mut self,
+        number: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Option<Passed>, Refusal> {
+        let entry = self.entry(number)?;
+        let last = self
+            .events
+            .iter()
+            .filter(|event| event.task == Some(number) && event.kind == EventKind::TimeBoxPassed)
+            .map(|event| event.at_ms)
+            .max();
+        let Some(passed) = time_box::due(&entry, actor.github_id, last, at_ms) else {
+            return Ok(None);
+        };
+        let session = entry.hold.and_then(|hold| hold.session);
+        self.append(
+            Subject::task(number),
+            EventKind::TimeBoxPassed,
+            actor,
+            session,
+            None,
+            at_ms,
+        );
+
+        Ok(Some(passed))
     }
 
     /// Counts `at_ms` as the activity of task `number`'s live claim.

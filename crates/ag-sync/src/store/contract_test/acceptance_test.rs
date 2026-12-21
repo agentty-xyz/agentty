@@ -66,7 +66,7 @@ fn correct<'a>(
             .edit_task(&key()?, number, request, &admin(), None, TEST_NOW_MS)
             .await?;
 
-        Ok(entry.task.acceptance_criteria)
+        Ok(entry.entry.task.acceptance_criteria)
     })
 }
 

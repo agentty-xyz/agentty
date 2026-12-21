@@ -59,6 +59,7 @@ use crate::domain::secret::{self, SecretHash};
 use crate::domain::task::{
     self, Cancellation, Draft, Finish, Hold, Staleness, TaskEntry, clean_link,
 };
+use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Work};
 use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadmap, text, worker};
@@ -310,11 +311,31 @@ pub struct GrantedClaim {
     pub claim_id: String,
     /// The holder a takeover replaced.
     pub replaced: Option<model::Holder>,
+    /// The time box the claim found passed, which it recorded.
+    pub passed: Option<Passed>,
     /// The task, now held.
     pub task: TaskSummary,
     /// The tasks it depends on that are not done, by number. They never
     /// refuse the claim.
     pub waits_on: Vec<TaskSummary>,
+}
+
+/// A note added to a task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoteAdded {
+    /// The time box the note found passed, which it recorded.
+    pub passed: Option<Passed>,
+    /// The `seq` of the note's event.
+    pub seq: u64,
+}
+
+/// A task after an edit.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EditedTask {
+    /// The task with every event.
+    pub detail: TaskDetail,
+    /// The time box the edit left passed and found so, which it recorded.
+    pub passed: Option<Passed>,
 }
 
 /// A task an agent finished, and what finishing it left.
@@ -1256,8 +1277,9 @@ impl SyncService {
     /// Corrects the title, brief, acceptance criteria, human-input forecast,
     /// or spike fields of task `number` of `project` to those given, as
     /// `actor`, whose session is labeled `session`, with or without a claim,
-    /// and returns the task with every event. It is an agent's correction,
-    /// which never changes or clears a `required` forecast.
+    /// and returns the task with every event and the time box the edit
+    /// found passed. It is an agent's correction, which never changes or
+    /// clears a `required` forecast.
     ///
     /// # Errors
     ///
@@ -1271,12 +1293,13 @@ impl SyncService {
         (title, brief, criteria): (Option<&str>, Option<&str>, Option<&[String]>),
         (human_input, spike): (Option<Forecast>, Option<SpikeEdit>),
         session: Option<&str>,
-    ) -> Result<TaskDetail, SyncError> {
+    ) -> Result<EditedTask, SyncError> {
         let request = EditRequest::new(title, brief, criteria, human_input, spike)
             .map_err(Refusal::Invalid)?
             .keeping_required();
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
-        self.store
+        let edited = self
+            .store
             .edit_task(
                 project,
                 number,
@@ -1288,7 +1311,10 @@ impl SyncService {
             .await?;
         self.embedding_wake.notify_one();
 
-        self.detail(project, number, None).await
+        Ok(EditedTask {
+            detail: self.detail(project, number, None).await?,
+            passed: edited.passed,
+        })
     }
 
     /// Corrects the kind of task `number` of `project` to `kind`, found
@@ -3600,6 +3626,7 @@ impl SyncService {
 
         Ok(GrantedClaim {
             claim_id,
+            passed: claimed.passed,
             replaced: claimed.replaced.as_ref().map(Hold::to_api),
             task: claimed.entry.to_summary(staleness),
             waits_on: unmet_dependencies(detail.dependencies),
@@ -3607,7 +3634,7 @@ impl SyncService {
     }
 
     /// Adds `note` to task `number` with the claim `claim_id`, and returns
-    /// the event's `seq`.
+    /// the event's `seq` and the time box the note found passed.
     ///
     /// # Errors
     ///
@@ -3620,10 +3647,10 @@ impl SyncService {
         number: u64,
         claim_id: &str,
         note: &str,
-    ) -> Result<u64, SyncError> {
+    ) -> Result<NoteAdded, SyncError> {
         let note = text::text("note", note, 1, NOTE_MAX_CHARS)?;
-
-        self.store
+        let noted = self
+            .store
             .add_note(
                 project,
                 number,
@@ -3632,7 +3659,12 @@ impl SyncService {
                 note,
                 self.clock.now_ms(),
             )
-            .await
+            .await?;
+
+        Ok(NoteAdded {
+            passed: noted.passed,
+            seq: noted.seq,
+        })
     }
 
     /// Finishes task `number` with the claim `claim_id`, and says what it

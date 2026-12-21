@@ -269,7 +269,8 @@ kind:
   will show whether the hypothesis holds.
 - A `time_box_hours`, from 1<!--=TIME_BOX_MIN_HOURS--> to 40<!--=TIME_BOX_MAX_HOURS-->
   whole hours. The box counts from the spike's first claim, and `get_task` says when it
-  ends once the spike has been claimed.
+  ends once the spike has been claimed, or how long ago it ended. The holder's first
+  write after the end is [told so](@/docs/sync/mcp.md#sync-mcp-tools).
 - Up to 5<!--=SPIKE_OUT_OF_SCOPE_MAX--> `out_of_scope` lines of up to
   200<!--=SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS--> characters each: what the spike leaves
   alone.

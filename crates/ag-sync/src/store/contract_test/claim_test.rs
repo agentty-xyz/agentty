@@ -143,7 +143,7 @@ pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
     let view = store.task(&key()?, 1, None).await?;
 
     // Assert
-    assert_eq!(seq, 5);
+    assert_eq!(seq.seq, 5);
     assert!(matches!(
         wrong,
         Err(SyncError::Refused(Refusal::NotYourClaim(1)))

@@ -2494,7 +2494,7 @@ async fn agents_create_claim_note_finish_and_release() -> TestResult {
     assert_eq!(created.task.state, TaskState::InProgress);
     assert_eq!(unclaimed.claim_id, None);
     assert_eq!(unclaimed.task.state, TaskState::Unclaimed);
-    assert_eq!(seq, 5);
+    assert_eq!(seq.seq, 5);
     assert_eq!(finished.task.state, TaskState::Done);
     assert_eq!(
         finished.task.result_url.as_deref(),
@@ -3800,9 +3800,10 @@ async fn a_forecast_is_filed_edited_and_answered_and_refused_naming_human_input(
     // Assert
     let level = |detail: &TaskDetail| detail.task.human_input.as_ref().map(|input| input.level);
     assert_eq!(level(&created), Some(Level::Likely));
-    assert_eq!(level(&edited), Some(Level::Required));
+    assert_eq!(level(&edited.detail), Some(Level::Required));
     assert_eq!(
         edited
+            .detail
             .events
             .last()
             .map(|event| (event.kind, event.session.as_deref())),
@@ -3905,7 +3906,7 @@ async fn acceptance_criteria_are_set_edited_and_refused_naming_acceptance_criter
         ["Tests pass", "Docs match"]
     );
     assert_eq!(milestone.acceptance_criteria, ["One"]);
-    assert_eq!(edited.task.acceptance_criteria, ["Three"]);
+    assert_eq!(edited.detail.task.acceptance_criteria, ["Three"]);
     assert_eq!(edited_milestone.acceptance_criteria, ["Two", "Three"]);
     for refused in [
         refused_task.err(),

@@ -34,6 +34,7 @@ async fn correct(
             TEST_NOW_MS,
         )
         .await
+        .map(|edited| edited.entry)
 }
 
 pub(crate) async fn a_title_is_corrected_in_any_state_and_a_brief_while_open(

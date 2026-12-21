@@ -12,9 +12,9 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Listed, MilestoneLimits,
-    MilestoneView, NewMilestone, NewTask, Overview, PlannedTask, Recovered, Releaser, Searched,
-    Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, Listed, MilestoneLimits,
+    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
+    Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
@@ -215,7 +215,7 @@ impl Store for FailingStore {
         _actor: &Account,
         _session: Option<String>,
         _at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Edited, SyncError> {
         Err(unavailable())
     }
 
@@ -486,7 +486,7 @@ impl Store for FailingStore {
         _actor: &Account,
         _note: String,
         _at_ms: u64,
-    ) -> Result<u64, SyncError> {
+    ) -> Result<Noted, SyncError> {
         Err(unavailable())
     }
 
