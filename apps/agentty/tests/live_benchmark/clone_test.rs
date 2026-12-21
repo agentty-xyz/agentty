@@ -2,14 +2,14 @@
 //! can read there, in the checkout or through Git, spells out the answer a
 //! case scores. They make no model or network call.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
-use std::time::Instant;
+use std::{fs, thread};
 
 use tempfile::tempdir;
 
-use super::answer;
+use super::answer::{self, Answer};
 use super::clone::{
     BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, UNPROTECTED_REVISION_VARIABLE,
     USER_EMAIL, clone_repository, git, git_in_environment,
@@ -144,49 +144,33 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
             "--exclude-standard",
         ],
     )?;
-    let exposed = listed.split('\0').filter(|path| !is_hidden(path));
-    // Each text with its case and whether it is distinctive. One set of them
-    // all finds every text in a single pass over a file: searching for each
-    // text alone neared the slow-test limit in CI's coverage run.
-    let texts = answers
-        .iter()
-        .flat_map(|(case, answer)| {
-            let distinctive = answer
-                .distinctive
-                .iter()
-                .map(move |text| (case, text, true));
-            let common = answer.common.iter().map(move |text| (case, text, false));
-
-            distinctive.chain(common)
-        })
+    let exposed = listed
+        .split('\0')
+        .filter(|path| !is_hidden(path))
         .collect::<Vec<_>>();
-    let searcher = regex::RegexSet::new(texts.iter().map(|(_, text, _)| regex::escape(text)))?;
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
 
     // Act
+    // Scanning one run of files on each thread keeps the leaks in listing
+    // order; one thread scanned the repository in up to 5.7 s in the CI
+    // coverage run.
+    let scans = thread::scope(|scope| {
+        let handles = exposed
+            .chunks(exposed.len().div_ceil(threads).max(1))
+            .map(|paths| scope.spawn(|| scan_exposed_files(&repository, paths, &answers)))
+            .collect::<Vec<_>>();
+
+        handles
+            .into_iter()
+            .map(thread::ScopedJoinHandle::join)
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .map_err(|_| "a thread scanning exposed files panicked")?;
     let mut leaks = Vec::new();
     let mut found_common = BTreeSet::new();
-    for path in exposed {
-        // A binary file or one deleted from the working tree holds no text.
-        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
-            continue;
-        };
-        let matched = searcher.matches(&contents);
-        let mut leaked_cases = BTreeSet::new();
-        for (index, (case, text, distinctive)) in texts.iter().enumerate() {
-            if !matched.matched(index) {
-                continue;
-            }
-            if *distinctive {
-                leaked_cases.insert(*case);
-            } else {
-                found_common.insert(*text);
-            }
-        }
-        leaks.extend(
-            leaked_cases
-                .into_iter()
-                .map(|case| format!("{path} gives away the answer of `{case}`")),
-        );
+    for (scan_leaks, scan_common) in scans {
+        leaks.extend(scan_leaks);
+        found_common.extend(scan_common);
     }
     let mislabeled = answers
         .values()
@@ -206,6 +190,43 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
     );
 
     Ok(())
+}
+
+/// Reads each of `paths` in `repository` and returns a leak for every file
+/// and case of `answers` whose distinctive text the file contains, in the
+/// order of `paths`, with the common texts some file contains.
+fn scan_exposed_files<'answers>(
+    repository: &Path,
+    paths: &[&str],
+    answers: &'answers BTreeMap<String, Answer>,
+) -> (Vec<String>, BTreeSet<&'answers String>) {
+    let mut leaks = Vec::new();
+    let mut found_common = BTreeSet::new();
+    for path in paths {
+        // A binary file or one deleted from the working tree holds no text.
+        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
+            continue;
+        };
+        for (case, answer) in answers {
+            if answer
+                .distinctive
+                .iter()
+                .any(|text| contents.contains(text.as_str()))
+            {
+                leaks.push(format!("{path} gives away the answer of `{case}`"));
+            }
+            // One file holding a common text is enough, so a found text is
+            // not searched for again.
+            let found = answer
+                .common
+                .iter()
+                .filter(|text| !found_common.contains(text) && contents.contains(text.as_str()))
+                .collect::<Vec<_>>();
+            found_common.extend(found);
+        }
+    }
+
+    (leaks, found_common)
 }
 
 /// Creates a repository at `source` with two commits on [`FIXTURE_DATE`]
@@ -269,89 +290,4 @@ fn is_hidden(path: &str) -> bool {
         path.strip_prefix(hidden)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
-}
-
-/// Temporary CI diagnostic: reports where the exposed-file scan spends time.
-#[test]
-fn zz_ci_scan_phase_timings() -> Result<(), DynError> {
-    // Arrange
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let answers = answer::load()?.ok_or("no answers")?;
-
-    // Act
-    let start = Instant::now();
-    let listed = git(
-        &repository,
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-    )?;
-    let list = start.elapsed();
-    let paths = listed
-        .split('\0')
-        .filter(|path| !is_hidden(path))
-        .collect::<Vec<_>>();
-    let start = Instant::now();
-    let mut bytes = 0;
-    for path in &paths {
-        if let Ok(contents) = fs::read(repository.join(path)) {
-            bytes += contents.len();
-        }
-    }
-    let cold = start.elapsed();
-    let start = Instant::now();
-    let texts = paths
-        .iter()
-        .filter_map(|path| fs::read_to_string(repository.join(path)).ok())
-        .collect::<Vec<_>>();
-    let warm = start.elapsed();
-    let threads = std::thread::available_parallelism()?.get();
-    let start = Instant::now();
-    std::thread::scope(|scope| {
-        for part in paths.chunks(paths.len().div_ceil(threads)) {
-            let repository = &repository;
-            scope.spawn(move || {
-                part.iter()
-                    .filter_map(|path| fs::read_to_string(repository.join(path)).ok())
-                    .count()
-            });
-        }
-    });
-    let parallel = start.elapsed();
-    let needles = answers
-        .values()
-        .flat_map(|answer| answer.distinctive.iter().chain(&answer.common))
-        .collect::<Vec<_>>();
-    let searcher = regex::RegexSet::new(needles.iter().map(|text| regex::escape(text)))?;
-    let start = Instant::now();
-    let set_hits = texts
-        .iter()
-        .map(|text| searcher.matches(text).iter().count())
-        .sum::<usize>();
-    let set = start.elapsed();
-    let start = Instant::now();
-    let contains_hits = texts
-        .iter()
-        .map(|text| {
-            needles
-                .iter()
-                .filter(|needle| text.contains(needle.as_str()))
-                .count()
-        })
-        .sum::<usize>();
-    let contains = start.elapsed();
-
-    // Assert
-
-    Err(format!(
-        "files={} bytes={bytes} threads={threads} list={list:?} cold_read={cold:?} \
-         warm_read={warm:?} parallel_read={parallel:?} set={set:?} hits={set_hits} \
-         contains={contains:?} hits={contains_hits}",
-        paths.len()
-    )
-    .into())
 }
