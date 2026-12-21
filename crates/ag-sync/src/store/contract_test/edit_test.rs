@@ -22,7 +22,7 @@ async fn correct(
     title: Option<&str>,
     brief: Option<&str>,
 ) -> Result<TaskEntry, SyncError> {
-    let request = EditRequest::new(title, brief, None, None).map_err(Refusal::Invalid)?;
+    let request = EditRequest::new(title, brief, None, None, None).map_err(Refusal::Invalid)?;
 
     store
         .edit_task(
@@ -152,7 +152,7 @@ pub(crate) async fn a_corrected_title_is_searched_and_guarded_only_in_its_projec
                 .edit_task(
                     &unknown,
                     1,
-                    EditRequest::new(Some("Elsewhere"), None, None, None)
+                    EditRequest::new(Some("Elsewhere"), None, None, None, None)
                         .map_err(Refusal::Invalid)?,
                     &admin(),
                     None,

@@ -176,7 +176,7 @@ works on the caller's account and no project, and are not repeated below.
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", blocked tasks, and the latest event `seq`.     |
 | `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events. |
-| `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.         |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                      |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                         |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                |
@@ -212,10 +212,10 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Filing Tasks
 
-| Tool           | Does                                                                                                                                                                                       |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `create_task`  | Files one task under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
-| `create_tasks` | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                        |
+| Tool           | Does                                                                                                                                                                                                                                                            |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_task`  | Files one task, bug, checkpoint, or [spike](@/docs/sync/model.md#sync-model-spikes) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
+| `create_tasks` | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                             |
 
 ### Holding and Finishing a Task
 
@@ -231,15 +231,15 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Correcting a Task
 
-| Tool                     | Does                                                                    |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `edit_task`              | Changes the title, brief, acceptance criteria, or human-input forecast. |
-| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`.                 |
-| `edit_task_links`        | Adds or removes links, such as the branch and the pull request.         |
-| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                      |
-| `set_task_milestone`     | Moves a task to another open milestone.                                 |
-| `set_task_repository`    | Corrects the repository a task's work is done in.                       |
-| `record_input`           | Records the user's answer to a task's forecast.                         |
+| Tool                     | Does                                                                                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes). |
+| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike keeps its kind.                                                          |
+| `edit_task_links`        | Adds or removes links, such as the branch and the pull request.                                                                          |
+| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                       |
+| `set_task_milestone`     | Moves a task to another open milestone.                                                                                                  |
+| `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                        |
+| `record_input`           | Records the user's answer to a task's forecast.                                                                                          |
 
 ### Milestones, Repositories, and Ideas
 

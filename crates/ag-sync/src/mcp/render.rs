@@ -20,6 +20,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
+use ag_sync_types::time_box;
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 
 use crate::body::{WorkerNext, WorkerReported};
@@ -690,6 +691,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
             let _ = writeln!(text, "Kind: {}", kind.as_str());
         }
     }
+    spike_lines(&mut text, task);
     link_lines(&mut text, task.links.as_deref().unwrap_or_default());
     outcome(&mut text, task);
     human_input_lines(
@@ -734,6 +736,33 @@ fn follow_up_lines(text: &mut String, detail: &TaskDetail) {
     }
     if detail.more_follow_ups > 0 {
         let _ = writeln!(text, "and {} more", detail.more_follow_ups);
+    }
+}
+
+/// Appends a spike's hypothesis, signal, time box, and exclusions, if the
+/// task is one. The time box ends when it counts from the first claim, so a
+/// spike never claimed says only its hours.
+fn spike_lines(text: &mut String, task: &Task) {
+    let Some(spike) = &task.spike else {
+        return;
+    };
+    let _ = writeln!(text, "Hypothesis: {}", spike.hypothesis);
+    let _ = writeln!(text, "Signal: {}", spike.signal);
+    let hours = spike.time_box_hours;
+    let _ = match task.first_claimed_at_ms {
+        Some(claimed) => writeln!(
+            text,
+            "Time box: {hours} hours, ends {}",
+            rfc3339(time_box::ends_at(claimed, hours))
+        ),
+        None => writeln!(text, "Time box: {hours} hours, from its first claim"),
+    };
+    if spike.out_of_scope.is_empty() {
+        return;
+    }
+    text.push_str("Out of scope:\n");
+    for line in &spike.out_of_scope {
+        let _ = writeln!(text, "- {line}");
     }
 }
 

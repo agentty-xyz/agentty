@@ -937,7 +937,8 @@ impl Store for PostgresStore {
         at_ms: u64,
     ) -> Result<TaskEntry, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let task = ledger.entry(number).await?.task;
+        let entry = ledger.entry(number).await?;
+        let task = entry.task.clone();
         let change = request
             .decide(
                 number,
@@ -945,6 +946,7 @@ impl Store for PostgresStore {
                     acceptance_criteria: &task.acceptance_criteria,
                     brief: &task.brief,
                     human_input: task.human_input.as_ref(),
+                    spike: task.spike.as_ref(),
                     title: &task.title,
                 },
                 task.status == TaskStatus::Open,
@@ -952,6 +954,10 @@ impl Store for PostgresStore {
             )
             .map_err(Refusal::Invalid)?;
         if let Some(change) = change {
+            if let Some(spike) = &change.spike {
+                task::check_spike_editor(&entry, actor)?;
+                ledger.set_spike(number, spike).await?;
+            }
             if change.title != task.title || change.brief != task.brief {
                 ledger
                     .set_text(number, &change.title, &change.brief)
@@ -1566,6 +1572,7 @@ impl Store for PostgresStore {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let task = ledger.entry(number).await?.task;
         task::check_open(&task)?;
+        task::check_not_spike(&task)?;
         if !change.is_of(&task) {
             if task.kind == TaskKind::Checkpoint {
                 let (graph, _) = ledger.open_graph().await?;

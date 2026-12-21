@@ -124,6 +124,7 @@ pub(crate) fn debug(error: impl std::fmt::Debug) -> String {
 
 fn task_request(title: &str, brief: &str) -> CreateTask {
     CreateTask {
+        spike: None,
         human_input: None,
         acceptance_criteria: vec!["It works".to_owned()],
         actor: actor(),

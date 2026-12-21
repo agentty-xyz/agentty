@@ -10,6 +10,7 @@ use ag_sync_types::model::{
     TaskCounts, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
 use ag_sync_types::proposal::Proposal;
+use ag_sync_types::spike::Draft;
 use ag_sync_types::worker::{NoSlots, Worker};
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +234,10 @@ pub struct CreateTask {
     /// event carries. See [`ag_sync_types::model::Holder::session`].
     #[serde(default)]
     pub session: Option<String>,
+    /// See [`ag_sync_types::model::Task::spike`]: the experiment of a spike,
+    /// which only a spike names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spike: Option<Draft>,
     /// See [`ag_sync_types::model::Task::title`].
     pub title: String,
 }

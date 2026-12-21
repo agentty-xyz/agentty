@@ -32,7 +32,11 @@ async fn correct(
         .change_task_kind(
             &key()?,
             number,
-            KindChange { found_in, kind },
+            KindChange {
+                found_in,
+                kind,
+                spike: None,
+            },
             &admin(),
             Some("triage".to_owned()),
             TEST_NOW_MS,
@@ -52,6 +56,7 @@ pub(crate) async fn a_bug_names_where_it_was_found_and_its_kind_is_corrected_whi
             &key()?,
             NewTask {
                 kind: KindChange {
+                    spike: None,
                     found_in: Some(run()),
                     kind: TaskKind::Bug,
                 },

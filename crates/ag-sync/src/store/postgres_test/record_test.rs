@@ -63,6 +63,7 @@ fn event_kinds_round_trip_and_an_unknown_one_is_undecodable() {
         EventKind::IdeaFailed,
         EventKind::IdeaAccepted,
         EventKind::IdeaRejected,
+        EventKind::TimeBoxPassed,
     ];
 
     // Act
@@ -95,7 +96,12 @@ fn milestone_statuses_round_trip_and_an_unknown_one_is_undecodable() {
 #[test]
 fn task_kinds_round_trip_and_an_unknown_one_is_undecodable() {
     // Arrange
-    let kinds = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint];
+    let kinds = [
+        TaskKind::Task,
+        TaskKind::Bug,
+        TaskKind::Checkpoint,
+        TaskKind::Spike,
+    ];
 
     // Act
     let decoded = kinds.map(|kind| kind_from(kind.as_str()).ok());

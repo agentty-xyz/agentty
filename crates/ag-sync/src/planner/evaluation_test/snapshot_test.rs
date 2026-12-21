@@ -237,6 +237,7 @@ impl Snapshot {
         }
         for task in &self.tasks {
             let request = CreateTask {
+                spike: None,
                 human_input: None,
                 acceptance_criteria: task.criteria.clone(),
                 actor: actor(),

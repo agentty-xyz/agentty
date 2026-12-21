@@ -9,6 +9,7 @@ use ag_sync_types::limit::{
     DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
 };
 use ag_sync_types::model::{TaskKind, TaskLink};
+use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
@@ -146,6 +147,10 @@ pub(crate) enum KindArgument {
     /// as go, change, or stop for a gate, and whoever takes it files the
     /// tasks it produces, if any.
     Checkpoint,
+    /// A time-boxed experiment on a hypothesis that ends in a recorded
+    /// outcome, not in landed work. Only `create_task` and `create_tasks`
+    /// file one, with `spike`.
+    Spike,
 }
 
 impl KindArgument {
@@ -155,6 +160,7 @@ impl KindArgument {
             Self::Task => TaskKind::Task,
             Self::Bug => TaskKind::Bug,
             Self::Checkpoint => TaskKind::Checkpoint,
+            Self::Spike => TaskKind::Spike,
         }
     }
 }
@@ -315,8 +321,8 @@ pub(crate) struct SearchArguments {
     /// Words that describe the work, such as the goal you are about to
     /// start; at most 200 characters.
     pub(crate) query: String,
-    /// Which kind of task to search, `task`, `bug`, or `checkpoint`; every
-    /// kind when left out.
+    /// Which kind of task to search, `task`, `bug`, `checkpoint`, or `spike`;
+    /// every kind when left out.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
     /// Only the tasks done in this repository, as `owner/name`; every task
@@ -338,10 +344,10 @@ pub(crate) struct TaskArguments {
 /// Arguments of `create_task`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateArguments {
-    /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out.
-    /// Short sentences, each a fact that must be true for the work to count as
-    /// done, such as a behavior, a test, or a document; at most 10, each one
-    /// line of at most 200 characters.
+    /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
+    /// and a spike takes none. Short sentences, each a fact that must be true
+    /// for the work to count as done, such as a behavior, a test, or a
+    /// document; at most 10, each one line of at most 200 characters.
     #[serde(default)]
     pub(crate) acceptance_criteria: Vec<String>,
     /// The goal, what done means, and the decisions made so far, as concise
@@ -374,8 +380,9 @@ pub(crate) struct CreateArguments {
     /// `manual_action`, or `approval`), `when` (`before_start`, `mid_work`,
     /// or `at_landing`), and `what`, one line. A `required` input is due
     /// `before_start` or `at_landing` and gates the task until the user
-    /// answers, with `record_input` or on its page. Required for a task or a
-    /// bug; a checkpoint may leave it out. Name its `topic` when its question
+    /// answers, with `record_input` or on its page. Required for a task, a
+    /// bug, or a spike, which cannot be due `at_landing`; a checkpoint may
+    /// leave it out. Name its `topic` when its question
     /// is one of the values of `topic`: a standing decision of that topic
     /// answers it, and `data_deletion`, `spending`, `release`, and
     /// `public_api_break` are always asked of a person. Send the `snake_case`
@@ -387,7 +394,9 @@ pub(crate) struct CreateArguments {
     /// a user; `checkpoint` for work not planned yet, which a task more than
     /// 10 open tasks deep must be, or for the gate that ends an experiment or
     /// a change of direction, whose brief states the question as go, change,
-    /// or stop; `task`, the default, for ordinary work.
+    /// or stop; `spike` for a time-boxed experiment on a hypothesis, which
+    /// takes `spike` and ends in a recorded outcome, not in a pull request;
+    /// `task`, the default, for ordinary work.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
     /// Where the work is recorded, at most 5: its branch, its pull request,
@@ -411,6 +420,9 @@ pub(crate) struct CreateArguments {
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
+    /// For a spike, its experiment; leave it out for every other kind.
+    #[serde(default)]
+    pub(crate) spike: Option<SpikeArgument>,
     /// What the work is, in one line of 1 to 200 characters.
     pub(crate) title: String,
     /// With `claim`, the name of your worker that does the work, one that
@@ -444,10 +456,10 @@ pub(crate) struct CreateTasksArguments {
 /// A task of `create_tasks`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct PlannedTaskArgument {
-    /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out.
-    /// Short sentences, each a fact that must be true for the work to count as
-    /// done, such as a behavior, a test, or a document; at most 10, each one
-    /// line of at most 200 characters.
+    /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
+    /// and a spike takes none. Short sentences, each a fact that must be true
+    /// for the work to count as done, such as a behavior, a test, or a
+    /// document; at most 10, each one line of at most 200 characters.
     #[serde(default)]
     pub(crate) acceptance_criteria: Vec<String>,
     /// The goal, what done means, and the decisions made so far, as concise
@@ -481,8 +493,9 @@ pub(crate) struct PlannedTaskArgument {
     /// `manual_action`, or `approval`), `when` (`before_start`, `mid_work`,
     /// or `at_landing`), and `what`, one line. A `required` input is due
     /// `before_start` or `at_landing` and gates the task until the user
-    /// answers, with `record_input` or on its page. Required for a task or a
-    /// bug; a checkpoint may leave it out. Name its `topic` when its question
+    /// answers, with `record_input` or on its page. Required for a task, a
+    /// bug, or a spike, which cannot be due `at_landing`; a checkpoint may
+    /// leave it out. Name its `topic` when its question
     /// is one of the values of `topic`: a standing decision of that topic
     /// answers it, and `data_deletion`, `spending`, `release`, and
     /// `public_api_break` are always asked of a person. Send the `snake_case`
@@ -494,7 +507,9 @@ pub(crate) struct PlannedTaskArgument {
     /// a user; `checkpoint` for work not planned yet, which a task more than
     /// 10 open tasks deep must be, or for the gate that ends an experiment or
     /// a change of direction, whose brief states the question as go, change,
-    /// or stop; `task`, the default, for ordinary work.
+    /// or stop; `spike` for a time-boxed experiment on a hypothesis, which
+    /// takes `spike` and ends in a recorded outcome, not in a pull request;
+    /// `task`, the default, for ordinary work.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
     /// Where the work is recorded, at most 5: its branch, its pull request,
@@ -510,6 +525,9 @@ pub(crate) struct PlannedTaskArgument {
     /// differs from the call's `repository`.
     #[serde(default)]
     pub(crate) repository: Option<String>,
+    /// For a spike, its experiment; leave it out for every other kind.
+    #[serde(default)]
+    pub(crate) spike: Option<SpikeArgument>,
     /// What the work is, in one line of 1 to 200 characters, unlike the
     /// title of any other task of the call.
     pub(crate) title: String,
@@ -770,8 +788,72 @@ impl LinkArgument {
     }
 }
 
-/// Arguments of `edit_task`: at least one of `title`, `brief`, and
-/// `acceptance_criteria`.
+/// The experiment of a spike, as `create_task` and `create_tasks` take it.
+/// Every field is required for a spike, and a refusal names the one missing.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SpikeArgument {
+    /// What the spike tests, stated so that the work can refute it: one line
+    /// of 1 to 200 characters.
+    #[serde(default)]
+    pub(crate) hypothesis: Option<String>,
+    /// What the spike leaves out, at most 5 lines of at most 200 characters.
+    #[serde(default)]
+    pub(crate) out_of_scope: Vec<String>,
+    /// What you will observe that shows whether the hypothesis holds: one
+    /// line of 1 to 200 characters.
+    #[serde(default)]
+    pub(crate) signal: Option<String>,
+    /// How many whole hours the work may take once first claimed, 1 to 40.
+    #[serde(default)]
+    pub(crate) time_box_hours: Option<u64>,
+}
+
+impl SpikeArgument {
+    /// Returns the draft it names, which an absent argument leaves empty.
+    pub(crate) fn draft(spike: Option<Self>) -> SpikeDraft {
+        spike.map_or_else(SpikeDraft::default, |spike| SpikeDraft {
+            hypothesis: spike.hypothesis,
+            out_of_scope: spike.out_of_scope,
+            signal: spike.signal,
+            time_box_hours: spike.time_box_hours,
+        })
+    }
+}
+
+/// The change of a spike's fields, as `edit_task` takes it: each field named
+/// replaces the spike's, and the rest stay.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct SpikeEditArgument {
+    /// The corrected hypothesis, one line of 1 to 200 characters.
+    #[serde(default)]
+    pub(crate) hypothesis: Option<String>,
+    /// The whole corrected list of exclusions, at most 5 lines of at most
+    /// 200 characters; `[]` clears it, and left out, it stays.
+    #[serde(default)]
+    pub(crate) out_of_scope: Option<Vec<String>>,
+    /// The corrected signal, one line of 1 to 200 characters.
+    #[serde(default)]
+    pub(crate) signal: Option<String>,
+    /// The corrected time box in whole hours, 1 to 40, counted from the first
+    /// claim.
+    #[serde(default)]
+    pub(crate) time_box_hours: Option<u64>,
+}
+
+impl SpikeEditArgument {
+    /// Returns the edit it names.
+    pub(crate) fn edit(self) -> SpikeEdit {
+        SpikeEdit {
+            hypothesis: self.hypothesis,
+            out_of_scope: self.out_of_scope,
+            signal: self.signal,
+            time_box_hours: self.time_box_hours,
+        }
+    }
+}
+
+/// Arguments of `edit_task`: at least one of `title`, `brief`,
+/// `acceptance_criteria`, `human_input`, and `spike`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct EditArguments {
     /// Short sentences, each a fact that must be true for the work to count as
@@ -800,6 +882,11 @@ pub(crate) struct EditArguments {
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
+    /// For a spike, the fields to correct, each as `create_task` takes it,
+    /// such as a longer `time_box_hours`. Only the account that created the
+    /// spike or holds it changes it, and only while it is open.
+    #[serde(default)]
+    pub(crate) spike: Option<SpikeEditArgument>,
     /// The corrected title, 1 to 200 characters, in any state.
     #[serde(default)]
     pub(crate) title: Option<String>,
@@ -814,7 +901,8 @@ pub(crate) struct EditKindArguments {
     pub(crate) found_in: Option<LinkArgument>,
     /// `bug` for the fix of a defect, `checkpoint` for work not planned yet
     /// or the gate that ends an experiment or a change of direction, `task`
-    /// for ordinary work.
+    /// for ordinary work. It never becomes `spike` and a spike never leaves
+    /// it.
     pub(crate) kind: KindArgument,
     /// The task's number.
     pub(crate) number: u64,
@@ -1175,7 +1263,7 @@ fn work_tools() -> Vec<Tool> {
             GET_TASK,
             "Read one task: its brief, acceptance criteria, human input, state, milestone, \
              repository, holder, outcome, what it depends on and what depends on it, and latest \
-             20 events.",
+             20 events. A spike also shows its hypothesis, signal, time box, and exclusions.",
             schema_for_type::<TaskArguments>(),
         ),
         writing(
@@ -1200,8 +1288,9 @@ fn work_tools() -> Vec<Tool> {
              waits on it, directly or through other tasks, since the session that takes it plans \
              what follows. A task more than 10 open tasks deep must be a checkpoint. File a \
              defect found in merged code, in CI, or by a user as kind=bug with found_in; a \
-             finding on unmerged work is a note on that work's task. A done or canceled task \
-             never reopens: file a follow-up with follows_up naming it, under an open milestone: \
+             finding on unmerged work is a note on that work's task. File research that tests a \
+             hypothesis as kind=spike with a spike object. A done or canceled task never reopens: \
+             file a follow-up with follows_up naming it, under an open milestone: \
              reopen_milestone the task's first if Sync closed it. It is refused while open tasks \
              look similar: read them, then claim one, or call again with their numbers in \
              not_duplicates. A created task's answer may add `Possibly related`: at most 3 open \

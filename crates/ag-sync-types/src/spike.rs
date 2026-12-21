@@ -87,6 +87,101 @@ pub fn check_filing(
             kind.as_str()
         ));
     }
+    let spike = checked(draft)?;
+    if !criteria.is_empty() {
+        return Err(
+            "acceptance_criteria must be empty for a spike: its hypothesis and signal say what \
+             done means"
+                .to_owned(),
+        );
+    }
+    if forecast.is_some_and(|forecast| forecast.when == Some(When::AtLanding)) {
+        return Err(
+            "human_input for a spike cannot be due at_landing: a spike never lands; forecast it \
+             before_start or mid_work, or as none"
+                .to_owned(),
+        );
+    }
+
+    Ok(Some(spike))
+}
+
+/// What a caller asks to change of a filed spike: each field it names
+/// replaces the spike's, and the rest stay as they are.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Edit {
+    /// The new hypothesis; see [`Spike::hypothesis`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hypothesis: Option<String>,
+    /// The whole new list of exclusions, where an empty list clears them; see
+    /// [`Spike::out_of_scope`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_of_scope: Option<Vec<String>>,
+    /// The new signal; see [`Spike::signal`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// The new time box in whole hours; see [`Spike::time_box_hours`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_box_hours: Option<u64>,
+}
+
+impl Edit {
+    /// Returns whether the edit names no field.
+    pub fn is_empty(&self) -> bool {
+        self.hypothesis.is_none()
+            && self.out_of_scope.is_none()
+            && self.signal.is_none()
+            && self.time_box_hours.is_none()
+    }
+
+    /// Returns the spike `current` with the fields of the edit replaced,
+    /// checked and cleaned as at filing.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal's text, which names the field first, for a field
+    /// that [`check_filing`] refuses.
+    pub fn apply(&self, current: &Spike) -> Result<Spike, String> {
+        checked(&Draft {
+            hypothesis: Some(
+                self.hypothesis
+                    .clone()
+                    .unwrap_or_else(|| current.hypothesis.clone()),
+            ),
+            out_of_scope: self
+                .out_of_scope
+                .clone()
+                .unwrap_or_else(|| current.out_of_scope.clone()),
+            signal: Some(
+                self.signal
+                    .clone()
+                    .unwrap_or_else(|| current.signal.clone()),
+            ),
+            time_box_hours: Some(self.time_box_hours.unwrap_or(current.time_box_hours)),
+        })
+    }
+}
+
+/// Returns the names of the fields in which `after` differs from `before`,
+/// in the order a `task_edited` event lists them.
+pub fn changed_fields(before: &Spike, after: &Spike) -> Vec<&'static str> {
+    [
+        ("hypothesis", before.hypothesis != after.hypothesis),
+        ("signal", before.signal != after.signal),
+        ("time box", before.time_box_hours != after.time_box_hours),
+        ("out of scope", before.out_of_scope != after.out_of_scope),
+    ]
+    .into_iter()
+    .filter_map(|(name, changed)| changed.then_some(name))
+    .collect()
+}
+
+/// Returns the spike `draft` states, with its text cleaned as one line each.
+///
+/// # Errors
+///
+/// Returns the refusal's text for the fields [`check_filing`] names.
+fn checked(draft: &Draft) -> Result<Spike, String> {
     let hypothesis = one_line(
         "hypothesis",
         draft.hypothesis.as_deref(),
@@ -111,27 +206,13 @@ pub fn check_filing(
         ));
     }
     let out_of_scope = out_of_scope(&draft.out_of_scope)?;
-    if !criteria.is_empty() {
-        return Err(
-            "acceptance_criteria must be empty for a spike: its hypothesis and signal say what \
-             done means"
-                .to_owned(),
-        );
-    }
-    if forecast.is_some_and(|forecast| forecast.when == Some(When::AtLanding)) {
-        return Err(
-            "human_input for a spike cannot be due at_landing: a spike never lands; forecast it \
-             before_start or mid_work, or as none"
-                .to_owned(),
-        );
-    }
 
-    Ok(Some(Spike {
+    Ok(Spike {
         hypothesis,
         out_of_scope,
         signal,
         time_box_hours,
-    }))
+    })
 }
 
 /// Returns `value`, the spike's `field`, cleaned as one line.

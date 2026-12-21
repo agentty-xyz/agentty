@@ -66,6 +66,8 @@ pub(crate) mod repository_test;
 pub(crate) mod roadmap_test;
 #[path = "contract_test/roster_test.rs"]
 pub(crate) mod roster_test;
+#[path = "contract_test/spike_test.rs"]
+pub(crate) mod spike_test;
 #[path = "contract_test/status_test.rs"]
 pub(crate) mod status_test;
 #[path = "contract_test/support_test.rs"]
@@ -182,6 +184,9 @@ macro_rules! scenarios {
             follow_up_test::a_follow_up_names_a_done_or_canceled_task_and_may_be_followed_up,
             follow_up_test::a_task_answers_its_first_follow_ups_and_how_many_more,
             kind_test::a_bug_names_where_it_was_found_and_its_kind_is_corrected_while_open,
+            spike_test::a_spike_keeps_its_experiment_and_every_read_shows_it,
+            spike_test::the_creator_or_the_holder_changes_the_experiment_while_it_is_open,
+            spike_test::a_spike_keeps_its_kind,
             link_test::links_keep_their_order_and_each_change_is_logged,
             link_test::a_held_task_answers_its_latest_link_on_the_board_and_the_status,
             link_test::a_task_created_with_links_appends_its_creation_alone,

@@ -246,8 +246,14 @@ impl ProposedTask {
     /// Checks the task as `create_tasks` would, but for the dependencies:
     /// its title and brief in their limits, criteria and forecast as the
     /// kind requires and the shared rules allow, its links, and its
-    /// repository among the project's `repositories`.
+    /// repository among the project's `repositories`. A proposal names no
+    /// spike, whose experiment it has no field for.
     fn check(&self, repositories: &[String]) -> Result<(), String> {
+        if self.kind == TaskKind::Spike {
+            return Err(
+                "kind must be task, bug, or checkpoint: a proposal never files a spike".to_owned(),
+            );
+        }
         text::bounded("title", text::line(&self.title), 1, TITLE_MAX_CHARS)?;
         text::bounded("brief", text::text(&self.brief), 0, BRIEF_MAX_CHARS)?;
         acceptance::require(self.kind, &self.acceptance_criteria)?;

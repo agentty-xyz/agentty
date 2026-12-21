@@ -151,6 +151,7 @@ async fn create(harness: &Harness, count: u64) -> TestResult {
             .create_task_as_administrator(
                 &harness.project,
                 &CreateTask {
+                    spike: None,
                     human_input: None,
                     acceptance_criteria: Vec::new(),
                     actor: actor(),
@@ -287,7 +288,7 @@ async fn a_task_changed_while_it_is_embedded_waits_for_the_next_round() -> TestR
             &octocat(),
             1,
             (Some("Renamed meanwhile"), None, None),
-            None,
+            (None, None),
             None,
         )
         .await?;

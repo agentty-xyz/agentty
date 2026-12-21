@@ -39,6 +39,7 @@ async fn call(reader: &Reader, name: &str, arguments: Value) -> Result<Value, (b
 
 fn task_request(title: &str, brief: &str) -> CreateTask {
     CreateTask {
+        spike: None,
         human_input: None,
         acceptance_criteria: vec!["It works".to_owned()],
         actor: actor(),

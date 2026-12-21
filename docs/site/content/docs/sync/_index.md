@@ -41,6 +41,8 @@ flowchart LR
 - A **claim** says one session holds one task. A task is done when its holder finishes
   it, with a summary and, usually, a pull request.
 - A **checkpoint** stands for work that is not planned yet.
+- A **spike** is a time-boxed experiment on a hypothesis that ends in a recorded
+  outcome.
 - An **idea** is free-form text a member submits. A planner proposes a milestone and
   tasks for it, and the project's owner accepts or rejects the proposal.
 

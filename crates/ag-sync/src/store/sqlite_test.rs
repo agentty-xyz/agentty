@@ -26,7 +26,8 @@ use crate::store::contract::{
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,
-    scenarios, status_test, task_test, token_test, work_test, work_time_test, worker_test,
+    scenarios, spike_test, status_test, task_test, token_test, work_test, work_time_test,
+    worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -212,7 +213,49 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 5);
+    assert_eq!(migrations, 6);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() -> TestResult {
+    // Arrange: a file as the version before spikes left it, with a task, and
+    // a store that later made the spike migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Kept"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "ALTER TABLE task DROP COLUMN spike",
+        "ALTER TABLE task DROP COLUMN spike_outcome",
+        "DELETE FROM _sqlx_migrations WHERE version = 6",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let after = reopened.task(&key()?, 1, None).await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+    reopened
+        .create_task(&key()?, spike_test::new_spike("Try it")?)
+        .await?;
+    let spike = reopened.task(&key()?, 2, None).await?;
+
+    // Assert
+    assert_eq!(after, before);
+    assert_eq!(migrations, 6);
+    assert!(spike.entry.task.spike.is_some());
 
     Ok(())
 }

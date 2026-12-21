@@ -20,8 +20,8 @@ use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
-    Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, StandingDecision,
-    TaskKind, TaskLink, TaskState,
+    Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, Spike, SpikeOutcome,
+    StandingDecision, TaskKind, TaskLink, TaskState,
 };
 use ag_sync_types::proposal::Proposal;
 use ag_sync_types::roadmap::{ReadDependency, Unmet};
@@ -67,6 +67,17 @@ macro_rules! human_input {
 
 pub(crate) use human_input;
 
+/// Returns the columns of a spike's experiment and outcome, without a trailing
+/// comma.
+macro_rules! spike {
+    () => {
+        "t.spike_hypothesis, t.spike_signal, t.spike_time_box_hours, t.spike_out_of_scope, \
+         t.spike_outcome"
+    };
+}
+
+pub(crate) use spike;
+
 /// Returns a statement that reads task entries, each task with its live
 /// claim, followed by `$rest`: its filter and order.
 macro_rules! entries {
@@ -78,6 +89,8 @@ macro_rules! entries {
              t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
              t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
              t.blocked_at_ms, t.repository, ",
+            $crate::store::postgres::record::spike!(),
+            ", ",
             $crate::store::postgres::record::human_input!(),
             ", ",
             $crate::store::postgres::record::first_claimed!(),
@@ -445,6 +458,8 @@ pub(crate) async fn held_entries(
          t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
          t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
          t.blocked_at_ms, t.repository, ",
+        spike!(),
+        ", ",
         human_input!(),
         ", ",
         first_claimed!(),
@@ -490,6 +505,8 @@ pub(crate) async fn open_lines(
          t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
          t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
          t.blocked_at_ms, t.repository, ",
+        spike!(),
+        ", ",
         human_input!(),
         ", ",
         first_claimed!(),
@@ -642,6 +659,8 @@ pub(crate) async fn finished_in(
          t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, t.follows_up, \
          t.kind, t.found_in_target, t.found_in_label, NULL::text AS blocked_reason, NULL::bigint \
          AS blocked_at_ms, t.repository, ",
+        spike!(),
+        ", ",
         human_input!(),
         ", ",
         first_claimed!(),
@@ -1235,6 +1254,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     let first_claimed_at_ms: Option<i64> = column(row, "first_claimed_at_ms")?;
     let created_by_github_id: Option<i64> = column(row, "created_by_github_id")?;
     let human_input = human_input_of(row)?;
+    let spike = spike_of(row)?;
 
     Ok(Task {
         acceptance_criteria: column(row, "acceptance_criteria")?,
@@ -1264,11 +1284,37 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         number: number.cast_unsigned(),
         repository: column(row, "repository")?,
         result_url: column(row, "result_url")?,
+        spike: spike.0,
+        spike_outcome: spike.1,
         status: status_of(&status)?,
         summary: column(row, "summary")?,
         title: column(row, "title")?,
         updated_at_ms: updated_at_ms.cast_unsigned(),
     })
+}
+
+/// Returns the spike and the outcome a row of an [`entries`] statement holds:
+/// `tasks_spike_fields` stores the spike's columns together or not at all, and
+/// an outcome a task kept only when it is a done spike.
+fn spike_of(row: &PgRow) -> Result<(Option<Spike>, Option<SpikeOutcome>), SyncError> {
+    let hypothesis: Option<String> = column(row, "spike_hypothesis")?;
+    let signal: Option<String> = column(row, "spike_signal")?;
+    let hours: Option<i64> = column(row, "spike_time_box_hours")?;
+    let out_of_scope: Option<Vec<String>> = column(row, "spike_out_of_scope")?;
+    let outcome: Option<String> = column(row, "spike_outcome")?;
+    let spike = hypothesis.zip(signal).zip(hours).zip(out_of_scope).map(
+        |(((hypothesis, signal), hours), out_of_scope)| Spike {
+            hypothesis,
+            out_of_scope,
+            signal,
+            time_box_hours: hours.cast_unsigned(),
+        },
+    );
+    let outcome = outcome
+        .map(|name| SpikeOutcome::parse(&name).ok_or_else(undecodable))
+        .transpose()?;
+
+    Ok((spike, outcome))
 }
 
 /// Returns the idea a row of [`idea_columns`] holds. A state no rule spells
@@ -1385,6 +1431,7 @@ pub(crate) fn kind_from(kind: &str) -> Result<TaskKind, SyncError> {
         "task" => Ok(TaskKind::Task),
         "bug" => Ok(TaskKind::Bug),
         "checkpoint" => Ok(TaskKind::Checkpoint),
+        "spike" => Ok(TaskKind::Spike),
         _ => Err(undecodable()),
     }
 }
@@ -1493,6 +1540,7 @@ pub(crate) fn kind_of(text: &str) -> Result<EventKind, SyncError> {
         "task_link_added" => Ok(EventKind::TaskLinkAdded),
         "task_link_removed" => Ok(EventKind::TaskLinkRemoved),
         "task_kind_changed" => Ok(EventKind::TaskKindChanged),
+        "time_box_passed" => Ok(EventKind::TimeBoxPassed),
         "task_edited" => Ok(EventKind::TaskEdited),
         "task_blocked" => Ok(EventKind::TaskBlocked),
         "task_unblocked" => Ok(EventKind::TaskUnblocked),

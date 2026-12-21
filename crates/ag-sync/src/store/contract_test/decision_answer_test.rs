@@ -67,7 +67,8 @@ async fn forecast_as(
     forecast: Forecast,
     offset_ms: u64,
 ) -> Result<TaskEntry, SyncError> {
-    let request = EditRequest::new(None, None, None, Some(forecast)).map_err(Refusal::Invalid)?;
+    let request =
+        EditRequest::new(None, None, None, Some(forecast), None).map_err(Refusal::Invalid)?;
 
     store
         .edit_task(

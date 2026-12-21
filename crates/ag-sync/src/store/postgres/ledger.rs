@@ -15,7 +15,7 @@ use ag_sync_types::human_input::{Kind, Topic, When};
 use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
-    Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus,
+    Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
     StandingDecision, TaskKind, TaskLink,
 };
 use ag_sync_types::roadmap::Unmet;
@@ -1048,6 +1048,24 @@ impl Ledger {
         Ok(())
     }
 
+    /// Stores `spike` as the experiment of spike `number`.
+    pub(crate) async fn set_spike(&mut self, number: u64, spike: &Spike) -> Result<(), SyncError> {
+        sqlx::query(
+            "UPDATE tasks SET spike_hypothesis = $3, spike_signal = $4, spike_time_box_hours = \
+             $5, spike_out_of_scope = $6 WHERE project_id = $1 AND number = $2",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .bind(&spike.hypothesis)
+        .bind(&spike.signal)
+        .bind(bound(spike.time_box_hours))
+        .bind(&spike.out_of_scope)
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
     /// Files the repository of each of `tasks`, the tasks of one creation,
     /// against the project's list by [`repository::file`]; a refusal of the
     /// task at a position counted from 1 names it when `positions` is set.
@@ -1624,14 +1642,18 @@ impl Ledger {
     pub(crate) async fn insert_task(&mut self, task: &NewTask) -> Result<u64, SyncError> {
         let number = self.next_number;
         let now_ms = task.staleness.now_ms.cast_signed();
+        let spike = task.kind.spike.as_ref();
+        let asked = task.draft.human_input.as_ref();
         sqlx::query(
             "INSERT INTO tasks (project_id, number, milestone_id, title, brief, status, \
              created_by, created_by_github_id, created_at_ms, updated_at_ms, follows_up, kind, \
              found_in_target, found_in_label, repository, acceptance_criteria, human_input_level, \
              human_input_kind, human_input_when, human_input_what, human_input_topic, \
-             human_input_set_at_ms) VALUES ($1, $2, (SELECT id FROM milestones WHERE project_id = \
-             $1 AND number = $3), $4, $5, $6, $7, $20, $8, $8, $9, $10, $11, $12, $13, $14, $15, \
-             $16, $17, $18, $19, CASE WHEN $15::text IS NULL THEN NULL ELSE $8 END)",
+             human_input_set_at_ms, spike_hypothesis, spike_signal, spike_time_box_hours, \
+             spike_out_of_scope) VALUES ($1, $2, (SELECT id FROM milestones WHERE project_id = $1 \
+             AND number = $3), $4, $5, $6, $7, $20, $8, $8, $9, $10, $11, $12, $13, $14, $15, \
+             $16, $17, $18, $19, CASE WHEN $15::text IS NULL THEN NULL ELSE $8 END, $21, $22, \
+             $23, $24)",
         )
         .bind(self.project)
         .bind(number.cast_signed())
@@ -1657,40 +1679,16 @@ impl Ledger {
         )
         .bind(task.repository.as_deref())
         .bind(&task.draft.acceptance_criteria)
-        .bind(
-            task.draft
-                .human_input
-                .as_ref()
-                .map(|forecast| forecast.level.as_str()),
-        )
-        .bind(
-            task.draft
-                .human_input
-                .as_ref()
-                .and_then(|forecast| forecast.kind)
-                .map(Kind::as_str),
-        )
-        .bind(
-            task.draft
-                .human_input
-                .as_ref()
-                .and_then(|forecast| forecast.when)
-                .map(When::as_str),
-        )
-        .bind(
-            task.draft
-                .human_input
-                .as_ref()
-                .and_then(|forecast| forecast.what.as_deref()),
-        )
-        .bind(
-            task.draft
-                .human_input
-                .as_ref()
-                .and_then(|forecast| forecast.topic)
-                .map(Topic::as_str),
-        )
+        .bind(asked.map(|forecast| forecast.level.as_str()))
+        .bind(asked.and_then(|forecast| forecast.kind).map(Kind::as_str))
+        .bind(asked.and_then(|forecast| forecast.when).map(When::as_str))
+        .bind(asked.and_then(|forecast| forecast.what.as_deref()))
+        .bind(asked.and_then(|forecast| forecast.topic).map(Topic::as_str))
         .bind(bound(task.creator.github_id))
+        .bind(spike.map(|spike| spike.hypothesis.as_str()))
+        .bind(spike.map(|spike| spike.signal.as_str()))
+        .bind(spike.map(|spike| bound(spike.time_box_hours)))
+        .bind(spike.map(|spike| spike.out_of_scope.as_slice()))
         .execute(&mut *self.transaction)
         .await?;
         self.next_number += 1;
