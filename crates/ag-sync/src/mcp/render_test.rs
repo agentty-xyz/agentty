@@ -190,6 +190,7 @@ fn bare_context() -> Context {
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
+        more_resume: 0,
         more_milestones: 0,
         more_past_horizon: 0,
         more_ready_to_plan: 0,
@@ -198,6 +199,7 @@ fn bare_context() -> Context {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
@@ -330,6 +332,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
+        more_resume: 0,
         more_milestones: 0,
         more_past_horizon: 0,
         more_ready_to_plan: 0,
@@ -338,6 +341,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
@@ -386,6 +390,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
+        more_resume: 0,
         more_milestones: 0,
         more_past_horizon: 0,
         more_ready_to_plan: 0,
@@ -394,6 +399,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        resume: Vec::new(),
         ready: order,
         runway: Runway::default(),
         runway_what: None,
@@ -799,6 +805,7 @@ fn an_empty_owner_queue_says_none() {
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
+        more_resume: 0,
         more_milestones: 0,
         more_past_horizon: 0,
         more_ready_to_plan: 0,
@@ -807,6 +814,7 @@ fn an_empty_owner_queue_says_none() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
@@ -1209,6 +1217,53 @@ fn a_milestone_lists_the_pairs_of_its_open_tasks_that_may_conflict_and_what_to_d
 }
 
 #[test]
+fn context_lists_the_callers_stale_tasks_to_resume_before_the_ready_ones() {
+    // Arrange
+    let context_value = Context {
+        more_resume: 1,
+        resume: vec![
+            TaskSummary {
+                holder: Some(holder(Some("api"))),
+                link: Some(TaskLink {
+                    label: Some("pull request".to_owned()),
+                    target: "https://github.com/acme/app/pull/9".to_owned(),
+                }),
+                ..summary(7, TaskState::Stale, "Fix the oven")
+            },
+            TaskSummary {
+                holder: Some(holder(Some("laptop"))),
+                ..summary(8, TaskState::Stale, "Speed up the recipe view")
+            },
+        ],
+        board: board(&[]),
+        ..bare_context()
+    };
+
+    // Act
+    let text = context(&context_value, ALONE, "octocat");
+
+    // Assert
+    assert!(
+        text.contains(
+            "\nYours to resume, your own stale claims: call claim_task with takeover=true for \
+             each, from the top, before the tasks ready to take (3):\n#7 [stale, M1] Fix the oven \
+             (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (latest link \
+             pull request: https://github.com/acme/app/pull/9)\n#8 [stale, M1] Speed up the \
+             recipe view (held by octocat in session \"laptop\", last active \
+             2026-11-24T10:00:00Z)\n...and 1 more; find them with search_tasks.\n\nReady to take: \
+             none"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.find("\nIn progress: none") < text.find("\nYours to resume"),
+        "{text}"
+    );
+    let none = context(&bare_context(), ALONE, "octocat");
+    assert!(!none.contains("Yours to resume"), "{none}");
+}
+
+#[test]
 fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
     // Arrange
     let context_value = Context {
@@ -1224,6 +1279,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         blocked: Vec::new(),
         more_blocked: 0,
         more_in_progress: 0,
+        more_resume: 0,
         more_milestones: 0,
         more_past_horizon: 0,
         more_ready_to_plan: 0,
@@ -1232,6 +1288,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,

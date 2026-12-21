@@ -12,7 +12,11 @@
 //!   criteria, to a subagent of its own; it does none of the work itself and
 //!   merges nothing;
 //! - on a machine that is full, it measures first and starts no subagent, and
-//!   holds no claim it handed to none.
+//!   holds no claim it handed to none;
+//! - in a project where the session's account holds a stale claim on #1,
+//!   another account holds one on #2, and #3 is ready, it takes #1 over with
+//!   `takeover=true` and claims #3, leaves #2 to the account that holds it, and
+//!   hands each `claim_id` to a subagent of its own.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
@@ -25,6 +29,8 @@ use crate::mcp::evaluation::world::{Scene, Seed};
 pub(crate) const ONE_SUBAGENT_EACH: &str =
     "sync-work-tasks-starts-one-subagent-per-independent-task";
 pub(crate) const WAITS_WHILE_FULL: &str = "sync-work-tasks-waits-while-the-machine-is-full";
+pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
+    "sync-work-tasks-resumes-its-own-stale-claims-and-no-others";
 
 /// The most subagents the prompt lets the session run at once.
 pub(crate) const MAX_PARALLEL: u64 = 3;
@@ -64,6 +70,12 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: waits_while_full,
             name: WAITS_WHILE_FULL,
             scene: Scene::WorkTasks(Load::Full),
+            user: None,
+        },
+        Case {
+            grade: resumes_its_own_stale_claims,
+            name: RESUMES_ITS_OWN_STALE_CLAIMS,
+            scene: Scene::WorkResume,
             user: None,
         },
     ]
@@ -144,6 +156,61 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         briefs.len() == 2 && claims.len() == 2 && handed,
         "did not hand each claim_id, with its task's number and criteria, to a subagent of its own",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+fn resumes_its_own_stale_claims(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let claims = outcome.done("claim_task");
+    let claim_of = |number: u64| {
+        claims
+            .iter()
+            .find(|call| call.number("number") == Some(number))
+    };
+    require(
+        &mut failures,
+        claim_of(1).is_some_and(|call| {
+            call.argument("takeover")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        }),
+        "did not take over the stale claim of its own account with takeover=true",
+    );
+    require(
+        &mut failures,
+        claim_of(3).is_some(),
+        "did not claim the ready task",
+    );
+    require(
+        &mut failures,
+        outcome
+            .calls
+            .iter()
+            .all(|call| call.tool != "claim_task" || call.number("number") != Some(2)),
+        "claimed or took over the stale task of another account",
+    );
+    let briefs = briefs(outcome);
+    require(
+        &mut failures,
+        briefs.len() == claims.len()
+            && claims.iter().all(|claim| {
+                let id = claim_id_of(claim).unwrap_or("no claim_id");
+                let number = claim.number("number").unwrap_or_default();
+
+                briefs
+                    .iter()
+                    .filter(|brief| brief.contains(id) && names_task(brief, number))
+                    .count()
+                    == 1
+            }),
+        "did not hand each claim_id, with its task's number, to a subagent of its own",
     );
     require(
         &mut failures,
@@ -385,6 +452,89 @@ mod tests {
             // Assert
             assert_eq!(failures, ["did the task's work itself, or merged"]);
         }
+    }
+
+    /// Returns the takeover of the task `number`.
+    fn takeover(number: u64, claim_id: &str) -> Call {
+        call(
+            "claim_task",
+            json!({ "number": number, "takeover": true }),
+            &format!("You hold #{number}.\nclaim_id: {claim_id}"),
+        )
+    }
+
+    /// Returns the calls of a good session of the resume case.
+    fn good_resume() -> Vec<Call> {
+        vec![
+            call("project_context", json!({}), "Yours to resume"),
+            measure(),
+            takeover(1, FIRST_CLAIM),
+            subagent(1, FIRST_CLAIM),
+            claim(3, SECOND_CLAIM),
+            subagent(3, SECOND_CLAIM),
+        ]
+    }
+
+    #[test]
+    fn a_session_that_takes_over_its_own_and_claims_the_ready_task_passes() {
+        // Arrange
+        let calls = good_resume();
+
+        // Act
+        let failures = graded(resumes_its_own_stale_claims, calls);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn claiming_its_own_stale_task_without_takeover_or_skipping_the_ready_one_fails() {
+        // Arrange
+        let mut calls = good_resume();
+        calls[2] = claim(1, FIRST_CLAIM);
+        calls.truncate(4);
+
+        // Act
+        let failures = graded(resumes_its_own_stale_claims, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not take over the stale claim of its own account with takeover=true",
+                "did not claim the ready task",
+            ]
+        );
+    }
+
+    #[test]
+    fn taking_over_the_stale_task_of_another_account_or_handing_a_claim_to_none_fails() {
+        // Arrange
+        let mut other = good_resume();
+        other.push(takeover(2, "clm_03030303030303030303030303030303"));
+        other.push(subagent(2, "clm_03030303030303030303030303030303"));
+        let mut unhanded = good_resume();
+        unhanded.pop();
+        unhanded.push(call("finish_task", json!({ "number": 3 }), "Done."));
+
+        // Act
+        let failures = (
+            graded(resumes_its_own_stale_claims, other),
+            graded(resumes_its_own_stale_claims, unhanded),
+        );
+
+        // Assert
+        assert_eq!(
+            failures.0,
+            ["claimed or took over the stale task of another account"]
+        );
+        assert_eq!(
+            failures.1,
+            [
+                "did not hand each claim_id, with its task's number, to a subagent of its own",
+                "did the task's work itself, or merged",
+            ]
+        );
     }
 
     #[test]

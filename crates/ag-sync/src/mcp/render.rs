@@ -222,6 +222,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
             context.more_ready_to_plan,
         );
     }
+    resume_group(&mut text, &context.resume, context.more_resume);
     ready_group(
         &mut text,
         &board.unclaimed,
@@ -1590,6 +1591,31 @@ fn group(text: &mut String, title: &str, tasks: &[TaskSummary], left_out: usize)
     let _ = write!(text, "\n{title} ({}):\n", tasks.len() + left_out);
     for task in tasks {
         text.push_str(&task_line(task));
+        text.push('\n');
+    }
+    if left_out > 0 {
+        let _ = writeln!(text, "...and {left_out} more; find them with search_tasks.");
+    }
+}
+
+/// Appends the caller's own stale `tasks`, each with the session that held it,
+/// when it was last active, and its latest link, and the call that resumes
+/// it, when there are any; `left_out` more are not listed.
+fn resume_group(text: &mut String, tasks: &[TaskSummary], left_out: usize) {
+    if tasks.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\nYours to resume, your own stale claims: call claim_task with takeover=true for each, \
+         from the top, before the tasks ready to take ({}):\n",
+        tasks.len() + left_out
+    );
+    for task in tasks {
+        text.push_str(&task_line(task));
+        if let Some(link) = &task.link {
+            let _ = write!(text, " (latest link {})", link_text(link));
+        }
         text.push('\n');
     }
     if left_out > 0 {

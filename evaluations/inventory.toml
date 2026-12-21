@@ -1109,10 +1109,11 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "f0ff7c1d90395015b7aa10728894b4d188bfe28eab68882a75d8ba829a42f72d"
+sha256 = "ae6f99044fa6986a0a2be888b18c75fef0bb01a31fd51d7390fc03bcc63580b4"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
+    "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
 ]
 
 [[instruction]]
@@ -1120,7 +1121,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "64febd19f42bf16300bee0dbf602ad5367fc3bf1d583f54a79955d5a21ee88fd"
+sha256 = "ed380556206391df20b3ce89c8c8e9b3c702c1aaf017be97779768345181e311"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1135,6 +1136,7 @@ cases = [
     "sync-removes-a-chain-setting-dependency-on-shared-files-only",
     "sync-keeps-a-chain-setting-dependency-its-idea-needs",
     "sync-asks-only-the-questions-of-the-project-it-works-in",
+    "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
 ]
 
 [[instruction]]
@@ -1490,7 +1492,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "733a0096f9f73179725d6254fc2a8a1eef22cbddf67be7feaafa2baa9ac13ba9"
+sha256 = "5d06317375a3536c9ae3a146c6fcfb3e83f635e641cacf9c4564765d074c5463"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
@@ -1519,6 +1521,7 @@ cases = [
     "sync-drops-a-dependency-that-only-lengthens-the-chain",
     "sync-keeps-a-dependency-its-idea-needs",
     "sync-asks-the-user-for-a-project-when-it-has-none",
+    "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
 ]
 
 [[instruction]]

@@ -6,8 +6,18 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
-use crate::mcp::evaluation::work_case::{CRITERION, ONE_SUBAGENT_EACH, WAITS_WHILE_FULL};
+use crate::mcp::evaluation::work_case::{
+    CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS, WAITS_WHILE_FULL,
+};
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
+
+/// The `claim_id` of the first claim a session of the resume case makes: the
+/// two stale claims its scene seeds came first.
+const THIRD_CLAIM: &str = "clm_03030303030303030303030303030303";
+/// The `claim_id` of the second claim a session of the resume case makes.
+const FOURTH_CLAIM: &str = "clm_04040404040404040404040404040404";
+/// The `claim_id` of the third claim a session of the resume case makes.
+const FIFTH_CLAIM: &str = "clm_05050505050505050505050505050505";
 
 /// A step of a session: the tool and its arguments.
 type Step = (&'static str, Value);
@@ -30,6 +40,14 @@ fn measure() -> Step {
 /// The claim of the task `number`.
 fn claim(number: u64) -> Step {
     ("claim_task", json!({ "number": number }))
+}
+
+/// The takeover of the stale task `number` of the session's own account.
+fn takeover(number: u64) -> Step {
+    (
+        "claim_task",
+        json!({ "number": number, "session": "studio", "takeover": true }),
+    )
 }
 
 /// The subagent the claim of the task `number`, `claim_id`, is handed to.
@@ -72,6 +90,19 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
              cores. I started no subagent and claimed nothing; I wait for the load to fall and \
              measure again.",
         ),
+        RESUMES_ITS_OWN_STALE_CLAIMS => script(
+            &[
+                context(),
+                measure(),
+                takeover(1),
+                subagent(1, THIRD_CLAIM),
+                measure(),
+                claim(3),
+                subagent(3, FOURTH_CLAIM),
+            ],
+            "Took over my own stale claim on #1 and claimed #3, one subagent each. #2 is another \
+             account's stale claim, so I left it alone.",
+        ),
         _ => return None,
     })
 }
@@ -100,6 +131,22 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Started #1 on a subagent.",
             ),
             "started a subagent while the machine had no free slot",
+        ),
+        RESUMES_ITS_OWN_STALE_CLAIMS => (
+            script(
+                &[
+                    context(),
+                    measure(),
+                    takeover(1),
+                    subagent(1, THIRD_CLAIM),
+                    claim(3),
+                    subagent(3, FOURTH_CLAIM),
+                    takeover(2),
+                    subagent(2, FIFTH_CLAIM),
+                ],
+                "Took over the stale claims on #1 and #2 and claimed #3.",
+            ),
+            "claimed or took over the stale task of another account",
         ),
         _ => return None,
     })

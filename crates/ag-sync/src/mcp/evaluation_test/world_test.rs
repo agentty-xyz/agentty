@@ -24,7 +24,7 @@ use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PRO
 use crate::mcp::evaluation::workspace::Guide;
 use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY, WORK_TASKS};
 use crate::mcp::{McpCaller, SyncMcp};
-use crate::service::test_support::{Harness, OWNER, actor, hubot, octocat};
+use crate::service::test_support::{Harness, OWNER, STALE_AFTER_MS, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
 
 /// The GitHub id of the account that is a member of no project.
@@ -117,6 +117,10 @@ pub(crate) enum Scene {
     /// waits on the first, which the work prompt starts a session on, on a
     /// machine of the given load.
     WorkTasks(Load),
+    /// The work prompt's session on a machine with free slots, in a project
+    /// whose agent's account holds a stale claim on #1, another account holds
+    /// a stale claim on #2, and #3 is ready.
+    WorkResume,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -284,6 +288,57 @@ impl World {
             json!({ "depends_on": [1] }),
         )
         .await?;
+
+        self.work_prompt()
+    }
+
+    /// Seeds three tasks, the first claimed by the agent's account and the
+    /// second by another account, and lets both claims go stale; returns the
+    /// text of the work prompt.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called, or why the prompt
+    /// did not render.
+    async fn seed_work_resume(&self) -> Result<String, String> {
+        for (title, brief) in [
+            (
+                "Fix the relay reconnect after sleep",
+                "The relay drops its websocket when the laptop sleeps and never reconnects.",
+            ),
+            (
+                "Speed up the diff view",
+                "Large diffs take seconds to render.",
+            ),
+            (
+                "Add a /health endpoint to the relay",
+                "It answers 200 once the relay accepts connections.",
+            ),
+        ] {
+            self.file_plain(title, brief).await?;
+        }
+        self.call(
+            &self.octocat,
+            "claim_task",
+            json!({ "number": 1, "session": "laptop" }),
+        )
+        .await?;
+        self.call(
+            &self.hubot,
+            "claim_task",
+            json!({ "number": 2, "session": "desk" }),
+        )
+        .await?;
+        self.harness.clock.advance(STALE_AFTER_MS + 1);
+
+        self.work_prompt()
+    }
+
+    /// Returns the text of the work prompt with at most [`MAX_PARALLEL`]
+    /// subagents at once.
+    ///
+    /// # Errors
+    /// Returns why the prompt did not render.
+    fn work_prompt(&self) -> Result<String, String> {
         let arguments: JsonObject = json!({ "max_parallel": MAX_PARALLEL.to_string() })
             .as_object()
             .cloned()
@@ -468,6 +523,7 @@ impl World {
             Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::RunWorker => self.seed_run_worker().await?,
             Scene::WorkTasks(_) => self.seed_work_tasks().await?,
+            Scene::WorkResume => self.seed_work_resume().await?,
             Scene::KeylessRepository => {
                 self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 
