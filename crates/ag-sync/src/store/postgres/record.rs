@@ -22,7 +22,7 @@ use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, Spike, SpikeOutcome,
-    StandingDecision, TaskKind, TaskLink, TaskState,
+    StandingDecision, TaskKind, TaskLink, TaskState, Wait,
 };
 use ag_sync_types::proposal::Proposal;
 use ag_sync_types::review::{
@@ -1519,6 +1519,7 @@ pub(crate) fn hold_of(row: &PgRow) -> Result<Option<Hold>, SyncError> {
         last_activity_at_ms: last_activity_at_ms.cast_unsigned(),
         session: column(row, "holder_session")?,
         worker: column(row, "holder_worker")?,
+        held_until_ms: None,
     }))
 }
 
@@ -1551,6 +1552,8 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
             .map(|(reason, since_ms)| Blocked {
                 reason,
                 since_ms: since_ms.cast_unsigned(),
+                waits_on: Wait::Outside,
+                check_at_ms: None,
             }),
         brief: column(row, "brief")?,
         closed_at_ms: closed_at_ms.map(i64::cast_unsigned),

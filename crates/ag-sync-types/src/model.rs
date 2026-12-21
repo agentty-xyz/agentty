@@ -419,6 +419,12 @@ pub struct Holder {
     /// reads as it did before workers existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
+    /// When the holder marked the claim held on purpose until, such as a
+    /// stack that waits days for a review, if it did. Until then the claim is
+    /// not stale. Left out of the JSON when there is none, so a holder
+    /// without one reads as it did before the mark existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_until_ms: Option<u64>,
 }
 
 /// A link a task keeps while it is open: a pull request, a branch, or a
@@ -444,6 +450,54 @@ pub struct Blocked {
     pub reason: String,
     /// When the task was first blocked; a new reason keeps it.
     pub since_ms: u64,
+    /// What the block waits on. Left out of the JSON for an outside wait, so
+    /// a block written before waits existed reads as one.
+    #[serde(default, skip_serializing_if = "Wait::is_outside")]
+    pub waits_on: Wait,
+    /// When to look at the block again, if it names a date, in Unix epoch
+    /// milliseconds. Left out of the JSON when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_at_ms: Option<u64>,
+}
+
+/// What a block waits on: a member who must act, an event outside Sync and
+/// outside anyone's account, or a date. Work that a session could do is never
+/// a wait: the task depends on a task for it instead.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Wait {
+    /// A member of the project who must do something, such as review a
+    /// stack.
+    Person {
+        /// The member's GitHub account id.
+        github_id: u64,
+        /// The member's GitHub login, as it was when the block was set.
+        github_login: String,
+    },
+    /// Something outside Sync that nobody here can do or date, such as a
+    /// vendor's answer.
+    #[default]
+    Outside,
+    /// A date alone: the block ends when its `check_at` passes.
+    Date,
+}
+
+impl Wait {
+    /// Returns whether the wait is outside, the kind a block without a wait
+    /// reads as.
+    pub fn is_outside(&self) -> bool {
+        matches!(self, Self::Outside)
+    }
+
+    /// Returns the wait's kind as the API names it: `person`, `outside`, or
+    /// `date`.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Person { .. } => "person",
+            Self::Outside => "outside",
+            Self::Date => "date",
+        }
+    }
 }
 
 /// The input a task needs from a person, forecast when the task was filed,

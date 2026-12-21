@@ -57,6 +57,7 @@ pub(crate) fn held(task: Task, account: Account, active_at_ms: u64) -> TaskEntry
             last_activity_at_ms: active_at_ms,
             session: Some("api".to_owned()),
             worker: None,
+            held_until_ms: None,
         }),
         link: None,
         task,

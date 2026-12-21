@@ -10,7 +10,7 @@ use ag_sync_types::model::{
     Blocked, Board, ChainDependency, Event, EventKind, Holder, HumanInput, HumanInputRecorded,
     Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Parallel,
     Project, Spike, SpikeOutcome, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind,
-    TaskLink, TaskState, TaskSummary, WaitedOn, WaveWidth,
+    TaskLink, TaskState, TaskSummary, Wait, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
@@ -62,6 +62,7 @@ fn holder(session: Option<&str>) -> Holder {
         last_activity_at_ms: TEST_NOW_MS,
         session: session.map(str::to_owned),
         worker: None,
+        held_until_ms: None,
     }
 }
 
@@ -370,6 +371,8 @@ fn context_lists_each_group_and_what_it_left_out() {
                 blocked: Some(Blocked {
                     reason: "the owner's decision".to_owned(),
                     since_ms: TEST_NOW_MS,
+                    waits_on: Wait::Outside,
+                    check_at_ms: None,
                 }),
                 ..held_summary(17, "Sign the app")
             },
@@ -2308,6 +2311,8 @@ fn a_block_says_why_since_when_and_how_it_clears() {
     let block = Blocked {
         reason: "the owner's decision".to_owned(),
         since_ms: TEST_NOW_MS,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     };
     let detail = TaskDetail {
         dependencies: None,

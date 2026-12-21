@@ -4,7 +4,7 @@ use std::fmt::Debug;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::edit::Request as EditRequest;
-use ag_sync_types::model::{MilestoneStatus, RoadmapScope, TaskKind, TaskLink};
+use ag_sync_types::model::{MilestoneStatus, RoadmapScope, TaskKind, TaskLink, Wait};
 use ag_sync_types::roadmap::RoadmapLimits;
 
 use super::support_test::{
@@ -96,7 +96,11 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
         found_in: None,
         kind: TaskKind::Bug,
     };
-    let block = BlockRequest::Block("Waiting".to_owned());
+    let block = BlockRequest::Block {
+        check_at_ms: None,
+        reason: "Waiting".to_owned(),
+        wait: Wait::Outside,
+    };
     let (actor, at_ms) = (&hubot(), TEST_NOW_MS);
 
     Ok([

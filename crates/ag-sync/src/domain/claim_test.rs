@@ -72,6 +72,7 @@ fn requests_clean_the_label_and_record_a_hold_taken_now() -> Result<(), Refusal>
             last_activity_at_ms: TEST_NOW_MS,
             session: Some("review".to_owned()),
             worker: None,
+            held_until_ms: None,
         }
     );
     assert_eq!(

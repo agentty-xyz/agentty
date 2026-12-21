@@ -1010,6 +1010,7 @@ fn claims(rows: &[Row]) -> Result<HashMap<u64, LiveClaim>, SqliteError> {
                     last_activity_at_ms,
                     session,
                     worker: cells.opt_text()?,
+                    held_until_ms: None,
                 },
                 id_hash,
             },

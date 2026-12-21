@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ag_sync_types::block::WaitInput;
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
@@ -1980,7 +1981,8 @@ impl SyncService {
         (reason, note): (Option<&str>, Option<&str>),
         session: Option<&str>,
     ) -> Result<(TaskDetail, bool), SyncError> {
-        let request = task::block_request(reason, note)?;
+        let request =
+            task::block_request(reason, note, &WaitInput::default(), self.clock.now_ms())?;
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
         let (written, changed) = self
             .store

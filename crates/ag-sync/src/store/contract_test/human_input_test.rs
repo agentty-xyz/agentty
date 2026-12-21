@@ -3,10 +3,12 @@
 //! recorded input replaces the one before and never changes with the
 //! forecast.
 
-use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::block::{Request as BlockRequest, WaitInput};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
-use ag_sync_types::model::{Blocked, EventKind, HumanInput, HumanInputRecorded, RoadmapScope};
+use ag_sync_types::model::{
+    Blocked, EventKind, HumanInput, HumanInputRecorded, RoadmapScope, Wait,
+};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits};
 
 use super::support_test::{
@@ -574,7 +576,8 @@ fn is_gated<T>(result: &Result<T, SyncError>, number: u64, when: When) -> bool {
 /// Blocks task `number` for `reason`, `offset_ms` after [`TEST_NOW_MS`], as
 /// `admin`.
 async fn block(store: &dyn Store, number: u64, reason: &str, offset_ms: u64) -> TestResult {
-    let request = BlockRequest::new(Some(reason), None).map_err(Refusal::Invalid)?;
+    let request = BlockRequest::new(Some(reason), None, &WaitInput::default(), TEST_NOW_MS)
+        .map_err(Refusal::Invalid)?;
     store
         .set_task_blocked(
             &key()?,
@@ -905,6 +908,8 @@ fn waiting(since_ms: u64) -> Blocked {
     Blocked {
         reason: "waiting for a person's input: pick the policy".to_owned(),
         since_ms,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     }
 }
 
@@ -967,6 +972,8 @@ pub(crate) async fn a_task_gated_before_start_reads_blocked_until_it_is_claimed_
         Some(Blocked {
             reason: "waiting for the owner".to_owned(),
             since_ms: TEST_NOW_MS + 20,
+            waits_on: Wait::Outside,
+            check_at_ms: None,
         }),
         "a stored block's reason replaces the derived one"
     );

@@ -5,14 +5,14 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use ag_sync_types::acceptance::{self, Work};
-use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::block::{Request as BlockRequest, WaitInput};
 use ag_sync_types::human_input::{self, Forecast, Level, When};
 use ag_sync_types::limit::{
     BRIEF_MAX_CHARS, RESULT_URL_MAX_CHARS, SESSION_MAX_CHARS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use ag_sync_types::model::{
     self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, SpikeOutcome,
-    TaskKind, TaskLink, TaskState, TaskSummary,
+    TaskKind, TaskLink, TaskState, TaskSummary, Wait,
 };
 use ag_sync_types::review::{self, Report, ReviewTask};
 use ag_sync_types::roadmap::Unmet;
@@ -114,6 +114,9 @@ pub struct Hold {
     /// The name of the account's worker the claim was taken for, as the
     /// worker spelled it then, if any.
     pub worker: Option<String>,
+    /// Until when the holder marked the claim held on purpose, in Unix epoch
+    /// milliseconds, if it did. A claim held until a future time is not stale.
+    pub held_until_ms: Option<u64>,
 }
 
 impl Hold {
@@ -125,6 +128,7 @@ impl Hold {
             last_activity_at_ms: self.last_activity_at_ms,
             session: self.session.as_deref().map(clean::line),
             worker: self.worker.as_deref().map(clean::line),
+            held_until_ms: self.held_until_ms,
         }
     }
 }
@@ -140,8 +144,15 @@ pub struct Staleness {
 }
 
 impl Staleness {
-    /// Returns whether `hold` has been quiet for longer than the threshold.
+    /// Returns whether `hold` has been quiet for longer than the threshold,
+    /// unless its holder marked it held until a time after now. A held claim
+    /// goes stale as usual once that time passes. A task's time box does not
+    /// depend on it.
     pub fn is_stale(self, hold: &Hold) -> bool {
+        if hold.held_until_ms.is_some_and(|until| until > self.now_ms) {
+            return false;
+        }
+
         self.now_ms.saturating_sub(hold.last_activity_at_ms) > self.stale_after_ms
     }
 }
@@ -671,24 +682,43 @@ pub fn clean_recorded(recorded: &HumanInputRecorded) -> HumanInputRecorded {
     }
 }
 
-/// Returns `blocked` with its reason cleaned as one line.
+/// Returns `blocked` with its reason, and the login of the member it waits
+/// on, cleaned as one line.
 pub fn clean_blocked(blocked: &Blocked) -> Blocked {
+    let waits_on = match &blocked.waits_on {
+        Wait::Person {
+            github_id,
+            github_login,
+        } => Wait::Person {
+            github_id: *github_id,
+            github_login: clean::line(github_login),
+        },
+        other => other.clone(),
+    };
+
     Blocked {
+        check_at_ms: blocked.check_at_ms,
         reason: clean::line(&blocked.reason),
         since_ms: blocked.since_ms,
+        waits_on,
     }
 }
 
-/// Returns the request to block a task for `reason`, or to unblock it with
-/// `note` when there is no reason, cleaned and checked by
-/// [`ag_sync_types::block::Request::new`].
+/// Returns the request to block a task for `reason` and `wait`, or to
+/// unblock it with `note` when there is no reason, cleaned and checked at
+/// `now_ms` by [`ag_sync_types::block::Request::new`].
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Invalid`] naming `reason` or `note` for a value
-/// outside its limits.
-pub fn block_request(reason: Option<&str>, note: Option<&str>) -> Result<BlockRequest, Refusal> {
-    BlockRequest::new(reason, note).map_err(Refusal::Invalid)
+/// Returns [`Refusal::Invalid`] naming the field for a value outside its
+/// limits or a wait it refuses.
+pub fn block_request(
+    reason: Option<&str>,
+    note: Option<&str>,
+    wait: &WaitInput<'_>,
+    now_ms: u64,
+) -> Result<BlockRequest, Refusal> {
+    BlockRequest::new(reason, note, wait, now_ms).map_err(Refusal::Invalid)
 }
 
 /// The kind a task is created with or corrected to: a bug may name where

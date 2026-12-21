@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use crate::dependency::{Edge, Status};
 use crate::model::{
     Blocked, ChainDependency, ChainStep, DoneWork, Holder, MilestoneStatus, Parallel, Project,
-    Roadmap, RoadmapCounts, RoadmapScope, TaskCounts, TaskKind, TaskLink, TaskState, WaitedOn,
-    WaveWidth,
+    Roadmap, RoadmapCounts, RoadmapScope, TaskCounts, TaskKind, TaskLink, TaskState, Wait,
+    WaitedOn, WaveWidth,
 };
 use crate::roadmap::{
     DoneTask, LaneMilestone, OpenRead, OpenTask, ReadDependency, ReadTime, RoadmapLimits,
@@ -55,6 +55,7 @@ fn held(number: u64, milestone: u64, active_at_ms: u64) -> OpenTask {
             last_activity_at_ms: active_at_ms,
             session: None,
             worker: None,
+            held_until_ms: None,
         }),
         ..open(number, milestone)
     }
@@ -487,6 +488,8 @@ fn a_blocked_task_answers_its_reason_and_a_held_one_its_latest_link() {
     let block = Blocked {
         reason: "the owner's decision".to_owned(),
         since_ms: 5,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     };
     let link = TaskLink {
         label: Some("branch".to_owned()),
@@ -1207,6 +1210,8 @@ fn sample_read(tasks: &[Value]) -> RoadmapRead {
                 blocked: Some(Blocked {
                     reason: "the owner's decision".to_owned(),
                     since_ms: 1,
+                    waits_on: Wait::Outside,
+                    check_at_ms: None,
                 }),
                 ..open(number, milestone)
             }),
@@ -1375,6 +1380,8 @@ fn the_worked_example_names_its_chain_and_what_each_task_holds_up() {
         open[7].blocked = Some(Blocked {
             reason: "the owner's decision".to_owned(),
             since_ms: 1,
+            waits_on: Wait::Outside,
+            check_at_ms: None,
         });
     }
 

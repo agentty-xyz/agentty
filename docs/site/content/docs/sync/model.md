@@ -230,7 +230,30 @@ An open task may be blocked: it keeps a one-line reason of up to
 300<!--=BLOCKED_REASON_MAX_CHARS--> characters that says what it waits for that no
 session can do, such as a person's decision or access. Any member blocks or unblocks an
 open task, with or without a claim. When a task waits for work a session could do, it
-depends on a task for that work instead.
+depends on a task for that work instead, and a block that names a task as its wait is
+refused with a pointer to `edit_task_dependencies`.
+
+A block also says what it waits on and when to look at it again:
+
+- `waits_on` is `person`, a member of the project who must act, such as by reviewing a
+  stack; `outside`, an event that no member controls, such as a vendor's answer; or
+  `date`, a block that ends when its date passes. A block without one is an `outside`
+  wait.
+- `check_at` is the date to look at the block again. A `person` or `date` wait needs
+  one, and an `outside` wait may have one. It lies in the future and at most
+  90<!--=BLOCK_CHECK_AT_MAX_DAYS--> days ahead.
+- A block written before waits existed reads as an `outside` wait with no `check_at`. A
+  new reason, wait, or date replaces the old one and keeps when the task was first
+  blocked. The `task_blocked` event names the wait and the date.
+- One member blocks at most 5<!--=PERSON_WAITS_PER_BLOCKER_RECIPIENT--> open tasks on
+  the same other member.
+- When the `check_at` of a `person` wait passes, Sync notifies that member once. A
+  `check_at` that moves sends another notice only after
+  24<!--=WAIT_NOTICE_MIN_GAP_HOURS--> hours, and a member receives at most
+  10<!--=WAIT_NOTICES_PER_RECIPIENT_DAY--> wait notices a day.
+
+These are the shared rules for a wait. `block_task` takes a reason alone, so every block
+it sets is an `outside` wait without a `check_at`, and no wait notice is sent.
 
 ### Checkpoints
 
@@ -343,6 +366,12 @@ A claim says one session holds one task.
   dead one. After the stale threshold without activity the task reads `stale`. Work that
   runs on a worker adds a note at least hourly, waits on CI included, so that its claim
   goes stale only when the work is abandoned.
+- A holder may mark its claim held on purpose until a date, such as a stack that waits
+  days for a review. Until then the claim does not read `stale`, takeover refuses it as
+  not stale, and board health leaves it out of its stale claims; once the date passes it
+  goes stale as usual. The date lies at most 30<!--=HELD_UNTIL_MAX_DAYS--> days ahead. A
+  held claim's time box still ends when it did. This is the shared rule for the mark; no
+  tool sets it.
 - A takeover ends the live claim and gives the caller a new one. It is always explicit
   and recorded, and it is allowed in two cases:
   - The caller's own account holds the claim, stale or not, which is how a session that

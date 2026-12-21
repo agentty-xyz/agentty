@@ -1,8 +1,8 @@
-use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::block::{Request as BlockRequest, WaitInput};
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::model::{
     self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, TaskKind, TaskLink,
-    TaskState, TaskSummary,
+    TaskState, TaskSummary, Wait,
 };
 use ag_sync_types::review::{Lens, ReviewTask};
 use ag_sync_types::spike::Draft as SpikeDraft;
@@ -11,9 +11,9 @@ use super::test_support::{held, now, open_task, unheld};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
-    Cancellation, Draft, Finish, TaskEntry, TaskStatus, Wording, block_request, check_claimable,
-    check_filing, check_kind, check_not_review, check_not_spike, check_open, check_spike_editor,
-    check_takes_input, held_by_state, longest_blocked, require_human_input,
+    Cancellation, Draft, Finish, Hold, TaskEntry, TaskStatus, Wording, block_request,
+    check_claimable, check_filing, check_kind, check_not_review, check_not_spike, check_open,
+    check_spike_editor, check_takes_input, held_by_state, longest_blocked, require_human_input,
 };
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 
@@ -67,6 +67,7 @@ fn entries_answer_their_summary_and_whole_task() {
         last_activity_at_ms: TEST_NOW_MS,
         session: Some("api".to_owned()),
         worker: None,
+        held_until_ms: None,
     };
     assert_eq!(
         summary,
@@ -516,6 +517,8 @@ fn blocked_tasks_show_the_longest_blocked_first_with_their_reason_cleaned() {
         Some(Blocked {
             reason: reason.to_owned(),
             since_ms,
+            waits_on: Wait::Outside,
+            check_at_ms: None,
         })
     };
     let mut entries = Vec::new();
@@ -552,8 +555,8 @@ fn blocked_tasks_show_the_longest_blocked_first_with_their_reason_cleaned() {
 #[test]
 fn a_block_request_names_the_field_it_refuses() {
     // Act
-    let empty = block_request(Some(" "), None);
-    let unblock = block_request(None, Some("granted"));
+    let empty = block_request(Some(" "), None, &WaitInput::default(), TEST_NOW_MS);
+    let unblock = block_request(None, Some("granted"), &WaitInput::default(), TEST_NOW_MS);
 
     // Assert
     assert_eq!(
@@ -1066,4 +1069,138 @@ fn a_review_answers_its_point_and_when_its_time_box_ends() {
     assert_eq!(summary.time_box_ends_at_ms, Some(1_000 + 2 * 3_600_000));
     assert_eq!(unclaimed_summary.time_box_ends_at_ms, None);
     assert_eq!(whole.review, Some(review));
+}
+
+/// Returns `entry` with its claim marked held until `held_until_ms`.
+fn held_until(mut entry: TaskEntry, held_until_ms: u64) -> TaskEntry {
+    if let Some(hold) = &mut entry.hold {
+        hold.held_until_ms = Some(held_until_ms);
+    }
+
+    entry
+}
+
+#[test]
+fn a_claim_held_until_a_future_time_is_not_stale_and_is_stale_again_once_it_passes() {
+    // Arrange: every claim has been quiet past the threshold.
+    let quiet_since = TEST_NOW_MS - STALE_AFTER_MS - 1;
+    let cases = [
+        (None, TaskState::Stale),
+        (Some(TEST_NOW_MS + 1), TaskState::InProgress),
+        (
+            Some(TEST_NOW_MS + 30 * 24 * 3_600_000),
+            TaskState::InProgress,
+        ),
+        (Some(TEST_NOW_MS), TaskState::Stale),
+        (Some(TEST_NOW_MS - 1), TaskState::Stale),
+    ];
+
+    for (held_until_ms, expected) in cases {
+        let mut entry = held(open_task(1, "Waits for review"), octocat(), quiet_since);
+        entry.hold = entry.hold.map(|hold| Hold {
+            held_until_ms,
+            ..hold
+        });
+
+        // Act
+        let state = entry.state(now());
+        let quiet = entry.hold.as_ref().is_some_and(|hold| now().is_stale(hold));
+        let summary = entry.to_summary(now());
+
+        // Assert
+        assert_eq!(state, expected, "{held_until_ms:?}");
+        assert_eq!(quiet, expected == TaskState::Stale, "{held_until_ms:?}");
+        assert_eq!(summary.state, expected, "{held_until_ms:?}");
+        assert_eq!(
+            summary.holder.map(|holder| holder.held_until_ms),
+            Some(held_until_ms),
+            "{held_until_ms:?}"
+        );
+    }
+}
+
+#[test]
+fn held_claims_leave_the_stale_list_and_join_the_active_one() {
+    // Arrange
+    let quiet_since = TEST_NOW_MS - STALE_AFTER_MS - 1;
+    let entries = [
+        held(open_task(1, "Abandoned"), octocat(), quiet_since),
+        held_until(
+            held(open_task(2, "Waits for review"), octocat(), quiet_since),
+            TEST_NOW_MS + 1,
+        ),
+        held_until(
+            held(open_task(3, "Review came and went"), octocat(), quiet_since),
+            TEST_NOW_MS,
+        ),
+    ];
+
+    // Act
+    let (stale, active) = held_by_state(&entries, now(), usize::MAX, usize::MAX);
+
+    // Assert
+    let numbers =
+        |shown: &[TaskEntry]| -> Vec<u64> { shown.iter().map(|entry| entry.task.number).collect() };
+    assert_eq!(numbers(&stale), [1, 3]);
+    assert_eq!(numbers(&active), [2]);
+}
+
+#[test]
+fn a_held_claims_time_box_still_ends_when_it_did() {
+    // Arrange
+    let mut task = open_task(1, "Try the pool");
+    task.kind = TaskKind::Spike;
+    task.spike = Some(spike());
+    task.first_claimed_at_ms = Some(1_000);
+    let plain = held(task, octocat(), 1_000);
+    let marked = held_until(plain.clone(), TEST_NOW_MS + 1);
+
+    // Act
+    let plain_ends = plain.time_box_ends_at_ms();
+    let marked_ends = marked.time_box_ends_at_ms();
+
+    // Assert
+    assert_eq!(plain_ends, Some(1_000 + 8 * 3_600_000));
+    assert_eq!(marked_ends, plain_ends);
+    assert_eq!(marked.to_summary(now()).state, TaskState::InProgress);
+    assert_eq!(marked.to_summary(now()).time_box_ends_at_ms, plain_ends);
+}
+
+#[test]
+fn a_blocks_wait_and_the_login_it_names_are_cleaned_as_one_line() {
+    // Arrange
+    let mut task = open_task(1, "Review the stack");
+    task.blocked = Some(Blocked {
+        reason: "the owner's\u{7} review".to_owned(),
+        since_ms: 5,
+        waits_on: Wait::Person {
+            github_id: 7,
+            github_login: "hu\u{7}bot".to_owned(),
+        },
+        check_at_ms: Some(9),
+    });
+    let mut dated = task.clone();
+    dated.blocked = Some(Blocked {
+        waits_on: Wait::Date,
+        ..dated.blocked.clone().expect("a block")
+    });
+
+    // Act
+    let person = unheld(task).blocked();
+    let date = unheld(dated).blocked();
+
+    // Assert
+    assert_eq!(
+        person,
+        Some(Blocked {
+            reason: "the owner's review".to_owned(),
+            since_ms: 5,
+            waits_on: Wait::Person {
+                github_id: 7,
+                github_login: "hubot".to_owned(),
+            },
+            check_at_ms: Some(9),
+        })
+    );
+    assert_eq!(date.map(|blocked| blocked.waits_on), Some(Wait::Date));
 }
