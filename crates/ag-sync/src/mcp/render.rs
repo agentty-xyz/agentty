@@ -222,6 +222,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         &board.in_progress,
         context.more_in_progress,
     );
+    spike_groups(&mut text, context);
     if !context.ready_to_plan.is_empty() {
         group(
             &mut text,
@@ -269,6 +270,63 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     );
 
     text
+}
+
+/// Appends the open spikes with the state of their time boxes, and the
+/// latest spikes finished in open milestones with their outcomes, each only
+/// when there is one.
+fn spike_groups(text: &mut String, context: &Context) {
+    if !context.spikes.is_empty() {
+        let _ = write!(
+            text,
+            "\nSpikes, open, held or ready to take ({}):\n",
+            context.spikes.len() + context.more_spikes
+        );
+        for spike in &context.spikes {
+            let _ = writeln!(
+                text,
+                "{} (time box {} hours, {})",
+                task_line(&spike.task),
+                spike.time_box_hours,
+                time_box_state(spike.task.time_box_ends_at_ms, context.read_at_ms)
+            );
+        }
+        if context.more_spikes > 0 {
+            let _ = writeln!(
+                text,
+                "...and {} more; find them with search_tasks kind=spike.",
+                context.more_spikes
+            );
+        }
+    }
+    if context.spike_findings.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\nRecent spike outcomes, the latest finished spikes of open milestones; call get_task \
+         for the findings ({}):\n",
+        context.spike_findings.len()
+    );
+    for finding in &context.spike_findings {
+        let follow_ups = match finding.follow_ups {
+            0 => "no follow-up task".to_owned(),
+            1 => "1 follow-up task".to_owned(),
+            count => format!("{count} follow-up tasks"),
+        };
+        let _ = writeln!(text, "{} ({follow_ups})", task_line(&finding.task));
+    }
+}
+
+/// Returns where a time box that ends at `ends_at_ms` stands at `now_ms`:
+/// how long it has left, how long ago it passed, or that it counts from the
+/// first claim when the spike was never claimed.
+fn time_box_state(ends_at_ms: Option<u64>, now_ms: u64) -> String {
+    match ends_at_ms {
+        None => "starts at its first claim".to_owned(),
+        Some(ends_at) if ends_at > now_ms => format!("{} left", elapsed(ends_at - now_ms)),
+        Some(ends_at) => format!("passed {} ago", elapsed(now_ms - ends_at)),
+    }
 }
 
 /// Most drifting milestones the health line names; it counts the rest.

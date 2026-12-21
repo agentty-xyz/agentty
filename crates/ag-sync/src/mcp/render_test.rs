@@ -35,7 +35,8 @@ use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FinishedWork, GrantedClaim,
-    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    SpikeFinding,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -211,6 +212,9 @@ fn bare_context() -> Context {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        spike_findings: Vec::new(),
+        spikes: Vec::new(),
+        more_spikes: 0,
         waiting: Vec::new(),
     }
 }
@@ -453,6 +457,9 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        spike_findings: Vec::new(),
+        spikes: Vec::new(),
+        more_spikes: 0,
         waiting: Vec::new(),
     };
     let first = summary(14, TaskState::Unclaimed, "Start the chain");
@@ -512,6 +519,9 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         ready: order,
         runway: Runway::default(),
         runway_what: None,
+        spike_findings: Vec::new(),
+        spikes: Vec::new(),
+        more_spikes: 0,
         waiting: Vec::new(),
     };
     let chain = ReadyOrder::Chain {
@@ -931,6 +941,9 @@ fn an_empty_owner_queue_says_none() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        spike_findings: Vec::new(),
+        spikes: Vec::new(),
+        more_spikes: 0,
         waiting: Vec::new(),
     };
 
@@ -1407,6 +1420,9 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         ready: ReadyOrder::Number,
         runway: Runway::default(),
         runway_what: None,
+        spike_findings: Vec::new(),
+        spikes: Vec::new(),
+        more_spikes: 0,
         waiting: Vec::new(),
     };
 
@@ -4356,4 +4372,135 @@ fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_
         "{listed}"
     );
     assert_eq!(listed.matches("Findings:").count(), 1, "{listed}");
+}
+
+/// Returns an open spike of a context, claimed at `claimed_ms` when it was,
+/// with a time box of four hours.
+fn open_spike(number: u64, claimed_ms: Option<u64>) -> OpenSpike {
+    let task = TaskSummary {
+        kind: TaskKind::Spike,
+        time_box_ends_at_ms: claimed_ms.map(|claimed| claimed + 4 * HOUR_MS),
+        ..if claimed_ms.is_some() {
+            held_summary(number, "Try the pool")
+        } else {
+            summary(number, TaskState::Unclaimed, "Try the cache")
+        }
+    };
+
+    OpenSpike {
+        task,
+        time_box_hours: 4,
+    }
+}
+
+#[test]
+fn a_project_without_spikes_reads_no_spike_group() {
+    // Arrange
+    let quiet = bare_context();
+
+    // Act
+    let text = context(&quiet, ALONE, "octocat");
+
+    // Assert
+    assert!(!text.contains("Spikes"), "{text}");
+    assert!(!text.contains("spike outcomes"), "{text}");
+}
+
+#[test]
+fn spikes_read_their_time_box_state_and_finished_ones_their_outcome_and_follow_ups() {
+    // Arrange
+    let finished = |number: u64, outcome: SpikeOutcome| TaskSummary {
+        kind: TaskKind::Spike,
+        spike_outcome: Some(outcome),
+        ..summary(number, TaskState::Done, "Try the index")
+    };
+    let spiked = Context {
+        read_at_ms: TEST_NOW_MS + HOUR_MS + 20 * 60_000,
+        more_spikes: 2,
+        spikes: vec![
+            open_spike(5, Some(TEST_NOW_MS)),
+            open_spike(6, Some(TEST_NOW_MS - 4 * HOUR_MS)),
+            open_spike(7, None),
+        ],
+        spike_findings: vec![
+            SpikeFinding {
+                follow_ups: 0,
+                task: finished(3, SpikeOutcome::Refuted),
+            },
+            SpikeFinding {
+                follow_ups: 1,
+                task: finished(2, SpikeOutcome::Confirmed),
+            },
+            SpikeFinding {
+                follow_ups: 3,
+                task: finished(1, SpikeOutcome::Inconclusive),
+            },
+        ],
+        ..bare_context()
+    };
+
+    // Act
+    let text = context(&spiked, ALONE, "octocat");
+
+    // Assert
+    assert!(
+        text.contains(
+            "\nSpikes, open, held or ready to take (5):\n#5 [in_progress, spike, M1] Try the pool \
+             (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (time box 4 \
+             hours, 2h40m left)\n#6 [in_progress, spike, M1] Try the pool (held by octocat in \
+             session \"api\", last active 2026-11-24T10:00:00Z) (time box 4 hours, passed 1h20m \
+             ago)\n#7 [unclaimed, spike, M1] Try the cache (time box 4 hours, starts at its first \
+             claim)\n...and 2 more; find them with search_tasks kind=spike.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "\nRecent spike outcomes, the latest finished spikes of open milestones; call \
+             get_task for the findings (3):\n#3 [done, spike, refuted, M1] Try the index (no \
+             follow-up task)\n#2 [done, spike, confirmed, M1] Try the index (1 follow-up \
+             task)\n#1 [done, spike, inconclusive, M1] Try the index (3 follow-up tasks)\n"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_time_box_that_ends_this_minute_reads_as_passed_under_a_minute() {
+    // Arrange
+    let at_the_end = Context {
+        read_at_ms: TEST_NOW_MS + 4 * HOUR_MS,
+        spikes: vec![open_spike(5, Some(TEST_NOW_MS))],
+        ..bare_context()
+    };
+
+    // Act
+    let text = context(&at_the_end, ALONE, "octocat");
+
+    // Assert
+    assert!(text.contains("passed under 1m ago)"), "{text}");
+}
+
+#[test]
+fn a_time_box_with_whole_hours_or_minutes_left_drops_the_zero_part() {
+    // Arrange
+    let left = |left_ms: u64| {
+        context(
+            &Context {
+                read_at_ms: TEST_NOW_MS + 4 * HOUR_MS - left_ms,
+                spikes: vec![open_spike(5, Some(TEST_NOW_MS))],
+                ..bare_context()
+            },
+            ALONE,
+            "octocat",
+        )
+    };
+
+    // Act
+    let hours = left(2 * HOUR_MS);
+    let minutes = left(7 * 60_000);
+
+    // Assert
+    assert!(hours.contains("time box 4 hours, 2h left)"), "{hours}");
+    assert!(minutes.contains("time box 4 hours, 7m left)"), "{minutes}");
 }

@@ -5,7 +5,7 @@ use ag_sync_types::model::{MilestoneStatus, Spike, SpikeOutcome, TaskKind};
 use ag_sync_types::spike::{Draft, Edit};
 
 use super::test_support::{Harness, actor, hubot, octocat};
-use super::{PlannedRequest, TaskRequest};
+use super::{CONTEXT_GROUP_ROWS, CONTEXT_SPIKE_OUTCOMES, PlannedRequest, TaskRequest};
 use crate::body::{CreateTask, FinishTask};
 use crate::domain::refusal::{Refusal, SyncError};
 
@@ -429,6 +429,147 @@ async fn a_claimed_spike_is_finished_over_the_internal_api_and_may_produce_nothi
         milestone.detail.milestone.status,
         MilestoneStatus::Done,
         "a spike that filed no follow-up closes its milestone"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_context_lists_open_spikes_with_their_boxes_and_finished_ones_with_their_outcomes()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    for title in ["Try the pool", "Try the cache", "Try the index"] {
+        service
+            .create_task(project, &octocat(), &spike_request(title))
+            .await?;
+    }
+    let before = service.context(project, "octocat").await?;
+    let first = service
+        .claim_task(project, &octocat(), 1, Some("api"), false, None)
+        .await?
+        .claim_id;
+    service
+        .claim_task(project, &octocat(), 2, Some("api"), false, None)
+        .await?;
+    let follow_up = TaskRequest {
+        acceptance_criteria: vec!["It works".to_owned()],
+        follows_up: Some(1),
+        kind: TaskKind::Task,
+        spike: Draft::default(),
+        ..spike_request("Adopt the pool")
+    };
+    service.create_task(project, &octocat(), &follow_up).await?;
+    harness.clock.advance(60_000);
+
+    // Act
+    let open = service.context(project, "octocat").await?;
+    service
+        .finish_task(
+            project,
+            &octocat(),
+            1,
+            &first,
+            ("Tried it", None, false, Some(SpikeOutcome::Confirmed)),
+            None,
+        )
+        .await?;
+    let finished = service.context(project, "octocat").await?;
+
+    // Assert
+    assert_eq!(before.spike_findings, Vec::new());
+    assert_eq!(
+        before
+            .spikes
+            .iter()
+            .map(|spike| (
+                spike.task.number,
+                spike.time_box_hours,
+                spike.task.time_box_ends_at_ms
+            ))
+            .collect::<Vec<_>>(),
+        [(1, 8, None), (2, 8, None), (3, 8, None)]
+    );
+    assert_eq!(
+        open.spikes
+            .iter()
+            .map(|spike| spike.task.number)
+            .collect::<Vec<_>>(),
+        [1, 2, 3],
+        "the adopted task is no spike"
+    );
+    assert!(open.spikes[0].task.time_box_ends_at_ms.is_some());
+    assert_eq!(open.spikes[2].task.time_box_ends_at_ms, None);
+    assert_eq!(
+        finished
+            .spikes
+            .iter()
+            .map(|spike| spike.task.number)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    assert_eq!(finished.spike_findings.len(), 1);
+    assert_eq!(finished.spike_findings[0].task.number, 1);
+    assert_eq!(
+        finished.spike_findings[0].task.spike_outcome,
+        Some(SpikeOutcome::Confirmed)
+    );
+    assert_eq!(finished.spike_findings[0].follow_ups, 1);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_context_cuts_open_spikes_and_keeps_the_latest_finished_ones() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let finished = CONTEXT_SPIKE_OUTCOMES + 1;
+    let open = CONTEXT_GROUP_ROWS + 1;
+    for index in 0..finished + open {
+        service
+            .create_task(
+                project,
+                &octocat(),
+                &spike_request(&format!("Spike w{index:04}")),
+            )
+            .await?;
+    }
+    for number in 1..=finished {
+        let number = u64::try_from(number).unwrap_or_default();
+        let claim = service
+            .claim_task(project, &octocat(), number, Some("api"), false, None)
+            .await?
+            .claim_id;
+        harness.clock.advance(1);
+        service
+            .finish_task(
+                project,
+                &octocat(),
+                number,
+                &claim,
+                ("Tried it", None, false, Some(SpikeOutcome::Refuted)),
+                None,
+            )
+            .await?;
+    }
+
+    // Act
+    let context = service.context(project, "octocat").await?;
+
+    // Assert
+    assert_eq!(context.spikes.len(), CONTEXT_GROUP_ROWS);
+    assert_eq!(context.more_spikes, 1);
+    assert_eq!(
+        context
+            .spike_findings
+            .iter()
+            .map(|finding| finding.task.number)
+            .collect::<Vec<_>>(),
+        [6, 5, 4, 3, 2]
     );
 
     Ok(())

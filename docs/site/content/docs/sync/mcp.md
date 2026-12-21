@@ -172,14 +172,14 @@ works on the caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                              |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", blocked tasks, and the latest event `seq`.     |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events. |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.         |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                      |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                         |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                |
+| Tool              | Reads                                                                                                                                                                                                                              |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                 |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                         |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                      |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                         |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                |
 
 `project_context` opens with one `Health:` line, derived by Sync from the board alone
 with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
@@ -193,6 +193,13 @@ when it was last active, and the task's latest link, and the group says to take 
 with `claim_task` and `takeover=true`. The stale tasks of other accounts stay under "In
 progress", and `claim_task` takes them over only while the project keeps a `takeover`
 [standing decision](@/docs/sync/human-input.md#sync-human-input-decisions).
+
+When the project has spikes, `project_context` lists the open ones under "Spikes", held
+or ready to take, each with its time box: the time left, how long ago it passed, or that
+it counts from the first claim. A ready spike is also listed under "Ready to take".
+Under "Recent spike outcomes" it lists the latest 5<!--=CONTEXT_SPIKE_OUTCOMES--> spikes
+finished in open milestones, each with its outcome and how many tasks follow it up; the
+findings are in `get_task`. A project without spikes has neither group.
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:

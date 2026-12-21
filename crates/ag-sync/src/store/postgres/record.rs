@@ -41,7 +41,7 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
-use crate::store::{Counts, DoneLife, MilestoneEntry, TIMING_EVENT_KINDS};
+use crate::store::{Counts, DoneLife, FinishedSpike, MilestoneEntry, TIMING_EVENT_KINDS};
 
 /// The column of a `tasks t` row that reads when the task was first
 /// claimed: the earliest `task_claimed` event that names it, so nothing but
@@ -375,6 +375,51 @@ pub(crate) async fn follow_ups(
     let answered = u64::try_from(entries.len()).unwrap_or(u64::MAX);
 
     Ok((entries, total.cast_unsigned().saturating_sub(answered)))
+}
+
+/// Returns the `limit` most recently finished spikes of the project whose
+/// row is `project` whose milestone is open, the latest first, each with
+/// how many tasks follow it up: two statements, the second only for those
+/// spikes.
+pub(crate) async fn recent_spike_outcomes(
+    connection: &mut PgConnection,
+    project: i64,
+    limit: usize,
+) -> Result<Vec<FinishedSpike>, SyncError> {
+    let rows = sqlx::query(entries!(
+        "WHERE t.project_id = $1 AND t.spike_outcome IS NOT NULL AND EXISTS (SELECT 1 FROM \
+         milestones m WHERE m.id = t.milestone_id AND m.status = 'open') ORDER BY t.closed_at_ms \
+         DESC, t.number DESC LIMIT $2"
+    ))
+    .bind(project)
+    .bind(self::limit(limit))
+    .fetch_all(&mut *connection)
+    .await?;
+    let entries = rows.iter().map(entry_of).collect::<Result<Vec<_>, _>>()?;
+    let numbers: Vec<i64> = entries
+        .iter()
+        .map(|entry| bound(entry.task.number))
+        .collect();
+    let counts: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT follows_up, count(*) FROM tasks WHERE project_id = $1 AND follows_up = ANY($2) \
+         GROUP BY follows_up",
+    )
+    .bind(project)
+    .bind(numbers)
+    .fetch_all(connection)
+    .await?;
+    let counts: BTreeMap<u64, u64> = counts
+        .into_iter()
+        .map(|(number, count)| (number.cast_unsigned(), count.cast_unsigned()))
+        .collect();
+
+    Ok(entries
+        .into_iter()
+        .map(|entry| FinishedSpike {
+            follow_ups: counts.get(&entry.task.number).copied().unwrap_or_default(),
+            entry,
+        })
+        .collect())
 }
 
 /// Returns the tasks of the project whose row is `project` that task
