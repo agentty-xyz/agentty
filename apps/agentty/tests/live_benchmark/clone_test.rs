@@ -2,13 +2,14 @@
 //! can read there, in the checkout or through Git, spells out the answer a
 //! case scores. They make no model or network call.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
+use std::{fs, thread};
 
 use tempfile::tempdir;
 
-use super::answer;
+use super::answer::{self, Answer};
 use super::clone::{
     BASE_BRANCH, DynError, HIDDEN_PATHS, ORIGIN_MAIN_REF, UNPROTECTED_REVISION_VARIABLE,
     USER_EMAIL, clone_repository, git, git_in_environment,
@@ -143,31 +144,33 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
             "--exclude-standard",
         ],
     )?;
-    let exposed = listed.split('\0').filter(|path| !is_hidden(path));
+    let exposed = listed
+        .split('\0')
+        .filter(|path| !is_hidden(path))
+        .collect::<Vec<_>>();
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
 
     // Act
+    // Scanning one run of files on each thread keeps the leaks in listing
+    // order; one thread scanned the repository in up to 5.7 s in the CI
+    // coverage run.
+    let scans = thread::scope(|scope| {
+        let handles = exposed
+            .chunks(exposed.len().div_ceil(threads).max(1))
+            .map(|paths| scope.spawn(|| scan_exposed_files(&repository, paths, &answers)))
+            .collect::<Vec<_>>();
+
+        handles
+            .into_iter()
+            .map(thread::ScopedJoinHandle::join)
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .map_err(|_| "a thread scanning exposed files panicked")?;
     let mut leaks = Vec::new();
     let mut found_common = BTreeSet::new();
-    for path in exposed {
-        // A binary file or one deleted from the working tree holds no text.
-        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
-            continue;
-        };
-        for (case, answer) in &answers {
-            if answer
-                .distinctive
-                .iter()
-                .any(|text| contents.contains(text.as_str()))
-            {
-                leaks.push(format!("{path} gives away the answer of `{case}`"));
-            }
-            found_common.extend(
-                answer
-                    .common
-                    .iter()
-                    .filter(|text| contents.contains(text.as_str())),
-            );
-        }
+    for (scan_leaks, scan_common) in scans {
+        leaks.extend(scan_leaks);
+        found_common.extend(scan_common);
     }
     let mislabeled = answers
         .values()
@@ -250,4 +253,41 @@ fn is_hidden(path: &str) -> bool {
         path.strip_prefix(hidden)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
+}
+
+/// Reads each of `paths` in `repository` and returns a leak for every file
+/// and case of `answers` whose distinctive text the file contains, in the
+/// order of `paths`, with the common texts some file contains.
+fn scan_exposed_files<'answers>(
+    repository: &Path,
+    paths: &[&str],
+    answers: &'answers BTreeMap<String, Answer>,
+) -> (Vec<String>, BTreeSet<&'answers String>) {
+    let mut leaks = Vec::new();
+    let mut found_common = BTreeSet::new();
+    for path in paths {
+        // A binary file or one deleted from the working tree holds no text.
+        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
+            continue;
+        };
+        for (case, answer) in answers {
+            if answer
+                .distinctive
+                .iter()
+                .any(|text| contents.contains(text.as_str()))
+            {
+                leaks.push(format!("{path} gives away the answer of `{case}`"));
+            }
+            // One file holding a common text is enough, so a found text is
+            // not searched for again.
+            let found = answer
+                .common
+                .iter()
+                .filter(|text| !found_common.contains(text) && contents.contains(text.as_str()))
+                .collect::<Vec<_>>();
+            found_common.extend(found);
+        }
+    }
+
+    (leaks, found_common)
 }
