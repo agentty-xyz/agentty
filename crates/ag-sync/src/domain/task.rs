@@ -14,6 +14,7 @@ use ag_sync_types::model::{
     self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, SpikeOutcome,
     TaskKind, TaskLink, TaskState, TaskSummary,
 };
+use ag_sync_types::review::ReviewTask;
 use ag_sync_types::roadmap::Unmet;
 use ag_sync_types::spike::{self, Draft as SpikeDraft};
 use ag_sync_types::{text as clean, time_box};
@@ -79,6 +80,9 @@ pub struct Task {
     pub repository: Option<String>,
     /// What the work produced, as a URL, once it is done.
     pub result_url: Option<String>,
+    /// The lens, the point its delta counts from, and the time box of a
+    /// review; `None` for every other kind.
+    pub review: Option<ReviewTask>,
     /// The hypothesis, signal, time box, and exclusions of a spike; `None` for
     /// every other kind.
     pub spike: Option<Spike>,
@@ -155,14 +159,19 @@ pub struct TaskEntry {
 }
 
 impl TaskEntry {
-    /// Returns when the time box of a spike that has been claimed ends, by
-    /// [`time_box::ends_at`]; `None` for every other task and for a spike never
-    /// claimed.
+    /// Returns when the time box of a spike or a review that has been claimed
+    /// ends, by [`time_box::ends_at`]; `None` for every other task and for one
+    /// never claimed.
     pub fn time_box_ends_at_ms(&self) -> Option<u64> {
-        let spike = self.task.spike.as_ref()?;
+        let hours = self
+            .task
+            .spike
+            .as_ref()
+            .map(|spike| spike.time_box_hours)
+            .or_else(|| self.task.review.map(|review| review.time_box_hours))?;
         let claimed = self.task.first_claimed_at_ms?;
 
-        Some(time_box::ends_at(claimed, spike.time_box_hours))
+        Some(time_box::ends_at(claimed, hours))
     }
 
     /// Returns the state a reader sees at `staleness`.
@@ -286,7 +295,7 @@ impl TaskEntry {
             number: task.number,
             repository: task.repository.as_deref().map(clean::line),
             result_url: task.result_url.clone(),
-            review: None,
+            review: task.review,
             spike: task.spike.as_ref().map(clean_spike),
             spike_outcome: task.spike_outcome,
             state: self.state(staleness),
@@ -654,13 +663,17 @@ pub fn block_request(reason: Option<&str>, note: Option<&str>) -> Result<BlockRe
 }
 
 /// The kind a task is created with or corrected to: a bug may name where
-/// it was found, and a spike carries its experiment.
+/// it was found, a spike carries its experiment, and a review its lens.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct KindChange {
     /// Where the bug was found, already checked by [`check_kind`].
     pub found_in: Option<TaskLink>,
     /// The kind the task takes.
     pub kind: TaskKind,
+    /// The lens, point, and time box of a review Sync files when a schedule
+    /// is due; `None` for every other kind, and for every task a caller
+    /// files or corrects, which never makes a review.
+    pub review: Option<ReviewTask>,
     /// The experiment of a new spike, already checked by [`check_filing`];
     /// `None` for every other kind, and for a correction of a kind, which
     /// never makes a spike.
@@ -691,7 +704,7 @@ impl KindChange {
 /// Returns [`Refusal::Invalid`] naming `found_in` for a task of kind `task`
 /// that names one, and for a link outside its limits; and naming `kind` for
 /// a spike, which a task is never corrected to: file one instead, and for a
-/// review, which no store keeps.
+/// review, which only Sync files, when a lens is due.
 pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindChange, Refusal> {
     if kind == TaskKind::Spike {
         return Err(Refusal::invalid(
@@ -699,16 +712,28 @@ pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindCha
              hypothesis, signal, and time box",
         ));
     }
-    if kind == TaskKind::Review {
-        return Err(Refusal::invalid("kind must be task, bug, or checkpoint"));
-    }
+    check_not_filed(kind)?;
     let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
 
     Ok(KindChange {
         found_in,
         kind,
+        review: None,
         spike: None,
     })
+}
+
+/// Checks that `kind` is no review, which no caller files or corrects a task
+/// to: Sync files one when a lens is due.
+fn check_not_filed(kind: TaskKind) -> Result<(), Refusal> {
+    if kind != TaskKind::Review {
+        return Ok(());
+    }
+
+    Err(Refusal::invalid(
+        "kind cannot be review: Sync files a review when a lens is due; kind must be task, bug, \
+         checkpoint, or spike",
+    ))
 }
 
 /// Checks that open task `task` is no spike, as correcting its kind requires:
@@ -729,6 +754,23 @@ pub fn check_not_spike(task: &Task) -> Result<(), Refusal> {
     )))
 }
 
+/// Checks that open task `task` is no review, as correcting its kind
+/// requires: a review keeps the kind Sync filed it with.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `kind` for a review.
+pub fn check_not_review(task: &Task) -> Result<(), Refusal> {
+    if task.kind != TaskKind::Review {
+        return Ok(());
+    }
+
+    Err(Refusal::invalid(format!(
+        "kind of review #{} cannot be changed: a review keeps its kind; cancel it instead",
+        task.number
+    )))
+}
+
 /// Returns the kind of a new task of `kind`, with `found_in` checked as
 /// [`check_kind`] checks it, and its spike checked and cleaned by
 /// [`ag_sync_types::spike::check_filing`] against its acceptance `criteria`
@@ -738,19 +780,22 @@ pub fn check_not_spike(task: &Task) -> Result<(), Refusal> {
 ///
 /// Returns [`Refusal::Invalid`] naming the field first, for a spike that
 /// [`ag_sync_types::spike::check_filing`] refuses, a spike field of another
-/// kind, and a `found_in` that [`check_kind`] refuses.
+/// kind, a `found_in` that [`check_kind`] refuses, and kind `review`, which
+/// only Sync files.
 pub fn check_filing(
     kind: TaskKind,
     found_in: Option<&TaskLink>,
     spike: &SpikeDraft,
     (criteria, forecast): (&[String], Option<&Forecast>),
 ) -> Result<KindChange, Refusal> {
+    check_not_filed(kind)?;
     let spike = spike::check_filing(kind, spike, criteria, forecast).map_err(Refusal::Invalid)?;
     let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
 
     Ok(KindChange {
         found_in,
         kind,
+        review: None,
         spike,
     })
 }

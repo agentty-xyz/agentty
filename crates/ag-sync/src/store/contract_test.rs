@@ -62,6 +62,8 @@ pub(crate) mod ownership_test;
 pub(crate) mod project_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
+#[path = "contract_test/review_due_test.rs"]
+pub(crate) mod review_due_test;
 #[path = "contract_test/review_schedule_test.rs"]
 pub(crate) mod review_schedule_test;
 #[path = "contract_test/roadmap_test.rs"]
@@ -288,6 +290,14 @@ macro_rules! scenarios {
             review_schedule_test::a_schedule_outside_its_limits_is_refused_and_one_at_its_limits_is_kept,
             review_schedule_test::a_schedule_or_preset_on_a_milestone_that_cannot_be_its_home_is_refused,
             review_schedule_test::a_milestone_that_is_the_home_of_an_enabled_schedule_stays_open_when_its_last_task_closes,
+            review_due_test::a_due_schedule_files_one_review_in_its_home_milestone_and_moves_on,
+            review_due_test::a_lens_with_an_open_review_files_no_second_and_the_next_review_moves_on,
+            review_due_test::a_stop_of_many_periods_files_one_review_and_never_a_backlog,
+            review_due_test::the_due_reviews_come_in_the_order_they_are_due,
+            review_due_test::the_board_lens_files_no_task_and_a_disabled_schedule_is_never_due,
+            review_due_test::a_review_whose_home_milestone_closed_files_no_task_and_moves_on,
+            review_due_test::a_brief_outside_its_limits_is_refused_and_nothing_is_filed,
+            review_due_test::a_review_keeps_its_kind_and_its_holder_hears_when_its_box_passed,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,

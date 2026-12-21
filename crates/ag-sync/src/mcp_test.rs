@@ -1,8 +1,10 @@
 //! Every tool called directly, with its success and refusal texts.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_sync_types::human_input::{Forecast, Kind, Topic, When};
+use ag_sync_types::review::ScheduleEdit;
 use axum::http::Request;
 use rmcp::ServerHandler;
 use rmcp::model::{CallToolResult, ErrorCode, Extensions, JsonObject};
@@ -10,11 +12,14 @@ use serde_json::{Value, json};
 
 use super::render::INTERNAL_FAILURE;
 use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller};
-use crate::body::{RecordHumanInput, SetStandingDecision};
+use crate::body::{RecordHumanInput, SetReviewSchedule, SetStandingDecision};
 use crate::clock::test_support::ManualClock;
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
+use crate::review_schedule::Worker as ReviewWorker;
 use crate::service::SyncService;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
+use crate::store::Store;
+use crate::store::memory::MemoryStore;
 
 /// The characters of the instructions Claude Code was observed showing a
 /// session before marking the rest truncated: about 4,100 (observed, not
@@ -51,6 +56,8 @@ struct Fixture {
     /// The service under the server, which a person's page calls and no tool
     /// does.
     service: Arc<SyncService>,
+    /// The store under the service, which the review scheduler files into.
+    store: Arc<MemoryStore>,
 }
 
 impl Fixture {
@@ -71,6 +78,7 @@ impl Fixture {
             },
             server: SyncMcp::new(harness.service.clone(), true),
             service: harness.service,
+            store: harness.store,
         })
     }
 
@@ -1943,6 +1951,152 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
 
 /// One minute, in milliseconds.
 const MINUTE_MS: u64 = 60_000;
+
+/// Schedules the security lens in milestone 1 with a two-hour box, lets the
+/// scheduler file its review as task 2 after a plain task 1, and returns how
+/// many reviews it filed.
+async fn file_review(fixture: &Fixture) -> TestResult<u64> {
+    fixture.claimed("Plain task").await?;
+    fixture
+        .service
+        .set_review_schedule(
+            fixture.octocat.keyed(),
+            "security",
+            &SetReviewSchedule {
+                actor: actor(),
+                edit: ScheduleEdit {
+                    milestone: Some(1),
+                    time_box_hours: Some(2),
+                    ..ScheduleEdit::default()
+                },
+            },
+        )
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+    let round = ReviewWorker::new(
+        (
+            Arc::clone(&fixture.store) as Arc<dyn Store>,
+            Arc::new(fixture.clock.clone()),
+        ),
+        Duration::from_secs(1),
+    )
+    .round()
+    .await;
+
+    Ok(round.filed)
+}
+
+#[tokio::test]
+async fn a_review_is_filed_by_sync_read_searched_and_kept_to_its_kind() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let filed = file_review(&fixture).await?;
+
+    // Act
+    let found = fixture
+        .ok(
+            "search_tasks",
+            json!({ "query": "review", "kind": "review" }),
+        )
+        .await?;
+    let plain = fixture
+        .ok("search_tasks", json!({ "query": "review", "kind": "task" }))
+        .await?;
+    let unclaimed = fixture.ok("get_task", json!({ "number": 2 })).await?;
+    let to_task = fixture
+        .call(
+            &fixture.octocat,
+            "edit_task_kind",
+            json!({ "number": 2, "kind": "task" }),
+        )
+        .await?;
+    let to_review = fixture
+        .call(
+            &fixture.octocat,
+            "edit_task_kind",
+            json!({ "number": 1, "kind": "review" }),
+        )
+        .await?;
+    let created = fixture
+        .call(
+            &fixture.octocat,
+            "create_task",
+            json!({ "title": "A review", "brief": "", "milestone": 1, "claim": false, "kind": "review", "human_input": { "level": "none" } }),
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(filed, 1);
+    assert!(found.contains("#2") && !found.contains("#1"), "{found}");
+    assert!(!plain.contains("#2"), "{plain}");
+    for line in [
+        "Kind: review",
+        "Lens: security",
+        "Since: seq",
+        "the start of the project",
+        "Time box: 2 hours, from its first claim",
+    ] {
+        assert!(unclaimed.contains(line), "{line}: {unclaimed}");
+    }
+    assert!(
+        to_task.0 && to_task.1.contains("kind of review #2 cannot be changed"),
+        "{to_task:?}"
+    );
+    assert!(
+        to_review.0 && to_review.1.contains("kind cannot be review"),
+        "{to_review:?}"
+    );
+    assert!(
+        created.0 && created.1.contains("kind cannot be review"),
+        "{created:?}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_holder_of_a_review_past_its_time_box_hears_it_once() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    file_review(&fixture).await?;
+    let claimed = fixture
+        .ok("claim_task", json!({ "number": 2, "session": "agent" }))
+        .await?;
+    let claim = claim_id_of(&claimed)?;
+    let note = json!({ "number": 2, "claim_id": claim, "note": "Step" });
+
+    // Act
+    fixture.clock.advance(60 * MINUTE_MS);
+    let inside = fixture.ok("add_note", note.clone()).await?;
+    let inside_read = fixture.ok("get_task", json!({ "number": 2 })).await?;
+    fixture.clock.advance(80 * MINUTE_MS);
+    let past = fixture.ok("add_note", note.clone()).await?;
+    let again = fixture.ok("add_note", note).await?;
+    let past_read = fixture.ok("get_task", json!({ "number": 2 })).await?;
+
+    // Assert
+    assert!(!inside.contains("Time box passed"), "{inside}");
+    assert!(
+        inside_read.contains("Time box: 2 hours, ends "),
+        "{inside_read}"
+    );
+    assert!(
+        past.contains("Time box passed: the time box of #2 ended"),
+        "{past}"
+    );
+    assert!(!again.contains("Time box passed"), "{again}");
+    assert!(
+        past_read.contains("Time box: 2 hours, passed 20m ago"),
+        "{past_read}"
+    );
+    assert_eq!(
+        past_read.matches("time_box_passed").count(),
+        1,
+        "{past_read}"
+    );
+
+    Ok(())
+}
 
 /// The notice a write of a task's holder answers when its time box passed.
 const BOX_NOTICE: &str = "Time box passed: the time box of #1 ended";

@@ -500,6 +500,7 @@ pub(crate) async fn a_task_finished_with_every_criterion_named_reads_confirmed(
     seed(store).await?;
     let checkpoint = NewTask {
         kind: KindChange {
+            review: None,
             spike: None,
             found_in: None,
             kind: TaskKind::Checkpoint,
@@ -655,6 +656,7 @@ pub(crate) async fn a_checkpoints_own_refusal_comes_before_one_about_its_criteri
     seed(store).await?;
     let checkpoint = NewTask {
         kind: KindChange {
+            review: None,
             spike: None,
             found_in: None,
             kind: TaskKind::Checkpoint,

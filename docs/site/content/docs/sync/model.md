@@ -117,7 +117,8 @@ project and named `#12`.
 - A `repository`, as above, and a `kind`: `task` for ordinary work, `bug` for the fix of
   a defect found in merged code, in CI, or by a user (it may name where it was found),
   `checkpoint`, described [below](#sync-model-checkpoints), or `spike`, described
-  [below](#sync-model-spikes).
+  [below](#sync-model-spikes). Sync alone files the fifth kind, a `review`, when a
+  [lens is due](@/docs/sync/reviews.md#sync-reviews-filing).
 - Up to 5<!--=LINKS_MAX--> links, each a `target` of up to
   500<!--=LINK_TARGET_MAX_CHARS--> characters (a pull request, a branch, a plan entry)
   with an optional label. A task links at most one pull request, whose address Sync

@@ -25,7 +25,7 @@ arguments:
 | Argument     | Meaning                                                                         |
 | ------------ | ------------------------------------------------------------------------------- |
 | `state`      | `open`, `closed` (done or canceled), or `all`, which is the default.            |
-| `kind`       | `task`, `bug`, `checkpoint`, or `spike`.                                        |
+| `kind`       | `task`, `bug`, `checkpoint`, `spike`, or `review`.                              |
 | `repository` | Only the tasks whose work is done in this repository, as `owner/name`.          |
 | `limit`      | How many matches, 1 to 50<!--=MAX_LIMIT-->; 10<!--=DEFAULT_LIMIT--> by default. |
 

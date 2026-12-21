@@ -104,6 +104,7 @@ fn task_kinds_round_trip_and_an_unknown_one_is_undecodable() {
         TaskKind::Bug,
         TaskKind::Checkpoint,
         TaskKind::Spike,
+        TaskKind::Review,
     ];
 
     // Act

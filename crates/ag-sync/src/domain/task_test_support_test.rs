@@ -11,6 +11,7 @@ use crate::service::test_support::STALE_AFTER_MS;
 /// [`TEST_NOW_MS`] by `octocat`, under milestone 1.
 pub(crate) fn open_task(number: u64, title: &str) -> Task {
     Task {
+        review: None,
         spike: None,
         spike_outcome: None,
         human_input: None,

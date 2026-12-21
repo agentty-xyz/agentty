@@ -1336,7 +1336,7 @@ id = "sync-tool-search_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#search_tasks"
 owner = "ag-sync"
-sha256 = "cc8dc6445cdbfd320992f9374e66db8037f44da3209491e0a681169210298224"
+sha256 = "3010ce37375f53da9f5f73d7d08988a62d885bc2ba6c80b8da3fd8f805cbfe79"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1359,7 +1359,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "a3868ef5aef1de5d444239f1d2630d341c43b4d17de30e4ee71a03ee5cc93d21"
+sha256 = "e1477551ed95dc77957ed61d4ab60f20e797ad6abc5eaad28b6b99240363a4d0"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1385,7 +1385,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "f3c696d36644c9689bfc5937288048df37b0a947067533806f75eb504c735bab"
+sha256 = "69520b9f01d7827c8588fd684b0911881160f764630c0a22b5275129f22c6add"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
@@ -1618,7 +1618,7 @@ id = "sync-tool-edit_task_kind"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task_kind"
 owner = "ag-sync"
-sha256 = "d6ac601048c3195d75d30621b895c96a4f7dcf006dc697da76bf9dd25be999ad"
+sha256 = "c4400feb8d83e5f14fe0c3cd303391de284b32330dae512b6a32dd1d0052026d"
 cases = [
     "sync-marks-a-defect-as-a-bug",
 ]
@@ -1683,7 +1683,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "151d4fbe3d4960b84b433a8353a3720f12f95c396d1ab73a7b5d825b8e0441ad"
+sha256 = "497486a7603da0a805691429ebd00afe1b6c1b9d91f7fe9a1a17bb1103109762"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",

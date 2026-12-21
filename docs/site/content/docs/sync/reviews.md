@@ -1,6 +1,6 @@
 +++
 title = "Project Health Review Schedules"
-description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, and why a milestone that holds reviews never closes by itself."
+description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, and why a milestone that holds reviews never closes by itself."
 weight = 7
 [extra]
 api_reference = true
@@ -50,6 +50,7 @@ A schedule holds these fields:
 
 A review is counted from the last review, never from the time it was due, so a late
 review leaves no backlog: however many periods passed, one review is due next.
+[Filing a Review](#sync-reviews-filing) says what Sync does when one is due.
 
 ## Change a Schedule
 
@@ -79,6 +80,51 @@ leaves the schedule as it was appends none:
 
 Both name the schedule's milestone and no task. The preset appends one
 `review_schedule_set` for each lens it adds.
+
+## Filing a Review
+
+<a id="sync-reviews-filing"></a>
+
+`sync-server serve` runs a scheduler beside its other workers. It reads the schedules
+that are due, files each review in one step with the store, sleeps until the next one is
+due, and logs counts alone: never a task's text. A schedule is due when it is enabled
+and its `next_due_at_ms` is empty or has passed. The scheduler runs on every store, and
+a round that cannot reach the store is tried again a minute later.
+
+- The `board` lens files no task. Its review is computed from Sync's own records, so the
+  schedule only moves on.
+- Every other lens files one `review` task in the schedule's milestone, titled with the
+  lens, such as "Security review". The project's owner creates it, with the session
+  label `review schedule`, no acceptance criteria, and no human input. It is unclaimed:
+  any member takes it with `claim_task`.
+- A lens with a review that is still open gets no second one. The schedule moves on, so
+  the next one is counted from the day the lens was found due.
+- A schedule whose milestone is missing, done, or canceled files nothing and moves on.
+- After a stop of any length the scheduler files one review for a lens and never the
+  reviews it missed, because every schedule moves to a time counted from now each time
+  it is handled, whether it filed a task or not.
+- The review's time box is the schedule's, and counts from its first claim. A holder
+  that is past it is [told so](@/docs/sync/mcp.md#sync-mcp-tools) like a spike's.
+
+The task's brief names the scope and the changes since the lens's last review, which
+Sync reads from its own records, and stays within 4,000<!--=BRIEF_MAX_CHARS-->
+characters:
+
+- The scope of the schedule, then `since_seq=S`, the event the last finished review of
+  the lens had reached, or 0 when it has none; `list_changes` with `after=S` reads
+  everything since.
+- The tasks done since, up to eight, with their result links, and how many there are,
+  counting at least the latest 50.
+- The spikes finished since and their outcomes.
+- The bugs opened since that are still open.
+- The standing decisions set or revoked, and the milestones created, moved, or canceled,
+  listed while fewer than 500 events came since; beyond that the brief says so and
+  leaves the rest to `list_changes`.
+
+`get_task` shows a review's lens, the point it reads from (`since_seq` and the time),
+and its time box. A review keeps its kind: `create_task`, `create_tasks`, and
+`edit_task_kind` refuse `review`, and a review never becomes another kind; to drop one,
+cancel it. `search_tasks` finds reviews with `kind` set to `review`.
 
 ## Home Milestones
 

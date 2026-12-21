@@ -45,6 +45,7 @@ use crate::domain::notice::{
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
+use crate::domain::review::{Due, Outcome, Request, Reviewed};
 use crate::domain::roster::{self, RosterMember};
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -860,6 +861,7 @@ impl Store for MemoryStore {
         let task = ledger.entry(number)?.task;
         task::check_open(&task)?;
         task::check_not_spike(&task)?;
+        task::check_not_review(&task)?;
         if !change.is_of(&task) {
             checkpoint::check_kind(&ledger.open_graph(), &task, change.kind)?;
             let body = change.event_body();
@@ -1117,6 +1119,71 @@ impl Store for MemoryStore {
         }
 
         Ok(ledger.review_schedules.clone())
+    }
+
+    async fn due_reviews(&self, now_ms: u64, limit: usize) -> Result<Vec<Due>, SyncError> {
+        let state = self.state();
+        let mut due: Vec<Due> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .review_schedules
+                    .iter()
+                    .filter(|kept| schedules::is_due(&kept.schedule, now_ms, false))
+                    .map(|kept| Due {
+                        last: ledger.last_review(kept.schedule.lens),
+                        project: project.clone(),
+                        schedule: kept.schedule.clone(),
+                    })
+            })
+            .collect();
+        due.sort_by(|left, right| {
+            (
+                left.schedule.next_due_at_ms,
+                &left.project.key,
+                left.schedule.lens.as_str(),
+            )
+                .cmp(&(
+                    right.schedule.next_due_at_ms,
+                    &right.project.key,
+                    right.schedule.lens.as_str(),
+                ))
+        });
+        due.truncate(limit);
+
+        Ok(due)
+    }
+
+    async fn file_due_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Outcome, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let current = ledger.review_schedule_of(lens).cloned();
+        let open_review = ledger.has_open_review(lens);
+        let home = current
+            .as_ref()
+            .and_then(|kept| ledger.milestone(kept.schedule.milestone));
+        if let Some(skipped) = review::skip(current.as_ref(), open_review, home, now_ms) {
+            if skipped != Outcome::NotDue
+                && let Some(kept) = &current
+            {
+                ledger.keep_review_schedule(review::advance(kept, now_ms));
+            }
+
+            return Ok(skipped);
+        }
+        let kept = current.ok_or(Refusal::ProjectNotFound)?;
+        let task = review::new_task((&kept, project.project.owner), request, now_ms)?;
+        let number = ledger.insert(task);
+        ledger.keep_review_schedule(review::advance(&kept, now_ms));
+
+        Ok(Outcome::Filed(Box::new(ledger.entry(number)?)))
     }
 
     async fn submit_idea(
@@ -2805,6 +2872,36 @@ impl Ledger {
         schedules::sort(&mut self.review_schedules);
     }
 
+    /// Returns the last review of `lens` that finished, if any: its task, and
+    /// the time and `seq` of the event that finished it.
+    fn last_review(&self, lens: Lens) -> Option<Reviewed> {
+        self.tasks
+            .iter()
+            .filter(|task| {
+                task.status == TaskStatus::Done
+                    && task.review.is_some_and(|review| review.lens == lens)
+            })
+            .filter_map(|task| {
+                let finished = self.events.iter().rev().find(|event| {
+                    event.kind == EventKind::TaskFinished && event.task == Some(task.number)
+                })?;
+
+                Some(Reviewed {
+                    at_ms: finished.at_ms,
+                    seq: finished.seq,
+                    task: task.number,
+                })
+            })
+            .max_by_key(|reviewed| reviewed.seq)
+    }
+
+    /// Returns whether a review of `lens` is open.
+    fn has_open_review(&self, lens: Lens) -> bool {
+        self.tasks.iter().any(|task| {
+            task.status == TaskStatus::Open && task.review.is_some_and(|review| review.lens == lens)
+        })
+    }
+
     /// Returns the project's review schedule of `lens`, if it keeps one.
     fn review_schedule_of(&self, lens: Lens) -> Option<&ReviewSchedule> {
         self.review_schedules
@@ -3426,6 +3523,7 @@ impl Ledger {
             number,
             repository: task.repository,
             result_url: None,
+            review: task.kind.review,
             spike: task.kind.spike,
             spike_outcome: None,
             status: TaskStatus::Open,

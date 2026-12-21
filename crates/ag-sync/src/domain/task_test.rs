@@ -4,6 +4,7 @@ use ag_sync_types::model::{
     self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, TaskKind, TaskLink,
     TaskState, TaskSummary,
 };
+use ag_sync_types::review::{Lens, ReviewTask};
 use ag_sync_types::spike::Draft as SpikeDraft;
 
 use super::test_support::{held, now, open_task, unheld};
@@ -11,8 +12,8 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
     Cancellation, Draft, Finish, TaskEntry, TaskStatus, Wording, block_request, check_claimable,
-    check_filing, check_kind, check_not_spike, check_open, check_spike_editor, check_takes_input,
-    held_by_state, longest_blocked, require_human_input,
+    check_filing, check_kind, check_not_review, check_not_spike, check_open, check_spike_editor,
+    check_takes_input, held_by_state, longest_blocked, require_human_input,
 };
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 
@@ -861,7 +862,10 @@ fn a_task_is_never_corrected_to_a_spike_or_review_or_from_a_spike() {
     assert_eq!(from_task, Ok(()));
     assert_eq!(
         review,
-        Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
+        Err(Refusal::invalid(
+            "kind cannot be review: Sync files a review when a lens is due; kind must be task, \
+             bug, checkpoint, or spike"
+        ))
     );
     assert_eq!(
         others,
@@ -1004,4 +1008,59 @@ fn a_spike_answers_its_experiment_cleaned_and_when_its_time_box_ends() {
         whole.spike.map(|spike| spike.hypothesis),
         Some("Afixed pool".to_owned())
     );
+}
+
+#[test]
+fn a_review_is_never_filed_or_corrected_to_and_keeps_its_kind() {
+    // Arrange
+    let mut filed = open_task(3, "Security review");
+    filed.kind = TaskKind::Review;
+
+    // Act
+    let to_review = check_kind(TaskKind::Review, None);
+    let filed_as_review = check_filing(TaskKind::Review, None, &SpikeDraft::default(), (&[], None));
+    let from_review = check_not_review(&filed);
+    let from_task = check_not_review(&open_task(4, "Plain"));
+
+    // Assert
+    let refusal = Refusal::invalid(
+        "kind cannot be review: Sync files a review when a lens is due; kind must be task, bug, \
+         checkpoint, or spike",
+    );
+    assert_eq!(to_review, Err(refusal.clone()));
+    assert_eq!(filed_as_review, Err(refusal));
+    assert_eq!(
+        from_review,
+        Err(Refusal::invalid(
+            "kind of review #3 cannot be changed: a review keeps its kind; cancel it instead"
+        ))
+    );
+    assert_eq!(from_task, Ok(()));
+}
+
+#[test]
+fn a_review_answers_its_point_and_when_its_time_box_ends() {
+    // Arrange
+    let review = ReviewTask {
+        lens: Lens::Docs,
+        since_ms: 4,
+        since_seq: 9,
+        time_box_hours: 2,
+    };
+    let mut task = open_task(1, "Docs review");
+    task.kind = TaskKind::Review;
+    task.review = Some(review);
+    let unclaimed = unheld(task.clone());
+    task.first_claimed_at_ms = Some(1_000);
+    let claimed = held(task, octocat(), 1_000);
+
+    // Act
+    let summary = claimed.to_summary(now());
+    let whole = claimed.to_api(now());
+    let unclaimed_summary = unclaimed.to_summary(now());
+
+    // Assert
+    assert_eq!(summary.time_box_ends_at_ms, Some(1_000 + 2 * 3_600_000));
+    assert_eq!(unclaimed_summary.time_box_ends_at_ms, None);
+    assert_eq!(whole.review, Some(review));
 }

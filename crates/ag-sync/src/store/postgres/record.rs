@@ -24,7 +24,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink, TaskState,
 };
 use ag_sync_types::proposal::Proposal;
-use ag_sync_types::review::{Lens, ReviewSchedule, Schedule, sort as sort_schedules};
+use ag_sync_types::review::{Lens, ReviewSchedule, ReviewTask, Schedule, sort as sort_schedules};
 use ag_sync_types::roadmap::{ReadDependency, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use sqlx::postgres::PgRow;
@@ -39,6 +39,7 @@ use crate::domain::milestone::Milestone;
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::review::Reviewed;
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
@@ -68,12 +69,13 @@ macro_rules! human_input {
 
 pub(crate) use human_input;
 
-/// Returns the columns of a spike's experiment and outcome, without a trailing
-/// comma.
+/// Returns the columns of a spike's experiment and outcome and of a review's
+/// lens, point, and time box, without a trailing comma.
 macro_rules! spike {
     () => {
         "t.spike_hypothesis, t.spike_signal, t.spike_time_box_hours, t.spike_out_of_scope, \
-         t.spike_outcome"
+         t.spike_outcome, t.review_lens, t.review_since_seq, t.review_since_ms, \
+         t.review_time_box_hours"
     };
 }
 
@@ -209,6 +211,32 @@ pub(crate) async fn review_schedule(
     .await?;
 
     row.as_ref().map(review_schedule_of).transpose()
+}
+
+/// Returns the last finished review of `lens` of the project whose row is
+/// `project`: its task, and the time and `seq` of the event that finished
+/// it.
+pub(crate) async fn last_review(
+    connection: &mut PgConnection,
+    project: i64,
+    lens: Lens,
+) -> Result<Option<Reviewed>, SyncError> {
+    let row: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT e.task_number, e.seq, e.at_ms FROM events e JOIN tasks t ON t.project_id = \
+         e.project_id AND t.number = e.task_number WHERE e.project_id = $1 AND e.kind = \
+         'task_finished' AND t.kind = 'review' AND t.review_lens = $2 AND t.status = 'done' ORDER \
+         BY e.seq DESC LIMIT 1",
+    )
+    .bind(project)
+    .bind(lens.as_str())
+    .fetch_optional(connection)
+    .await?;
+
+    Ok(row.map(|(task, seq, at_ms)| Reviewed {
+        at_ms: at_ms.cast_unsigned(),
+        seq: seq.cast_unsigned(),
+        task: task.cast_unsigned(),
+    }))
 }
 
 /// The columns of `ideas i` joined to `projects p` that [`idea_of`] reads.
@@ -1352,6 +1380,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     let created_by_github_id: Option<i64> = column(row, "created_by_github_id")?;
     let human_input = human_input_of(row)?;
     let spike = spike_of(row)?;
+    let review = review_of(row)?;
 
     Ok(Task {
         acceptance_criteria: column(row, "acceptance_criteria")?,
@@ -1381,6 +1410,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         number: number.cast_unsigned(),
         repository: column(row, "repository")?,
         result_url: column(row, "result_url")?,
+        review,
         spike: spike.0,
         spike_outcome: spike.1,
         status: status_of(&status)?,
@@ -1388,6 +1418,28 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         title: column(row, "title")?,
         updated_at_ms: updated_at_ms.cast_unsigned(),
     })
+}
+
+/// Returns the review a row of an [`entries`] statement holds:
+/// `tasks_review_fields` stores the review's columns together or not at all.
+fn review_of(row: &PgRow) -> Result<Option<ReviewTask>, SyncError> {
+    let lens: Option<String> = column(row, "review_lens")?;
+    let since_seq: Option<i64> = column(row, "review_since_seq")?;
+    let since_ms: Option<i64> = column(row, "review_since_ms")?;
+    let hours: Option<i64> = column(row, "review_time_box_hours")?;
+
+    lens.zip(since_seq)
+        .zip(since_ms)
+        .zip(hours)
+        .map(|(((lens, since_seq), since_ms), hours)| {
+            Ok(ReviewTask {
+                lens: Lens::parse(&lens).ok_or_else(undecodable)?,
+                since_ms: since_ms.cast_unsigned(),
+                since_seq: since_seq.cast_unsigned(),
+                time_box_hours: hours.cast_unsigned(),
+            })
+        })
+        .transpose()
 }
 
 /// Returns the spike and the outcome a row of an [`entries`] statement holds:
@@ -1555,6 +1607,7 @@ pub(crate) fn kind_from(kind: &str) -> Result<TaskKind, SyncError> {
         "bug" => Ok(TaskKind::Bug),
         "checkpoint" => Ok(TaskKind::Checkpoint),
         "spike" => Ok(TaskKind::Spike),
+        "review" => Ok(TaskKind::Review),
         _ => Err(undecodable()),
     }
 }
