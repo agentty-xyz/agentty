@@ -69,6 +69,7 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .opt_text(None)
         .opt_text(None)
         .opt_text(None)
+        .opt_text(None)
         .text("weird")]);
     let short_hash = claims(&[Row::new()
         .text("acme")

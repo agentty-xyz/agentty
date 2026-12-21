@@ -91,6 +91,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
         title: Some("Renamed".to_owned()),
     };
     let kind = KindChange {
+        review: None,
         spike: None,
         found_in: None,
         kind: TaskKind::Bug,

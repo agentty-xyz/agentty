@@ -34,6 +34,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
+use crate::domain::review::{Due, Outcome, Request};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
 use crate::domain::secret::SecretHash;
@@ -1278,6 +1279,44 @@ pub trait Store: Send + Sync {
         actor: &Account,
         at_ms: u64,
     ) -> Result<Vec<ReviewSchedule>, SyncError>;
+
+    /// Returns at most `limit` enabled review schedules of every project
+    /// that are due at `now_ms`, as [`ag_sync_types::review::is_due`] decides
+    /// without a change of dependencies, the one never scheduled first and
+    /// then by when each is due, project key, and lens, each with the lens's
+    /// last finished review. Called with the end of time it lists the
+    /// schedules in the order they come due. It is the review worker's read,
+    /// which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn due_reviews(&self, now_ms: u64, limit: usize) -> Result<Vec<Due>, SyncError>;
+
+    /// Files the review of `lens` as the project's owner at `now_ms`, under
+    /// the project's lock, as [`crate::domain::review::skip`] decides: when
+    /// the project keeps an enabled schedule of the lens that is due, no
+    /// review of it is open, and its home milestone is open, it creates the
+    /// task [`crate::domain::review::new_task`] describes with `request`'s
+    /// text, a `review` task in the home milestone, appending
+    /// `task_created`. A due schedule moves its next review on, to
+    /// [`ag_sync_types::review::next_due`] from `now_ms`, whether it filed a
+    /// task or not, so a project that stood still for long files one review
+    /// and a lens under review files no second. The board lens files no
+    /// task. Two callers of one due schedule file one task. It is the review
+    /// worker's write, which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `Invalid` naming `brief` for text
+    /// outside its limits.
+    async fn file_due_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Outcome, SyncError>;
 
     /// Takes the oldest `submitted` idea of every project, by submission
     /// time, then project key, then identifier, for a planner run at

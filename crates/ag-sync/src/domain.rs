@@ -22,6 +22,7 @@ pub mod refusal;
 pub mod related;
 pub mod repository;
 pub mod review;
+pub mod review_brief;
 pub mod roadmap;
 pub mod roster;
 pub mod search;

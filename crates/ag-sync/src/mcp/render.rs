@@ -757,6 +757,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
         }
     }
     spike_lines(&mut text, task, read_at_ms);
+    review_lines(&mut text, task, read_at_ms);
     link_lines(&mut text, task.links.as_deref().unwrap_or_default());
     outcome(&mut text, task);
     human_input_lines(
@@ -805,16 +806,47 @@ fn follow_up_lines(text: &mut String, detail: &TaskDetail) {
 }
 
 /// Appends a spike's hypothesis, signal, time box, and exclusions, if the
-/// task is one. The time box ends when it counts from the first claim, so a
-/// spike never claimed says only its hours; an open one whose box had ended
-/// by `read_at_ms` says how long ago.
+/// task is one.
 fn spike_lines(text: &mut String, task: &Task, read_at_ms: u64) {
     let Some(spike) = &task.spike else {
         return;
     };
     let _ = writeln!(text, "Hypothesis: {}", spike.hypothesis);
     let _ = writeln!(text, "Signal: {}", spike.signal);
-    let hours = spike.time_box_hours;
+    time_box_line(text, task, spike.time_box_hours, read_at_ms);
+    if spike.out_of_scope.is_empty() {
+        return;
+    }
+    text.push_str("Out of scope:\n");
+    for line in &spike.out_of_scope {
+        let _ = writeln!(text, "- {line}");
+    }
+}
+
+/// Appends a review's lens, the point its delta counts from, and its time
+/// box, if the task is one.
+fn review_lines(text: &mut String, task: &Task, read_at_ms: u64) {
+    let Some(review) = &task.review else {
+        return;
+    };
+    let _ = writeln!(text, "Lens: {}", review.lens.as_str());
+    let _ = writeln!(
+        text,
+        "Since: seq {}, {}",
+        review.since_seq,
+        if review.since_ms == 0 {
+            "the start of the project".to_owned()
+        } else {
+            rfc3339(review.since_ms)
+        }
+    );
+    time_box_line(text, task, review.time_box_hours, read_at_ms);
+}
+
+/// Appends the time box of `task`, `hours` long. The time box ends when it
+/// counts from the first claim, so a task never claimed says only its hours;
+/// an open one whose box had ended by `read_at_ms` says how long ago.
+fn time_box_line(text: &mut String, task: &Task, hours: u64, read_at_ms: u64) {
     let open = !matches!(task.state, TaskState::Done | TaskState::Canceled);
     let _ = match task
         .first_claimed_at_ms
@@ -828,13 +860,6 @@ fn spike_lines(text: &mut String, task: &Task, read_at_ms: u64) {
         Some(ends_at) => writeln!(text, "Time box: {hours} hours, ends {}", rfc3339(ends_at)),
         None => writeln!(text, "Time box: {hours} hours, from its first claim"),
     };
-    if spike.out_of_scope.is_empty() {
-        return;
-    }
-    text.push_str("Out of scope:\n");
-    for line in &spike.out_of_scope {
-        let _ = writeln!(text, "- {line}");
-    }
 }
 
 /// Returns the target of the latest link of `task` that carries the label of

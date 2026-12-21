@@ -13,9 +13,9 @@ use crate::store::contract::{
     edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
-    noticed_scenarios, ownership_test, project_test, repository_test, review_schedule_test,
-    roadmap_test, roster_test, scenarios, spike_test, status_test, task_test, token_test,
-    work_test, work_time_test, worker_test,
+    noticed_scenarios, ownership_test, project_test, repository_test, review_due_test,
+    review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, status_test, task_test,
+    token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::memory::MemoryStore;
 

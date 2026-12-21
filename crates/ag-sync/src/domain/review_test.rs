@@ -1,10 +1,13 @@
-use ag_sync_types::model::{MemberRole, MilestoneStatus};
-use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
+use ag_sync_types::model::{MemberRole, MilestoneStatus, TaskKind};
+use ag_sync_types::review::{Lens, ReviewSchedule, ReviewTask, Schedule};
 
 use crate::domain::account::Account;
 use crate::domain::milestone::Milestone;
 use crate::domain::refusal::Refusal;
-use crate::domain::review::{Removal, apply_preset, is_home, lens, remove, set};
+use crate::domain::review::{
+    Outcome, Removal, Request, SESSION, advance, apply_preset, is_home, lens, new_task, remove,
+    set, skip,
+};
 
 fn octocat() -> Account {
     Account {
@@ -257,4 +260,155 @@ fn only_an_enabled_schedule_makes_its_milestone_a_home() {
     assert!(home);
     assert!(!other);
     assert!(!only_disabled);
+}
+
+/// One day, in milliseconds.
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+
+#[test]
+fn a_due_schedule_of_a_review_lens_with_an_open_home_files_a_review() {
+    // Arrange
+    let never = ReviewSchedule {
+        schedule: schedule(Lens::Security),
+        ..kept(Lens::Security)
+    };
+    let home = milestone(MilestoneStatus::Open);
+
+    // Act
+    let never_scheduled = skip(Some(&never), false, Some(&home), 10);
+    let came = skip(Some(&kept(Lens::Docs)), false, Some(&home), 900);
+
+    // Assert
+    assert_eq!(never_scheduled, None);
+    assert_eq!(came, None);
+}
+
+#[test]
+fn a_review_is_skipped_for_what_stands_in_its_way_and_the_board_is_computed() {
+    // Arrange
+    let home = milestone(MilestoneStatus::Open);
+    let closed = milestone(MilestoneStatus::Done);
+    let mut disabled = kept(Lens::Docs);
+    disabled.schedule.enabled = false;
+
+    // Act
+    let none = skip(None, false, Some(&home), 1_000);
+    let early = skip(Some(&kept(Lens::Docs)), false, Some(&home), 899);
+    let off = skip(Some(&disabled), false, Some(&home), 1_000);
+    let board = skip(Some(&kept(Lens::Board)), false, Some(&home), 1_000);
+    let open = skip(Some(&kept(Lens::Docs)), true, Some(&home), 1_000);
+    let done = skip(Some(&kept(Lens::Docs)), false, Some(&closed), 1_000);
+    let missing = skip(Some(&kept(Lens::Docs)), false, None, 1_000);
+    let board_open = skip(Some(&kept(Lens::Board)), true, None, 1_000);
+
+    // Assert
+    assert_eq!(none, Some(Outcome::NotDue));
+    assert_eq!(early, Some(Outcome::NotDue));
+    assert_eq!(off, Some(Outcome::NotDue));
+    assert_eq!(board, Some(Outcome::Computed));
+    assert_eq!(open, Some(Outcome::OpenReview));
+    assert_eq!(done, Some(Outcome::HomeClosed));
+    assert_eq!(missing, Some(Outcome::HomeClosed));
+    assert_eq!(board_open, Some(Outcome::Computed));
+}
+
+#[test]
+fn the_next_review_counts_from_now_and_keeps_the_rest_of_the_schedule() {
+    // Arrange
+    let before = kept(Lens::Security);
+
+    // Act
+    let moved = advance(&before, 5 * DAY_MS);
+
+    // Assert
+    assert_eq!(moved.schedule.next_due_at_ms, Some(19 * DAY_MS));
+    assert_eq!(
+        ReviewSchedule {
+            schedule: Schedule {
+                next_due_at_ms: before.schedule.next_due_at_ms,
+                ..moved.schedule
+            },
+            ..moved
+        },
+        before
+    );
+}
+
+#[test]
+fn a_review_is_filed_by_the_owner_in_the_home_milestone_with_its_point_and_box() {
+    // Arrange
+    let request = Request {
+        brief: "Scope  and delta".to_owned(),
+        since_ms: 5,
+        since_seq: 9,
+    };
+
+    // Act
+    let task = new_task((&kept(Lens::Structure), 7), &request, 1_000);
+    let too_long = new_task(
+        (&kept(Lens::Structure), 7),
+        &Request {
+            brief: "x".repeat(4_001),
+            ..request
+        },
+        1_000,
+    );
+
+    // Assert
+    let task = task.expect("a task");
+    assert_eq!(task.draft.title, "Structure review");
+    assert_eq!(task.draft.milestone, 3);
+    assert_eq!(task.creator.github_id, 7);
+    assert_eq!(task.creator.github_login, "hubot");
+    assert_eq!(
+        task.kind.review,
+        Some(ReviewTask {
+            lens: Lens::Structure,
+            since_ms: 5,
+            since_seq: 9,
+            time_box_hours: 4,
+        })
+    );
+    assert_eq!(task.kind.kind, TaskKind::Review);
+    assert_eq!(task.session.as_deref(), Some(SESSION));
+    assert_eq!(task.claim, None);
+    assert_eq!(task.staleness.now_ms, 1_000);
+    assert_eq!(
+        task.draft.human_input.map(|input| input.level),
+        Some(ag_sync_types::human_input::Level::None)
+    );
+    assert!(matches!(too_long, Err(Refusal::Invalid(_))), "{too_long:?}");
+}
+
+#[test]
+fn each_lens_titles_its_review_with_its_name_in_capitals() {
+    // Act
+    let titles: Vec<String> = Lens::ALL
+        .into_iter()
+        .map(|lens| {
+            new_task(
+                (&kept(lens), 1),
+                &Request {
+                    brief: String::new(),
+                    since_ms: 0,
+                    since_seq: 0,
+                },
+                0,
+            )
+            .map_or_else(|_| String::new(), |task| task.draft.title)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        titles,
+        [
+            "Board review",
+            "Security review",
+            "Structure review",
+            "Docs review",
+            "Design review",
+            "Delivery review"
+        ]
+    );
 }

@@ -26,9 +26,9 @@ use crate::store::contract::{
     edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
-    noticed_scenarios, ownership_test, project_test, repository_test, review_schedule_test,
-    roadmap_test, roster_test, scenarios, spike_test, status_test, task_test, token_test,
-    work_test, work_time_test, worker_test,
+    noticed_scenarios, ownership_test, project_test, repository_test, review_due_test,
+    review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, status_test, task_test,
+    token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -214,7 +214,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 7);
+    assert_eq!(migrations, 8);
 
     Ok(())
 }
@@ -255,7 +255,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 7);
+    assert_eq!(migrations, 8);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -307,6 +307,43 @@ async fn the_review_schedule_migration_applies_to_a_file_that_holds_rows() -> Te
     // Assert
     assert_eq!(kept, [schedule]);
     assert_eq!(after.entry, before.entry);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestResult {
+    // Arrange: a populated file in the state before the migration, which has
+    // no column for a review and no record of the migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Kept"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "ALTER TABLE task DROP COLUMN review",
+        "DELETE FROM _sqlx_migrations WHERE description = 'review task'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let after = reopened.task(&key()?, 1, None).await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Assert
+    assert_eq!(after, before);
+    assert_eq!(migrations, 8);
+    assert_eq!(after.entry.task.review, None);
 
     Ok(())
 }

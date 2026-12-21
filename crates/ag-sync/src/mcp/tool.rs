@@ -190,6 +190,10 @@ pub(crate) enum KindArgument {
     /// outcome, not in landed work. Only `create_task` and `create_tasks`
     /// file one, with `spike`.
     Spike,
+    /// A time-boxed review of the project through one lens, which ends in a
+    /// recorded review, not in landed work. Sync files it when the lens is
+    /// due, so only `search_tasks` takes this kind.
+    Review,
 }
 
 impl KindArgument {
@@ -200,6 +204,7 @@ impl KindArgument {
             Self::Bug => TaskKind::Bug,
             Self::Checkpoint => TaskKind::Checkpoint,
             Self::Spike => TaskKind::Spike,
+            Self::Review => TaskKind::Review,
         }
     }
 }
@@ -384,8 +389,8 @@ pub(crate) struct SearchArguments {
     /// Words that describe the work, such as the goal you are about to
     /// start; at most 200 characters.
     pub(crate) query: String,
-    /// Which kind of task to search, `task`, `bug`, `checkpoint`, or `spike`;
-    /// every kind when left out.
+    /// Which kind of task to search, `task`, `bug`, `checkpoint`, `spike`, or
+    /// `review`; every kind when left out.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
     /// Only the tasks done in this repository, as `owner/name`; every task
@@ -972,8 +977,8 @@ pub(crate) struct EditKindArguments {
     pub(crate) found_in: Option<LinkArgument>,
     /// `bug` for the fix of a defect, `checkpoint` for work not planned yet
     /// or the gate that ends an experiment or a change of direction, `task`
-    /// for ordinary work. It never becomes `spike` and a spike never leaves
-    /// it.
+    /// for ordinary work. It never becomes `spike` or `review`, and neither
+    /// leaves its kind.
     pub(crate) kind: KindArgument,
     /// The task's number.
     pub(crate) number: u64,

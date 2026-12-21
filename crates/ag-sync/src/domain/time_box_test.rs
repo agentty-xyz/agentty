@@ -1,4 +1,5 @@
 use ag_sync_types::model::{Spike, TaskKind};
+use ag_sync_types::review::{Lens, ReviewTask};
 
 use crate::domain::task::test_support::{held, open_task, unheld};
 use crate::domain::task::{Task, TaskEntry, TaskStatus};
@@ -129,5 +130,37 @@ fn a_box_is_noticed_once_until_it_is_raised_and_passes_again() {
     assert_eq!(
         past_the_raise.map(|passed| passed.ends_at_ms),
         Some(raised_ends_at_ms)
+    );
+}
+
+#[test]
+fn a_review_is_noticed_like_a_spike_by_its_own_box() {
+    // Arrange
+    let task = Task {
+        first_claimed_at_ms: Some(CLAIMED_MS),
+        kind: TaskKind::Review,
+        review: Some(ReviewTask {
+            lens: Lens::Security,
+            since_ms: 0,
+            since_seq: 0,
+            time_box_hours: 2,
+        }),
+        ..open_task(1, "Security review")
+    };
+    let entry = held_by_owner(task);
+    let ends_at_ms = CLAIMED_MS + 2 * HOUR_MS;
+
+    // Act
+    let inside = due(&entry, OWNER, None, ends_at_ms - 1);
+    let past = due(&entry, OWNER, None, ends_at_ms + 5);
+
+    // Assert
+    assert_eq!(inside, None);
+    assert_eq!(
+        past,
+        Some(Passed {
+            ends_at_ms,
+            noticed_at_ms: ends_at_ms + 5
+        })
     );
 }

@@ -2,14 +2,74 @@
 //! [`ag_sync_types::review`], which every store shares; these functions call
 //! them, map their refusals, and add what only Sync decides: which role is
 //! the owner's, which milestone may be a schedule's home, and when a change
-//! is no change.
+//! is no change, and when a due schedule files a review task.
 
-use ag_sync_types::model::MemberRole;
-use ag_sync_types::review::{self, Lens, ReviewSchedule, Schedule};
+use ag_sync_types::human_input::Forecast;
+use ag_sync_types::model::{MemberRole, TaskKind};
+use ag_sync_types::review::{self, Lens, ReviewSchedule, ReviewTask, Schedule};
 
 use crate::domain::account::Account;
 use crate::domain::milestone::{self, Milestone};
+use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
+use crate::domain::task::{Draft, KindChange, Staleness, TaskEntry};
+use crate::store::NewTask;
+
+/// The label of the session a review task is filed as, which its events
+/// carry.
+pub const SESSION: &str = "review schedule";
+
+/// The review of a lens a project finished last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Reviewed {
+    /// When it finished, in Unix epoch milliseconds.
+    pub at_ms: u64,
+    /// The `seq` of the event that finished it.
+    pub seq: u64,
+    /// Its task's number.
+    pub task: u64,
+}
+
+/// A schedule that is due, with what the review it files needs of the
+/// project: which project, and where the lens's last review ended.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Due {
+    /// The lens's last finished review, or none before the first.
+    pub last: Option<Reviewed>,
+    /// The project that keeps the schedule.
+    pub project: ProjectId,
+    /// The schedule that is due.
+    pub schedule: Schedule,
+}
+
+/// What the worker hands a store to file the review of a due schedule: the
+/// text it built from what the project did since the lens's last review.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Request {
+    /// The task's brief, which [`Draft::new`] limits.
+    pub brief: String,
+    /// The `seq` after which changes belong to the review.
+    pub since_seq: u64,
+    /// The time after which changes belong to the review, in Unix epoch
+    /// milliseconds.
+    pub since_ms: u64,
+}
+
+/// What filing the review of a lens did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    /// Sync computes the board lens itself, so it filed no task.
+    Computed,
+    /// It filed this review task.
+    Filed(Box<TaskEntry>),
+    /// The home milestone of the schedule is done or canceled, so there is
+    /// nowhere to file the task.
+    HomeClosed,
+    /// The project keeps no enabled schedule of the lens that is due.
+    NotDue,
+    /// A review of the lens is open, so it filed no second one.
+    OpenReview,
+}
 
 /// What setting a schedule stores, and the body of its `review_schedule_set`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -138,6 +198,104 @@ pub fn apply_preset(
             updated_by: actor.github_login.clone(),
         })
         .collect())
+}
+
+/// Decides whether the project files no review of a lens at `now_ms`, when
+/// it keeps the schedule `current`, whether a review of the lens is
+/// `open_review`, and whose `home` milestone it names. Returns why not, or
+/// `None` when it files one.
+pub fn skip(
+    current: Option<&ReviewSchedule>,
+    open_review: bool,
+    home: Option<&Milestone>,
+    now_ms: u64,
+) -> Option<Outcome> {
+    let schedule = current
+        .map(|kept| &kept.schedule)
+        .filter(|schedule| review::is_due(schedule, now_ms, false));
+    let Some(schedule) = schedule else {
+        return Some(Outcome::NotDue);
+    };
+    if schedule.lens == Lens::Board {
+        return Some(Outcome::Computed);
+    }
+    if open_review {
+        return Some(Outcome::OpenReview);
+    }
+
+    home.is_none_or(|home| !home.is_open())
+        .then_some(Outcome::HomeClosed)
+}
+
+/// Returns `kept` with its next review due `every_days` after `now_ms`: the
+/// review is counted from now, never from when it was due, so one review is
+/// filed however long the project stood still.
+pub fn advance(kept: &ReviewSchedule, now_ms: u64) -> ReviewSchedule {
+    ReviewSchedule {
+        schedule: Schedule {
+            next_due_at_ms: Some(review::next_due(now_ms, kept.schedule.every_days)),
+            ..kept.schedule.clone()
+        },
+        ..kept.clone()
+    }
+}
+
+/// Returns the review task that `kept` files at `now_ms` as the project's
+/// owner, `owner`, with `request`'s text, in the schedule's home milestone.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming the field for a brief outside its
+/// limits.
+pub fn new_task(
+    (kept, owner): (&ReviewSchedule, u64),
+    request: &Request,
+    now_ms: u64,
+) -> Result<NewTask, Refusal> {
+    let schedule = &kept.schedule;
+    let title = format!("{} review", capitalized(schedule.lens));
+    let draft = Draft::new(&title, &request.brief, schedule.milestone)?
+        .with_human_input(Some(&Forecast::none()))?;
+
+    Ok(NewTask {
+        claim: None,
+        creator: Account {
+            github_id: owner,
+            github_login: kept.updated_by.clone(),
+        },
+        depends_on: Vec::new(),
+        draft,
+        follows_up: None,
+        guard: None,
+        kind: KindChange {
+            found_in: None,
+            kind: TaskKind::Review,
+            review: Some(ReviewTask {
+                lens: schedule.lens,
+                since_ms: request.since_ms,
+                since_seq: request.since_seq,
+                time_box_hours: schedule.time_box_hours,
+            }),
+            spike: None,
+        },
+        links: Vec::new(),
+        repository: None,
+        session: Some(SESSION.to_owned()),
+        staleness: Staleness {
+            now_ms,
+            stale_after_ms: 0,
+        },
+    })
+}
+
+/// Returns the lens's name with its first letter in capitals.
+fn capitalized(lens: Lens) -> String {
+    let name = lens.as_str();
+    let mut letters = name.chars();
+
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// Returns whether `schedules` hold an enabled schedule whose home is

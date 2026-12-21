@@ -41,6 +41,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeK
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
+use crate::domain::review::{Due, Outcome, Request};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -1353,6 +1354,77 @@ impl Store for PostgresStore {
         Ok(kept)
     }
 
+    async fn due_reviews(&self, now_ms: u64, limit: usize) -> Result<Vec<Due>, SyncError> {
+        let mut read = self.read().await?;
+        let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
+            "SELECT p.id, p.key, p.owner_github_id, rs.lens FROM review_schedules rs JOIN \
+             projects p ON p.id = rs.project_id WHERE rs.enabled AND (rs.next_due_at_ms IS NULL \
+             OR rs.next_due_at_ms <= $1) ORDER BY rs.next_due_at_ms NULLS FIRST, p.key, rs.lens \
+             LIMIT $2",
+        )
+        .bind(record::bound(now_ms))
+        .bind(record::limit(limit))
+        .fetch_all(&mut *read)
+        .await?;
+        let mut due = Vec::with_capacity(rows.len());
+        for (id, key, owner, lens) in rows {
+            let lens = Lens::parse(&lens).ok_or_else(failure::undecodable)?;
+            let kept = record::review_schedule(&mut read, id, lens)
+                .await?
+                .ok_or_else(failure::undecodable)?;
+            due.push(Due {
+                last: record::last_review(&mut read, id, lens).await?,
+                project: ProjectId {
+                    key: ProjectKey::parse(&key)
+                        .ok()
+                        .ok_or_else(failure::undecodable)?,
+                    owner: owner.cast_unsigned(),
+                },
+                schedule: kept.schedule,
+            });
+        }
+
+        Ok(due)
+    }
+
+    async fn file_due_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Outcome, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let current = ledger.review_schedule(lens).await?;
+        let open_review = ledger.has_open_review(lens).await?;
+        let home = match &current {
+            Some(kept) => ledger.find_milestone(kept.schedule.milestone).await?,
+            None => None,
+        };
+        if let Some(skipped) = review::skip(current.as_ref(), open_review, home.as_ref(), now_ms) {
+            if skipped != Outcome::NotDue
+                && let Some(kept) = &current
+            {
+                ledger
+                    .store_review_schedule(&review::advance(kept, now_ms))
+                    .await?;
+            }
+            ledger.commit().await?;
+
+            return Ok(skipped);
+        }
+        let kept = current.ok_or(Refusal::ProjectNotFound)?;
+        let task = review::new_task((&kept, project.project.owner), request, now_ms)?;
+        let number = ledger.insert_task(&task).await?;
+        ledger
+            .store_review_schedule(&review::advance(&kept, now_ms))
+            .await?;
+        let entry = ledger.entry(number).await?;
+        ledger.commit().await?;
+
+        Ok(Outcome::Filed(Box::new(entry)))
+    }
+
     async fn submit_idea(
         &self,
         project: &ProjectAccess,
@@ -1723,6 +1795,7 @@ impl Store for PostgresStore {
         let task = ledger.entry(number).await?.task;
         task::check_open(&task)?;
         task::check_not_spike(&task)?;
+        task::check_not_review(&task)?;
         if !change.is_of(&task) {
             if task.kind == TaskKind::Checkpoint {
                 let (graph, _) = ledger.open_graph().await?;

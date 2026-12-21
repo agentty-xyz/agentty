@@ -33,6 +33,7 @@ async fn correct(
             &key()?,
             number,
             KindChange {
+                review: None,
                 found_in,
                 kind,
                 spike: None,
@@ -56,6 +57,7 @@ pub(crate) async fn a_bug_names_where_it_was_found_and_its_kind_is_corrected_whi
             &key()?,
             NewTask {
                 kind: KindChange {
+                    review: None,
                     spike: None,
                     found_in: Some(run()),
                     kind: TaskKind::Bug,

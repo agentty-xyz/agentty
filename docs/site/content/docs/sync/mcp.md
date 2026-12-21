@@ -179,14 +179,14 @@ works on the caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                 |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                         |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                      |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                         |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                |
+| Tool              | Reads                                                                                                                                                                                                                                     |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, and the latest event `seq`.        |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                        |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events. |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                             |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                       |
 
 `project_context` opens with one `Health:` line, derived by Sync from the board alone
 with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
@@ -244,13 +244,13 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                                                                                                            |
 | `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                 |
 
-A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes), tells
-its holder when the box has passed: the holder's first write after the end, which is
-`add_note`, `claim_task` (a takeover included), or `edit_task`, appends one
-`time_box_passed` event in the same step and answers a "Time box passed" notice. The
-notice says how long ago the box ended and asks the holder to finish the task with an
-outcome, where inconclusive is fine, or to raise the box with `edit_task` and say why in
-a note.
+A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
+[review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has
+passed: the holder's first write after the end, which is `add_note`, `claim_task` (a
+takeover included), or `edit_task`, appends one `time_box_passed` event in the same step
+and answers a "Time box passed" notice. The notice says how long ago the box ended and
+asks the holder to finish the task with an outcome, where inconclusive is fine, or to
+raise the box with `edit_task` and say why in a note.
 
 - The box counts from the task's first claim and runs through takeovers and releases.
 - Only the account that holds the task is told, and a closed task never is. A write of
@@ -264,15 +264,15 @@ a note.
 
 ### Correcting a Task
 
-| Tool                     | Does                                                                                                                                     |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes). |
-| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike keeps its kind.                                                          |
-| `edit_task_links`        | Adds or removes links, such as the branch and the pull request.                                                                          |
-| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                       |
-| `set_task_milestone`     | Moves a task to another open milestone.                                                                                                  |
-| `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                        |
-| `record_input`           | Records the user's answer to a task's forecast.                                                                                          |
+| Tool                     | Does                                                                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes).  |
+| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike or a [review](@/docs/sync/reviews.md#sync-reviews-filing) keeps its kind. |
+| `edit_task_links`        | Adds or removes links, such as the branch and the pull request.                                                                           |
+| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                        |
+| `set_task_milestone`     | Moves a task to another open milestone.                                                                                                   |
+| `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                         |
+| `record_input`           | Records the user's answer to a task's forecast.                                                                                           |
 
 ### Milestones, Repositories, and Ideas
 

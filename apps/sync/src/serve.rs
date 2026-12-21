@@ -1,6 +1,7 @@
 //! The service's runtime: [`run`] joins the store, the clock, the random
 //! source, the embedding model, the worker that fills embeddings, the planner
-//! and its worker when one is configured, the router, and the stop signals. A
+//! and its worker when one is configured, the worker that files due reviews,
+//! the router, and the stop signals. A
 //! signal that arrives while the model loads stops the process at once, which
 //! loses nothing.
 
@@ -20,6 +21,7 @@ use ag_sync::entropy::OsEntropy;
 use ag_sync::planner::choice::ModelChoice;
 use ag_sync::planner::model::{Limits, ModelPlanner, ReasoningEffort};
 use ag_sync::planner::worker::{Timing, Worker as PlanningWorker};
+use ag_sync::review_schedule::Worker as ReviewWorker;
 use ag_sync::service::SyncService;
 use ag_sync::snapshot::LocalCheckouts;
 use ag_sync::store::Store;
@@ -55,6 +57,9 @@ const PLANNING_BACKOFF: Duration = Duration::from_secs(30);
 /// How much longer than a run's own time limit the planning worker waits for
 /// it, so that the run's own limit ends it first.
 const PLANNING_GRACE: Duration = Duration::from_secs(30);
+
+/// How long the review scheduler waits after a round the store interrupted.
+const REVIEW_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// How long a stopping service waits for the requests in flight before it
 /// cuts them off.
@@ -190,6 +195,13 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         tracing::info!("planner is off: ideas are refused");
     }
     let sweeper = tokio::spawn(sweep(Arc::clone(&wake), EMBEDDING_SWEEP_EVERY));
+    let reviews = tokio::spawn(
+        ReviewWorker::new(
+            (Arc::clone(&opened.store), Arc::new(SystemClock)),
+            REVIEW_RETRY_AFTER,
+        )
+        .run(),
+    );
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
     serve(
         listener,
@@ -201,6 +213,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     stop_task(planning).await;
     stop_task(worker).await;
     stop_task(Some(sweeper)).await;
+    stop_task(Some(reviews)).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;
     }

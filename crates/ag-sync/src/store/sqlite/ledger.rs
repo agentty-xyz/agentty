@@ -118,6 +118,7 @@ static TASK: Table = Table {
         ("milestone", Int),
         ("repository", Text),
         ("result_url", Text),
+        ("review", Text),
         ("spike", Text),
         ("spike_outcome", Text),
         ("status", Text),
@@ -849,6 +850,7 @@ fn task_row(project: &str, task: &Task) -> Result<Row, SqliteError> {
         .int(task.milestone)
         .opt_text(task.repository.as_deref())
         .opt_text(task.result_url.as_deref())
+        .opt_json(task.review.as_ref())?
         .opt_json(task.spike.as_ref())?
         .opt_json(task.spike_outcome.as_ref())?
         .text(status_name(task.status))
@@ -880,6 +882,7 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
         let milestone = cells.int()?;
         let repository = cells.opt_text()?;
         let result_url = cells.opt_text()?;
+        let review = cells.opt_json()?;
         let spike = cells.opt_json()?;
         let spike_outcome = cells.opt_json()?;
         let status = parse_status(&cells.text()?)?;
@@ -902,6 +905,7 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
             number,
             repository,
             result_url,
+            review,
             spike,
             spike_outcome,
             status,

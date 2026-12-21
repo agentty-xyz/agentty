@@ -1228,6 +1228,20 @@ impl Ledger {
         Ok(home)
     }
 
+    /// Returns whether a review of `lens` is open.
+    pub(crate) async fn has_open_review(&mut self, lens: Lens) -> Result<bool, SyncError> {
+        let open: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM tasks WHERE project_id = $1 AND kind = 'review' AND \
+             review_lens = $2 AND status = 'open')",
+        )
+        .bind(self.project)
+        .bind(lens.as_str())
+        .fetch_one(&mut *self.transaction)
+        .await?;
+
+        Ok(open)
+    }
+
     /// Returns the project's standing decision of `topic`, if it keeps one.
     pub(crate) async fn decision(
         &mut self,
@@ -1721,6 +1735,7 @@ impl Ledger {
         let number = self.next_number;
         let now_ms = task.staleness.now_ms.cast_signed();
         let spike = task.kind.spike.as_ref();
+        let review = task.kind.review.as_ref();
         let asked = task.draft.human_input.as_ref();
         sqlx::query(
             "INSERT INTO tasks (project_id, number, milestone_id, title, brief, status, \
@@ -1728,10 +1743,11 @@ impl Ledger {
              found_in_target, found_in_label, repository, acceptance_criteria, human_input_level, \
              human_input_kind, human_input_when, human_input_what, human_input_topic, \
              human_input_set_at_ms, spike_hypothesis, spike_signal, spike_time_box_hours, \
-             spike_out_of_scope) VALUES ($1, $2, (SELECT id FROM milestones WHERE project_id = $1 \
-             AND number = $3), $4, $5, $6, $7, $20, $8, $8, $9, $10, $11, $12, $13, $14, $15, \
+             spike_out_of_scope, review_lens, review_since_seq, review_since_ms, \
+             review_time_box_hours) VALUES ($1, $2, (SELECT id FROM milestones WHERE project_id = \
+             $1 AND number = $3), $4, $5, $6, $7, $20, $8, $8, $9, $10, $11, $12, $13, $14, $15, \
              $16, $17, $18, $19, CASE WHEN $15::text IS NULL THEN NULL ELSE $8 END, $21, $22, \
-             $23, $24)",
+             $23, $24, $25, $26, $27, $28)",
         )
         .bind(self.project)
         .bind(number.cast_signed())
@@ -1767,6 +1783,10 @@ impl Ledger {
         .bind(spike.map(|spike| spike.signal.as_str()))
         .bind(spike.map(|spike| bound(spike.time_box_hours)))
         .bind(spike.map(|spike| spike.out_of_scope.as_slice()))
+        .bind(review.map(|review| review.lens.as_str()))
+        .bind(review.map(|review| bound(review.since_seq)))
+        .bind(review.map(|review| bound(review.since_ms)))
+        .bind(review.map(|review| bound(review.time_box_hours)))
         .execute(&mut *self.transaction)
         .await?;
         self.next_number += 1;

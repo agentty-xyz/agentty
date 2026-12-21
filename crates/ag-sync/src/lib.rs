@@ -21,6 +21,7 @@ pub mod notice;
 pub mod notifier;
 pub mod planner;
 pub mod question_notices;
+pub mod review_schedule;
 pub mod roster;
 pub mod service;
 pub mod snapshot;

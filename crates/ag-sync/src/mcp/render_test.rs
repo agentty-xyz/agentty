@@ -14,6 +14,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
+use ag_sync_types::review::{Lens, ReviewTask};
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
@@ -1764,6 +1765,65 @@ fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_no
     assert!(
         done.contains("Time box: 4 hours, ends 2026-11-24T14:00:00Z\n"),
         "{done}"
+    );
+}
+
+#[test]
+fn a_review_shows_its_lens_its_point_and_when_its_time_box_ends() {
+    // Arrange
+    let review = |since_ms: u64, first_claimed_at_ms: Option<u64>, state: TaskState| TaskDetail {
+        dependencies: None,
+        dependents: None,
+        events: Vec::new(),
+        follow_ups: None,
+        follows_up: None,
+        holder: None,
+        milestone: oven_milestone(),
+        more_dependents: 0,
+        more_follow_ups: 0,
+        task: Task {
+            first_claimed_at_ms,
+            kind: TaskKind::Review,
+            review: Some(ReviewTask {
+                lens: Lens::Structure,
+                since_ms,
+                since_seq: 40,
+                time_box_hours: 3,
+            }),
+            ..whole_task(state)
+        },
+    };
+    let hour_ms = 3_600_000;
+
+    // Act
+    let first = task(&review(0, None, TaskState::Unclaimed), READ_AT_MS);
+    let later = task(
+        &review(TEST_NOW_MS, Some(TEST_NOW_MS), TaskState::InProgress),
+        READ_AT_MS,
+    );
+    let over = task(
+        &review(TEST_NOW_MS, Some(TEST_NOW_MS), TaskState::Stale),
+        TEST_NOW_MS + 4 * hour_ms,
+    );
+
+    // Assert
+    assert!(
+        first.contains(
+            "Kind: review\nLens: structure\nSince: seq 40, the start of the project\nTime box: 3 \
+             hours, from its first claim\n"
+        ),
+        "{first}"
+    );
+    assert!(
+        later.contains(
+            "Lens: structure\nSince: seq 40, 2026-11-24T10:00:00Z\nTime box: 3 hours, ends \
+             2026-11-24T13:00:00Z\n"
+        ),
+        "{later}"
+    );
+    assert!(
+        over.contains("Time box: 3 hours, passed 1h ago\n"),
+        "{over}"
     );
 }
 
