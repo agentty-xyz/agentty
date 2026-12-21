@@ -169,12 +169,18 @@ works on the caller's account and no project, and are not repeated below.
 
 | Tool              | Reads                                                                                                                                                                                              |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", blocked tasks, and the latest event `seq`.                         |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", blocked tasks, and the latest event `seq`.     |
 | `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events. |
 | `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                      |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                         |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                |
+
+`project_context` opens with one `Health:` line, derived by Sync from the board alone
+with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
+level, `watch` or `act`, with each signal that reaches one and the figure behind it. The
+signals and their thresholds are in
+[Board health](@/docs/sync/model.md#sync-model-health).
 
 A stale task that the calling account holds is listed under "Yours to resume", before
 "Ready to take", and not under "In progress": each row gives the holder's session label,

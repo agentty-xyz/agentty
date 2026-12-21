@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::health::BoardHealth;
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::review::ReviewTask;
 use crate::roadmap::RoadmapState;
@@ -792,6 +793,11 @@ pub struct ProjectStatus {
     /// older than the field leaves it out, which a caller reads as `None`.
     #[serde(default)]
     pub forecast: Option<StatusForecast>,
+    /// How the board reads at [`ProjectStatus::read_at_ms`], derived by Sync
+    /// alone. A Sync older than the field leaves it out, which a caller
+    /// reads as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<BoardHealth>,
 }
 
 /// A project's history: the last

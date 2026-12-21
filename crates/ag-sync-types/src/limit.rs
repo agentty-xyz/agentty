@@ -318,3 +318,61 @@ pub const WORKER_OFFLINE_AFTER_MS: u64 = 90 * 60 * 1_000;
 /// Most projects one worker's report reads for a task it can take: the
 /// account's first projects by key that list a repository the worker has.
 pub const WORKER_PROJECTS_READ_MAX: usize = 10;
+
+/// One day, in milliseconds.
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+
+/// Stale claims at which a project's board health reads `watch`.
+pub const HEALTH_STALE_CLAIMS_WATCH: u64 = 1;
+
+/// Stale claims at which a project's board health reads `act`.
+pub const HEALTH_STALE_CLAIMS_ACT: u64 = 3;
+
+/// Days a task may stay blocked before a project's board health reads
+/// `watch`.
+pub const HEALTH_BLOCK_WATCH_DAYS: u64 = 2;
+
+/// Days a task may stay blocked before a project's board health reads
+/// `act`.
+pub const HEALTH_BLOCK_ACT_DAYS: u64 = 7;
+
+/// [`HEALTH_BLOCK_WATCH_DAYS`], in milliseconds.
+pub const HEALTH_BLOCK_WATCH_MS: u64 = HEALTH_BLOCK_WATCH_DAYS * DAY_MS;
+
+/// [`HEALTH_BLOCK_ACT_DAYS`], in milliseconds.
+pub const HEALTH_BLOCK_ACT_MS: u64 = HEALTH_BLOCK_ACT_DAYS * DAY_MS;
+
+/// Days a person's question may stay unanswered before a project's board
+/// health reads `watch`.
+pub const HEALTH_QUESTION_WATCH_DAYS: u64 = 3;
+
+/// Days a person's question may stay unanswered before a project's board
+/// health reads `act`.
+pub const HEALTH_QUESTION_ACT_DAYS: u64 = 7;
+
+/// [`HEALTH_QUESTION_WATCH_DAYS`], in milliseconds.
+pub const HEALTH_QUESTION_WATCH_MS: u64 = HEALTH_QUESTION_WATCH_DAYS * DAY_MS;
+
+/// [`HEALTH_QUESTION_ACT_DAYS`], in milliseconds.
+pub const HEALTH_QUESTION_ACT_MS: u64 = HEALTH_QUESTION_ACT_DAYS * DAY_MS;
+
+/// Days an open milestone may go without an event that names it before it
+/// counts as drifting.
+pub const HEALTH_MILESTONE_QUIET_DAYS: u64 = 14;
+
+/// [`HEALTH_MILESTONE_QUIET_DAYS`], in milliseconds.
+pub const HEALTH_MILESTONE_QUIET_MS: u64 = HEALTH_MILESTONE_QUIET_DAYS * DAY_MS;
+
+/// Drifting milestones at which a project's board health reads `watch`.
+pub const HEALTH_DRIFT_WATCH: u64 = 1;
+
+/// Drifting milestones at which a project's board health reads `act`.
+pub const HEALTH_DRIFT_ACT: u64 = 3;
+
+/// The longest chain of open tasks at which a project's board health reads
+/// `watch`: one past the planning horizon.
+pub const HEALTH_CHAIN_WATCH: u64 = PLANNING_HORIZON + 1;
+
+/// The longest chain of open tasks at which a project's board health reads
+/// `act`: twice the planning horizon.
+pub const HEALTH_CHAIN_ACT: u64 = 2 * PLANNING_HORIZON;

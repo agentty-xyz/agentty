@@ -6,10 +6,12 @@
 
 use std::fmt::Write;
 
+use ag_sync_types::health::{BoardHealth, Signal};
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
-    READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKER_REPORT_INTERVAL_MS,
+    HEALTH_MILESTONE_QUIET_MS, READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX,
+    WORKER_REPORT_INTERVAL_MS,
 };
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
@@ -202,6 +204,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
             context.open_bugs
         );
     }
+    let _ = writeln!(text, "{}", health_line(&context.health));
     runway(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Own);
     standing_decisions(&mut text, context);
@@ -261,6 +264,83 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     );
 
     text
+}
+
+/// Most drifting milestones the health line names; it counts the rest.
+const HEALTH_MILESTONES_NAMED: usize = 5;
+
+/// Returns the one line that says how the board reads: its level, then each
+/// signal that reaches `watch` or `act` with the figure that raised it. A
+/// board that raises nothing reads `Health: ok`.
+fn health_line(health: &BoardHealth) -> String {
+    let raised = health.raised();
+    if raised.is_empty() {
+        return format!("Health: {}", health.level.as_str());
+    }
+    let parts: Vec<String> = raised
+        .iter()
+        .map(|(signal, level)| {
+            let figure = match signal {
+                Signal::StaleClaims => format!(
+                    "{} stale claim{}",
+                    health.stale_claims,
+                    if health.stale_claims == 1 { "" } else { "s" }
+                ),
+                Signal::Block => format!(
+                    "a task blocked for {}",
+                    age_text(health.oldest_block_age_ms.unwrap_or_default())
+                ),
+                Signal::Question => format!(
+                    "{} unanswered question{}, the oldest {} old",
+                    health.unanswered_questions,
+                    if health.unanswered_questions == 1 {
+                        ""
+                    } else {
+                        "s"
+                    },
+                    age_text(health.oldest_question_age_ms.unwrap_or_default())
+                ),
+                Signal::Drift => drifting_text(&health.drifting_milestones),
+                Signal::Chain => format!(
+                    "a chain of {}{} open tasks",
+                    at_least(health.chain_passes_checkpoint),
+                    health.longest_chain
+                ),
+            };
+
+            format!("{figure} ({})", level.as_str())
+        })
+        .collect();
+
+    format!("Health: {}. {}.", health.level.as_str(), parts.join("; "))
+}
+
+/// Returns the text that names the drifting `milestones`: up to
+/// [`HEALTH_MILESTONES_NAMED`] of them, then how many more.
+fn drifting_text(milestones: &[u64]) -> String {
+    let named: Vec<String> = milestones
+        .iter()
+        .take(HEALTH_MILESTONES_NAMED)
+        .map(|number| format!("M{number}"))
+        .collect();
+    let left = milestones.len().saturating_sub(HEALTH_MILESTONES_NAMED);
+    let more = if left == 0 {
+        String::new()
+    } else {
+        format!(" and {left} more")
+    };
+
+    format!(
+        "{}{more} with no activity for {}",
+        named.join(", "),
+        age_text(HEALTH_MILESTONE_QUIET_MS)
+    )
+}
+
+/// Returns `age_ms` in whole days. Every age the health line names is at
+/// least two days.
+fn age_text(age_ms: u64) -> String {
+    format!("{} days", age_ms / (24 * 60 * 60 * 1_000))
 }
 
 /// Returns the answer of `get_milestone`.

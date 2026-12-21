@@ -14,6 +14,7 @@ pub mod clock;
 pub mod domain;
 pub mod embedding;
 pub mod entropy;
+mod health;
 pub mod http;
 pub mod mcp;
 pub mod notice;

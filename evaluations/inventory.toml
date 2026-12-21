@@ -1496,7 +1496,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "a87d66e23103421bfc6622b3a536d3a874319ac3ed85594ed16f8a1bcdcd50c9"
+sha256 = "029cd164049fbaa3333f70c51420882dab3f7f2ba9a9b4549ee0f49e8be69915"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",

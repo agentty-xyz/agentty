@@ -1,0 +1,218 @@
+//! A project's board health: what its board shows about work that has
+//! stopped moving, which Sync derives from the board alone, with no agent and
+//! no model.
+//!
+//! [`board_health`] reads plain observations of the board, so a reader that
+//! holds a status, a context, or a stored record of an earlier day derives
+//! it alike. A signal reads `watch` or `act` at the thresholds in
+//! [`crate::limit`]; the level of the board is the highest of its signals.
+
+use serde::{Deserialize, Serialize};
+
+use crate::limit::{
+    HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
+    HEALTH_DRIFT_ACT, HEALTH_DRIFT_WATCH, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS,
+    HEALTH_QUESTION_WATCH_MS, HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
+};
+
+/// How a board or one of its signals reads, from best to worst.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthLevel {
+    /// Nothing has stopped moving.
+    #[default]
+    Ok,
+    /// Something has been quiet longer than it should: look at it soon.
+    Watch,
+    /// Something has been quiet far longer than it should: act on it.
+    Act,
+}
+
+impl HealthLevel {
+    /// Returns the level's name, as it is serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Watch => "watch",
+            Self::Act => "act",
+        }
+    }
+
+    /// Returns the level `value` reaches against the thresholds `watch` and
+    /// `act`: `act` at or above `act`, `watch` at or above `watch`.
+    fn reached(value: u64, watch: u64, act: u64) -> Self {
+        if value >= act {
+            Self::Act
+        } else if value >= watch {
+            Self::Watch
+        } else {
+            Self::Ok
+        }
+    }
+}
+
+/// One thing a board's health reads.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Signal {
+    /// A claim quiet for longer than the stale threshold.
+    StaleClaims,
+    /// A task blocked for long.
+    Block,
+    /// A person's question left unanswered for long.
+    Question,
+    /// An open milestone with no activity for long.
+    Drift,
+    /// A long chain of open tasks.
+    Chain,
+}
+
+/// A milestone's latest activity, as [`board_health`] reads it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MilestoneActivity {
+    /// When the latest event that names the milestone happened.
+    pub last_activity_ms: u64,
+    /// The milestone's number.
+    pub number: u64,
+}
+
+/// What [`board_health`] reads of a board.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Observed<'a> {
+    /// Whether the longest chain passes an open checkpoint, so it takes at
+    /// least `longest_chain` tasks.
+    pub chain_passes_checkpoint: bool,
+    /// When each blocked open task was first blocked.
+    pub blocked_since_ms: &'a [u64],
+    /// How many open tasks are in the longest chain of open work.
+    pub longest_chain: u64,
+    /// The open milestones that are expected to move now: those that wait
+    /// on no open milestone.
+    pub milestones: &'a [MilestoneActivity],
+    /// When each question to a person that has no recorded answer was set.
+    pub questions_since_ms: &'a [u64],
+    /// How many held tasks are stale.
+    pub stale_claims: u64,
+}
+
+/// How a project's board reads at one moment. It is derived, never stored
+/// as a rule, and serializes alike wherever it is shown or recorded.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BoardHealth {
+    /// Whether the longest chain passes an open checkpoint, so it takes at
+    /// least [`BoardHealth::longest_chain`] tasks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub chain_passes_checkpoint: bool,
+    /// The open milestones that have no activity for longer than
+    /// [`HEALTH_MILESTONE_QUIET_MS`], ascending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drifting_milestones: Vec<u64>,
+    /// The highest level any signal reaches.
+    pub level: HealthLevel,
+    /// How many open tasks the longest chain of open work holds.
+    #[serde(default)]
+    pub longest_chain: u64,
+    /// How long the longest-blocked open task has been blocked, in
+    /// milliseconds; left out when none is blocked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_block_age_ms: Option<u64>,
+    /// How long the oldest unanswered question has waited, in milliseconds;
+    /// left out when none is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_question_age_ms: Option<u64>,
+    /// How many held tasks are stale.
+    #[serde(default)]
+    pub stale_claims: u64,
+    /// How many questions to a person have no recorded answer.
+    #[serde(default)]
+    pub unanswered_questions: u64,
+}
+
+impl BoardHealth {
+    /// Returns the level `signal` reaches, `ok` for one this board does not
+    /// raise.
+    pub fn signal_level(&self, signal: Signal) -> HealthLevel {
+        match signal {
+            Signal::StaleClaims => HealthLevel::reached(
+                self.stale_claims,
+                HEALTH_STALE_CLAIMS_WATCH,
+                HEALTH_STALE_CLAIMS_ACT,
+            ),
+            Signal::Block => self.oldest_block_age_ms.map_or(HealthLevel::Ok, |age| {
+                HealthLevel::reached(age, HEALTH_BLOCK_WATCH_MS, HEALTH_BLOCK_ACT_MS)
+            }),
+            Signal::Question => self.oldest_question_age_ms.map_or(HealthLevel::Ok, |age| {
+                HealthLevel::reached(age, HEALTH_QUESTION_WATCH_MS, HEALTH_QUESTION_ACT_MS)
+            }),
+            Signal::Drift => HealthLevel::reached(
+                u64::try_from(self.drifting_milestones.len()).unwrap_or(u64::MAX),
+                HEALTH_DRIFT_WATCH,
+                HEALTH_DRIFT_ACT,
+            ),
+            Signal::Chain => {
+                HealthLevel::reached(self.longest_chain, HEALTH_CHAIN_WATCH, HEALTH_CHAIN_ACT)
+            }
+        }
+    }
+
+    /// Returns the signals that reach `watch` or `act`, with their levels,
+    /// in the order a reader is told of them.
+    pub fn raised(&self) -> Vec<(Signal, HealthLevel)> {
+        [
+            Signal::StaleClaims,
+            Signal::Block,
+            Signal::Question,
+            Signal::Drift,
+            Signal::Chain,
+        ]
+        .into_iter()
+        .map(|signal| (signal, self.signal_level(signal)))
+        .filter(|(_, level)| *level > HealthLevel::Ok)
+        .collect()
+    }
+}
+
+/// Returns how the board `observed` reads at `now_ms`, in Unix epoch
+/// milliseconds: each signal at its thresholds, the level the highest of
+/// them. A time later than `now_ms` is an age of 0.
+pub fn board_health(observed: &Observed<'_>, now_ms: u64) -> BoardHealth {
+    let oldest = |since: &[u64]| {
+        since
+            .iter()
+            .map(|since_ms| now_ms.saturating_sub(*since_ms))
+            .max()
+    };
+    let mut drifting_milestones: Vec<u64> = observed
+        .milestones
+        .iter()
+        .filter(|milestone| {
+            now_ms.saturating_sub(milestone.last_activity_ms) >= HEALTH_MILESTONE_QUIET_MS
+        })
+        .map(|milestone| milestone.number)
+        .collect();
+    drifting_milestones.sort_unstable();
+    drifting_milestones.dedup();
+    let mut health = BoardHealth {
+        chain_passes_checkpoint: observed.chain_passes_checkpoint,
+        drifting_milestones,
+        level: HealthLevel::Ok,
+        longest_chain: observed.longest_chain,
+        oldest_block_age_ms: oldest(observed.blocked_since_ms),
+        oldest_question_age_ms: oldest(observed.questions_since_ms),
+        stale_claims: observed.stale_claims,
+        unanswered_questions: u64::try_from(observed.questions_since_ms.len()).unwrap_or(u64::MAX),
+    };
+    health.level = health
+        .raised()
+        .into_iter()
+        .map(|(_, level)| level)
+        .max()
+        .unwrap_or_default();
+
+    health
+}
+
+#[cfg(test)]
+#[path = "health_test.rs"]
+mod tests;

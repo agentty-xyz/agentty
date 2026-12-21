@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use ag_sync_types::dependency::Edge;
+use ag_sync_types::health::{BoardHealth, HealthLevel};
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
@@ -187,6 +188,7 @@ fn bare_context() -> Context {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
         queue_more_own: 0,
@@ -210,6 +212,105 @@ fn bare_context() -> Context {
         runway_what: None,
         waiting: Vec::new(),
     }
+}
+
+/// One hour and one day, in milliseconds.
+const HOUR_MS: u64 = 60 * 60 * 1_000;
+const DAY_MS: u64 = 24 * HOUR_MS;
+
+/// Returns the one `Health:` line of a context that holds `health`.
+fn health_line_of(health: BoardHealth) -> String {
+    let text = context(
+        &Context {
+            health,
+            ..bare_context()
+        },
+        ALONE,
+        "octocat",
+    );
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with("Health:"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{text}");
+
+    lines[0].to_owned()
+}
+
+#[test]
+fn a_quiet_project_reads_health_ok_on_one_line_after_the_latest_seq() {
+    // Arrange
+    let quiet = bare_context();
+
+    // Act
+    let text = context(&quiet, ALONE, "octocat");
+
+    // Assert
+    assert!(
+        text.contains("what changed since.\nHealth: ok\n\nWaiting on you: none"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_health_line_names_each_raised_signal_with_its_level_and_figure() {
+    // Arrange
+    let health = BoardHealth {
+        chain_passes_checkpoint: true,
+        drifting_milestones: vec![2, 5],
+        level: HealthLevel::Act,
+        longest_chain: 21,
+        oldest_block_age_ms: Some(9 * DAY_MS + HOUR_MS),
+        oldest_question_age_ms: Some(4 * DAY_MS),
+        stale_claims: 2,
+        unanswered_questions: 2,
+    };
+
+    // Act
+    let line = health_line_of(health);
+
+    // Assert
+    assert_eq!(
+        line,
+        "Health: act. 2 stale claims (watch); a task blocked for 9 days (act); 2 unanswered \
+         questions, the oldest 4 days old (watch); M2, M5 with no activity for 14 days (watch); a \
+         chain of at least 21 open tasks (act)."
+    );
+}
+
+#[test]
+fn the_health_line_counts_in_singulars_whole_days_and_names_five_milestones() {
+    // Arrange
+    let health = BoardHealth {
+        drifting_milestones: (1..=7).collect(),
+        level: HealthLevel::Act,
+        longest_chain: 11,
+        oldest_block_age_ms: Some(2 * DAY_MS + 5 * HOUR_MS),
+        oldest_question_age_ms: Some(3 * DAY_MS + 2 * HOUR_MS),
+        stale_claims: 1,
+        unanswered_questions: 1,
+        ..BoardHealth::default()
+    };
+    let blocked_only = BoardHealth {
+        level: HealthLevel::Act,
+        oldest_block_age_ms: Some(7 * DAY_MS),
+        oldest_question_age_ms: Some(0),
+        unanswered_questions: 1,
+        ..BoardHealth::default()
+    };
+
+    // Act
+    let line = health_line_of(health);
+    let blocked = health_line_of(blocked_only);
+
+    // Assert
+    assert_eq!(
+        line,
+        "Health: act. 1 stale claim (watch); a task blocked for 2 days (watch); 1 unanswered \
+         question, the oldest 3 days old (watch); M1, M2, M3, M4, M5 and 2 more with no activity \
+         for 14 days (act); a chain of 11 open tasks (watch)."
+    );
+    assert_eq!(blocked, "Health: act. a task blocked for 7 days (act).");
 }
 
 #[test]
@@ -291,8 +392,8 @@ fn context_lists_each_group_and_what_it_left_out() {
         text,
         "Read at 2026-11-24T10:01:30Z.\nProject acme: Acme\nDefault project: acme. You are a \
          member of no other project.\nRepositories: acme/app, acme/api\nLatest seq: 42. Call \
-         list_changes with after=42 later to see what changed since.\n\nWaiting on you: \
-         none\n\nStanding decisions: none\nA person always answers data_deletion, spending, \
+         list_changes with after=42 later to see what changed since.\nHealth: ok\n\nWaiting on \
+         you: none\n\nStanding decisions: none\nA person always answers data_deletion, spending, \
          release, public_api_break: give a forecast of one of them its topic and ask your user \
          every time.\n\nOpen milestones (3), each after those it depends on, in priority order; \
          read them first:\nM3 [2 open, 1 done] Oven reliability\n\x20   Reconnect after a \
@@ -325,6 +426,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
         queue_more_own: 0,
@@ -379,6 +481,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
         queue_more_own: 0,
@@ -805,6 +908,7 @@ fn an_empty_owner_queue_says_none() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
         queue_more_own: 0,
@@ -1278,6 +1382,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
         queue_more_own: 0,
