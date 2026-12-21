@@ -171,6 +171,12 @@ pub struct Context {
     pub more_blocked: usize,
     /// Held tasks left out of the board.
     pub more_in_progress: usize,
+    /// The asking account's own stale tasks, ordered like the tasks ready
+    /// to take, at most [`CONTEXT_GROUP_ROWS`]: the board's held tasks leave
+    /// them out, and the account may take each over.
+    pub resume: Vec<TaskSummary>,
+    /// Stale tasks of the asking account that `resume` leaves out.
+    pub more_resume: usize,
     /// Every milestone of the project by number, with what it is stored as,
     /// which names the state of each milestone the open ones depend on or
     /// are needed by.
@@ -2572,10 +2578,11 @@ impl SyncService {
         let OpenGroups {
             mut blocked,
             mut in_progress,
+            mut resume,
             ready: _,
             mut ready_to_plan,
             mut waiting,
-        } = open_groups(&overview, staleness);
+        } = open_groups(&overview, staleness, Some(login));
         let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
         let more_past_horizon = past_horizon.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_ready_to_plan = ready_to_plan.len().saturating_sub(CONTEXT_GROUP_ROWS);
@@ -2589,6 +2596,7 @@ impl SyncService {
         } = self
             .ready_tasks(project, &overview, staleness, limits)
             .await?;
+        sort_ready(&mut resume, &order, &positions);
         let lanes = lane_milestones(&overview.milestones);
         let runway = queue_runway(&overview, &positions);
         let queue = owner_queue(
@@ -2601,10 +2609,12 @@ impl SyncService {
         let runway_what = soonest_question(&overview, &runway);
         let more_blocked = blocked.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_in_progress = in_progress.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        let more_resume = resume.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_unclaimed = unclaimed.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_waiting = waiting.len().saturating_sub(CONTEXT_GROUP_ROWS);
         blocked.truncate(CONTEXT_GROUP_ROWS);
         in_progress.truncate(CONTEXT_GROUP_ROWS);
+        resume.truncate(CONTEXT_GROUP_ROWS);
         unclaimed.truncate(CONTEXT_GROUP_ROWS);
         waiting.truncate(CONTEXT_GROUP_ROWS);
         let (milestones, more_milestones) = context_milestones(&overview, &lanes);
@@ -2638,6 +2648,7 @@ impl SyncService {
             more_blocked,
             more_in_progress,
             more_milestones,
+            more_resume,
             needed_by: needed_by(&overview.milestones),
             more_past_horizon,
             more_ready_to_plan,
@@ -2652,6 +2663,7 @@ impl SyncService {
             queue_more_own: queue.left_out_own,
             ready_to_plan,
             ready: order,
+            resume,
             runway,
             runway_what,
             waiting,
@@ -2686,7 +2698,7 @@ impl SyncService {
             )
         };
         let positions = effective_positions(&lane_milestones(&overview.milestones));
-        let mut tasks = open_groups(overview, staleness).ready;
+        let mut tasks = open_groups(overview, staleness, None).ready;
         sort_ready(&mut tasks, &order, &positions);
 
         Ok(ReadyTasks {
@@ -4261,8 +4273,10 @@ fn owner_queue(
 struct OpenGroups {
     /// Tasks blocked with a reason or by a canceled dependency.
     blocked: Vec<TaskSummary>,
-    /// Tasks some session holds.
+    /// Tasks some session holds, but the stale ones of the asking account.
     in_progress: Vec<TaskSummary>,
+    /// The stale tasks that the asking account holds, which it resumes.
+    resume: Vec<TaskSummary>,
     /// Unclaimed tasks that wait on nothing and are no checkpoint.
     ready: Vec<TaskSummary>,
     /// Unclaimed checkpoints that wait on nothing.
@@ -4284,16 +4298,29 @@ struct ReadyTasks {
 }
 
 /// Returns the open tasks of `overview` in the groups its context lists.
-fn open_groups(overview: &Overview, staleness: Staleness) -> OpenGroups {
+/// The stale tasks that the account with the login `caller` holds are its
+/// own group, `resume`, and not among the tasks in progress; `None` asks for
+/// no such group.
+fn open_groups(overview: &Overview, staleness: Staleness, caller: Option<&str>) -> OpenGroups {
     let waits = milestone_waits(&overview.milestones);
     let (blocked, open): (Vec<TaskSummary>, Vec<TaskSummary>) =
         waiting_summaries(&overview.open, staleness, &overview.unmet)
             .into_iter()
             .map(|summary| with_milestone_waits(summary, &waits))
             .partition(is_blocked);
-    let (in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = open
+    let (held, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>) = open
         .into_iter()
         .partition(|summary| summary.state != TaskState::Unclaimed);
+    let (resume, in_progress): (Vec<TaskSummary>, Vec<TaskSummary>) =
+        held.into_iter().partition(|summary| {
+            summary.state == TaskState::Stale
+                && caller.is_some_and(|login| {
+                    summary
+                        .holder
+                        .as_ref()
+                        .is_some_and(|holder| holder.github_login.eq_ignore_ascii_case(login))
+                })
+        });
     let (ready, waiting): (Vec<TaskSummary>, Vec<TaskSummary>) =
         unclaimed.into_iter().partition(waits_on_nothing);
     let (ready_to_plan, ready): (Vec<TaskSummary>, Vec<TaskSummary>) = ready
@@ -4303,6 +4330,7 @@ fn open_groups(overview: &Overview, staleness: Staleness) -> OpenGroups {
     OpenGroups {
         blocked,
         in_progress,
+        resume,
         ready,
         ready_to_plan,
         waiting,

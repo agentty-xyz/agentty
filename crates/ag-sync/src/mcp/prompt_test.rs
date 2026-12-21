@@ -982,7 +982,11 @@ fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() 
             "{milestone}: {text}"
         );
         assert!(
-            text.contains("Claim from the top of \"Ready to take\" under M3,"),
+            text.contains("then claim from the top of \"Ready to take\" under M3,"),
+            "{milestone}: {text}"
+        );
+        assert!(
+            text.contains("Claim first each task under \"Yours to resume\" under M3,"),
             "{milestone}: {text}"
         );
         assert!(
@@ -1010,7 +1014,9 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "2. Before each claim, see whether the machine has a free slot.",
         "While it has none, start no subagent: wait until a subagent ends or a few minutes pass, \
          then measure again.",
-        "never a task that waits on another",
+        "3. Claim first each task under \"Yours to resume\", the stale claims of your own \
+         account, with claim_task and takeover=true, then claim from the top of \"Ready to take\"",
+        "never a task that waits on another and never one that another account holds",
         "start one subagent for that task alone, in a checkout of its repository of its own, such \
          as a git worktree on a branch of its own",
         "hand it the task's project, its number, its acceptance criteria, its recorded answer, \

@@ -540,22 +540,24 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          you\" the way the instructions say before you claim anything.\n2. Before each claim, see \
          whether the machine has a free slot. {rule} Claim the next task only while it has a free \
          slot{most}. While it has none, start no subagent: wait until a subagent ends or a few \
-         minutes pass, then measure again.\n3. Claim from the top of \"Ready to take\"{under}, \
-         and never a task that waits on another. For each claim, start one subagent for that task \
-         alone, in a checkout of its repository of its own, such as a git worktree on a branch of \
-         its own, and hand it the task's project, its number, its acceptance criteria, its \
-         recorded answer, and the claim_id. Start the next as each one ends. Tasks of different \
-         repositories or milestones run side by side unless one waits on another.\n4. Tell each \
-         subagent to record its steps with add_note as it works; to add its branch and pull \
-         request as links of its task as soon as each exists; to finish the task with the pull \
-         request as result_url once its checks are green; to release the claim with a note when \
-         it cannot go on; and to leave the merge to the user, unless the project's standing \
-         decision on merge or the repository's guide lets it merge.\n5. When a part of the work \
-         is not known well enough to name its tasks, file it as a checkpoint instead of planning \
-         it in detail.\n6. Review each subagent's result against the acceptance criteria of its \
-         task before you count it done.\n7. When your harness has no subagents, work the tasks \
-         one at a time yourself instead, and say so.\n8. End with what ran, what finished, and \
-         what waits on whom."
+         minutes pass, then measure again.\n3. Claim first each task under \"Yours to \
+         resume\"{under}, the stale claims of your own account, with claim_task and \
+         takeover=true, then claim from the top of \"Ready to take\"{under}, and never a task \
+         that waits on another and never one that another account holds. For each claim, start \
+         one subagent for that task alone, in a checkout of its repository of its own, such as a \
+         git worktree on a branch of its own, and hand it the task's project, its number, its \
+         acceptance criteria, its recorded answer, and the claim_id. Start the next as each one \
+         ends. Tasks of different repositories or milestones run side by side unless one waits on \
+         another.\n4. Tell each subagent to record its steps with add_note as it works; to add \
+         its branch and pull request as links of its task as soon as each exists; to finish the \
+         task with the pull request as result_url once its checks are green; to release the claim \
+         with a note when it cannot go on; and to leave the merge to the user, unless the \
+         project's standing decision on merge or the repository's guide lets it merge.\n5. When a \
+         part of the work is not known well enough to name its tasks, file it as a checkpoint \
+         instead of planning it in detail.\n6. Review each subagent's result against the \
+         acceptance criteria of its task before you count it done.\n7. When your harness has no \
+         subagents, work the tasks one at a time yourself instead, and say so.\n8. End with what \
+         ran, what finished, and what waits on whom."
     )
 }
 

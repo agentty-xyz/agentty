@@ -1142,8 +1142,10 @@ fn work_tools() -> Vec<Tool> {
             "Read this project's state: its repositories, its standing decisions, its open \
              milestones, the tasks in progress and who holds them, the unclaimed tasks, the last \
              ten closed tasks, and the latest event seq. A forecast that names the topic of a \
-             standing decision is answered by it. Call it before you change code. Its \"Ready to \
-             take\" lists the tasks to claim, in milestone order: take the top one first.",
+             standing decision is answered by it. Call it before you change code. Its \"Yours to \
+             resume\" lists your own account's stale claims: take each over with claim_task and \
+             takeover=true. Its \"Ready to take\" lists the tasks to claim, in milestone order: \
+             take the top one first.",
             schema_for_empty_input(),
         ),
         reading(

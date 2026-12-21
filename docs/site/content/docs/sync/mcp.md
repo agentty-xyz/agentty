@@ -136,13 +136,14 @@ with the pull request as `result_url`, and leaves the merge to you.
 
 `work_tasks` works a project's ready tasks from the session you start it in, with no
 worker or pool. The session only coordinates: it asks the questions waiting on you,
-claims from the top of "Ready to take", and hands each subagent the task's number,
-acceptance criteria, recorded answer, and `claim_id`, in a checkout of its own such as a
-git worktree. Before each claim it measures the machine by the same rule as
-`report_worker`, and starts a subagent only while the machine has a free slot and fewer
-than `max_parallel` run. Each subagent notes its steps, links its branch and pull
-request, and finishes its task once the checks are green. It leaves the merge to you,
-unless the project's standing `merge` decision or the repository's guide allows it.
+takes over the stale claims of your own account under "Yours to resume" with
+`takeover=true`, then claims from the top of "Ready to take", and hands each subagent
+the task's number, acceptance criteria, recorded answer, and `claim_id`, in a checkout
+of its own such as a git worktree. Before each claim it measures the machine by the same
+rule as `report_worker`, and starts a subagent only while the machine has a free slot
+and fewer than `max_parallel` run. Each subagent notes its steps, links its branch and
+pull request, and finishes its task once the checks are green. It leaves the merge to
+you, unless the project's standing `merge` decision or the repository's guide allows it.
 Without subagents, the session works the tasks one at a time.
 
 ## Tools
@@ -160,12 +161,18 @@ works on the caller's account and no project, and are not repeated below.
 
 | Tool              | Reads                                                                                                                                                                                              |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, "Ready to take", blocked tasks, and the latest event `seq`.                                                |
+| `project_context` | Repositories, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", blocked tasks, and the latest event `seq`.                         |
 | `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events. |
 | `get_task`        | One task: brief, criteria, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                      |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                         |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                |
+
+A stale task that the calling account holds is listed under "Yours to resume", before
+"Ready to take", and not under "In progress": each row gives the holder's session label,
+when it was last active, and the task's latest link, and the group says to take it over
+with `claim_task` and `takeover=true`. The stale tasks of other accounts stay under "In
+progress".
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:

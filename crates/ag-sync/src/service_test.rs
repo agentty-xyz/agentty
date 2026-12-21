@@ -1034,6 +1034,113 @@ async fn the_context_cuts_each_group_and_counts_what_it_left_out() -> TestResult
     Ok(())
 }
 
+#[tokio::test]
+async fn the_context_lists_the_callers_own_stale_tasks_to_resume() -> TestResult {
+    // Arrange: each account holds a task that went stale, and one that is
+    // still active
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    for title in ["Mine", "Theirs", "Mine again", "Their live one", "Free"] {
+        service
+            .create_task_as_administrator(&own(PROJECT_KEY)?, &admin_task(title))
+            .await?;
+    }
+    service
+        .claim_task(project, &octocat(), 3, Some("studio"), false, None)
+        .await?;
+    service
+        .claim_task(project, &octocat(), 1, Some("laptop"), false, None)
+        .await?;
+    service
+        .claim_task(project, &hubot(), 2, Some("desk"), false, None)
+        .await?;
+    harness.clock.advance(STALE_AFTER_MS + 1);
+    service
+        .claim_task(project, &hubot(), 4, None, false, None)
+        .await?;
+    let numbers = |tasks: &[TaskSummary]| -> Vec<(u64, TaskState)> {
+        tasks.iter().map(|task| (task.number, task.state)).collect()
+    };
+
+    // Act
+    let octocat_context = service.context(project, "octocat").await?;
+    let hubot_context = service.context(project, "HUBOT").await?;
+    let stranger_context = service.context(project, "nobody").await?;
+
+    // Assert: the owner resumes its own, in number order, and leaves the
+    // other account's stale task and live claim under in progress
+    assert_eq!(
+        numbers(&octocat_context.resume),
+        [(1, TaskState::Stale), (3, TaskState::Stale)]
+    );
+    assert_eq!(
+        numbers(&octocat_context.board.in_progress),
+        [(2, TaskState::Stale), (4, TaskState::InProgress)]
+    );
+    assert_eq!(octocat_context.more_resume, 0);
+    assert_eq!(
+        octocat_context.resume[0]
+            .holder
+            .as_ref()
+            .and_then(|holder| holder.session.as_deref()),
+        Some("laptop")
+    );
+    assert_eq!(
+        numbers(&hubot_context.resume),
+        [(2, TaskState::Stale)],
+        "the login matches in any case, and only the account's own stale task counts"
+    );
+    assert_eq!(
+        numbers(&hubot_context.board.in_progress),
+        [
+            (1, TaskState::Stale),
+            (3, TaskState::Stale),
+            (4, TaskState::InProgress)
+        ]
+    );
+    assert_eq!(stranger_context.resume, Vec::new());
+    assert_eq!(stranger_context.board.in_progress.len(), 4);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_context_cuts_the_tasks_to_resume_and_counts_what_it_left_out() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let stale = CONTEXT_GROUP_ROWS + 2;
+    for index in 0..stale {
+        service
+            .create_task_as_administrator(&own(PROJECT_KEY)?, &admin_task(&format!("Task {index}")))
+            .await?;
+        service
+            .claim_task(
+                project,
+                &octocat(),
+                u64::try_from(index + 1).unwrap_or_default(),
+                None,
+                false,
+                None,
+            )
+            .await?;
+    }
+    harness.clock.advance(STALE_AFTER_MS + 1);
+
+    // Act
+    let context = service.context(project, "octocat").await?;
+
+    // Assert
+    assert_eq!(context.resume.len(), CONTEXT_GROUP_ROWS);
+    assert_eq!(context.more_resume, 2);
+    assert_eq!(context.board.in_progress, Vec::new());
+    assert_eq!(context.more_in_progress, 0);
+
+    Ok(())
+}
+
 #[test]
 fn a_ready_task_the_roadmap_did_not_read_sorts_after_the_others() {
     // Arrange: #9 was created after the roadmap was read
