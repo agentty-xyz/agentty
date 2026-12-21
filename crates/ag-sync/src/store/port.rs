@@ -13,6 +13,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue;
 use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
 use ag_sync_types::worker::WorkerReport;
@@ -1209,6 +1210,74 @@ pub trait Store: Send + Sync {
         actor: &Account,
         at_ms: u64,
     ) -> Result<(), SyncError>;
+
+    /// Returns the project's review schedules, ordered by lens as
+    /// [`ag_sync_types::review::Lens::ALL`] lists them, in one read. A member
+    /// may read them.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn review_schedules(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<ReviewSchedule>, SyncError>;
+
+    /// Sets the review schedule of its lens as `actor` at `at_ms`, under the
+    /// project's lock, as [`crate::domain::review::set`] decides, replacing
+    /// the one before and appending `review_schedule_set`, which names the
+    /// schedule's milestone. The time the next review is due is the one the
+    /// replaced schedule held, and none for a new schedule, which is due at
+    /// once. Setting the schedule the project keeps changes nothing and
+    /// appends nothing. Returns the schedule the project keeps.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `Invalid` naming the
+    /// field, `MilestoneNotFound`, or `MilestoneClosed`.
+    async fn set_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        schedule: &Schedule,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<ReviewSchedule, SyncError>;
+
+    /// Removes the review schedule of `lens` as `actor` at `at_ms`, under the
+    /// project's lock, as [`crate::domain::review::remove`] decides: it
+    /// deletes the schedule and appends `review_schedule_removed`, which
+    /// names the milestone that was its home. Removing a lens that has none
+    /// changes nothing and appends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `NotOwner`.
+    async fn remove_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError>;
+
+    /// Applies the preset as `actor` at `at_ms`, under the project's lock, as
+    /// [`crate::domain::review::apply_preset`] decides: it adds the agreed
+    /// schedule of each lens the project keeps none of, with `milestone` as
+    /// its home, and appends one `review_schedule_set` for each. A lens the
+    /// project scheduled keeps its schedule. Returns every schedule the
+    /// project keeps, ordered by lens.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `MilestoneNotFound`, or
+    /// `MilestoneClosed`.
+    async fn apply_review_preset(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Vec<ReviewSchedule>, SyncError>;
 
     /// Takes the oldest `submitted` idea of every project, by submission
     /// time, then project key, then identifier, for a planner run at

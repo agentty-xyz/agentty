@@ -6,8 +6,8 @@ use crate::limit::{
 };
 use crate::model::TaskKind;
 use crate::review::{
-    Commit, Finding, Lens, Outcome, ReviewRecord, ReviewTask, Schedule, Severity, check_finish,
-    check_schedule, is_due, next_due, preset,
+    Commit, Finding, Lens, Outcome, ReviewRecord, ReviewSchedule, ReviewTask, Schedule,
+    ScheduleEdit, Severity, check_finish, check_schedule, is_due, next_due, preset, sort,
 };
 
 /// Result type for tests.
@@ -639,6 +639,111 @@ fn a_review_task_serializes_to_exact_bytes() -> TestResult {
         bytes,
         r#"{"lens":"delivery","since_seq":7,"since_ms":9,"time_box_hours":2}"#
     );
+
+    Ok(())
+}
+
+#[test]
+fn schedules_are_sorted_by_the_order_of_the_lenses() {
+    // Arrange
+    let kept = |lens| ReviewSchedule {
+        schedule: Schedule { lens, ..schedule() },
+        updated_at_ms: 7,
+        updated_by: "octocat".to_owned(),
+    };
+    let mut schedules = vec![
+        kept(Lens::Delivery),
+        kept(Lens::Board),
+        kept(Lens::Structure),
+    ];
+
+    // Act
+    sort(&mut schedules);
+
+    // Assert
+    let lenses: Vec<Lens> = schedules.iter().map(|kept| kept.schedule.lens).collect();
+    assert_eq!(lenses, [Lens::Board, Lens::Structure, Lens::Delivery]);
+}
+
+#[test]
+fn an_edit_changes_the_fields_it_names_of_the_schedule_a_lens_has() {
+    // Arrange
+    let current = schedule();
+    let edit = ScheduleEdit {
+        enabled: Some(false),
+        every_days: Some(30),
+        milestone: Some(9),
+        on_dependency_change: Some(true),
+        scope: Some("Secrets".to_owned()),
+        time_box_hours: Some(2),
+    };
+
+    // Act
+    let all = edit.apply(Lens::Security, Some(&current));
+    let none = ScheduleEdit::default().apply(Lens::Security, Some(&current));
+
+    // Assert
+    assert_eq!(
+        all,
+        Ok(Schedule {
+            enabled: false,
+            every_days: 30,
+            milestone: 9,
+            on_dependency_change: true,
+            scope: "Secrets".to_owned(),
+            time_box_hours: 2,
+            ..current
+        })
+    );
+    assert_eq!(none, Ok(current));
+}
+
+#[test]
+fn an_edit_of_a_lens_without_a_schedule_starts_from_its_preset() {
+    // Arrange
+    let edit = ScheduleEdit {
+        every_days: Some(7),
+        milestone: Some(4),
+        ..ScheduleEdit::default()
+    };
+
+    // Act
+    let started = edit.apply(Lens::Security, None);
+    let without_milestone = ScheduleEdit::default().apply(Lens::Docs, None);
+
+    // Assert
+    assert_eq!(
+        started,
+        Ok(Schedule {
+            every_days: 7,
+            ..Lens::Security.preset().schedule(4)
+        })
+    );
+    assert_eq!(
+        without_milestone,
+        Err(
+            "milestone must be set: the docs lens has no schedule yet, so name the milestone that \
+             holds its reviews"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn an_edit_serializes_only_the_fields_it_names() -> TestResult {
+    // Arrange
+    let edit = ScheduleEdit {
+        every_days: Some(7),
+        ..ScheduleEdit::default()
+    };
+
+    // Act
+    let json = serde_json::to_string(&edit)?;
+    let read: ScheduleEdit = serde_json::from_str("{}")?;
+
+    // Assert
+    assert_eq!(json, r#"{"every_days":7}"#);
+    assert_eq!(read, ScheduleEdit::default());
 
     Ok(())
 }

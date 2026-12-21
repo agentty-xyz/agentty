@@ -21,6 +21,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::review::{self as schedules, Lens, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use ag_sync_types::worker::WorkerReport;
@@ -54,7 +55,7 @@ use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, guard, idea, repository, roadmap};
+use crate::domain::{checkpoint, decision, guard, idea, repository, review, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
@@ -1009,6 +1010,113 @@ impl Store for MemoryStore {
         }
 
         Ok(())
+    }
+
+    async fn review_schedules(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.review_schedules.clone())
+    }
+
+    async fn set_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        schedule: &Schedule,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<ReviewSchedule, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let current = ledger.review_schedule_of(schedule.lens).cloned();
+        let set = review::set(
+            role,
+            (schedule, ledger.milestone(schedule.milestone)),
+            current.as_ref(),
+            (actor, at_ms),
+        )?;
+        if let Some(body) = set.body {
+            ledger.keep_review_schedule(set.schedule.clone());
+            ledger.append(
+                Subject::milestone(set.schedule.schedule.milestone),
+                EventKind::ReviewScheduleSet,
+                actor,
+                None,
+                Some(body),
+                at_ms,
+            );
+        }
+
+        Ok(set.schedule)
+    }
+
+    async fn remove_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let removal = review::remove(role, ledger.review_schedule_of(lens))?;
+        if let Some(removal) = removal {
+            ledger
+                .review_schedules
+                .retain(|kept| kept.schedule.lens != lens);
+            ledger.append(
+                Subject::milestone(removal.milestone),
+                EventKind::ReviewScheduleRemoved,
+                actor,
+                None,
+                Some(removal.body),
+                at_ms,
+            );
+        }
+
+        Ok(())
+    }
+
+    async fn apply_review_preset(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let added = review::apply_preset(
+            role,
+            (milestone, ledger.milestone(milestone)),
+            &ledger.review_schedules,
+            (actor, at_ms),
+        )?;
+        for schedule in added {
+            let lens = schedule.schedule.lens;
+            ledger.keep_review_schedule(schedule);
+            ledger.append(
+                Subject::milestone(milestone),
+                EventKind::ReviewScheduleSet,
+                actor,
+                None,
+                Some(lens.as_str().to_owned()),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.review_schedules.clone())
     }
 
     async fn submit_idea(
@@ -2398,6 +2506,7 @@ impl State {
             links: HashMap::new(),
             events: Vec::new(),
             ideas: Vec::new(),
+            review_schedules: Vec::new(),
             runs: BTreeMap::new(),
             invitations: Vec::new(),
             members: BTreeMap::from([(
@@ -2498,6 +2607,8 @@ pub(super) struct Ledger {
     pub(super) claims: HashMap<u64, LiveClaim>,
     /// Its standing decisions, ordered by topic.
     pub(super) decisions: Vec<StandingDecision>,
+    /// Its review schedules, ordered by lens.
+    pub(super) review_schedules: Vec<ReviewSchedule>,
     /// Every task's dependencies.
     pub(super) dependencies: BTreeSet<Edge>,
     /// The vectors of the tasks that have one, by number, each with the
@@ -2683,6 +2794,22 @@ impl Ledger {
                 at_ms,
             );
         }
+    }
+
+    /// Keeps `schedule` as the project's schedule of its lens, replacing the
+    /// one before, and keeps the schedules ordered by lens.
+    fn keep_review_schedule(&mut self, schedule: ReviewSchedule) {
+        self.review_schedules
+            .retain(|kept| kept.schedule.lens != schedule.schedule.lens);
+        self.review_schedules.push(schedule);
+        schedules::sort(&mut self.review_schedules);
+    }
+
+    /// Returns the project's review schedule of `lens`, if it keeps one.
+    fn review_schedule_of(&self, lens: Lens) -> Option<&ReviewSchedule> {
+        self.review_schedules
+            .iter()
+            .find(|kept| kept.schedule.lens == lens)
     }
 
     /// Returns the standing decision of `topic`, if the project keeps one.
@@ -2947,7 +3074,9 @@ impl Ledger {
             .iter()
             .find(|task| task.number == number)?
             .milestone;
-        let closure = milestone::automatic_closure(self.milestone(milestone)?, &self.tasks)?;
+        let scheduled = review::is_home(&self.review_schedules, milestone);
+        let closure =
+            milestone::automatic_closure(self.milestone(milestone)?, &self.tasks, scheduled)?;
         let stored = self.existing_milestone_mut(milestone).ok()?;
         stored.status = closure.status;
         stored.closed_at_ms = Some(at_ms);

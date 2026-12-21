@@ -10,6 +10,7 @@ use ag_sync_types::model::{
     TaskCounts, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
 use ag_sync_types::proposal::Proposal;
+use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
 use ag_sync_types::spike::Draft;
 use ag_sync_types::worker::{NoSlots, Worker};
 use serde::{Deserialize, Serialize};
@@ -772,6 +773,35 @@ pub struct SetStandingDecision {
 pub struct StandingDecisions {
     /// The decisions, at most one per topic.
     pub decisions: Vec<StandingDecision>,
+}
+
+/// Sets or edits the review schedule of a lens, for the project's owner.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SetReviewSchedule {
+    /// The person who sets it, whom the event and `updated_by` name.
+    pub actor: Actor,
+    /// What to change; a field left out keeps the schedule's value, or the
+    /// lens's preset for a lens with no schedule yet.
+    #[serde(default)]
+    pub edit: ScheduleEdit,
+}
+
+/// Applies the preset of review schedules, for the project's owner.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ApplyReviewPreset {
+    /// The person who applies it, whom the events and `updated_by` name.
+    pub actor: Actor,
+    /// The number of the open milestone that holds the review tasks of every
+    /// lens the preset adds.
+    pub milestone: u64,
+}
+
+/// The review schedules a project keeps, ordered by lens as
+/// [`ag_sync_types::review::Lens::ALL`] lists them.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReviewSchedules {
+    /// The schedules, at most one per lens.
+    pub schedules: Vec<ReviewSchedule>,
 }
 
 /// Takes an idea for the project. It answers [`IdeaTaken`] at once and calls

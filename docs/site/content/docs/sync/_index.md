@@ -24,7 +24,7 @@ Three packages make up Sync:
 ```mermaid
 flowchart LR
     Agent["Agent client"] -->|"MCP and a bearer token"| Endpoint["/mcp endpoint"]
-    Operator["Operator"] -->|"sync-server member, token, project, idea, decision"| Service
+    Operator["Operator"] -->|"sync-server member, token, project, idea, decision, review"| Service
     Endpoint --> Service["Service and rules"]
     Service --> Store[("Store: memory, SQLite, or Postgres")]
     Embedding["Embedding worker"] --> Store
@@ -63,6 +63,8 @@ to an agent calling its tools, and [Deploy Sync to Fly.io](@/docs/sync/fly.md) h
 - [Search and Embeddings](@/docs/sync/search.md): the duplicate guard, `search_tasks`,
   and the embedding models.
 - [Ideas and the Planner](@/docs/sync/planner.md): turning an idea into a proposal.
+- [Project Health Review Schedules](@/docs/sync/reviews.md): how often each lens of a
+  project's health is reviewed.
 - [Stores](@/docs/sync/stores.md): memory, SQLite, and Postgres.
 - [Members, Tokens, and Operator Commands](@/docs/sync/administration.md): the
   `sync-server` commands that manage the roster.

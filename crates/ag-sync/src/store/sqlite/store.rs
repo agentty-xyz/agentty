@@ -12,6 +12,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
 use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
@@ -505,6 +506,63 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             revoke_decision(project, topic, actor, at_ms)
+        )
+    }
+
+    async fn review_schedules(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            review_schedules(project)
+        )
+    }
+
+    async fn set_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        schedule: &Schedule,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<ReviewSchedule, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            set_review_schedule(project, schedule, actor, at_ms)
+        )
+    }
+
+    async fn remove_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            remove_review_schedule(project, lens, actor, at_ms)
+        )
+    }
+
+    async fn apply_review_preset(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            apply_review_preset(project, milestone, actor, at_ms)
         )
     }
 

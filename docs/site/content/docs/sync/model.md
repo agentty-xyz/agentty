@@ -90,12 +90,13 @@ work is for and where a new task belongs. It is named `M3`, by a number that cou
   the body `Closed automatically: its last open task closed.` It reads its criteria as
   confirmed when it has some and every done task that has criteria confirmed its own.
   The answer of `finish_task` or `cancel_task` says that it closed. A milestone with no
-  task never closes on its own, `close_milestone` still closes one by hand, and
-  `reopen_milestone` opens one again for a follow-up. Each automatic close queues one
-  notice for the project's owner through the host's notifier, which a host without one
-  never sends and which the host delivers with its own settings and retries; a milestone
-  reopened before the notice goes out ends it without a call, and a later close sends
-  its own.
+  task never closes on its own, nor does one that an enabled
+  [review schedule](@/docs/sync/reviews.md#sync-reviews-home) names as its home,
+  `close_milestone` still closes one by hand, and `reopen_milestone` opens one again for
+  a follow-up. Each automatic close queues one notice for the project's owner through
+  the host's notifier, which a host without one never sends and which the host delivers
+  with its own settings and retries; a milestone reopened before the notice goes out
+  ends it without a call, and a later close sends its own.
 
 ## Tasks
 
@@ -450,14 +451,14 @@ carries the figures as `health`: `level`, `stale_claims`, `oldest_block_age_ms`,
 
 <a id="sync-model-events"></a>
 
-Every change of a project's tasks, milestones, repositories, decisions, or ideas appends
-one event to the project's log, in the same step as the change. Events are never edited
-or deleted. An event has a `seq` that counts from 1 inside the project without gaps, a
-`kind` such as `task_created`, `task_claimed`, `note_added`, or `task_finished`, the
-actor's login, the session label when there is one, the time, and a `body` of up to
-2,000<!--=NOTE_MAX_CHARS--> characters. `list_changes` reads the events after a `seq`,
-so a session sees what others did since it last looked. A task's history is the events
-that name it.
+Every change of a project's tasks, milestones, repositories, decisions, review
+schedules, or ideas appends one event to the project's log, in the same step as the
+change. Events are never edited or deleted. An event has a `seq` that counts from 1
+inside the project without gaps, a `kind` such as `task_created`, `task_claimed`,
+`note_added`, or `task_finished`, the actor's login, the session label when there is
+one, the time, and a `body` of up to 2,000<!--=NOTE_MAX_CHARS--> characters.
+`list_changes` reads the events after a `seq`, so a session sees what others did since
+it last looked. A task's history is the events that name it.
 
 ## Text
 

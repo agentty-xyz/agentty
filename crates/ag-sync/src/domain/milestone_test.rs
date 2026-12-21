@@ -723,8 +723,8 @@ fn a_milestone_closes_by_itself_once_none_of_its_tasks_is_open() {
     let only_canceled = [filed(1, 1, TaskStatus::Canceled), elsewhere];
 
     // Act
-    let done = automatic_closure(&milestone, &done_and_canceled);
-    let canceled = automatic_closure(&milestone, &only_canceled);
+    let done = automatic_closure(&milestone, &done_and_canceled, false);
+    let canceled = automatic_closure(&milestone, &only_canceled, false);
 
     // Assert
     assert_eq!(
@@ -755,14 +755,30 @@ fn a_milestone_with_an_open_task_no_task_or_a_closed_state_never_closes_by_itsel
     let with_open = automatic_closure(
         &milestone,
         &[finished.clone(), filed(2, 1, TaskStatus::Open)],
+        false,
     );
-    let without = automatic_closure(&milestone, &[filed(3, 2, TaskStatus::Done)]);
-    let closed = automatic_closure(&closed(1, MilestoneStatus::Done), &[finished]);
+    let without = automatic_closure(&milestone, &[filed(3, 2, TaskStatus::Done)], false);
+    let closed = automatic_closure(&closed(1, MilestoneStatus::Done), &[finished], false);
 
     // Assert
     assert_eq!(with_open, None);
     assert_eq!(without, None);
     assert_eq!(closed, None);
+}
+
+#[test]
+fn a_milestone_that_is_the_home_of_a_schedule_never_closes_by_itself() {
+    // Arrange
+    let milestone = open(1, "Reviews", "Goal");
+    let tasks = [filed(1, 1, TaskStatus::Done)];
+
+    // Act
+    let scheduled = automatic_closure(&milestone, &tasks, true);
+    let unscheduled = automatic_closure(&milestone, &tasks, false);
+
+    // Assert
+    assert_eq!(scheduled, None);
+    assert!(unscheduled.is_some());
 }
 
 #[test]
@@ -789,10 +805,11 @@ fn a_done_milestone_counts_its_criteria_confirmed_when_each_task_with_criteria_c
     let all = automatic_closure(
         &milestone,
         &[confirmed.clone(), bare.clone(), canceled.clone()],
+        false,
     );
-    let lacking = automatic_closure(&milestone, &[confirmed, unconfirmed, bare.clone()]);
-    let none_of_its_own = automatic_closure(&open(1, "Ship", "Goal"), &[bare]);
-    let only_canceled = automatic_closure(&milestone, &[canceled]);
+    let lacking = automatic_closure(&milestone, &[confirmed, unconfirmed, bare.clone()], false);
+    let none_of_its_own = automatic_closure(&open(1, "Ship", "Goal"), &[bare], false);
+    let only_canceled = automatic_closure(&milestone, &[canceled], false);
 
     // Assert
     assert_eq!(all.map(|closure| closure.criteria_confirmed), Some(true));

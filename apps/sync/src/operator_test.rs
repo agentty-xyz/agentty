@@ -15,6 +15,7 @@ use ag_sync::store::sqlite::SqliteStore;
 use ag_sync_types::human_input::{Forecast, Level};
 use ag_sync_types::model::TaskKind;
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use serde_json::Value;
 use sqlx::Connection;
 use tempfile::TempDir;
@@ -23,6 +24,7 @@ use tokio::sync::Notify;
 use crate::admin::{Action, run};
 use crate::config::{
     DecisionCommand, IdeaCommand, MemberCommand, ProjectCommand, ProjectMemberCommand,
+    ReviewCommand,
 };
 use crate::operator::{self, Operator};
 use crate::serve::StoreChoice;
@@ -91,6 +93,11 @@ impl Fixture {
 
     async fn decision(&self, command: DecisionCommand) -> Result<String, String> {
         self.run(Action::Operator(operator::Action::Decision(command), false))
+            .await
+    }
+
+    async fn review(&self, command: ReviewCommand) -> Result<String, String> {
+        self.run(Action::Operator(operator::Action::Review(command), false))
             .await
     }
 
@@ -806,6 +813,108 @@ async fn standing_decisions_are_set_listed_and_revoked() {
         missing,
         Err("no project of a member has that key".to_owned())
     );
+}
+
+#[tokio::test]
+async fn review_schedules_are_set_listed_removed_and_preset() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.acme().await;
+    let set = |lens: &str, every_days: Option<u64>, milestone: Option<u64>| ReviewCommand::Set {
+        project: "acme".to_owned(),
+        lens: lens.to_owned(),
+        enabled: None,
+        every_days,
+        milestone,
+        on_dependency_change: None,
+        scope: Some("Advisories\nand secrets".to_owned()),
+        time_box_hours: None,
+    };
+    let list = || ReviewCommand::List {
+        project: "acme".to_owned(),
+    };
+
+    // Act
+    let empty = fixture.review(list()).await;
+    let without_milestone = fixture.review(set("security", None, None)).await;
+    let security = fixture.review(set("security", Some(7), Some(1))).await;
+    let docs = fixture.review(set("docs", None, Some(1))).await;
+    let listed = fixture.review(list()).await;
+    let removed = fixture
+        .review(ReviewCommand::Remove {
+            project: "acme".to_owned(),
+            lens: "docs".to_owned(),
+        })
+        .await;
+    let preset = fixture
+        .review(ReviewCommand::Preset {
+            project: "acme".to_owned(),
+            milestone: 1,
+        })
+        .await;
+    let json = fixture.json(operator::Action::Review(list())).await;
+    let unknown = fixture.review(set("speed", None, Some(1))).await;
+    let missing = fixture
+        .review(ReviewCommand::List {
+            project: "beta".to_owned(),
+        })
+        .await;
+
+    // Assert
+    assert_eq!(empty, Ok(String::new()));
+    assert!(without_milestone.is_err_and(|error| error.starts_with("milestone must be set")));
+    assert_eq!(
+        security,
+        Ok("security\ton\t7\t4\tM1\t-\tAdvisories and secrets\n".to_owned())
+    );
+    assert_eq!(
+        docs,
+        Ok("docs\ton\t30\t2\tM1\t-\tAdvisories and secrets\n".to_owned())
+    );
+    assert_eq!(
+        listed,
+        Ok("security\ton\t7\t4\tM1\t-\tAdvisories and \
+            secrets\ndocs\ton\t30\t2\tM1\t-\tAdvisories and secrets\n"
+            .to_owned())
+    );
+    assert_eq!(removed, Ok(String::new()));
+    let preset = preset.expect("the preset applies");
+    assert_eq!(preset.lines().count(), 6);
+    assert!(preset.starts_with("board\ton\t1\t1\tM1\t-\t"));
+    assert_eq!(json.as_array().map(Vec::len), Some(6));
+    assert_eq!(json[1]["schedule"]["lens"], "security");
+    assert_eq!(json[1]["schedule"]["every_days"], 7);
+    assert!(unknown.is_err_and(|error| error.starts_with("lens must be one of")));
+    assert_eq!(
+        missing,
+        Err("no project of a member has that key".to_owned())
+    );
+}
+
+#[test]
+fn a_schedule_line_says_when_the_next_review_is_due() {
+    // Arrange
+    let kept = ReviewSchedule {
+        schedule: Schedule {
+            enabled: false,
+            every_days: 30,
+            lens: Lens::Docs,
+            milestone: 2,
+            next_due_at_ms: Some(1_234),
+            on_dependency_change: false,
+            scope: "Documents".to_owned(),
+            time_box_hours: 2,
+        },
+        updated_at_ms: 5,
+        updated_by: "alice".to_owned(),
+    };
+    let mut line = Vec::new();
+
+    // Act
+    operator::schedule_line(&mut line, &kept).expect("a vector takes the line");
+
+    // Assert
+    assert_eq!(line, b"docs\toff\t30\t2\tM2\t1234\tDocuments\n");
 }
 
 /// A writer that refuses everything, like a closed pipe.

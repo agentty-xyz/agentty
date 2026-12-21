@@ -7,6 +7,7 @@ use ag_sync_types::human_input::Topic;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
 use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
@@ -294,6 +295,43 @@ impl Store for FailingStore {
         _actor: &Account,
         _at_ms: u64,
     ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn review_schedules(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_review_schedule(
+        &self,
+        _project: &ProjectAccess,
+        _schedule: &Schedule,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<ReviewSchedule, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn remove_review_schedule(
+        &self,
+        _project: &ProjectAccess,
+        _lens: Lens,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn apply_review_preset(
+        &self,
+        _project: &ProjectAccess,
+        _milestone: u64,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
         Err(unavailable())
     }
 

@@ -1,9 +1,10 @@
-//! The operator's commands for projects, their ideas, and their standing
-//! decisions. With no web pages, the operator acts as the owner of a project:
-//! the owner is the member of the roster whose project carries the key, so a
-//! command names the project and never the owner. Each command finds the
-//! project, calls the use cases of the core, and prints the answer; the rules
-//! of projects, proposals, and decisions live in the core.
+//! The operator's commands for projects, their ideas, their standing
+//! decisions, and their review schedules. With no web pages, the operator acts
+//! as the owner of a project: the owner is the member of the roster whose
+//! project carries the key, so a command names the project and never the owner.
+//! Each command finds the project, calls the use cases of the core, and prints
+//! the answer; the rules of projects, proposals, decisions, and schedules live
+//! in the core.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -11,8 +12,9 @@ use std::io::Write;
 
 use ag_sync::BoxError;
 use ag_sync::body::{
-    AcceptIdea, ChangeProjectRepositories, CreateProject, IdeaAccepted, InviteMember,
-    ProjectMember, RejectIdea, RelatedReason, SetStandingDecision, TaskAction,
+    AcceptIdea, ApplyReviewPreset, ChangeProjectRepositories, CreateProject, IdeaAccepted,
+    InviteMember, ProjectMember, RejectIdea, RelatedReason, SetReviewSchedule, SetStandingDecision,
+    TaskAction,
 };
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectKey};
 use ag_sync::domain::refusal::{Refusal, SyncError};
@@ -22,10 +24,13 @@ use ag_sync::service::SyncService;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{self, Actor, MemberRole, StandingDecision};
 use ag_sync_types::proposal::ProposedMilestone;
+use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
 use serde::Serialize;
 
 use crate::admin::{Refused, reason};
-use crate::config::{DecisionCommand, IdeaCommand, ProjectCommand, ProjectMemberCommand};
+use crate::config::{
+    DecisionCommand, IdeaCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand,
+};
 
 /// What the operator asked for about a project.
 pub(crate) enum Action {
@@ -35,6 +40,8 @@ pub(crate) enum Action {
     Idea(IdeaCommand),
     /// A command about projects.
     Project(ProjectCommand),
+    /// A command about review schedules.
+    Review(ReviewCommand),
 }
 
 /// A project with the login of its owner, as a command prints it.
@@ -107,6 +114,7 @@ pub(crate) async fn execute(
         Action::Project(command) => operator.project(command, out).await,
         Action::Idea(command) => operator.idea(command, out).await,
         Action::Decision(command) => operator.decision(command, out).await,
+        Action::Review(command) => operator.review(command, out).await,
     }
 }
 
@@ -382,6 +390,93 @@ impl Operator<'_> {
         }
     }
 
+    /// Runs a command about the review schedules of a project.
+    async fn review(&self, command: ReviewCommand, out: &mut dyn Write) -> Result<(), BoxError> {
+        match command {
+            ReviewCommand::List { project } => {
+                let owned = self.find(&project).await?;
+                let listed = self
+                    .service
+                    .review_schedules(&owned.access)
+                    .await
+                    .map_err(reason)?;
+
+                self.print(out, &listed.schedules, |out, schedules| {
+                    schedules
+                        .iter()
+                        .try_for_each(|schedule| schedule_line(out, schedule))
+                })
+            }
+            ReviewCommand::Set {
+                project,
+                lens,
+                enabled,
+                every_days,
+                milestone,
+                on_dependency_change,
+                scope,
+                time_box_hours,
+            } => {
+                let owned = self.find(&project).await?;
+                let schedule = self
+                    .service
+                    .set_review_schedule(
+                        &owned.access,
+                        &lens,
+                        &SetReviewSchedule {
+                            actor: owned.actor(),
+                            edit: ScheduleEdit {
+                                enabled,
+                                every_days,
+                                milestone,
+                                on_dependency_change,
+                                scope,
+                                time_box_hours,
+                            },
+                        },
+                    )
+                    .await
+                    .map_err(reason)?;
+
+                self.print(out, &schedule, schedule_line)
+            }
+            ReviewCommand::Remove { project, lens } => {
+                let owned = self.find(&project).await?;
+
+                self.service
+                    .remove_review_schedule(
+                        &owned.access,
+                        &lens,
+                        &TaskAction {
+                            actor: owned.actor(),
+                        },
+                    )
+                    .await
+                    .map_err(reason)
+            }
+            ReviewCommand::Preset { project, milestone } => {
+                let owned = self.find(&project).await?;
+                let kept = self
+                    .service
+                    .apply_review_preset(
+                        &owned.access,
+                        &ApplyReviewPreset {
+                            actor: owned.actor(),
+                            milestone,
+                        },
+                    )
+                    .await
+                    .map_err(reason)?;
+
+                self.print(out, &kept.schedules, |out, schedules| {
+                    schedules
+                        .iter()
+                        .try_for_each(|schedule| schedule_line(out, schedule))
+                })
+            }
+        }
+    }
+
     /// Takes `invitee`, which just joined the project `owned`, out of it
     /// again when it left the roster meanwhile: the roster refuses to remove
     /// a member that belongs to a project, but not one that is about to join.
@@ -552,6 +647,28 @@ fn decision_line(out: &mut dyn Write, decision: &StandingDecision) -> std::io::R
         decision.topic.as_str(),
         one_line(&decision.set_by),
         one_line(&decision.text)
+    )
+}
+
+/// Writes the line of a review schedule: lens, `on` or `off`, days between
+/// reviews, time box in hours, home milestone, when the next review is due
+/// (`-` before the first), and its scope.
+fn schedule_line(out: &mut dyn Write, kept: &ReviewSchedule) -> std::io::Result<()> {
+    let schedule = &kept.schedule;
+    let due = schedule
+        .next_due_at_ms
+        .map_or_else(|| "-".to_owned(), |due| due.to_string());
+
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}\tM{}\t{}\t{}",
+        schedule.lens.as_str(),
+        if schedule.enabled { "on" } else { "off" },
+        schedule.every_days,
+        schedule.time_box_hours,
+        schedule.milestone,
+        due,
+        one_line(&schedule.scope)
     )
 }
 

@@ -18,6 +18,7 @@ use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
     SpikeOutcome, StandingDecision, TaskKind, TaskLink,
 };
+use ag_sync_types::review::{Lens, ReviewSchedule};
 use ag_sync_types::roadmap::Unmet;
 use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
@@ -317,7 +318,8 @@ impl Ledger {
         let milestone = self.entry(number).await?.task.milestone;
         let found = self.milestone(milestone).await?;
         let tasks = record::milestone_tasks(&mut self.transaction, self.project, milestone).await?;
-        let Some(closure) = milestone::automatic_closure(&found, &tasks) else {
+        let scheduled = self.is_review_home(milestone).await?;
+        let Some(closure) = milestone::automatic_closure(&found, &tasks, scheduled) else {
             return Ok(None);
         };
         self.store_milestone_status(
@@ -1149,6 +1151,81 @@ impl Ledger {
             .await?;
 
         Ok(())
+    }
+
+    /// Returns the project's review schedules, ordered by lens.
+    pub(crate) async fn review_schedules(&mut self) -> Result<Vec<ReviewSchedule>, SyncError> {
+        record::review_schedules(&mut self.transaction, self.project).await
+    }
+
+    /// Returns the project's review schedule of `lens`, if it keeps one.
+    pub(crate) async fn review_schedule(
+        &mut self,
+        lens: Lens,
+    ) -> Result<Option<ReviewSchedule>, SyncError> {
+        record::review_schedule(&mut self.transaction, self.project, lens).await
+    }
+
+    /// Stores `kept` as the project's review schedule of its lens, replacing
+    /// the one before.
+    pub(crate) async fn store_review_schedule(
+        &mut self,
+        kept: &ReviewSchedule,
+    ) -> Result<(), SyncError> {
+        let schedule = &kept.schedule;
+        sqlx::query(
+            "INSERT INTO review_schedules (project_id, lens, enabled, every_days, \
+             on_dependency_change, time_box_hours, scope, milestone_id, next_due_at_ms, \
+             updated_by, updated_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, (SELECT id FROM \
+             milestones WHERE project_id = $1 AND number = $8), $9, $10, $11) ON CONFLICT \
+             (project_id, lens) DO UPDATE SET enabled = EXCLUDED.enabled, every_days = \
+             EXCLUDED.every_days, on_dependency_change = EXCLUDED.on_dependency_change, \
+             time_box_hours = EXCLUDED.time_box_hours, scope = EXCLUDED.scope, milestone_id = \
+             EXCLUDED.milestone_id, next_due_at_ms = EXCLUDED.next_due_at_ms, updated_by = \
+             EXCLUDED.updated_by, updated_at_ms = EXCLUDED.updated_at_ms",
+        )
+        .bind(self.project)
+        .bind(schedule.lens.as_str())
+        .bind(schedule.enabled)
+        .bind(bound(schedule.every_days))
+        .bind(schedule.on_dependency_change)
+        .bind(bound(schedule.time_box_hours))
+        .bind(&schedule.scope)
+        .bind(bound(schedule.milestone))
+        .bind(schedule.next_due_at_ms.map(bound))
+        .bind(&kept.updated_by)
+        .bind(bound(kept.updated_at_ms))
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Deletes the project's review schedule of `lens`.
+    pub(crate) async fn delete_review_schedule(&mut self, lens: Lens) -> Result<(), SyncError> {
+        sqlx::query("DELETE FROM review_schedules WHERE project_id = $1 AND lens = $2")
+            .bind(self.project)
+            .bind(lens.as_str())
+            .execute(&mut *self.transaction)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Returns whether an enabled review schedule of the project names
+    /// milestone `number` as its home, which Sync never closes by itself.
+    async fn is_review_home(&mut self, number: u64) -> Result<bool, SyncError> {
+        let home: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM review_schedules rs JOIN milestones m ON m.project_id = \
+             rs.project_id AND m.id = rs.milestone_id WHERE rs.project_id = $1 AND m.number = $2 \
+             AND rs.enabled)",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .fetch_one(&mut *self.transaction)
+        .await?;
+
+        Ok(home)
     }
 
     /// Returns the project's standing decision of `topic`, if it keeps one.

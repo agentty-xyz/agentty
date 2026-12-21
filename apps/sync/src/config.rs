@@ -105,6 +105,18 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: DecisionCommand,
     },
+    /// Manages the review schedules of a project as its owner.
+    Review {
+        /// Where the schedules are kept.
+        #[command(flatten)]
+        storage: Storage,
+        /// How to print the answer.
+        #[command(flatten)]
+        output: Output,
+        /// What to do with them.
+        #[command(subcommand)]
+        command: ReviewCommand,
+    },
 }
 
 /// How a command that reads or changes a project prints its answer.
@@ -257,6 +269,63 @@ pub(crate) enum DecisionCommand {
         project: String,
         /// The topic.
         topic: String,
+    },
+}
+
+/// What `sync-server review` does. A review schedule says how often a lens of
+/// the project's health is reviewed and in which milestone the review tasks
+/// are filed.
+#[derive(Subcommand)]
+pub(crate) enum ReviewCommand {
+    /// Lists the review schedules of a project, ordered by lens.
+    List {
+        /// The project's key.
+        project: String,
+    },
+    /// Sets or edits the schedule of a lens. A field left out keeps the
+    /// schedule's value, or the lens's preset for a lens with no schedule
+    /// yet, which also needs `--milestone`.
+    Set {
+        /// The project's key.
+        project: String,
+        /// The lens: `board`, `security`, `structure`, `docs`, `design`, or
+        /// `delivery`.
+        lens: String,
+        /// Whether Sync files reviews of the lens.
+        #[arg(long, value_name = "BOOL")]
+        enabled: Option<bool>,
+        /// Days between reviews, 1 to 180.
+        #[arg(long, value_name = "DAYS")]
+        every_days: Option<u64>,
+        /// The number of the open milestone that holds the review tasks.
+        #[arg(long, value_name = "NUMBER")]
+        milestone: Option<u64>,
+        /// Whether a large change of dependencies makes a review due.
+        #[arg(long, value_name = "BOOL")]
+        on_dependency_change: Option<bool>,
+        /// What the review reads and looks for, at most 1000 characters.
+        #[arg(long, value_name = "TEXT")]
+        scope: Option<String>,
+        /// How many whole hours a review may take, 1 to 40.
+        #[arg(long, value_name = "HOURS")]
+        time_box_hours: Option<u64>,
+    },
+    /// Removes the schedule of a lens.
+    Remove {
+        /// The project's key.
+        project: String,
+        /// The lens.
+        lens: String,
+    },
+    /// Adds the agreed schedule of every lens the project has none of, which
+    /// reviews board health daily, security every two weeks, structure and
+    /// documents monthly, and design and delivery quarterly.
+    Preset {
+        /// The project's key.
+        project: String,
+        /// The number of the open milestone that holds the review tasks.
+        #[arg(long, value_name = "NUMBER")]
+        milestone: u64,
     },
 }
 

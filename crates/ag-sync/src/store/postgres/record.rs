@@ -24,6 +24,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink, TaskState,
 };
 use ag_sync_types::proposal::Proposal;
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule, sort as sort_schedules};
 use ag_sync_types::roadmap::{ReadDependency, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use sqlx::postgres::PgRow;
@@ -158,6 +159,57 @@ macro_rules! decision_columns {
 }
 
 pub(crate) use decision_columns;
+
+/// The columns of `review_schedules rs` joined to `milestones m` that
+/// [`review_schedule_of`] reads, up to the filter.
+macro_rules! review_schedules {
+    ($filter:literal) => {
+        concat!(
+            "SELECT rs.lens, rs.enabled, rs.every_days, rs.on_dependency_change, \
+             rs.time_box_hours, rs.scope, m.number AS milestone, rs.next_due_at_ms, \
+             rs.updated_by, rs.updated_at_ms FROM review_schedules rs JOIN milestones m ON \
+             m.project_id = rs.project_id AND m.id = rs.milestone_id ",
+            $filter
+        )
+    };
+}
+
+/// Returns every review schedule of the project whose row is `project`,
+/// ordered by lens.
+pub(crate) async fn review_schedules(
+    connection: &mut PgConnection,
+    project: i64,
+) -> Result<Vec<ReviewSchedule>, SyncError> {
+    let rows = sqlx::query(review_schedules!("WHERE rs.project_id = $1"))
+        .bind(project)
+        .fetch_all(connection)
+        .await?;
+    let mut schedules = rows
+        .iter()
+        .map(review_schedule_of)
+        .collect::<Result<Vec<_>, _>>()?;
+    sort_schedules(&mut schedules);
+
+    Ok(schedules)
+}
+
+/// Returns the review schedule of `lens` of the project whose row is
+/// `project`, if it keeps one.
+pub(crate) async fn review_schedule(
+    connection: &mut PgConnection,
+    project: i64,
+    lens: Lens,
+) -> Result<Option<ReviewSchedule>, SyncError> {
+    let row = sqlx::query(review_schedules!(
+        "WHERE rs.project_id = $1 AND rs.lens = $2"
+    ))
+    .bind(project)
+    .bind(lens.as_str())
+    .fetch_optional(connection)
+    .await?;
+
+    row.as_ref().map(review_schedule_of).transpose()
+}
 
 /// The columns of `ideas i` joined to `projects p` that [`idea_of`] reads.
 macro_rules! idea_columns {
@@ -1395,6 +1447,32 @@ pub(crate) fn decision_of(row: &PgRow) -> Result<StandingDecision, SyncError> {
     })
 }
 
+/// Returns the review schedule a row of `review_schedules` holds, which
+/// [`review_schedules!`] selects.
+fn review_schedule_of(row: &PgRow) -> Result<ReviewSchedule, SyncError> {
+    let lens: String = column(row, "lens")?;
+    let every_days: i64 = column(row, "every_days")?;
+    let time_box_hours: i64 = column(row, "time_box_hours")?;
+    let milestone: i64 = column(row, "milestone")?;
+    let next_due_at_ms: Option<i64> = column(row, "next_due_at_ms")?;
+    let updated_at_ms: i64 = column(row, "updated_at_ms")?;
+
+    Ok(ReviewSchedule {
+        schedule: Schedule {
+            enabled: column(row, "enabled")?,
+            every_days: every_days.cast_unsigned(),
+            lens: Lens::parse(&lens).ok_or_else(undecodable)?,
+            milestone: milestone.cast_unsigned(),
+            next_due_at_ms: next_due_at_ms.map(i64::cast_unsigned),
+            on_dependency_change: column(row, "on_dependency_change")?,
+            scope: column(row, "scope")?,
+            time_box_hours: time_box_hours.cast_unsigned(),
+        },
+        updated_by: column(row, "updated_by")?,
+        updated_at_ms: updated_at_ms.cast_unsigned(),
+    })
+}
+
 /// Returns the topic stored as `name`, its [`Topic::as_str`].
 pub(crate) fn topic_of(name: &str) -> Result<Topic, SyncError> {
     Topic::parse(name).ok_or_else(undecodable)
@@ -1602,6 +1680,9 @@ pub(crate) fn kind_of(text: &str) -> Result<EventKind, SyncError> {
         "idea_failed" => Ok(EventKind::IdeaFailed),
         "idea_accepted" => Ok(EventKind::IdeaAccepted),
         "idea_rejected" => Ok(EventKind::IdeaRejected),
+        "review_schedule_set" => Ok(EventKind::ReviewScheduleSet),
+        "review_schedule_removed" => Ok(EventKind::ReviewScheduleRemoved),
+        "review_recorded" => Ok(EventKind::ReviewRecorded),
         _ => Err(undecodable()),
     }
 }

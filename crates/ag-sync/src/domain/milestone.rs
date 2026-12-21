@@ -505,12 +505,17 @@ pub struct AutomaticClosure {
 /// project as it stands after a task closed, leave none of its own open:
 /// `done` if any of them is done, `canceled` if all were canceled. A milestone
 /// that is closed already, has no task, or still has an open one closes by
-/// itself never.
+/// itself never, and neither does one that is the home of an enabled review
+/// schedule (`scheduled`), which keeps taking review tasks.
 ///
 /// A done milestone counts its criteria as confirmed when it has some and
 /// each of its done tasks that has criteria of its own confirmed them.
-pub fn automatic_closure(milestone: &Milestone, tasks: &[Task]) -> Option<AutomaticClosure> {
-    if !milestone.is_open() {
+pub fn automatic_closure(
+    milestone: &Milestone,
+    tasks: &[Task],
+    scheduled: bool,
+) -> Option<AutomaticClosure> {
+    if scheduled || !milestone.is_open() {
         return None;
     }
     let own: Vec<&Task> = tasks

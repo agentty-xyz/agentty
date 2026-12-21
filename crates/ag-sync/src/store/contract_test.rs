@@ -62,6 +62,8 @@ pub(crate) mod ownership_test;
 pub(crate) mod project_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
+#[path = "contract_test/review_schedule_test.rs"]
+pub(crate) mod review_schedule_test;
 #[path = "contract_test/roadmap_test.rs"]
 pub(crate) mod roadmap_test;
 #[path = "contract_test/roster_test.rs"]
@@ -280,6 +282,12 @@ macro_rules! scenarios {
             repository_test::a_start_files_its_task_in_the_listed_repository_of_its_remote,
             decision_test::the_owner_sets_edits_lists_and_revokes_decisions_and_each_change_is_an_event,
             decision_test::a_decision_refuses_text_outside_its_limits_and_a_topic_a_person_always_answers,
+            review_schedule_test::the_owner_sets_edits_lists_and_removes_schedules_and_each_change_is_an_event,
+            review_schedule_test::a_changed_schedule_keeps_the_time_its_next_review_is_due_and_a_new_one_is_due_at_once,
+            review_schedule_test::the_preset_adds_each_lens_the_project_lacks_with_one_event_each_and_keeps_the_others,
+            review_schedule_test::a_schedule_outside_its_limits_is_refused_and_one_at_its_limits_is_kept,
+            review_schedule_test::a_schedule_or_preset_on_a_milestone_that_cannot_be_its_home_is_refused,
+            review_schedule_test::a_milestone_that_is_the_home_of_an_enabled_schedule_stays_open_when_its_last_task_closes,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,
@@ -324,6 +332,7 @@ macro_rules! joinable_scenarios {
             member_test::a_member_starts_work_in_a_joined_project,
             repository_test::only_the_owner_changes_the_repositories,
             decision_test::only_the_owner_changes_the_decisions_and_every_member_lists_them,
+            review_schedule_test::only_the_owner_changes_the_review_schedules_and_every_member_lists_them,
             idea_decision_test::only_the_owner_decides_and_a_member_is_refused_before_anything_else,
         }
     };

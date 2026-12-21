@@ -265,7 +265,8 @@ pub enum EventKind {
     /// schedule's.
     ReviewScheduleSet,
     /// The owner removed the review schedule of a lens; the body is the
-    /// lens's name. The event names no task.
+    /// lens's name. The event names no task, and a milestone only as the
+    /// removed schedule's.
     ReviewScheduleRemoved,
     /// A review was finished with its record; the body is the lens's name,
     /// then `: ` and `clean` or the number of findings. The event names the
