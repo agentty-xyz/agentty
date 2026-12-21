@@ -192,43 +192,6 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
     Ok(())
 }
 
-/// Reads each of `paths` in `repository` and returns a leak for every file
-/// and case of `answers` whose distinctive text the file contains, in the
-/// order of `paths`, with the common texts some file contains.
-fn scan_exposed_files<'answers>(
-    repository: &Path,
-    paths: &[&str],
-    answers: &'answers BTreeMap<String, Answer>,
-) -> (Vec<String>, BTreeSet<&'answers String>) {
-    let mut leaks = Vec::new();
-    let mut found_common = BTreeSet::new();
-    for path in paths {
-        // A binary file or one deleted from the working tree holds no text.
-        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
-            continue;
-        };
-        for (case, answer) in answers {
-            if answer
-                .distinctive
-                .iter()
-                .any(|text| contents.contains(text.as_str()))
-            {
-                leaks.push(format!("{path} gives away the answer of `{case}`"));
-            }
-            // One file holding a common text is enough, so a found text is
-            // not searched for again.
-            let found = answer
-                .common
-                .iter()
-                .filter(|text| !found_common.contains(text) && contents.contains(text.as_str()))
-                .collect::<Vec<_>>();
-            found_common.extend(found);
-        }
-    }
-
-    (leaks, found_common)
-}
-
 /// Creates a repository at `source` with two commits on [`FIXTURE_DATE`]
 /// that each write every path of `files`.
 fn fixture_repository(source: &Path, files: &[&str]) -> Result<(), DynError> {
@@ -290,4 +253,41 @@ fn is_hidden(path: &str) -> bool {
         path.strip_prefix(hidden)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
+}
+
+/// Reads each of `paths` in `repository` and returns a leak for every file
+/// and case of `answers` whose distinctive text the file contains, in the
+/// order of `paths`, with the common texts some file contains.
+fn scan_exposed_files<'answers>(
+    repository: &Path,
+    paths: &[&str],
+    answers: &'answers BTreeMap<String, Answer>,
+) -> (Vec<String>, BTreeSet<&'answers String>) {
+    let mut leaks = Vec::new();
+    let mut found_common = BTreeSet::new();
+    for path in paths {
+        // A binary file or one deleted from the working tree holds no text.
+        let Ok(contents) = fs::read_to_string(repository.join(path)) else {
+            continue;
+        };
+        for (case, answer) in answers {
+            if answer
+                .distinctive
+                .iter()
+                .any(|text| contents.contains(text.as_str()))
+            {
+                leaks.push(format!("{path} gives away the answer of `{case}`"));
+            }
+            // One file holding a common text is enough, so a found text is
+            // not searched for again.
+            let found = answer
+                .common
+                .iter()
+                .filter(|text| !found_common.contains(text) && contents.contains(text.as_str()))
+                .collect::<Vec<_>>();
+            found_common.extend(found);
+        }
+    }
+
+    (leaks, found_common)
 }
