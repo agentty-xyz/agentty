@@ -202,7 +202,8 @@ async fn apply_edit(
         .edit_task(
             project,
             number,
-            EditRequest::new(title, brief, acceptance_criteria, None).map_err(Refusal::Invalid)?,
+            EditRequest::new(title, brief, acceptance_criteria, None, None)
+                .map_err(Refusal::Invalid)?,
             &admin(),
             None,
             TEST_NOW_MS,
@@ -520,7 +521,8 @@ pub(crate) async fn tasks_without_a_vector_still_appear_by_their_words_and_a_cha
         .edit_task(
             &key()?,
             3,
-            EditRequest::new(Some("Account help"), None, None, None).map_err(Refusal::Invalid)?,
+            EditRequest::new(Some("Account help"), None, None, None, None)
+                .map_err(Refusal::Invalid)?,
             &admin(),
             None,
             TEST_NOW_MS,

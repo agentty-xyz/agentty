@@ -8,7 +8,8 @@
 use crate::acceptance::Criteria;
 use crate::human_input::{Forecast, Level, Set};
 use crate::limit::{BRIEF_MAX_CHARS, TITLE_MAX_CHARS};
-use crate::model::HumanInput;
+use crate::model::{HumanInput, Spike};
+use crate::spike::{self, Edit};
 use crate::text;
 
 /// What a caller asks to correct, cleaned and in its limits: a title, a
@@ -26,6 +27,8 @@ pub struct Request {
     /// forecast: only the user answers it, with `record_input` or on the task's
     /// page.
     pub keeps_required: bool,
+    /// The change of the spike's fields, checked when the request is decided.
+    pub spike: Option<Edit>,
     /// The new title, cleaned.
     pub title: Option<String>,
 }
@@ -39,6 +42,8 @@ pub struct Current<'task> {
     pub brief: &'task str,
     /// The task's human-input forecast, if it has one.
     pub human_input: Option<&'task HumanInput>,
+    /// The task's spike, if it is one.
+    pub spike: Option<&'task Spike>,
     /// The task's title.
     pub title: &'task str,
 }
@@ -57,13 +62,16 @@ pub struct Change {
     /// The forecast to store, with the body of its `task_human_input_set`,
     /// when the request changes it.
     pub human_input: Option<Set>,
+    /// The spike to store, when the request changes it.
+    pub spike: Option<Spike>,
     /// The task's title after the change.
     pub title: String,
 }
 
 impl Request {
-    /// Returns the request of `title`, `brief`, `acceptance_criteria`, and
-    /// `human_input`, cleaned as at creation.
+    /// Returns the request of `title`, `brief`, `acceptance_criteria`,
+    /// `human_input`, and `spike`, cleaned as at creation. A `spike` that names
+    /// no field counts as none.
     ///
     /// # Errors
     ///
@@ -76,15 +84,18 @@ impl Request {
         brief: Option<&str>,
         acceptance_criteria: Option<&[String]>,
         human_input: Option<Forecast>,
+        spike: Option<Edit>,
     ) -> Result<Self, String> {
+        let spike = spike.filter(|edit| !edit.is_empty());
         if title.is_none()
             && brief.is_none()
             && acceptance_criteria.is_none()
             && human_input.is_none()
+            && spike.is_none()
         {
             return Err(
-                "title, brief, acceptance_criteria, or human_input must be given: name what to \
-                 correct"
+                "title, brief, acceptance_criteria, human_input, or spike must be given: name \
+                 what to correct"
                     .to_owned(),
             );
         }
@@ -116,6 +127,7 @@ impl Request {
             brief,
             human_input,
             keeps_required: false,
+            spike,
             title,
         })
     }
@@ -136,11 +148,13 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Returns the refusal's text, which names `brief`,
-    /// `acceptance_criteria`, or `human_input`, for a change of any of them
-    /// of a closed task, and, for a request that [`Request::keeping_required`]
-    /// marks, for a change of a `required` forecast, which says that a
-    /// user answers it with `record_input` or on the task's page.
+    /// Returns the refusal's text, which names `spike` for a spike change of a
+    /// task that is no spike and for a field [`Edit::apply`] refuses, and
+    /// `brief`, `acceptance_criteria`, `human_input`, or `spike`, for a change
+    /// of any of them of a closed task, and, for a request that
+    /// [`Request::keeping_required`] marks, for a change of a `required`
+    /// forecast, which says that a user answers it with `record_input` or on
+    /// the task's page.
     pub fn decide(
         &self,
         number: u64,
@@ -158,11 +172,13 @@ impl Request {
             .human_input
             .as_ref()
             .and_then(|new| new.decide(current.human_input, at_ms));
+        let spiked = self.decided_spike(number, current.spike)?;
         if !open {
             let closed: Vec<&str> = [
                 rewritten.map(|_| "brief"),
                 criteria.map(|_| "acceptance_criteria"),
                 forecast.as_ref().map(|_| "human_input"),
+                spiked.as_ref().map(|_| "spike"),
             ]
             .into_iter()
             .flatten()
@@ -186,6 +202,12 @@ impl Request {
                  with edit_task: the user answers it with record_input or on the task's page"
             ));
         }
+        let spike_parts = current
+            .spike
+            .zip(spiked.as_ref())
+            .map_or_else(Vec::new, |(before, after)| {
+                spike::changed_fields(before, after)
+            });
         let parts: Vec<&str> = [
             renamed.map(|_| "title"),
             rewritten.map(|_| "brief"),
@@ -193,6 +215,7 @@ impl Request {
         ]
         .into_iter()
         .flatten()
+        .chain(spike_parts)
         .collect();
         let named = match parts.as_slice() {
             [] if forecast.is_none() => return Ok(None),
@@ -212,8 +235,28 @@ impl Request {
             body,
             brief: rewritten.unwrap_or(current.brief).to_owned(),
             human_input: forecast,
+            spike: spiked,
             title: renamed.unwrap_or(current.title).to_owned(),
         }))
+    }
+
+    /// Returns the spike the request's `spike` makes of task `number`'s
+    /// `current` one, or `None` when it leaves it as it is.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal's text for a spike change of a task that is no
+    /// spike, and the text of [`Edit::apply`].
+    fn decided_spike(&self, number: u64, current: Option<&Spike>) -> Result<Option<Spike>, String> {
+        let Some(edit) = &self.spike else {
+            return Ok(None);
+        };
+        let current = current.ok_or_else(|| {
+            format!("spike is for a spike only, and #{number} is not one: leave it out")
+        })?;
+        let changed = edit.apply(current)?;
+
+        Ok((changed != *current).then_some(changed))
     }
 }
 

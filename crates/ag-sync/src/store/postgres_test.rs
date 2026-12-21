@@ -16,3 +16,5 @@ mod failure_test;
 mod record_test;
 #[path = "postgres_test/schema_test.rs"]
 mod schema_test;
+#[path = "postgres_test/spike_test.rs"]
+mod spike_test;

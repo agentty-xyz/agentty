@@ -57,6 +57,7 @@ type TestResult = Result<(), SyncError>;
 
 fn request(title: &str, claim: bool) -> TaskRequest {
     TaskRequest {
+        spike: ag_sync_types::spike::Draft::default(),
         acceptance_criteria: vec!["It works".to_owned()],
         found_in: None,
         human_input: Some(Forecast::none()),
@@ -77,6 +78,7 @@ fn request(title: &str, claim: bool) -> TaskRequest {
 
 fn admin_task(title: &str) -> CreateTask {
     CreateTask {
+        spike: None,
         human_input: None,
         acceptance_criteria: Vec::new(),
         found_in: None,
@@ -3697,7 +3699,7 @@ async fn every_write_that_may_change_a_tasks_text_wakes_the_embedder() -> TestRe
             &octocat(),
             2,
             (Some("Planned again"), None, None),
-            None,
+            (None, None),
             None,
         )
         .await?;
@@ -3770,7 +3772,7 @@ async fn a_forecast_is_filed_edited_and_answered_and_refused_naming_human_input(
             &octocat(),
             1,
             (None, None, None),
-            Some(forecast(Level::Required, "pick the model")),
+            (Some(forecast(Level::Required, "pick the model")), None),
             Some("planning"),
         )
         .await?;
@@ -3780,7 +3782,7 @@ async fn a_forecast_is_filed_edited_and_answered_and_refused_naming_human_input(
             &octocat(),
             1,
             (None, None, None),
-            Some(forecast(Level::Required, " ")),
+            (Some(forecast(Level::Required, " ")), None),
             None,
         )
         .await;
@@ -3874,7 +3876,7 @@ async fn acceptance_criteria_are_set_edited_and_refused_naming_acceptance_criter
             &octocat(),
             1,
             (None, None, Some(&list(&["Three"]))),
-            None,
+            (None, None),
             None,
         )
         .await?;
@@ -3884,7 +3886,7 @@ async fn acceptance_criteria_are_set_edited_and_refused_naming_acceptance_criter
             &octocat(),
             1,
             (None, None, Some(&list(&[""]))),
-            None,
+            (None, None),
             None,
         )
         .await;

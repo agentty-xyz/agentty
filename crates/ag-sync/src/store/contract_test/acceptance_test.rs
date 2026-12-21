@@ -2,6 +2,9 @@
 //! order, from their creation through every read, and an open one replaces
 //! the whole list, logged once like a change of its brief or goal.
 
+use std::future::Future;
+use std::pin::Pin;
+
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::model::{EventKind, MilestoneStatus, TaskKind};
 
@@ -47,20 +50,24 @@ fn milestone_with(title: &str, criteria: &[&str]) -> TestResult<NewMilestone> {
     })
 }
 
-/// Corrects task `number` to `criteria`, with the title and brief given.
-async fn correct(
-    store: &dyn Store,
+/// Corrects task `number` to `criteria`, with the title and brief given, and
+/// returns the criteria the task keeps.
+fn correct<'a>(
+    store: &'a dyn Store,
     number: u64,
-    (title, brief): (Option<&str>, Option<&str>),
-    criteria: Option<&[&str]>,
-) -> Result<crate::domain::task::TaskEntry, SyncError> {
-    let criteria = criteria.map(list);
-    let request =
-        EditRequest::new(title, brief, criteria.as_deref(), None).map_err(Refusal::Invalid)?;
+    (title, brief): (Option<&'a str>, Option<&'a str>),
+    criteria: Option<&'a [&'a str]>,
+) -> Pin<Box<dyn Future<Output = Result<Vec<String>, SyncError>> + 'a>> {
+    Box::pin(async move {
+        let criteria = criteria.map(list);
+        let request = EditRequest::new(title, brief, criteria.as_deref(), None, None)
+            .map_err(Refusal::Invalid)?;
+        let entry = store
+            .edit_task(&key()?, number, request, &admin(), None, TEST_NOW_MS)
+            .await?;
 
-    store
-        .edit_task(&key()?, number, request, &admin(), None, TEST_NOW_MS)
-        .await
+        Ok(entry.task.acceptance_criteria)
+    })
 }
 
 /// Returns the kind and body of the events that name task `number`, after
@@ -137,14 +144,15 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
         )
         .await?
         .value;
-    let read = |number| async move { store.task(&key()?, number, None).await };
-    let tasks = [
-        read(1).await?,
-        read(2).await?,
-        read(3).await?,
-        read(4).await?,
-        read(5).await?,
-    ];
+    let mut tasks = Vec::new();
+    for number in 1..=5 {
+        let view = store.task(&key()?, number, None).await?;
+        tasks.push((
+            view.entry.task.acceptance_criteria,
+            view.milestone.acceptance_criteria,
+            view.entry.task.criteria_confirmed,
+        ));
+    }
     let milestones = store.milestones(&key()?).await?;
     let viewed = store
         .milestone(&key()?, 1, MilestoneLimits::ANSWER, at(0))
@@ -154,7 +162,7 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
     assert_eq!(created.task.acceptance_criteria, order);
     let held: Vec<Vec<String>> = tasks
         .iter()
-        .map(|view| view.entry.task.acceptance_criteria.clone())
+        .map(|(criteria, ..)| criteria.clone())
         .collect();
     assert_eq!(
         held,
@@ -166,7 +174,7 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
             Vec::new()
         ]
     );
-    assert_eq!(tasks[0].milestone.acceptance_criteria, order);
+    assert_eq!(tasks[0].1, order);
     let planned: Vec<Vec<String>> = planned
         .iter()
         .map(|entry| entry.task.acceptance_criteria.clone())
@@ -178,15 +186,11 @@ pub(crate) async fn a_task_and_a_milestone_keep_their_criteria_in_order_from_cre
         .collect();
     assert_eq!(listed, [list(&order), Vec::new(), list(&ten)]);
     assert_eq!(viewed.entry.milestone.acceptance_criteria, order);
-    for confirmed in tasks
-        .iter()
-        .map(|view| view.entry.task.criteria_confirmed)
-        .chain(
-            milestones
-                .iter()
-                .map(|milestone| milestone.criteria_confirmed),
-        )
-    {
+    for confirmed in tasks.iter().map(|(.., confirmed)| *confirmed).chain(
+        milestones
+            .iter()
+            .map(|milestone| milestone.criteria_confirmed),
+    ) {
         assert!(!confirmed, "nothing confirms a criterion at creation");
     }
     assert!(
@@ -218,7 +222,6 @@ pub(crate) async fn a_tasks_criteria_are_replaced_whole_while_open_and_logged_on
     store
         .claim_task(&key()?, 2, claim(octocat(), "clm_2", at(0), false)?)
         .await?;
-    let none = |entry: crate::domain::task::TaskEntry| entry.task.acceptance_criteria;
 
     // Act
     let replaced = correct(store, 1, (None, None), Some(&["Three"])).await?;
@@ -250,13 +253,13 @@ pub(crate) async fn a_tasks_criteria_are_replaced_whole_while_open_and_logged_on
     let missing = correct(store, 3, (None, None), Some(&["Ghost"])).await;
 
     // Assert
-    assert_eq!(none(replaced), ["Three"]);
-    assert_eq!(none(same), ["Three"]);
-    assert_eq!(none(reordered), ["B", "A"]);
-    assert_eq!(none(with_brief), ["C"]);
-    assert_eq!(none(all), ["D", "E"]);
-    assert_eq!(none(kept), ["D", "E"], "naming no list keeps the list");
-    assert_eq!(none(cleared), Vec::<String>::new());
+    assert_eq!(replaced, ["Three"]);
+    assert_eq!(same, ["Three"]);
+    assert_eq!(reordered, ["B", "A"]);
+    assert_eq!(with_brief, ["C"]);
+    assert_eq!(all, ["D", "E"]);
+    assert_eq!(kept, ["D", "E"], "naming no list keeps the list");
+    assert_eq!(cleared, Vec::<String>::new());
     assert_eq!(
         task_events(store, 1).await?,
         [
@@ -297,7 +300,7 @@ pub(crate) async fn a_tasks_criteria_are_replaced_whole_while_open_and_logged_on
             "{refusal:?}"
         );
     }
-    assert_eq!(none(renamed), ["Gone"], "a closed task's list is final");
+    assert_eq!(renamed, ["Gone"], "a closed task's list is final");
     assert!(
         matches!(missing, Err(SyncError::Refused(Refusal::TaskNotFound(3)))),
         "{missing:?}"
@@ -497,6 +500,7 @@ pub(crate) async fn a_task_finished_with_every_criterion_named_reads_confirmed(
     seed(store).await?;
     let checkpoint = NewTask {
         kind: KindChange {
+            spike: None,
             found_in: None,
             kind: TaskKind::Checkpoint,
         },
@@ -651,6 +655,7 @@ pub(crate) async fn a_checkpoints_own_refusal_comes_before_one_about_its_criteri
     seed(store).await?;
     let checkpoint = NewTask {
         kind: KindChange {
+            spike: None,
             found_in: None,
             kind: TaskKind::Checkpoint,
         },

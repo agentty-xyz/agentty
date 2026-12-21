@@ -1224,9 +1224,9 @@ async fn an_agent_corrects_a_tasks_title_and_brief_without_a_claim() -> TestResu
     assert_eq!(rewritten, "#2 is titled: Draw the roadmap.");
     assert!(
         neither.0
-            && neither
-                .1
-                .starts_with("title, brief, acceptance_criteria, or human_input must be given"),
+            && neither.1.starts_with(
+                "title, brief, acceptance_criteria, human_input, or spike must be given"
+            ),
         "{neither:?}"
     );
     assert!(read.contains("#2 Draw the roadmap\n"), "{read}");
@@ -1829,6 +1829,110 @@ async fn a_task_or_bug_is_created_with_criteria_and_a_checkpoint_may_have_none()
         "{read}"
     );
     assert!(!bare.contains("Acceptance criteria"), "{bare}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edited() -> TestResult
+{
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let experiment = json!({
+        "hypothesis": "A fixed pool halves the build time",
+        "signal": "The cold build takes under ten minutes",
+        "time_box_hours": 8,
+        "out_of_scope": ["Windows"],
+    });
+    let create = |spike: Value| json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "spike", "human_input": { "level": "none" }, "spike": spike });
+
+    // Act
+    let missing = fixture
+        .call(
+            &fixture.octocat,
+            "create_task",
+            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "spike", "human_input": { "level": "none" } }),
+        )
+        .await?;
+    let no_hypothesis = fixture
+        .call(
+            &fixture.octocat,
+            "create_task",
+            create(json!({ "signal": "s", "time_box_hours": 8 })),
+        )
+        .await?;
+    let created = fixture
+        .ok("create_task", create(experiment.clone()))
+        .await?;
+    let planned = fixture
+        .ok(
+            "create_tasks",
+            json!({ "milestone": 1, "tasks": [{ "title": "Try the cache", "brief": "", "kind": "spike", "human_input": { "level": "none" }, "spike": experiment }] }),
+        )
+        .await?;
+    let unclaimed = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let found = fixture
+        .ok("search_tasks", json!({ "query": "Try", "kind": "spike" }))
+        .await?;
+    let edited = fixture
+        .ok(
+            "edit_task",
+            json!({ "number": 1, "spike": { "time_box_hours": 16 } }),
+        )
+        .await?;
+    let stranger = fixture
+        .call(
+            &fixture.hubot,
+            "edit_task",
+            json!({ "number": 1, "spike": { "time_box_hours": 24 } }),
+        )
+        .await?;
+    let to_task = fixture
+        .call(
+            &fixture.octocat,
+            "edit_task_kind",
+            json!({ "number": 1, "kind": "task" }),
+        )
+        .await?;
+    let to_spike = fixture
+        .call(
+            &fixture.octocat,
+            "edit_task_kind",
+            json!({ "number": 1, "kind": "spike" }),
+        )
+        .await?;
+    let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+
+    // Assert
+    assert!(missing.0 && missing.1.contains("hypothesis"), "{missing:?}");
+    assert!(
+        no_hypothesis.0 && no_hypothesis.1.contains("hypothesis"),
+        "{no_hypothesis:?}"
+    );
+    assert!(created.contains("#1"), "{created}");
+    assert!(planned.contains("#2"), "{planned}");
+    assert!(
+        unclaimed.contains("Hypothesis:\n    A fixed pool halves the build time")
+            || unclaimed.contains("Hypothesis: A fixed pool halves the build time"),
+        "{unclaimed}"
+    );
+    assert!(
+        unclaimed.contains("8 hours, from its first claim"),
+        "{unclaimed}"
+    );
+    assert!(unclaimed.contains("Windows"), "{unclaimed}");
+    assert!(found.contains("#1") && found.contains("#2"), "{found}");
+    assert!(edited.contains("#1"), "{edited}");
+    assert!(stranger.0, "{stranger:?}");
+    assert!(
+        to_task.0 && to_task.1.contains("kind of spike #1"),
+        "{to_task:?}"
+    );
+    assert!(
+        to_spike.0 && to_spike.1.contains("kind cannot be changed to spike"),
+        "{to_spike:?}"
+    );
+    assert!(read.contains("16 hours"), "{read}");
 
     Ok(())
 }

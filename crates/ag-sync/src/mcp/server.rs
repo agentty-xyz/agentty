@@ -24,7 +24,8 @@ use super::tool::{
     GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
     MoveMilestoneArguments, NoteArguments, RecordInputArguments, ReleaseArguments,
     ReportWorkerArguments, SearchArguments, SearchState, SetMilestoneArguments,
-    SetRepositoryArguments, SubmitIdeaArguments, TaskArguments, UnblockArguments,
+    SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
+    UnblockArguments,
 };
 use super::{prompt, render, tool};
 use crate::domain::account::Account;
@@ -640,6 +641,7 @@ impl SyncMcp {
             not_duplicates: arguments.not_duplicates,
             repository: arguments.repository,
             session: arguments.session,
+            spike: SpikeArgument::draft(arguments.spike),
             title: arguments.title,
             worker: arguments.worker,
         };
@@ -671,6 +673,7 @@ impl SyncMcp {
                     not_duplicates: task.not_duplicates,
                     repository: task.repository.or_else(|| arguments.repository.clone()),
                     session: arguments.session.clone(),
+                    spike: SpikeArgument::draft(task.spike),
                     title: task.title,
                     worker: None,
                 },
@@ -958,7 +961,10 @@ impl SyncMcp {
                     arguments.brief.as_deref(),
                     arguments.acceptance_criteria.as_deref(),
                 ),
-                arguments.human_input.map(HumanInputArgument::forecast),
+                (
+                    arguments.human_input.map(HumanInputArgument::forecast),
+                    arguments.spike.map(SpikeEditArgument::edit),
+                ),
                 arguments.session.as_deref(),
             )
             .await;

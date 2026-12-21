@@ -27,6 +27,7 @@ use ag_sync_types::model::{
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
+use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
 
@@ -368,7 +369,7 @@ pub struct TaskRequest {
     pub found_in: Option<model::TaskLink>,
     /// The input it needs from a person, which a task or a bug names.
     pub human_input: Option<Forecast>,
-    /// Whether it is ordinary work or a bug.
+    /// What it is for: ordinary work, a bug, a checkpoint, or a spike.
     pub kind: model::TaskKind,
     /// Its links, in order.
     pub links: Vec<model::TaskLink>,
@@ -380,6 +381,8 @@ pub struct TaskRequest {
     pub repository: Option<String>,
     /// The label of the asking session.
     pub session: Option<String>,
+    /// The experiment of a spike, which only a spike names.
+    pub spike: SpikeDraft,
     /// The title.
     pub title: String,
     /// The name of the caller's worker the claim is for, which only a
@@ -450,6 +453,7 @@ fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
             not_duplicates: Vec::new(),
             repository: task.repository.clone(),
             session: None,
+            spike: SpikeDraft::default(),
             title: task.title.clone(),
             worker: None,
         },
@@ -1249,11 +1253,11 @@ impl SyncService {
         .await
     }
 
-    /// Corrects the title, brief, acceptance criteria, or human-input
-    /// forecast of task `number` of `project` to those given, as `actor`,
-    /// whose session is labeled `session`, with or without a claim, and
-    /// returns the task with every event. It is an agent's correction, which
-    /// never changes or clears a `required` forecast.
+    /// Corrects the title, brief, acceptance criteria, human-input forecast,
+    /// or spike fields of task `number` of `project` to those given, as
+    /// `actor`, whose session is labeled `session`, with or without a claim,
+    /// and returns the task with every event. It is an agent's correction,
+    /// which never changes or clears a `required` forecast.
     ///
     /// # Errors
     ///
@@ -1265,10 +1269,10 @@ impl SyncService {
         actor: &Account,
         number: u64,
         (title, brief, criteria): (Option<&str>, Option<&str>, Option<&[String]>),
-        human_input: Option<Forecast>,
+        (human_input, spike): (Option<Forecast>, Option<SpikeEdit>),
         session: Option<&str>,
     ) -> Result<TaskDetail, SyncError> {
-        let request = EditRequest::new(title, brief, criteria, human_input)
+        let request = EditRequest::new(title, brief, criteria, human_input, spike)
             .map_err(Refusal::Invalid)?
             .keeping_required();
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
@@ -1830,7 +1834,12 @@ impl SyncService {
             draft,
             follows_up: request.follows_up,
             guard: None,
-            kind: task::check_kind(request.kind, request.found_in.as_ref())?,
+            kind: task::check_filing(
+                request.kind,
+                request.found_in.as_ref(),
+                &request.spike.clone().unwrap_or_default(),
+                (&request.acceptance_criteria, request.human_input.as_ref()),
+            )?,
             links: link::new_links(&request.links)?,
             repository: request.repository.clone(),
             session: claim::session_label(request.session.as_deref())?,
@@ -3274,7 +3283,12 @@ impl SyncService {
             draft,
             follows_up: request.follows_up,
             guard: Some(request.not_duplicates.clone()),
-            kind: task::check_kind(request.kind, request.found_in.as_ref())?,
+            kind: task::check_filing(
+                request.kind,
+                request.found_in.as_ref(),
+                &request.spike,
+                (&request.acceptance_criteria, request.human_input.as_ref()),
+            )?,
             links: link::new_links(&request.links)?,
             repository: request.repository.clone(),
             session: claim::session_label(request.session.as_deref())?,
@@ -3413,7 +3427,13 @@ impl SyncService {
                         .map_err(at)?,
                     follows_up: request.follows_up,
                     guard: Some(request.not_duplicates.clone()),
-                    kind: task::check_kind(request.kind, request.found_in.as_ref()).map_err(at)?,
+                    kind: task::check_filing(
+                        request.kind,
+                        request.found_in.as_ref(),
+                        &request.spike,
+                        (&request.acceptance_criteria, request.human_input.as_ref()),
+                    )
+                    .map_err(at)?,
                     links: link::new_links(&request.links).map_err(at)?,
                     repository: request.repository.clone(),
                     session: claim::session_label(request.session.as_deref())?,
@@ -4440,6 +4460,10 @@ mod tests;
 #[cfg(test)]
 #[path = "service_edit_test.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "service_spike_test.rs"]
+mod spike_tests;
 
 #[cfg(test)]
 #[path = "service_worker_test.rs"]

@@ -9,7 +9,7 @@ use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
     Blocked, Board, ChainDependency, Event, EventKind, Holder, HumanInput, HumanInputRecorded,
     Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Parallel,
-    Project, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
+    Project, Spike, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
     TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
@@ -1645,6 +1645,55 @@ fn a_task_shows_everything_but_its_claim_id() {
          session \"api\"\n\x20   Halfway\n\x20   Next: ranking"
     );
     assert!(!text.contains("clm_"));
+}
+
+#[test]
+fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
+    // Arrange
+    let spike = |first_claimed_at_ms: Option<u64>, out_of_scope: Vec<String>| TaskDetail {
+        dependencies: None,
+        dependents: None,
+        events: Vec::new(),
+        follow_ups: None,
+        follows_up: None,
+        holder: None,
+        milestone: oven_milestone(),
+        more_dependents: 0,
+        more_follow_ups: 0,
+        task: Task {
+            first_claimed_at_ms,
+            kind: TaskKind::Spike,
+            spike: Some(Spike {
+                hypothesis: "A pool halves the time".to_owned(),
+                out_of_scope,
+                signal: "Under ten minutes".to_owned(),
+                time_box_hours: 8,
+            }),
+            ..whole_task(TaskState::InProgress)
+        },
+    };
+
+    // Act
+    let unclaimed = task(&spike(None, Vec::new()), READ_AT_MS);
+    let claimed = task(
+        &spike(Some(TEST_NOW_MS), vec!["Windows".to_owned()]),
+        READ_AT_MS,
+    );
+
+    // Assert
+    assert!(
+        unclaimed.contains(
+            "Hypothesis: A pool halves the time\nSignal: Under ten minutes\nTime box: 8 hours, \
+             from its first claim\n"
+        ),
+        "{unclaimed}"
+    );
+    assert!(!unclaimed.contains("Out of scope"), "{unclaimed}");
+    assert!(
+        claimed
+            .contains("Time box: 8 hours, ends 2026-11-24T18:00:00Z\nOut of scope:\n- Windows\n"),
+        "{claimed}"
+    );
 }
 
 #[test]

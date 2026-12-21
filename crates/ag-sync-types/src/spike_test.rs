@@ -1,6 +1,6 @@
 use crate::human_input::{Forecast, Kind, Level, When};
 use crate::model::{Spike, SpikeOutcome, TaskKind};
-use crate::spike::{Draft, check_filing, check_finish, time_box_ends_at};
+use crate::spike::{Draft, Edit, changed_fields, check_filing, check_finish, time_box_ends_at};
 
 const HOUR_MS: u64 = 3_600_000;
 
@@ -399,6 +399,170 @@ fn a_draft_leaves_out_what_it_does_not_set() -> Result<(), serde_json::Error> {
         r#"{"hypothesis":"A fixed pool halves the build time","out_of_scope":["Windows"],"signal":"The cold build takes under ten minutes","time_box_hours":8}"#
     );
     assert_eq!(read, Draft::default());
+
+    Ok(())
+}
+
+fn filed() -> Spike {
+    Spike {
+        hypothesis: "A fixed pool halves the build time".to_owned(),
+        out_of_scope: vec!["Windows".to_owned()],
+        signal: "The cold build takes under ten minutes".to_owned(),
+        time_box_hours: 8,
+    }
+}
+
+#[test]
+fn an_edit_replaces_only_the_fields_it_names() {
+    // Arrange
+    let raised = Edit {
+        time_box_hours: Some(16),
+        ..Edit::default()
+    };
+    let rewritten = Edit {
+        hypothesis: Some("  A larger\npool halves it ".to_owned()),
+        out_of_scope: Some(Vec::new()),
+        signal: Some("Under nine minutes".to_owned()),
+        time_box_hours: None,
+    };
+
+    // Act
+    let raised = raised.apply(&filed());
+    let rewritten = rewritten.apply(&filed());
+
+    // Assert
+    assert_eq!(
+        raised,
+        Ok(Spike {
+            time_box_hours: 16,
+            ..filed()
+        })
+    );
+    assert_eq!(
+        rewritten,
+        Ok(Spike {
+            hypothesis: "A larger pool halves it".to_owned(),
+            out_of_scope: Vec::new(),
+            signal: "Under nine minutes".to_owned(),
+            time_box_hours: 8,
+        })
+    );
+}
+
+#[test]
+fn an_edit_is_checked_as_a_filing_is() {
+    // Arrange
+    let long = "x".repeat(201);
+    let cases = [
+        (
+            Edit {
+                time_box_hours: Some(41),
+                ..Edit::default()
+            },
+            "time_box_hours must be 1 to 40 whole hours",
+        ),
+        (
+            Edit {
+                hypothesis: Some(" ".to_owned()),
+                ..Edit::default()
+            },
+            "hypothesis",
+        ),
+        (
+            Edit {
+                signal: Some(long),
+                ..Edit::default()
+            },
+            "signal",
+        ),
+        (
+            Edit {
+                out_of_scope: Some(vec!["x".to_owned(); 6]),
+                ..Edit::default()
+            },
+            "out_of_scope must list at most 5 lines",
+        ),
+    ];
+
+    for (edit, named) in cases {
+        // Act
+        let refused = edit.apply(&filed());
+
+        // Assert
+        assert!(
+            refused
+                .as_ref()
+                .err()
+                .is_some_and(|text| text.contains(named)),
+            "{refused:?} names {named}"
+        );
+    }
+}
+
+#[test]
+fn an_edit_names_a_field_or_it_is_empty() {
+    // Arrange
+    let named = Edit {
+        out_of_scope: Some(Vec::new()),
+        ..Edit::default()
+    };
+
+    // Assert
+    assert!(Edit::default().is_empty());
+    assert!(!named.is_empty());
+    for edit in [
+        Edit {
+            hypothesis: Some("x".to_owned()),
+            ..Edit::default()
+        },
+        Edit {
+            signal: Some("x".to_owned()),
+            ..Edit::default()
+        },
+        Edit {
+            time_box_hours: Some(1),
+            ..Edit::default()
+        },
+    ] {
+        assert!(!edit.is_empty());
+    }
+}
+
+#[test]
+fn the_changed_fields_are_named_in_a_fixed_order() {
+    // Arrange
+    let after = Spike {
+        hypothesis: "Another".to_owned(),
+        out_of_scope: Vec::new(),
+        signal: "Another signal".to_owned(),
+        time_box_hours: 9,
+    };
+
+    // Act
+    let all = changed_fields(&filed(), &after);
+    let none = changed_fields(&filed(), &filed());
+
+    // Assert
+    assert_eq!(all, ["hypothesis", "signal", "time box", "out of scope"]);
+    assert_eq!(none, Vec::<&str>::new());
+}
+
+#[test]
+fn an_edit_leaves_out_what_it_does_not_name() -> Result<(), serde_json::Error> {
+    // Arrange
+    let empty = serde_json::to_string(&Edit::default())?;
+    let cleared = serde_json::to_string(&Edit {
+        out_of_scope: Some(Vec::new()),
+        ..Edit::default()
+    })?;
+
+    // Act
+    let read: Edit = serde_json::from_str("{}")?;
+
+    // Assert
+    assert_eq!(empty, "{}");
+    assert_eq!(cleared, r#"{"out_of_scope":[]}"#);
+    assert_eq!(read, Edit::default());
 
     Ok(())
 }

@@ -3,9 +3,11 @@
 //! every row it had. The pins are the checksums that such databases hold in
 //! `_sqlx_migrations`, written here independently of the files.
 
+use ag_sync_types::model::TaskKind;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 use super::database_test::database_test;
+use crate::service::test_support::OWNER;
 use crate::store::Store;
 use crate::store::contract::support_test::{TestResult, key, new_task, seed};
 use crate::store::postgres::PostgresStore;
@@ -17,12 +19,13 @@ use crate::store::postgres::store::MIGRATOR;
 /// byte in a migration, or a migration that replaces one, fails here before it
 /// can reach such a database. Add the line of a new migration; never change
 /// one.
-const PINNED: [(i64, &str); 5] = [
+const PINNED: [(i64, &str); 6] = [
     (1, "38b9afc7e2cc0330d6949088888de9f22343e40ee8fc37de4ba9c42842238ba26a5dec4e30c4a3406a8f20a6a9eb9907"),
     (2, "53eef0cb518c7c764cbec2ffb50af17bbe9fe553631e43e364cb0557fea15426945f70bc5b8765ba8e9dcc15abb0c4e6"),
     (3, "90ae0cac0fb4bc916416257e1e7d5a9299929c3458515da0f6084ebe65f5d332994ecbea557dd729387b97e0dadb233b"),
     (4, "60165dfdcdcb138ef6f14cfce2b0ea88687756b5ed91dc9771f7582e60b2d2f578fc9e8a4ea6c9d2a4f758e971d31bf5"),
     (5, "ebdc1eed1b27cf17bc1c74acf5adff9fa8ef89da7a635c3ef6b5ad3575ec9f5c1d71cee35f8e31dda95d39bb02745c71"),
+    (6, "3617a4aa9019a9a06cb1cd2fd054fc34a4a785e5d0b531e60ac9fe9a528699e8f189bc6c2ad7e38536c9ecc5f6b79431"),
 ];
 
 #[test]
@@ -76,6 +79,12 @@ async fn recorded(
 /// its pinned checksum after running its file, which is what the service
 /// that migrated a database earlier left there.
 async fn migrated_as_before(connection: &mut PgConnection) -> Result<(), sqlx::Error> {
+    migrated_through(connection, PINNED.len()).await
+}
+
+/// Does what [`migrated_as_before`] does for the first `count` migrations
+/// alone, which is what a service that predates the others left.
+async fn migrated_through(connection: &mut PgConnection, count: usize) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
          installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum \
@@ -83,7 +92,7 @@ async fn migrated_as_before(connection: &mut PgConnection) -> Result<(), sqlx::E
     )
     .execute(&mut *connection)
     .await?;
-    for (migration, (version, checksum)) in MIGRATOR.iter().zip(PINNED) {
+    for (migration, (version, checksum)) in MIGRATOR.iter().zip(PINNED).take(count) {
         sqlx::raw_sql(AssertSqlSafe(format!(
             "BEGIN;\n{}\nCOMMIT;",
             migration.sql.as_str()
@@ -128,6 +137,72 @@ async fn a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps
     assert_eq!(before.len(), PINNED.len());
     assert_eq!(before, after);
     assert_eq!(view.entry.task.title, "Kept");
+
+    Ok(())
+}
+}
+
+/// Rows written by the service that migrated through the fifth migration:
+/// project `acme` of the account `OWNER` with milestone 1 and a task, a bug,
+/// and a checkpoint, each with its `task_created`.
+const BEFORE_SPIKES: &str =
+    "\
+INSERT INTO projects (key, name, created_at_ms, owner_github_id, next_task_number, next_event_seq, \
+     next_milestone_number) VALUES ('acme', 'Acme', 0, $1, 4, 4, 2);
+INSERT INTO project_members (project_id, github_id, role, added_by, added_at_ms) SELECT id, $1, \
+     'owner', $1, 0 FROM projects;
+INSERT INTO milestones (project_id, number, title, goal, status, created_by, created_at_ms, \
+     updated_at_ms, position) SELECT id, 1, 'Ship', 'Goal', 'open', 'octocat', 0, 0, 1 FROM \
+     projects;
+INSERT INTO tasks (project_id, number, milestone_id, title, brief, status, created_by, \
+     created_at_ms, updated_at_ms, kind) SELECT p.id, t.number, m.id, t.title, 'Brief', 'open', \
+     'octocat', 0, 0, t.kind FROM projects p JOIN milestones m ON m.project_id = p.id, (VALUES \
+     (1, 'Plain', 'task'), (2, 'Broken', 'bug'), (3, 'Later', 'checkpoint')) AS t (number, title, \
+     kind);
+INSERT INTO events (project_id, seq, task_number, kind, actor, at_ms) SELECT p.id, t.number, \
+     t.number, 'task_created', 'octocat', 0 FROM projects p, (VALUES (1), (2), (3)) AS t (number);";
+
+database_test! {
+async fn a_populated_database_applies_the_spike_migration_and_its_old_rows_read_as_before(options) -> TestResult {
+    // Arrange: a database that the service before spikes migrated and filled.
+    let mut connection = PgConnection::connect_with(&options).await?;
+    migrated_through(&mut connection, PINNED.len() - 1).await?;
+    sqlx::raw_sql(AssertSqlSafe(
+        BEFORE_SPIKES.replace("$1", &OWNER.to_string()),
+    ))
+    .execute(&mut connection)
+    .await?;
+    let before = recorded(&mut connection).await?;
+
+    // Act
+    let store = PostgresStore::connect_with(options).await?;
+    let plain = store.task(&key()?, 1, None).await?;
+    let bug = store.task(&key()?, 2, None).await?;
+    let checkpoint = store.task(&key()?, 3, None).await?;
+    let after = recorded(&mut connection).await?;
+    store.close().await;
+    connection.close().await?;
+
+    // Assert: the new migration is the only one added, and every row reads as
+    // it did, a task of its kind with no spike.
+    assert_eq!(after.len(), PINNED.len());
+    assert_eq!(before, after[..before.len()]);
+    let read: Vec<_> = [&plain, &bug, &checkpoint]
+        .into_iter()
+        .map(|view| {
+            let task = &view.entry.task;
+
+            (task.title.as_str(), task.kind, task.spike.clone(), task.spike_outcome, view.events.len())
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("Plain", TaskKind::Task, None, None, 1),
+            ("Broken", TaskKind::Bug, None, None, 1),
+            ("Later", TaskKind::Checkpoint, None, None, 1),
+        ]
+    );
 
     Ok(())
 }

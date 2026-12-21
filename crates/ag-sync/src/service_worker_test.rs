@@ -191,6 +191,7 @@ const WIDGETS: &str = "octo/widgets";
 /// Returns a task of milestone 1 titled `title`, done in `repository`.
 fn task(title: &str, repository: Option<&str>) -> TaskRequest {
     TaskRequest {
+        spike: ag_sync_types::spike::Draft::default(),
         acceptance_criteria: vec!["It works".to_owned()],
         brief: format!("Goal of {title}"),
         claim: false,

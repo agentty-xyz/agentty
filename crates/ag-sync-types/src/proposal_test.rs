@@ -401,3 +401,19 @@ fn a_proposal_keeps_its_shape_on_the_wire() {
     assert_eq!(serialized, wire);
     assert_eq!(parsed.ok(), Some(proposal));
 }
+
+#[test]
+fn a_proposal_never_files_a_spike() {
+    // Arrange
+    let mut spike = task("Try the index");
+    spike.kind = TaskKind::Spike;
+
+    // Act
+    let answer = refusal(&proposal(vec![spike]));
+
+    // Assert
+    assert_eq!(
+        answer,
+        "@1: kind must be task, bug, or checkpoint: a proposal never files a spike"
+    );
+}

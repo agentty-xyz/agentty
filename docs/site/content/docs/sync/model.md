@@ -110,12 +110,13 @@ project and named `#12`.
   and the decisions made so far.
 - Up to 10<!--=ACCEPTANCE_CRITERIA_MAX--> `acceptance_criteria`, kept apart from the
   brief: what must be true for the task to count as done. Over MCP a task or a bug needs
-  at least one, and a checkpoint may have none.
+  at least one, and a checkpoint or a spike has none.
 - A `milestone`, which must be open when the task is filed under it. A task stays under
   its milestone when the milestone closes, and can move to another open one.
 - A `repository`, as above, and a `kind`: `task` for ordinary work, `bug` for the fix of
   a defect found in merged code, in CI, or by a user (it may name where it was found),
-  or `checkpoint`, described [below](#sync-model-checkpoints).
+  `checkpoint`, described [below](#sync-model-checkpoints), or `spike`, described
+  [below](#sync-model-spikes).
 - Up to 5<!--=LINKS_MAX--> links, each a `target` of up to
   500<!--=LINK_TARGET_MAX_CHARS--> characters (a pull request, a branch, a plan entry)
   with an optional label. A task links at most one pull request, whose address Sync
@@ -251,6 +252,37 @@ A checkpoint is also the gate that ends an experiment or a change of direction. 
 brief states the question as go, change, or stop, and it stays blocked while a person
 decides. On go or change, its tasks are filed first. On stop, the tasks that depend on
 it are canceled first, then it is finished with `nothing_needed`.
+
+### Spikes
+
+<a id="sync-model-spikes"></a>
+
+A spike is a time-boxed experiment: work with a hypothesis and a vague idea of what it
+will produce, which ends in a recorded outcome rather than in landed work. It has no
+acceptance criteria and no pull request. A spike is filed with `create_task` or
+`create_tasks` and `kind` set to `spike`, and the spike fields are refused for any other
+kind:
+
+- A `hypothesis` of up to 200<!--=SPIKE_HYPOTHESIS_MAX_CHARS--> characters on one line:
+  what the spike tests.
+- A `signal` of up to 200<!--=SPIKE_SIGNAL_MAX_CHARS--> characters on one line: what
+  will show whether the hypothesis holds.
+- A `time_box_hours`, from 1<!--=TIME_BOX_MIN_HOURS--> to 40<!--=TIME_BOX_MAX_HOURS-->
+  whole hours. The box counts from the spike's first claim, and `get_task` says when it
+  ends once the spike has been claimed.
+- Up to 5<!--=SPIKE_OUT_OF_SCOPE_MAX--> `out_of_scope` lines of up to
+  200<!--=SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS--> characters each: what the spike leaves
+  alone.
+
+A spike without a hypothesis, a signal, or a time box is refused, and so is one with
+acceptance criteria or a forecast due at landing; it names a forecast as a task does.
+Its throwaway code stays on a branch, linked with the label `spike branch` like any
+other link. A planner's proposal never files a spike.
+
+The account that created a spike or holds it changes its hypothesis, signal, time box,
+and out-of-scope lines with `edit_task` while it is open, each change an event in the
+log. A spike keeps its kind: it never becomes a task, a bug, or a checkpoint, and no
+other task becomes a spike. To drop one, cancel it and file a task.
 
 ## Claims
 

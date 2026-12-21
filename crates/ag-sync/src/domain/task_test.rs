@@ -1,18 +1,20 @@
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::model::{
-    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, TaskKind, TaskState,
-    TaskSummary,
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, TaskKind, TaskLink,
+    TaskState, TaskSummary,
 };
+use ag_sync_types::spike::Draft as SpikeDraft;
 
 use super::test_support::{held, now, open_task, unheld};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
     Cancellation, Draft, Finish, TaskEntry, TaskStatus, Wording, block_request, check_claimable,
-    check_kind, check_open, check_takes_input, held_by_state, longest_blocked, require_human_input,
+    check_filing, check_kind, check_not_spike, check_open, check_spike_editor, check_takes_input,
+    held_by_state, longest_blocked, require_human_input,
 };
-use crate::service::test_support::{STALE_AFTER_MS, octocat};
+use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 
 #[test]
 fn state_derives_from_the_status_and_the_claim() {
@@ -805,19 +807,55 @@ fn only_a_required_forecast_due_before_start_refuses_a_claim_at_creation() {
     assert_eq!(unset, Ok(()));
 }
 
+/// A spike of eight hours, filed with its draft.
+fn spike() -> Spike {
+    Spike {
+        hypothesis: "A fixed pool halves the build time".to_owned(),
+        out_of_scope: vec!["Windows".to_owned()],
+        signal: "The cold build takes under ten minutes".to_owned(),
+        time_box_hours: 8,
+    }
+}
+
+fn spike_draft() -> SpikeDraft {
+    SpikeDraft {
+        hypothesis: Some("A fixed pool halves the build time".to_owned()),
+        out_of_scope: vec!["Windows".to_owned()],
+        signal: Some("The cold build takes under ten minutes".to_owned()),
+        time_box_hours: Some(8),
+    }
+}
+
 #[test]
-fn a_spike_or_review_is_no_kind_a_task_takes_until_a_store_keeps_it() {
+fn a_task_is_never_corrected_to_a_spike_or_review_or_from_a_spike() {
+    // Arrange
+    let mut filed = open_task(1, "Try the pool");
+    filed.kind = TaskKind::Spike;
+
     // Act
-    let spike = check_kind(TaskKind::Spike, None);
+    let to_spike = check_kind(TaskKind::Spike, None);
+    let from_spike = check_not_spike(&filed);
+    let from_task = check_not_spike(&open_task(2, "Plain"));
     let review = check_kind(TaskKind::Review, None);
     let others = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint]
-        .map(|kind| check_kind(kind, None).map(|change| change.kind));
+        .map(|kind| check_kind(kind, None).map(|change| (change.kind, change.spike)));
 
     // Assert
     assert_eq!(
-        spike,
-        Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
+        to_spike,
+        Err(Refusal::invalid(
+            "kind cannot be changed to spike: a spike is filed with create_task, with its \
+             hypothesis, signal, and time box"
+        ))
     );
+    assert_eq!(
+        from_spike,
+        Err(Refusal::invalid(
+            "kind of spike #1 cannot be changed: a spike keeps its kind; cancel it and file a \
+             task instead"
+        ))
+    );
+    assert_eq!(from_task, Ok(()));
     assert_eq!(
         review,
         Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
@@ -825,9 +863,142 @@ fn a_spike_or_review_is_no_kind_a_task_takes_until_a_store_keeps_it() {
     assert_eq!(
         others,
         [
-            Ok(TaskKind::Task),
-            Ok(TaskKind::Bug),
-            Ok(TaskKind::Checkpoint)
+            Ok((TaskKind::Task, None)),
+            Ok((TaskKind::Bug, None)),
+            Ok((TaskKind::Checkpoint, None))
         ]
+    );
+}
+
+#[test]
+fn a_spike_is_filed_with_its_experiment_and_a_task_with_none() {
+    // Arrange
+    let unlanded = Forecast {
+        kind: Some(Kind::Decision),
+        level: Level::Likely,
+        topic: None,
+        what: Some("pick the model".to_owned()),
+        when: Some(When::AtLanding),
+    };
+
+    // Act
+    let filed = check_filing(TaskKind::Spike, None, &spike_draft(), (&[], None));
+    let task = check_filing(TaskKind::Task, None, &SpikeDraft::default(), (&[], None));
+    let missing = check_filing(TaskKind::Spike, None, &SpikeDraft::default(), (&[], None));
+    let with_spike_fields = check_filing(TaskKind::Task, None, &spike_draft(), (&[], None));
+    let with_criteria = check_filing(
+        TaskKind::Spike,
+        None,
+        &spike_draft(),
+        (&["It works".to_owned()], None),
+    );
+    let at_landing = check_filing(
+        TaskKind::Spike,
+        None,
+        &spike_draft(),
+        (&[], Some(&unlanded)),
+    );
+    let found_in = TaskLink {
+        label: None,
+        target: "https://github.com/acme/app/pull/1".to_owned(),
+    };
+    let bug = check_filing(
+        TaskKind::Bug,
+        Some(&found_in),
+        &SpikeDraft::default(),
+        (&[], None),
+    );
+    let spiked_found_in = check_filing(
+        TaskKind::Spike,
+        Some(&found_in),
+        &spike_draft(),
+        (&[], None),
+    );
+
+    // Assert
+    assert_eq!(
+        filed.map(|change| (change.kind, change.spike)),
+        Ok((TaskKind::Spike, Some(spike())))
+    );
+    assert_eq!(
+        task.map(|change| (change.kind, change.spike)),
+        Ok((TaskKind::Task, None))
+    );
+    assert_eq!(
+        missing,
+        Err(Refusal::invalid(
+            "hypothesis must be set for a spike: one line, what the spike tests"
+        ))
+    );
+    assert_eq!(
+        with_spike_fields,
+        Err(Refusal::invalid(
+            "hypothesis, signal, time_box_hours, out_of_scope is for a spike only, and this is a \
+             task: leave it out, or file it with kind=spike"
+        ))
+    );
+    assert!(
+        matches!(with_criteria, Err(Refusal::Invalid(text)) if text.starts_with("acceptance_criteria"))
+    );
+    assert!(matches!(at_landing, Err(Refusal::Invalid(text)) if text.starts_with("human_input")));
+    assert_eq!(bug.map(|change| change.found_in), Ok(Some(found_in)));
+    assert!(matches!(spiked_found_in, Err(Refusal::Invalid(text)) if text.starts_with("found_in")));
+}
+
+#[test]
+fn only_the_creator_or_the_holder_changes_a_spike() {
+    // Arrange
+    let mut task = open_task(1, "Try the pool");
+    task.kind = TaskKind::Spike;
+    task.spike = Some(spike());
+    task.created_by_github_id = Some(octocat().github_id);
+    let unclaimed = unheld(task.clone());
+    let mut by_hubot = held(task.clone(), hubot(), TEST_NOW_MS);
+    by_hubot.task.created_by_github_id = Some(octocat().github_id);
+    let mut by_another = unheld(task);
+    by_another.task.created_by_github_id = Some(hubot().github_id + 1);
+
+    // Act
+    let creator = check_spike_editor(&unclaimed, &octocat());
+    let holder = check_spike_editor(&by_hubot, &hubot());
+    let stranger = check_spike_editor(&by_another, &octocat());
+
+    // Assert
+    assert_eq!(creator, Ok(()));
+    assert_eq!(holder, Ok(()));
+    assert_eq!(
+        stranger,
+        Err(Refusal::invalid(
+            "spike of #1 can change only by the account that created it or holds it"
+        ))
+    );
+}
+
+#[test]
+fn a_spike_answers_its_experiment_cleaned_and_when_its_time_box_ends() {
+    // Arrange
+    let mut task = open_task(1, "Try the pool");
+    task.kind = TaskKind::Spike;
+    task.spike = Some(Spike {
+        hypothesis: "A\u{7}fixed pool".to_owned(),
+        ..spike()
+    });
+    let unclaimed = unheld(task.clone());
+    task.first_claimed_at_ms = Some(1_000);
+    let claimed = held(task, octocat(), 1_000);
+
+    // Act
+    let summary = claimed.to_summary(now());
+    let whole = claimed.to_api(now());
+    let unclaimed_summary = unclaimed.to_summary(now());
+    let plain = unheld(open_task(2, "Plain")).to_summary(now());
+
+    // Assert
+    assert_eq!(summary.time_box_ends_at_ms, Some(1_000 + 8 * 3_600_000));
+    assert_eq!(unclaimed_summary.time_box_ends_at_ms, None);
+    assert_eq!(plain.time_box_ends_at_ms, None);
+    assert_eq!(
+        whole.spike.map(|spike| spike.hypothesis),
+        Some("Afixed pool".to_owned())
     );
 }

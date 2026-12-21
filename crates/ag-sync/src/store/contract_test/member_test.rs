@@ -83,6 +83,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
         remove: Vec::new(),
     };
     let edit = EditRequest {
+        spike: None,
         human_input: None,
         keeps_required: false,
         acceptance_criteria: None,
@@ -90,6 +91,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
         title: Some("Renamed".to_owned()),
     };
     let kind = KindChange {
+        spike: None,
         found_in: None,
         kind: TaskKind::Bug,
     };

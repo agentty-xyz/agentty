@@ -1,9 +1,12 @@
 //! Reading rows the store did not write is a malformed row, never a guess.
 
+use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
+
 use super::{
     Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
-    status_name, tasks, token, worker,
+    status_name, task_row, tasks, token, worker,
 };
+use crate::domain::task::test_support::open_task;
 use crate::store::sqlite::SqliteError;
 
 /// Returns whether `result` is the malformed-row failure.
@@ -64,6 +67,8 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .int(1)
         .opt_text(None)
         .opt_text(None)
+        .opt_text(None)
+        .opt_text(None)
         .text("weird")]);
     let short_hash = claims(&[Row::new()
         .text("acme")
@@ -111,18 +116,6 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .int(0)
         .opt_text(None)
         .text("lost")]);
-    let bad_token_key = token(
-        &Row::new()
-            .blob(&blob(32))
-            .int(1)
-            .text("octocat")
-            .int(0)
-            .opt_int(None)
-            .text("tok")
-            .opt_int(None)
-            .text("laptop")
-            .opt_text(Some("Bad Key")),
-    );
 
     // Assert
     assert!(is_malformed(&bad_key));
@@ -134,6 +127,25 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
     assert!(is_malformed(&bad_notice_status));
     assert!(is_malformed(&bad_closure_outcome));
     assert!(is_malformed(&bad_closure_status));
+}
+
+#[test]
+fn a_token_row_with_a_bad_key_is_malformed() {
+    // Act
+    let bad_token_key = token(
+        &Row::new()
+            .blob(&[0_u8; 32])
+            .int(1)
+            .text("octocat")
+            .int(0)
+            .opt_int(None)
+            .text("tok")
+            .opt_int(None)
+            .text("laptop")
+            .opt_text(Some("Bad Key")),
+    );
+
+    // Assert
     assert!(is_malformed(&bad_token_key));
 }
 
@@ -176,4 +188,30 @@ fn a_worker_row_with_a_value_the_domain_refuses_is_malformed() {
     assert!(is_malformed(&many_slots));
     assert!(is_malformed(&unknown_pressure));
     assert!(matches!(no_list, Err(SqliteError::Json)));
+}
+
+#[test]
+fn a_spike_and_its_outcome_are_stored_in_their_own_columns_and_read_back() -> Result<(), SqliteError>
+{
+    // Arrange
+    let mut spike = open_task(1, "Try the pool");
+    spike.kind = TaskKind::Spike;
+    spike.spike = Some(Spike {
+        hypothesis: "A fixed pool halves the build time".to_owned(),
+        out_of_scope: vec!["Windows".to_owned()],
+        signal: "The cold build takes under ten minutes".to_owned(),
+        time_box_hours: 8,
+    });
+    spike.status = TaskStatus::Done;
+    spike.spike_outcome = Some(SpikeOutcome::Inconclusive);
+    let plain = open_task(2, "Plain");
+    let rows = [task_row("acme", &spike)?, task_row("acme", &plain)?];
+
+    // Act
+    let read = tasks(&rows)?;
+
+    // Assert
+    assert_eq!(read, [spike, plain]);
+
+    Ok(())
 }

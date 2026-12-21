@@ -705,7 +705,8 @@ impl Store for MemoryStore {
     ) -> Result<TaskEntry, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
-        let task = ledger.entry(number)?.task;
+        let entry = ledger.entry(number)?;
+        let task = entry.task.clone();
         let change = request
             .decide(
                 number,
@@ -713,6 +714,7 @@ impl Store for MemoryStore {
                     acceptance_criteria: &task.acceptance_criteria,
                     brief: &task.brief,
                     human_input: task.human_input.as_ref(),
+                    spike: task.spike.as_ref(),
                     title: &task.title,
                 },
                 task.status == TaskStatus::Open,
@@ -720,8 +722,14 @@ impl Store for MemoryStore {
             )
             .map_err(Refusal::Invalid)?;
         if let Some(change) = change {
+            if change.spike.is_some() {
+                task::check_spike_editor(&entry, actor)?;
+            }
             for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
                 stored.title.clone_from(&change.title);
+                if change.spike.is_some() {
+                    stored.spike.clone_from(&change.spike);
+                }
                 stored.brief.clone_from(&change.brief);
                 stored
                     .acceptance_criteria
@@ -779,6 +787,7 @@ impl Store for MemoryStore {
         let ledger = state.ledger_mut(project)?;
         let task = ledger.entry(number)?.task;
         task::check_open(&task)?;
+        task::check_not_spike(&task)?;
         if !change.is_of(&task) {
             checkpoint::check_kind(&ledger.open_graph(), &task, change.kind)?;
             let body = change.event_body();
@@ -3206,6 +3215,8 @@ impl Ledger {
             number,
             repository: task.repository,
             result_url: None,
+            spike: task.kind.spike,
+            spike_outcome: None,
             status: TaskStatus::Open,
             summary: None,
             title: task.draft.title,

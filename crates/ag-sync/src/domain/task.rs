@@ -11,11 +11,12 @@ use ag_sync_types::limit::{
     BRIEF_MAX_CHARS, RESULT_URL_MAX_CHARS, SESSION_MAX_CHARS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use ag_sync_types::model::{
-    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, TaskKind, TaskLink,
-    TaskState, TaskSummary,
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, SpikeOutcome,
+    TaskKind, TaskLink, TaskState, TaskSummary,
 };
 use ag_sync_types::roadmap::Unmet;
-use ag_sync_types::text as clean;
+use ag_sync_types::spike::{self, Draft as SpikeDraft};
+use ag_sync_types::{text as clean, time_box};
 
 use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
@@ -67,7 +68,7 @@ pub struct Task {
     pub human_input: Option<HumanInput>,
     /// The latest answer a person recorded to the forecast.
     pub human_input_recorded: Option<HumanInputRecorded>,
-    /// Whether it is ordinary work or a bug.
+    /// What the task is for: ordinary work, a bug, a checkpoint, or a spike.
     pub kind: TaskKind,
     /// The number of the milestone it is filed under, which every task has.
     pub milestone: u64,
@@ -78,6 +79,12 @@ pub struct Task {
     pub repository: Option<String>,
     /// What the work produced, as a URL, once it is done.
     pub result_url: Option<String>,
+    /// The hypothesis, signal, time box, and exclusions of a spike; `None` for
+    /// every other kind.
+    pub spike: Option<Spike>,
+    /// What the finished spike found out; `None` until a spike is finished and
+    /// for every other kind.
+    pub spike_outcome: Option<SpikeOutcome>,
     /// Where it stands.
     pub status: TaskStatus,
     /// What the work did, or why it was canceled, once it is closed.
@@ -148,6 +155,16 @@ pub struct TaskEntry {
 }
 
 impl TaskEntry {
+    /// Returns when the time box of a spike that has been claimed ends, by
+    /// [`time_box::ends_at`]; `None` for every other task and for a spike never
+    /// claimed.
+    pub fn time_box_ends_at_ms(&self) -> Option<u64> {
+        let spike = self.task.spike.as_ref()?;
+        let claimed = self.task.first_claimed_at_ms?;
+
+        Some(time_box::ends_at(claimed, spike.time_box_hours))
+    }
+
     /// Returns the state a reader sees at `staleness`.
     pub fn state(&self, staleness: Staleness) -> TaskState {
         match (self.task.status, &self.hold) {
@@ -199,9 +216,9 @@ impl TaskEntry {
             milestone: self.task.milestone,
             number: self.task.number,
             repository: self.task.repository.as_deref().map(clean::line),
-            spike_outcome: None,
+            spike_outcome: self.task.spike_outcome,
             state: self.state(staleness),
-            time_box_ends_at_ms: None,
+            time_box_ends_at_ms: self.time_box_ends_at_ms(),
             title: clean::line(&self.task.title),
             updated_at_ms: self.task.updated_at_ms,
             waits_on: None,
@@ -270,8 +287,8 @@ impl TaskEntry {
             repository: task.repository.as_deref().map(clean::line),
             result_url: task.result_url.clone(),
             review: None,
-            spike: None,
-            spike_outcome: None,
+            spike: task.spike.as_ref().map(clean_spike),
+            spike_outcome: task.spike_outcome,
             state: self.state(staleness),
             summary: task.summary.as_deref().map(clean::text),
             title: clean::line(&task.title),
@@ -546,6 +563,20 @@ pub fn check_follow_up(
     .map_err(Refusal::Invalid)
 }
 
+/// Returns `spike` with its text cleaned, each field one line.
+pub fn clean_spike(spike: &Spike) -> Spike {
+    Spike {
+        hypothesis: clean::line(&spike.hypothesis),
+        out_of_scope: spike
+            .out_of_scope
+            .iter()
+            .map(|line| clean::line(line))
+            .collect(),
+        signal: clean::line(&spike.signal),
+        time_box_hours: spike.time_box_hours,
+    }
+}
+
 /// Returns `link` with its label and target cleaned, each one line.
 pub fn clean_link(link: &TaskLink) -> TaskLink {
     TaskLink {
@@ -594,13 +625,17 @@ pub fn block_request(reason: Option<&str>, note: Option<&str>) -> Result<BlockRe
 }
 
 /// The kind a task is created with or corrected to: a bug may name where
-/// it was found.
+/// it was found, and a spike carries its experiment.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct KindChange {
     /// Where the bug was found, already checked by [`check_kind`].
     pub found_in: Option<TaskLink>,
     /// The kind the task takes.
     pub kind: TaskKind,
+    /// The experiment of a new spike, already checked by [`check_filing`];
+    /// `None` for every other kind, and for a correction of a kind, which
+    /// never makes a spike.
+    pub spike: Option<Spike>,
 }
 
 impl KindChange {
@@ -619,21 +654,97 @@ impl KindChange {
     }
 }
 
-/// Returns the kind of a task, `kind`, with `found_in` checked and cleaned
-/// by [`ag_sync_types::link::found_in`].
+/// Returns the kind of a task corrected to `kind`, with `found_in` checked
+/// and cleaned by [`ag_sync_types::link::found_in`].
 ///
 /// # Errors
 ///
 /// Returns [`Refusal::Invalid`] naming `found_in` for a task of kind `task`
 /// that names one, and for a link outside its limits; and naming `kind` for
-/// a spike or a review, which no store keeps.
+/// a spike, which a task is never corrected to: file one instead, and for a
+/// review, which no store keeps.
 pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindChange, Refusal> {
-    if matches!(kind, TaskKind::Spike | TaskKind::Review) {
+    if kind == TaskKind::Spike {
+        return Err(Refusal::invalid(
+            "kind cannot be changed to spike: a spike is filed with create_task, with its \
+             hypothesis, signal, and time box",
+        ));
+    }
+    if kind == TaskKind::Review {
         return Err(Refusal::invalid("kind must be task, bug, or checkpoint"));
     }
     let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
 
-    Ok(KindChange { found_in, kind })
+    Ok(KindChange {
+        found_in,
+        kind,
+        spike: None,
+    })
+}
+
+/// Checks that open task `task` is no spike, as correcting its kind requires:
+/// a spike keeps the kind it was filed with.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `kind` for a spike.
+pub fn check_not_spike(task: &Task) -> Result<(), Refusal> {
+    if task.kind != TaskKind::Spike {
+        return Ok(());
+    }
+
+    Err(Refusal::invalid(format!(
+        "kind of spike #{} cannot be changed: a spike keeps its kind; cancel it and file a task \
+         instead",
+        task.number
+    )))
+}
+
+/// Returns the kind of a new task of `kind`, with `found_in` checked as
+/// [`check_kind`] checks it, and its spike checked and cleaned by
+/// [`ag_sync_types::spike::check_filing`] against its acceptance `criteria`
+/// and its human-input `forecast`.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming the field first, for a spike that
+/// [`ag_sync_types::spike::check_filing`] refuses, a spike field of another
+/// kind, and a `found_in` that [`check_kind`] refuses.
+pub fn check_filing(
+    kind: TaskKind,
+    found_in: Option<&TaskLink>,
+    spike: &SpikeDraft,
+    (criteria, forecast): (&[String], Option<&Forecast>),
+) -> Result<KindChange, Refusal> {
+    let spike = spike::check_filing(kind, spike, criteria, forecast).map_err(Refusal::Invalid)?;
+    let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
+
+    Ok(KindChange {
+        found_in,
+        kind,
+        spike,
+    })
+}
+
+/// Checks that `actor` may change the spike of `entry`: its creator, and the
+/// account that holds it.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `spike` for any other account.
+pub fn check_spike_editor(entry: &TaskEntry, actor: &Account) -> Result<(), Refusal> {
+    let holds = entry
+        .hold
+        .as_ref()
+        .is_some_and(|hold| hold.account.github_id == actor.github_id);
+    if holds || entry.task.created_by_github_id == Some(actor.github_id) {
+        return Ok(());
+    }
+
+    Err(Refusal::invalid(format!(
+        "spike of #{} can change only by the account that created it or holds it",
+        entry.task.number
+    )))
 }
 
 /// Checks that a task of `kind` created over MCP lists acceptance
