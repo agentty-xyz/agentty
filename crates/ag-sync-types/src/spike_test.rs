@@ -1,0 +1,404 @@
+use crate::human_input::{Forecast, Kind, Level, When};
+use crate::model::{Spike, SpikeOutcome, TaskKind};
+use crate::spike::{Draft, check_filing, check_finish, time_box_ends_at};
+
+const HOUR_MS: u64 = 3_600_000;
+
+fn draft() -> Draft {
+    Draft {
+        hypothesis: Some("A fixed pool halves the build time".to_owned()),
+        out_of_scope: Vec::new(),
+        signal: Some("The cold build takes under ten minutes".to_owned()),
+        time_box_hours: Some(8),
+    }
+}
+
+fn forecast(level: Level, when: Option<When>) -> Forecast {
+    Forecast {
+        kind: when.map(|_| Kind::Decision),
+        level,
+        what: when.map(|_| "pick the model".to_owned()),
+        topic: None,
+        when,
+    }
+}
+
+fn filing(draft: &Draft) -> Result<Option<Spike>, String> {
+    check_filing(TaskKind::Spike, draft, &[], None)
+}
+
+#[test]
+fn a_spike_keeps_its_cleaned_fields() {
+    // Arrange
+    let draft = Draft {
+        hypothesis: Some("  A fixed pool\nhalves the build time \t".to_owned()),
+        out_of_scope: vec!["  The\tcache ".to_owned(), "Windows".to_owned()],
+        signal: Some("The cold build takes under ten minutes\n".to_owned()),
+        time_box_hours: Some(40),
+    };
+
+    // Act
+    let checked = filing(&draft);
+
+    // Assert
+    assert_eq!(
+        checked,
+        Ok(Some(Spike {
+            hypothesis: "A fixed pool halves the build time".to_owned(),
+            out_of_scope: vec!["The cache".to_owned(), "Windows".to_owned()],
+            signal: "The cold build takes under ten minutes".to_owned(),
+            time_box_hours: 40,
+        }))
+    );
+}
+
+#[test]
+fn a_spike_without_a_hypothesis_a_signal_or_a_time_box_is_refused_by_field() {
+    // Arrange
+    let cases = [
+        (
+            Draft {
+                hypothesis: None,
+                ..draft()
+            },
+            "hypothesis must be set for a spike: one line, what the spike tests",
+        ),
+        (
+            Draft {
+                signal: None,
+                ..draft()
+            },
+            "signal must be set for a spike: one line, how you will know",
+        ),
+        (
+            Draft {
+                time_box_hours: None,
+                ..draft()
+            },
+            "time_box_hours must be set for a spike: whole hours, 1 to 40",
+        ),
+        (
+            Draft::default(),
+            "hypothesis must be set for a spike: one line, what the spike tests",
+        ),
+    ];
+
+    for (draft, expected) in cases {
+        // Act
+        let checked = filing(&draft);
+
+        // Assert
+        assert_eq!(checked, Err(expected.to_owned()), "{draft:?}");
+    }
+}
+
+#[test]
+fn a_spike_text_and_time_box_keep_their_limits() {
+    // Arrange
+    let long = "x".repeat(201);
+    let edge = "x".repeat(200);
+    let cases = [
+        (
+            Draft {
+                hypothesis: Some(" \n ".to_owned()),
+                ..draft()
+            },
+            Err("hypothesis must be 1 to 200 characters"),
+        ),
+        (
+            Draft {
+                hypothesis: Some(long.clone()),
+                ..draft()
+            },
+            Err("hypothesis must be 1 to 200 characters"),
+        ),
+        (
+            Draft {
+                signal: Some(long),
+                ..draft()
+            },
+            Err("signal must be 1 to 200 characters"),
+        ),
+        (
+            Draft {
+                hypothesis: Some(edge.clone()),
+                signal: Some(edge),
+                time_box_hours: Some(1),
+                ..draft()
+            },
+            Ok(()),
+        ),
+        (
+            Draft {
+                time_box_hours: Some(0),
+                ..draft()
+            },
+            Err("time_box_hours must be 1 to 40 whole hours"),
+        ),
+        (
+            Draft {
+                time_box_hours: Some(41),
+                ..draft()
+            },
+            Err("time_box_hours must be 1 to 40 whole hours"),
+        ),
+    ];
+
+    for (draft, expected) in cases {
+        // Act
+        let checked = filing(&draft).map(|_| ());
+
+        // Assert
+        assert_eq!(checked, expected.map_err(str::to_owned), "{draft:?}");
+    }
+}
+
+#[test]
+fn out_of_scope_lists_at_most_five_lines_of_two_hundred_characters() {
+    // Arrange
+    let five: Vec<String> = (1..=5).map(|line| format!("Line {line}")).collect();
+    let mut six = five.clone();
+    six.push("Line 6".to_owned());
+    let with = |out_of_scope| Draft {
+        out_of_scope,
+        ..draft()
+    };
+
+    // Act
+    let at_most = filing(&with(five.clone()));
+    let too_many = filing(&with(six));
+    let empty_line = filing(&with(vec!["Fine".to_owned(), " ".to_owned()]));
+    let long_line = filing(&with(vec!["x".repeat(201)]));
+    let edge_line = filing(&with(vec!["x".repeat(200)]));
+
+    // Assert
+    assert_eq!(
+        at_most.map(|spike| spike.map(|spike| spike.out_of_scope)),
+        Ok(Some(five))
+    );
+    assert_eq!(
+        too_many,
+        Err("out_of_scope must list at most 5 lines".to_owned())
+    );
+    assert_eq!(
+        empty_line,
+        Err("out_of_scope: line 2 must be 1 to 200 characters".to_owned())
+    );
+    assert_eq!(
+        long_line,
+        Err("out_of_scope: line 1 must be 1 to 200 characters".to_owned())
+    );
+    assert!(edge_line.is_ok());
+}
+
+#[test]
+fn a_spike_with_acceptance_criteria_is_refused() {
+    // Arrange
+    let criteria = ["It is faster".to_owned()];
+
+    // Act
+    let checked = check_filing(TaskKind::Spike, &draft(), &criteria, None);
+
+    // Assert
+    assert_eq!(
+        checked,
+        Err(
+            "acceptance_criteria must be empty for a spike: its hypothesis and signal say what \
+             done means"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_spike_never_lands_so_no_input_is_due_at_landing() {
+    // Arrange
+    let refused = "human_input for a spike cannot be due at_landing: a spike never lands; \
+                   forecast it before_start or mid_work, or as none";
+    let cases = [
+        (forecast(Level::Likely, Some(When::AtLanding)), false),
+        (forecast(Level::Required, Some(When::AtLanding)), false),
+        (forecast(Level::Required, Some(When::BeforeStart)), true),
+        (forecast(Level::Certain, Some(When::MidWork)), true),
+        (forecast(Level::None, None), true),
+    ];
+
+    for (forecast, allowed) in cases {
+        // Act
+        let checked = check_filing(TaskKind::Spike, &draft(), &[], Some(&forecast));
+
+        // Assert
+        assert_eq!(checked.is_ok(), allowed, "{forecast:?}: {checked:?}");
+        if !allowed {
+            assert_eq!(checked, Err(refused.to_owned()));
+        }
+    }
+}
+
+#[test]
+fn a_task_of_another_kind_files_no_spike_and_refuses_spike_fields() {
+    // Arrange
+    let full = Draft {
+        out_of_scope: vec!["Windows".to_owned()],
+        ..draft()
+    };
+
+    for kind in [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint] {
+        // Act
+        let none = check_filing(kind, &Draft::default(), &[], None);
+        let all = check_filing(kind, &full, &[], None);
+        let one = check_filing(
+            kind,
+            &Draft {
+                time_box_hours: Some(2),
+                ..Draft::default()
+            },
+            &[],
+            None,
+        );
+        let scope = check_filing(
+            kind,
+            &Draft {
+                out_of_scope: vec!["Windows".to_owned()],
+                ..Draft::default()
+            },
+            &[],
+            None,
+        );
+
+        // Assert
+        let name = kind.as_str();
+        assert_eq!(none, Ok(None), "{name}");
+        assert_eq!(
+            all,
+            Err(format!(
+                "hypothesis, signal, time_box_hours, out_of_scope is for a spike only, and this \
+                 is a {name}: leave it out, or file it with kind=spike"
+            ))
+        );
+        assert_eq!(
+            one,
+            Err(format!(
+                "time_box_hours is for a spike only, and this is a {name}: leave it out, or file \
+                 it with kind=spike"
+            ))
+        );
+        assert_eq!(
+            scope,
+            Err(format!(
+                "out_of_scope is for a spike only, and this is a {name}: leave it out, or file it \
+                 with kind=spike"
+            ))
+        );
+    }
+}
+
+#[test]
+fn a_spike_finishes_only_with_an_outcome_and_no_pull_request() {
+    // Arrange
+    let pull = "https://github.com/octo/repo/pull/12";
+    let branch = "https://github.com/octo/repo/tree/spike/fixed-pool";
+
+    // Act
+    let missing = check_finish(5, TaskKind::Spike, None, None);
+    let with_pull = check_finish(
+        5,
+        TaskKind::Spike,
+        Some(SpikeOutcome::Confirmed),
+        Some(pull),
+    );
+    let pull_without_outcome = check_finish(5, TaskKind::Spike, None, Some(pull));
+    let confirmed = check_finish(5, TaskKind::Spike, Some(SpikeOutcome::Confirmed), None);
+    let refuted = check_finish(
+        5,
+        TaskKind::Spike,
+        Some(SpikeOutcome::Refuted),
+        Some(branch),
+    );
+    let inconclusive = check_finish(5, TaskKind::Spike, Some(SpikeOutcome::Inconclusive), None);
+
+    // Assert
+    let needs = "outcome must be confirmed, refuted, or inconclusive to finish spike #5: say what \
+                 the experiment found";
+    assert_eq!(missing, Err(needs.to_owned()));
+    assert_eq!(pull_without_outcome, Err(needs.to_owned()));
+    assert_eq!(
+        with_pull,
+        Err(
+            "result_url names a pull request, and spike #5 leads to none: give its branch or no \
+             result_url"
+                .to_owned()
+        )
+    );
+    assert_eq!(confirmed, Ok(()));
+    assert_eq!(refuted, Ok(()));
+    assert_eq!(inconclusive, Ok(()));
+}
+
+#[test]
+fn only_a_spike_finishes_with_an_outcome() {
+    for kind in [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint] {
+        // Act
+        let with = check_finish(7, kind, Some(SpikeOutcome::Refuted), None);
+        let without = check_finish(7, kind, None, Some("https://github.com/octo/repo/pull/3"));
+
+        // Assert
+        assert_eq!(
+            with,
+            Err(format!(
+                "outcome is for a spike only, and #7 is a {}: finish it without outcome",
+                kind.as_str()
+            ))
+        );
+        assert_eq!(without, Ok(()));
+    }
+}
+
+#[test]
+fn a_spike_time_box_ends_whole_hours_after_the_first_claim() {
+    // Act
+    let eight = time_box_ends_at(1_000, 8);
+
+    // Assert
+    assert_eq!(eight, 1_000 + 8 * HOUR_MS);
+}
+
+#[test]
+fn outcomes_round_trip_through_their_names() {
+    // Act
+    let parsed = SpikeOutcome::ALL.map(|outcome| SpikeOutcome::parse(outcome.as_str()));
+
+    // Assert
+    assert_eq!(
+        parsed,
+        [
+            Some(SpikeOutcome::Confirmed),
+            Some(SpikeOutcome::Refuted),
+            Some(SpikeOutcome::Inconclusive)
+        ]
+    );
+    assert_eq!(SpikeOutcome::parse("maybe"), None);
+}
+
+#[test]
+fn a_draft_leaves_out_what_it_does_not_set() -> Result<(), serde_json::Error> {
+    // Arrange
+    let empty = serde_json::to_string(&Draft::default())?;
+    let full = serde_json::to_string(&Draft {
+        out_of_scope: vec!["Windows".to_owned()],
+        ..draft()
+    })?;
+
+    // Act
+    let read: Draft = serde_json::from_str("{}")?;
+
+    // Assert
+    assert_eq!(empty, "{}");
+    assert_eq!(
+        full,
+        r#"{"hypothesis":"A fixed pool halves the build time","out_of_scope":["Windows"],"signal":"The cold build takes under ten minutes","time_box_hours":8}"#
+    );
+    assert_eq!(read, Draft::default());
+
+    Ok(())
+}

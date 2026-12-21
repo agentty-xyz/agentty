@@ -319,6 +319,8 @@ fn a_pressure_is_kept_by_the_name_its_json_form_uses_and_read_back() -> Result<(
 /// Returns a ready task done in `repository`, with no forecast.
 fn ready(repository: Option<&str>) -> TaskSummary {
     TaskSummary {
+        spike_outcome: None,
+        time_box_ends_at_ms: None,
         blocked: None,
         broken: None,
         closed_at_ms: None,

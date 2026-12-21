@@ -17,7 +17,8 @@ pub struct Actor {
 }
 
 /// What a task is for: ordinary work, the fix of a defect found in merged
-/// code, in CI, or by a user, or a checkpoint for work not planned yet.
+/// code, in CI, or by a user, a checkpoint for work not planned yet, or a
+/// spike that tests a hypothesis.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
@@ -29,6 +30,9 @@ pub enum TaskKind {
     /// Work not planned yet: whoever takes it plans it and files the tasks
     /// it produces as its follow-ups.
     Checkpoint,
+    /// A time-boxed experiment on a hypothesis that ends in a recorded
+    /// outcome rather than in landed work; see [`Spike`].
+    Spike,
 }
 
 impl TaskKind {
@@ -38,6 +42,7 @@ impl TaskKind {
             Self::Task => "task",
             Self::Bug => "bug",
             Self::Checkpoint => "checkpoint",
+            Self::Spike => "spike",
         }
     }
 
@@ -45,6 +50,64 @@ impl TaskKind {
     /// leaves out.
     pub fn is_task(&self) -> bool {
         *self == Self::Task
+    }
+}
+
+/// The hypothesis a spike tests, as the spike keeps it once filed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Spike {
+    /// What the spike tests, one line of at most
+    /// [`SPIKE_HYPOTHESIS_MAX_CHARS`](crate::limit::SPIKE_HYPOTHESIS_MAX_CHARS)
+    /// characters.
+    pub hypothesis: String,
+    /// What is left out of the experiment, at most
+    /// [`SPIKE_OUT_OF_SCOPE_MAX`](crate::limit::SPIKE_OUT_OF_SCOPE_MAX) lines
+    /// of at most
+    /// [`SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS`](crate::limit::SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS)
+    /// characters; left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub out_of_scope: Vec<String>,
+    /// How the spike will show whether the hypothesis holds, one line of at
+    /// most [`SPIKE_SIGNAL_MAX_CHARS`](crate::limit::SPIKE_SIGNAL_MAX_CHARS)
+    /// characters.
+    pub signal: String,
+    /// How many whole hours the work may take once claimed, from
+    /// [`TIME_BOX_MIN_HOURS`](crate::limit::TIME_BOX_MIN_HOURS)
+    /// to [`TIME_BOX_MAX_HOURS`](crate::limit::TIME_BOX_MAX_HOURS).
+    pub time_box_hours: u64,
+}
+
+/// What a finished spike found out about its hypothesis.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpikeOutcome {
+    /// The signal showed the hypothesis holds.
+    Confirmed,
+    /// The signal showed the hypothesis does not hold.
+    Refuted,
+    /// The spike could not tell either way.
+    Inconclusive,
+}
+
+impl SpikeOutcome {
+    /// Every outcome, in the order a status lists them.
+    pub const ALL: [Self; 3] = [Self::Confirmed, Self::Refuted, Self::Inconclusive];
+
+    /// Returns the outcome's name, as it is serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::Refuted => "refuted",
+            Self::Inconclusive => "inconclusive",
+        }
+    }
+
+    /// Returns the outcome `name` names, as [`SpikeOutcome::as_str`] spells
+    /// it.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|outcome| outcome.as_str() == name)
     }
 }
 
@@ -187,6 +250,9 @@ pub enum EventKind {
     /// identifier, then `: ` and the owner's reason when it gave one. The
     /// event names neither a task nor a milestone.
     IdeaRejected,
+    /// A held task's time box passed before it finished; the body is the
+    /// time box, as `8 hours`.
+    TimeBoxPassed,
 }
 
 impl EventKind {
@@ -232,6 +298,7 @@ impl EventKind {
             Self::IdeaFailed => "idea_failed",
             Self::IdeaAccepted => "idea_accepted",
             Self::IdeaRejected => "idea_rejected",
+            Self::TimeBoxPassed => "time_box_passed",
         }
     }
 }
@@ -445,8 +512,18 @@ pub struct TaskSummary {
     /// See [`Task::repository`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+    /// See [`Task::spike_outcome`]. Left out for a task that is no finished
+    /// spike, and by a Sync older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spike_outcome: Option<SpikeOutcome>,
     /// Derived from the stored status and the claim.
     pub state: TaskState,
+    /// When the time box of a spike that has been claimed ends, as
+    /// [`time_box::ends_at`](crate::time_box::ends_at) reads it
+    /// from [`Task::first_claimed_at_ms`]. Left out for a task that is no
+    /// spike or was never claimed, and by a Sync older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_box_ends_at_ms: Option<u64>,
     /// The task's title.
     pub title: String,
     /// When the task last changed.
@@ -1310,8 +1387,9 @@ pub struct Task {
     /// someone answers, and by a Sync older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_input_recorded: Option<HumanInputRecorded>,
-    /// Whether it is ordinary work or a bug; left out for `task`, which is
-    /// also what a Sync older than the field means.
+    /// Whether it is ordinary work, a bug, a checkpoint, or a spike; left
+    /// out for `task`, which is also what a Sync older than the field
+    /// means.
     #[serde(default, skip_serializing_if = "TaskKind::is_task")]
     pub kind: TaskKind,
     /// Its links in order, the latest last: answered by the task's read, and
@@ -1330,6 +1408,15 @@ pub struct Task {
     pub repository: Option<String>,
     /// What the work produced, such as its pull request.
     pub result_url: Option<String>,
+    /// The hypothesis, signal, time box, and exclusions of a spike; left
+    /// out for every other kind, and by a Sync older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spike: Option<Spike>,
+    /// What the finished spike found out; left out until a spike is
+    /// finished and for every other kind, and by a Sync older than the
+    /// field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spike_outcome: Option<SpikeOutcome>,
     /// Derived from the stored status and the claim.
     pub state: TaskState,
     /// What the finished work did, or, for a canceled task, the reason it

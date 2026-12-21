@@ -9,9 +9,10 @@ use crate::model::{
     Event, EventKind, FinishedTask, ForecastLevel, ForecastRow, Holder, HumanInput,
     HumanInputRecorded, MemberRole, Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary,
     MilestoneTiming, OwnerQueueTask, Parallel, Project, ProjectStatus, Roadmap, RoadmapCounts,
-    RoadmapLane, RoadmapScope, RoadmapTask, Spread, StandingDecision, StatusForecast,
-    StatusMilestone, StatusTiming, Surprise, Task, TaskCounts, TaskDetail, TaskKind, TaskLink,
-    TaskState, TaskSummary, Timing, TokenSummary, WaitedOn, WaveCounts, WaveWidth, WeekTiming,
+    RoadmapLane, RoadmapScope, RoadmapTask, Spike, SpikeOutcome, Spread, StandingDecision,
+    StatusForecast, StatusMilestone, StatusTiming, Surprise, Task, TaskCounts, TaskDetail,
+    TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, WaitedOn, WaveCounts,
+    WaveWidth, WeekTiming,
 };
 use crate::roadmap::RoadmapState;
 /// Result type for tests.
@@ -52,6 +53,8 @@ fn block() -> Blocked {
 
 fn summary(number: u64, state: TaskState) -> TaskSummary {
     TaskSummary {
+        spike_outcome: None,
+        time_box_ends_at_ms: None,
         human_input: None,
         human_input_recorded: None,
         blocked: None,
@@ -241,14 +244,22 @@ fn states_and_kinds_serialize_as_their_names() -> TestResult {
 #[test]
 fn task_kinds_serialize_as_their_names() -> TestResult {
     // Arrange
-    let task_kinds = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint];
+    let task_kinds = [
+        TaskKind::Task,
+        TaskKind::Bug,
+        TaskKind::Checkpoint,
+        TaskKind::Spike,
+    ];
 
     // Act
     let task_kind_json = serde_json::to_value(task_kinds)?;
 
     // Assert
     assert_eq!(task_kind_json, json!(task_kinds.map(TaskKind::as_str)));
-    assert_eq!(task_kind_json, json!(["task", "bug", "checkpoint"]));
+    assert_eq!(
+        task_kind_json,
+        json!(["task", "bug", "checkpoint", "spike"])
+    );
 
     Ok(())
 }
@@ -701,6 +712,8 @@ fn a_status_lists_its_blocked_tasks_with_their_reason() -> TestResult {
 /// and #5 and follows up #9.
 fn done_task() -> Task {
     Task {
+        spike: None,
+        spike_outcome: None,
         human_input: None,
         human_input_recorded: None,
         acceptance_criteria: Vec::new(),
@@ -942,6 +955,8 @@ fn a_task_names_its_repository_only_when_it_has_one() -> TestResult {
 
 fn whole_task() -> Task {
     Task {
+        spike: None,
+        spike_outcome: None,
         human_input: None,
         human_input_recorded: None,
         acceptance_criteria: Vec::new(),
@@ -1545,6 +1560,82 @@ fn the_events_of_standing_decisions_serialize_as_their_names() -> TestResult {
 }
 
 #[test]
+fn the_event_of_a_passed_time_box_serializes_as_its_name() -> TestResult {
+    // Act
+    let json = serde_json::to_value(EventKind::TimeBoxPassed)?;
+
+    // Assert
+    assert_eq!(json, json!("time_box_passed"));
+    assert_eq!(EventKind::TimeBoxPassed.as_str(), "time_box_passed");
+
+    Ok(())
+}
+
+#[test]
+fn a_task_carries_its_spike_and_outcome_only_when_it_has_them() -> TestResult {
+    // Arrange
+    let spike = Spike {
+        hypothesis: "A fixed pool halves the build time".to_owned(),
+        out_of_scope: Vec::new(),
+        signal: "The cold build takes under ten minutes".to_owned(),
+        time_box_hours: 8,
+    };
+    let mut filed = whole_task();
+    filed.kind = TaskKind::Spike;
+    filed.spike = Some(spike);
+    let mut finished = filed.clone();
+    finished.spike_outcome = Some(SpikeOutcome::Refuted);
+    let mut scoped = filed.clone();
+    if let Some(spike) = scoped.spike.as_mut() {
+        spike.out_of_scope = vec!["Windows".to_owned()];
+    }
+    let mut listed = summary(13, TaskState::InProgress);
+    listed.kind = TaskKind::Spike;
+    listed.spike_outcome = Some(SpikeOutcome::Inconclusive);
+    listed.time_box_ends_at_ms = Some(9_000);
+
+    // Act
+    let plain = serde_json::to_value(whole_task())?;
+    let filed_json = serde_json::to_value(&filed)?;
+    let finished_json = serde_json::to_value(&finished)?;
+    let scoped_json = serde_json::to_value(&scoped)?;
+    let plain_summary = serde_json::to_value(summary(13, TaskState::Unclaimed))?;
+    let listed_json = serde_json::to_value(&listed)?;
+
+    // Assert
+    for value in [&plain, &plain_summary] {
+        assert!(value.get("spike").is_none(), "{value}");
+        assert!(value.get("spike_outcome").is_none(), "{value}");
+        assert!(value.get("time_box_ends_at_ms").is_none(), "{value}");
+    }
+    assert_eq!(
+        filed_json["spike"],
+        json!({
+            "hypothesis": "A fixed pool halves the build time",
+            "signal": "The cold build takes under ten minutes",
+            "time_box_hours": 8
+        })
+    );
+    assert!(filed_json.get("spike_outcome").is_none());
+    assert_eq!(finished_json["spike_outcome"], json!("refuted"));
+    assert_eq!(scoped_json["spike"]["out_of_scope"], json!(["Windows"]));
+    assert_eq!(listed_json["spike_outcome"], json!("inconclusive"));
+    assert_eq!(listed_json["time_box_ends_at_ms"], json!(9_000));
+    assert_eq!(listed_json["kind"], json!("spike"));
+    assert_eq!(serde_json::from_value::<Task>(filed_json)?, filed);
+    assert_eq!(serde_json::from_value::<Task>(finished_json)?, finished);
+    assert_eq!(serde_json::from_value::<Task>(scoped_json)?, scoped);
+    assert_eq!(serde_json::from_value::<Task>(plain)?, whole_task());
+    assert_eq!(serde_json::from_value::<TaskSummary>(listed_json)?, listed);
+    assert_eq!(
+        serde_json::from_value::<TaskSummary>(plain_summary)?,
+        summary(13, TaskState::Unclaimed)
+    );
+
+    Ok(())
+}
+
+#[test]
 fn the_events_of_ideas_serialize_as_their_names() -> TestResult {
     // Arrange
     let kinds = [
@@ -1756,7 +1847,13 @@ fn complete_values_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
 #[test]
 fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
     // Arrange
-    let kinds = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint];
+    let kinds = [
+        TaskKind::Task,
+        TaskKind::Bug,
+        TaskKind::Checkpoint,
+        TaskKind::Spike,
+    ];
+    let outcomes = SpikeOutcome::ALL;
     let states = [
         TaskState::Unclaimed,
         TaskState::InProgress,
@@ -1774,6 +1871,7 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
     // Act
     let bytes = [
         serde_json::to_string(&kinds)?,
+        serde_json::to_string(&outcomes)?,
         serde_json::to_string(&states)?,
         serde_json::to_string(&statuses)?,
         serde_json::to_string(&ForecastLevel::ALL)?,
@@ -1785,7 +1883,8 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
     assert_eq!(
         bytes,
         [
-            r#"["task","bug","checkpoint"]"#,
+            r#"["task","bug","checkpoint","spike"]"#,
+            r#"["confirmed","refuted","inconclusive"]"#,
             r#"["unclaimed","in_progress","stale","done","canceled"]"#,
             r#"["open","done","canceled"]"#,
             r#"["none","likely","certain","required","unset"]"#,

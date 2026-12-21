@@ -199,7 +199,9 @@ impl TaskEntry {
             milestone: self.task.milestone,
             number: self.task.number,
             repository: self.task.repository.as_deref().map(clean::line),
+            spike_outcome: None,
             state: self.state(staleness),
+            time_box_ends_at_ms: None,
             title: clean::line(&self.task.title),
             updated_at_ms: self.task.updated_at_ms,
             waits_on: None,
@@ -267,6 +269,8 @@ impl TaskEntry {
             number: task.number,
             repository: task.repository.as_deref().map(clean::line),
             result_url: task.result_url.clone(),
+            spike: None,
+            spike_outcome: None,
             state: self.state(staleness),
             summary: task.summary.as_deref().map(clean::text),
             title: clean::line(&task.title),
@@ -620,8 +624,12 @@ impl KindChange {
 /// # Errors
 ///
 /// Returns [`Refusal::Invalid`] naming `found_in` for a task of kind `task`
-/// that names one, and for a link outside its limits.
+/// that names one, and for a link outside its limits; and naming `kind` for
+/// a spike, which no store keeps.
 pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindChange, Refusal> {
+    if kind == TaskKind::Spike {
+        return Err(Refusal::invalid("kind must be task, bug, or checkpoint"));
+    }
     let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
 
     Ok(KindChange { found_in, kind })

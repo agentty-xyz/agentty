@@ -204,7 +204,7 @@ fn a_milestone_closed_as_done_confirms_and_one_closed_as_canceled_takes_no_numbe
 }
 
 #[test]
-fn a_task_or_bug_needs_criteria_and_a_checkpoint_does_not() {
+fn a_task_or_bug_needs_criteria_and_a_checkpoint_or_spike_does_not() {
     // Arrange
     let one = vec!["It works".to_owned()];
 
@@ -212,6 +212,7 @@ fn a_task_or_bug_needs_criteria_and_a_checkpoint_does_not() {
     let task = require(TaskKind::Task, &[]);
     let bug = require(TaskKind::Bug, &[]);
     let checkpoint = require(TaskKind::Checkpoint, &[]);
+    let spike = require(TaskKind::Spike, &[]);
     let listed = require(TaskKind::Task, &one);
 
     // Assert
@@ -220,5 +221,6 @@ fn a_task_or_bug_needs_criteria_and_a_checkpoint_does_not() {
     assert_eq!(task, Err(refusal.to_owned()));
     assert_eq!(bug, Err(refusal.to_owned()));
     assert_eq!(checkpoint, Ok(()));
+    assert_eq!(spike, Ok(()));
     assert_eq!(listed, Ok(()));
 }

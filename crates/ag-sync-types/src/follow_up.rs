@@ -26,14 +26,15 @@ pub fn check(follows_up: u64, state: Option<TaskState>) -> Result<(), String> {
 
 /// Checks that a new task may follow up task `follows_up`, whose state is
 /// `state` and kind `kind`, or `None` when the project has no such task: a
-/// done or canceled task, as [`check`] says, or an open checkpoint that the
-/// creator's account holds, `held_by_creator`, whose produced task the new
-/// one is.
+/// done or canceled task, as [`check`] says, or an open checkpoint or spike
+/// that the creator's account holds, `held_by_creator`, whose produced task
+/// the new one is.
 ///
 /// # Errors
 ///
 /// Returns the refusal's message, which names `follows_up`, for a
-/// checkpoint the creator does not hold, and as [`check`] does otherwise.
+/// checkpoint or a spike the creator does not hold, and as [`check`] does
+/// otherwise.
 pub fn check_by(
     follows_up: u64,
     state: Option<TaskState>,
@@ -41,17 +42,23 @@ pub fn check_by(
     held_by_creator: bool,
 ) -> Result<(), String> {
     match (state, kind) {
-        (Some(TaskState::InProgress | TaskState::Stale), TaskKind::Checkpoint)
-            if held_by_creator =>
-        {
-            Ok(())
-        }
+        (
+            Some(TaskState::InProgress | TaskState::Stale),
+            TaskKind::Checkpoint | TaskKind::Spike,
+        ) if held_by_creator => Ok(()),
         (
             Some(TaskState::Unclaimed | TaskState::InProgress | TaskState::Stale),
             TaskKind::Checkpoint,
         ) => Err(format!(
             "follows_up names #{follows_up}, a checkpoint you do not hold: claim it, then file \
              the tasks it produces while you hold it"
+        )),
+        (
+            Some(TaskState::Unclaimed | TaskState::InProgress | TaskState::Stale),
+            TaskKind::Spike,
+        ) => Err(format!(
+            "follows_up names #{follows_up}, a spike you do not hold: claim it, then file the \
+             tasks its finding calls for while you hold it"
         )),
         _ => check(follows_up, state),
     }

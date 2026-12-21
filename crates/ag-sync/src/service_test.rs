@@ -1046,6 +1046,8 @@ fn a_ready_task_the_roadmap_did_not_read_sorts_after_the_others() {
     let mut ready: Vec<TaskSummary> = [9, 5, 4, 7]
         .into_iter()
         .map(|number| TaskSummary {
+            spike_outcome: None,
+            time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
             closed_at_ms: None,
@@ -1090,6 +1092,8 @@ fn ready_tasks_sort_by_their_milestones_effective_position_before_any_other_orde
     let mut ready: Vec<TaskSummary> = [(12, 9), (7, 3), (8, 2), (5, 1), (4, 1), (3, 2)]
         .into_iter()
         .map(|(number, milestone)| TaskSummary {
+            spike_outcome: None,
+            time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
             closed_at_ms: None,

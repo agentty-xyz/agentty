@@ -701,6 +701,8 @@ fn two_tasks_of_a_call_may_not_share_a_title() {
 fn a_call_refusal_names_each_blocked_task_by_position_and_title() {
     // Arrange
     let summary = |number: u64| TaskSummary {
+        spike_outcome: None,
+        time_box_ends_at_ms: None,
         human_input: None,
         human_input_recorded: None,
         closed_at_ms: None,

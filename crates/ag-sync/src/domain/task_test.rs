@@ -10,7 +10,7 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
     Cancellation, Draft, Finish, TaskEntry, TaskStatus, Wording, block_request, check_claimable,
-    check_open, check_takes_input, held_by_state, longest_blocked, require_human_input,
+    check_kind, check_open, check_takes_input, held_by_state, longest_blocked, require_human_input,
 };
 use crate::service::test_support::{STALE_AFTER_MS, octocat};
 
@@ -68,6 +68,8 @@ fn entries_answer_their_summary_and_whole_task() {
     assert_eq!(
         summary,
         TaskSummary {
+            spike_outcome: None,
+            time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
             closed_at_ms: None,
@@ -91,6 +93,8 @@ fn entries_answer_their_summary_and_whole_task() {
     assert_eq!(
         whole,
         model::Task {
+            spike: None,
+            spike_outcome: None,
             human_input: None,
             human_input_recorded: None,
             first_claimed_at_ms: None,
@@ -798,4 +802,26 @@ fn only_a_required_forecast_due_before_start_refuses_a_claim_at_creation() {
     assert_eq!(at_landing, Ok(()));
     assert_eq!(not_required, Ok(()));
     assert_eq!(unset, Ok(()));
+}
+
+#[test]
+fn a_spike_is_no_kind_a_task_takes_until_a_store_keeps_it() {
+    // Act
+    let spike = check_kind(TaskKind::Spike, None);
+    let others = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint]
+        .map(|kind| check_kind(kind, None).map(|change| change.kind));
+
+    // Assert
+    assert_eq!(
+        spike,
+        Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
+    );
+    assert_eq!(
+        others,
+        [
+            Ok(TaskKind::Task),
+            Ok(TaskKind::Bug),
+            Ok(TaskKind::Checkpoint)
+        ]
+    );
 }

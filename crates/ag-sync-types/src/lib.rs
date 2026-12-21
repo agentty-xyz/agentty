@@ -28,6 +28,8 @@ pub mod owner_queue;
 pub mod proposal;
 pub mod repository;
 pub mod roadmap;
+pub mod spike;
 pub mod text;
+pub mod time_box;
 pub mod timing;
 pub mod worker;
