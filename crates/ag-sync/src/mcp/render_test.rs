@@ -1358,8 +1358,9 @@ fn context_lists_the_callers_stale_tasks_to_resume_before_the_ready_ones() {
     // Assert
     assert!(
         text.contains(
-            "\nYours to resume, your own stale claims: call claim_task with takeover=true for \
-             each, from the top, before the tasks ready to take (3):\n#7 [stale, M1] Fix the oven \
+            "\nYours to resume, your own stale claims, which need no standing decision: call \
+             claim_task with takeover=true for each, from the top, before the tasks ready to \
+             take (3):\n#7 [stale, M1] Fix the oven \
              (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (latest link \
              pull request: https://github.com/acme/app/pull/9)\n#8 [stale, M1] Speed up the \
              recipe view (held by octocat in session \"laptop\", last active \
@@ -2588,6 +2589,7 @@ fn a_held_task_says_whether_and_how_it_can_be_taken_over() {
         number: 12,
         state,
         takeover_refused,
+        needs_decision: false,
     };
 
     // Act
@@ -2595,6 +2597,14 @@ fn a_held_task_says_whether_and_how_it_can_be_taken_over() {
     let stale = refusal(&held(TaskState::Stale, false), 90 * 60 * 1_000);
     let refused = refusal(&held(TaskState::InProgress, true), 45_000);
     let one_hour = refusal(&held(TaskState::Stale, false), 3_600_000);
+    let decision_missing = |takeover_refused| Refusal::TaskHeld {
+        holder: holder(Some("api")),
+        number: 12,
+        state: TaskState::Stale,
+        takeover_refused,
+        needs_decision: true,
+    };
+    let needs_decision = refusal(&decision_missing(true), 90 * 60 * 1_000);
 
     // Assert
     let holder = "octocat in session \"api\", last active 2026-11-24T10:00:00Z";
@@ -2620,6 +2630,20 @@ fn a_held_task_says_whether_and_how_it_can_be_taken_over() {
              be taken over: a claim becomes stale after 45 seconds without activity. Pick another \
              task or wait for this one to be released."
         )
+    );
+    assert_eq!(
+        needs_decision,
+        format!(
+            "#12 is held by {holder}, and it is stale: quiet for longer than 90 minutes. It is \
+             another account's claim, and this project keeps no `takeover` standing decision, \
+             which alone allows taking another account's stale claim over, so it cannot be taken \
+             over now. Pick another task, ask the project's owner to set the `takeover` decision, \
+             or ask the holder to release the task."
+        )
+    );
+    assert_eq!(
+        needs_decision,
+        refusal(&decision_missing(false), 90 * 60 * 1_000)
     );
     assert!(one_hour.contains("longer than 1 hour."), "{one_hour}");
     assert!(
@@ -3993,12 +4017,14 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
         number: 3,
         state: TaskState::InProgress,
         takeover_refused: true,
+        needs_decision: false,
     };
     let refused_without_worker = Refusal::TaskHeld {
         holder: holder(Some("api")),
         number: 3,
         state: TaskState::InProgress,
         takeover_refused: true,
+        needs_decision: false,
     };
 
     let created_held = CreatedTask {

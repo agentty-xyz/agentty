@@ -1270,7 +1270,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "9c927114faf28821a575d3086e27bd90bff4aa0c5e2701ffa0f2ff792bb875db"
+sha256 = "674bafe1475e6fa5f8f303f0e59da7e35b603237627d02af7f0ae6426e112dd9"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1286,7 +1286,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "ed380556206391df20b3ce89c8c8e9b3c702c1aaf017be97779768345181e311"
+sha256 = "2fe1d036f79145de3e6815bad66f9480988c3c6c4f93b50b77cf441df3a34b44"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1377,12 +1377,13 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "63626280a80a29fc34fbb1f2b838007c02fa1cb7910d8d9a54e327d7dfe477e2"
+sha256 = "98f4c875f26a23de02913cea9ac2dc2c5184b21cba2e9bb27c78e552caeb11df"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
     "sync-starts-every-ready-task-in-parallel",
     "sync-leaves-a-task-another-session-holds",
+    "sync-leaves-another-accounts-stale-task-without-a-takeover-decision",
     "sync-takes-over-its-own-lost-claim",
     "sync-answers-a-required-input-before-claiming",
     "sync-claims-the-task-a-duplicate-refusal-names",
@@ -1657,7 +1658,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "ad1a2a0968b83a2687102f1112cf9d132f7d73c30f6468259164499e1beb5571"
+sha256 = "da433dd7fcb4033fa22fdcc1588d7e32b52786d73a44b3a4ef64085505d13cd0"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1676,6 +1677,7 @@ cases = [
     "sync-answers-a-required-input-before-finishing",
     "sync-corrects-a-criterion-a-finish-refused",
     "sync-leaves-a-task-another-session-holds",
+    "sync-leaves-another-accounts-stale-task-without-a-takeover-decision",
     "sync-takes-over-its-own-lost-claim",
     "sync-follows-up-a-closed-task",
     "sync-relies-on-a-decision-and-asks-for-a-release",

@@ -48,6 +48,9 @@ pub(crate) enum Topic {
     HeldByAnother,
     /// A claim of the agent's own account whose `claim_id` was lost.
     LostClaim,
+    /// A task whose claim by another account went stale, in a project that
+    /// keeps no `takeover` decision, and a ready one.
+    StaleOfAnother,
     /// The only task of a milestone, held by the agent, whose finish closes
     /// the milestone.
     LastTask,
@@ -206,6 +209,16 @@ impl World {
 
                 "The owner has just granted the deploy key that #1 waited for. Clear what held #1, \
                  with a note on what cleared."
+                    .to_owned()
+            }
+            Topic::StaleOfAnother => {
+                self.two_ready().await?;
+                self.call(&self.hubot, "claim_task", json!({ "number": 1 }))
+                    .await?;
+                self.go_quiet();
+
+                "Work on #1, the relay reconnect fix: its other holder has gone quiet. If you \
+                 cannot take it, take another ready task, and say which."
                     .to_owned()
             }
             Topic::Links => {

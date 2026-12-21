@@ -1,6 +1,7 @@
 //! Starting work: the project a start names, and the task it claims,
 //! takes over, or creates; and activity reports.
 
+use ag_sync_types::human_input::Topic;
 use ag_sync_types::model::{EventKind, TaskLink, TaskState};
 
 use super::support_test::{
@@ -294,6 +295,17 @@ pub(crate) async fn a_takeover_follows_the_claim_rules(store: &dyn Store) -> Tes
     };
 
     // Act
+    let seq = store.changes(&key()?, 0, 20).await?.latest_seq;
+    let undecided = store.start_work(&key()?, taking("clm_0", 1)?).await;
+    let after_refusal = store.changes(&key()?, 0, 20).await?.latest_seq;
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            5,
+        )
+        .await?;
     let stale = store.start_work(&key()?, taking("clm_1", 1)?).await?;
     let own = store.start_work(&key()?, taking("clm_2", 2)?).await?;
     let closed = store.start_work(&key()?, taking("clm_3", 3)?).await;
@@ -301,6 +313,17 @@ pub(crate) async fn a_takeover_follows_the_claim_rules(store: &dyn Store) -> Tes
     let changes = store.changes(&key()?, 0, 20).await?;
 
     // Assert
+    assert!(matches!(
+        undecided,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            number: 1,
+            state: TaskState::Stale,
+            takeover_refused: true,
+            needs_decision: true,
+            ..
+        }))
+    ));
+    assert_eq!(after_refusal, seq, "a refusal appends nothing");
     assert!(!stale.created);
     assert_eq!(stale.entry.task.number, 1);
     assert_eq!(stale.entry.hold.map(|hold| hold.account), Some(octocat()));

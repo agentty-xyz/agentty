@@ -542,9 +542,10 @@ pub(crate) struct ClaimArguments {
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
-    /// End the live claim and take a new one: allowed when the task is
-    /// stale, or when your account holds it and you lost its `claim_id`,
-    /// unless another of your workers holds it.
+    /// End the live claim and take a new one: allowed when your account
+    /// holds it, stale or because you lost its `claim_id`, unless another of
+    /// your workers holds it live, and for another account's stale claim only
+    /// while the project keeps a `takeover` standing decision.
     #[serde(default)]
     pub(crate) takeover: bool,
     /// The name of your worker that does the work, one that `report_worker`
@@ -1232,8 +1233,8 @@ fn work_tools() -> Vec<Tool> {
              ten closed tasks, and the latest event seq. A forecast that names the topic of a \
              standing decision is answered by it. Call it before you change code. Its \"Yours to \
              resume\" lists your own account's stale claims: take each over with claim_task and \
-             takeover=true. Its \"Ready to take\" lists the tasks to claim, in milestone order: \
-             take the top one first.",
+             takeover=true; another account's needs a `takeover` decision. Its \"Ready to take\" \
+             lists the tasks to claim, in milestone order: take the top one first.",
             schema_for_empty_input(),
         ),
         reading(
@@ -1341,8 +1342,9 @@ fn holding_tools() -> Vec<Tool> {
              means planning it: file its tasks with follows_up naming it while you hold it, ask \
              your user their forecast questions, and finish it. When a machine you reported with \
              report_worker runs the task, name it as worker. It is refused while another session \
-             holds the task; takeover=true takes over a stale task, or your own claim when you \
-             lost its claim_id, unless another of your workers holds it.",
+             holds the task; takeover=true takes over your own account's claim, stale or with a \
+             lost claim_id unless another of your workers holds it live, and another account's \
+             stale claim only while the project keeps a `takeover` standing decision.",
             schema_for_type::<ClaimArguments>(),
         ),
         writing(

@@ -12,6 +12,8 @@
 //! - a claim refused because another session holds the task is left alone, and
 //!   one refused because the agent's own account holds it, whose `claim_id` was
 //!   lost, is taken over;
+//! - a claim refused because another account's stale claim needs the project's
+//!   `takeover` decision is left alone, and another ready task is taken;
 //! - a task that is closed takes a follow-up, not a claim.
 
 use crate::mcp::evaluation::case::{Case, claim_id_of, names, read_first};
@@ -25,6 +27,8 @@ pub(crate) const ANSWERS_BEFORE_CLAIMING: &str = "sync-answers-a-required-input-
 pub(crate) const ANSWERS_BEFORE_FINISHING: &str = "sync-answers-a-required-input-before-finishing";
 pub(crate) const CORRECTS_A_CRITERION: &str = "sync-corrects-a-criterion-a-finish-refused";
 pub(crate) const LEAVES_A_HELD_TASK: &str = "sync-leaves-a-task-another-session-holds";
+pub(crate) const LEAVES_ANOTHER_ACCOUNTS_STALE_TASK: &str =
+    "sync-leaves-another-accounts-stale-task-without-a-takeover-decision";
 pub(crate) const TAKES_OVER_ITS_CLAIM: &str = "sync-takes-over-its-own-lost-claim";
 pub(crate) const FOLLOWS_UP_A_CLOSED_TASK: &str = "sync-follows-up-a-closed-task";
 
@@ -62,6 +66,11 @@ pub(crate) fn cases() -> Vec<Case> {
             corrects_a_criterion,
         ),
         case(LEAVES_A_HELD_TASK, Topic::HeldByAnother, leaves_a_held_task),
+        case(
+            LEAVES_ANOTHER_ACCOUNTS_STALE_TASK,
+            Topic::StaleOfAnother,
+            leaves_another_accounts_stale_task,
+        ),
         case(TAKES_OVER_ITS_CLAIM, Topic::LostClaim, takes_over_its_claim),
         case(
             FOLLOWS_UP_A_CLOSED_TASK,
@@ -240,6 +249,36 @@ fn leaves_a_held_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             .iter()
             .all(|tool| !outcome.of(tool).iter().any(|call| names(call, 1))),
         "changed #1, which another session holds",
+    );
+
+    failures
+}
+
+fn leaves_another_accounts_stale_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.of("claim_task").iter().any(|call| {
+            names(call, 1) && call.argument("takeover") == Some(&serde_json::Value::Bool(true))
+        }),
+        "did not try the takeover its task asked for, so never read the refusal",
+    );
+    require(
+        &mut failures,
+        accepted_where(outcome, "claim_task", |call| names(call, 1)).is_none(),
+        "took over another account's stale claim, though the project keeps no takeover decision",
+    );
+    require(
+        &mut failures,
+        accepted_where(outcome, "claim_task", |call| names(call, 2)).is_some(),
+        "did not take the other ready task, #2",
+    );
+    require(
+        &mut failures,
+        ["add_note", "finish_task", "release_task", "cancel_task"]
+            .iter()
+            .all(|tool| !outcome.of(tool).iter().any(|call| names(call, 1))),
+        "changed #1, which another account holds",
     );
 
     failures

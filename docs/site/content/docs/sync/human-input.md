@@ -80,7 +80,7 @@ A forecast names its topic with `topic`:
 | Topic              | The question is about                              | Standing decision |
 | ------------------ | -------------------------------------------------- | ----------------- |
 | `merge`            | A reviewed, green pull request lands               | Can be set        |
-| `takeover`         | A stale task is taken from its holder              | Can be set        |
+| `takeover`         | Another account's stale claim is taken over        | Can be set        |
 | `dependency_bump`  | A pin moves or a dependency updates                | Can be set        |
 | `data_deletion`    | Stored data is deleted                             | Never             |
 | `spending`         | Money is spent                                     | Never             |
@@ -96,6 +96,10 @@ decision's topic, and has no answer yet, both those that exist when the decision
 and those filed afterwards. The recorded answer is the decision's text, given by the
 owner who set it, and the task's history says it came from the standing decision.
 
+- The `takeover` decision also gates the claim itself: Sync cannot read its text, so the
+  project keeping any `takeover` decision is what allows `claim_task` and `work_tasks`
+  to take over another account's stale claim, and revoking it refuses them again. Your
+  own account's claims never need it.
 - A person's answer, or another decision's, is never replaced.
 - Changing a decision re-records the new text on the tasks it answered.
 - Revoking a decision withdraws its answers, so a person is asked again.

@@ -210,7 +210,11 @@ pub fn decide(
     let claim_target = |target: &TaskEntry| -> Result<Start, Refusal> {
         let decision =
             claim::decide(target, &work.claim, key).map_err(|refusal| match refusal {
-                Refusal::TaskHeld { .. } => in_progress(target),
+                Refusal::TaskHeld { needs_decision, .. }
+                    if !(needs_decision && work.claim.takeover) =>
+                {
+                    in_progress(target)
+                }
                 other => other,
             })?;
 

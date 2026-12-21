@@ -191,7 +191,8 @@ A stale task that the calling account holds is listed under "Yours to resume", b
 "Ready to take", and not under "In progress": each row gives the holder's session label,
 when it was last active, and the task's latest link, and the group says to take it over
 with `claim_task` and `takeover=true`. The stale tasks of other accounts stay under "In
-progress".
+progress", and `claim_task` takes them over only while the project keeps a `takeover`
+[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions).
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:
@@ -219,15 +220,15 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Holding and Finishing a Task
 
-| Tool           | Does                                                                                                                                         |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes a stale task over, and `worker` names the caller's worker that runs it. |
-| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.                                                                |
-| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`.                                                       |
-| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                             |
-| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                       |
-| `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                  |
-| `unblock_task` | Clears a block, with an optional note.                                                                                                       |
+| Tool           | Does                                                                                                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it. |
+| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.                                                                                                                                                          |
+| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`.                                                                                                                                                 |
+| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                       |
+| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                 |
+| `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                                                                                                            |
+| `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                 |
 
 A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes), tells
 its holder when the box has passed: the holder's first write after the end, which is

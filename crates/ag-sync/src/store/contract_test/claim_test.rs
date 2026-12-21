@@ -1,5 +1,6 @@
 //! Claims, takeovers, notes, finishing, and releasing.
 
+use ag_sync_types::human_input::Topic;
 use ag_sync_types::model::{EventKind, TaskState};
 
 use super::support_test::{
@@ -31,7 +32,7 @@ pub(crate) async fn a_fresh_claim_holds_the_task_and_replaces_nothing(
     Ok(())
 }
 
-pub(crate) async fn another_claim_is_refused_until_a_stale_takeover(
+pub(crate) async fn another_claim_is_refused_until_a_stale_takeover_with_a_decision(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange
@@ -41,6 +42,20 @@ pub(crate) async fn another_claim_is_refused_until_a_stale_takeover(
     // Act
     let refused = store
         .claim_task(&key()?, 1, claim(hubot(), "clm_h", at(0), false)?)
+        .await;
+    let undecided = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", later, true)?)
+        .await;
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            5,
+        )
+        .await?;
+    let live = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", at(1), true)?)
         .await;
     let taken = store
         .claim_task(&key()?, 1, claim(hubot(), "clm_h", later, true)?)
@@ -62,14 +77,99 @@ pub(crate) async fn another_claim_is_refused_until_a_stale_takeover(
         refused,
         Err(SyncError::Refused(Refusal::TaskHeld { number: 1, .. }))
     ));
+    assert!(matches!(
+        undecided,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            number: 1,
+            state: TaskState::Stale,
+            takeover_refused: true,
+            needs_decision: true,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        live,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            state: TaskState::InProgress,
+            needs_decision: false,
+            ..
+        }))
+    ));
     assert_eq!(taken.replaced.map(|hold| hold.account), Some(octocat()));
     assert_eq!(taken.entry.hold.map(|hold| hold.account), Some(hubot()));
     assert!(matches!(
         old_note,
         Err(SyncError::Refused(Refusal::NotYourClaim(1)))
     ));
-    assert_eq!(changes.events[0].kind, EventKind::ClaimTakenOver);
-    assert_eq!(changes.events[0].actor, "hubot");
+    assert_eq!(
+        changes.events.last().map(|event| event.kind),
+        Some(EventKind::ClaimTakenOver)
+    );
+    assert_eq!(
+        changes.events.last().map(|event| event.actor.as_str()),
+        Some("hubot")
+    );
+
+    Ok(())
+}
+
+pub(crate) async fn a_revoked_takeover_decision_refuses_another_accounts_stale_claim(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let later = at(STALE_AFTER_MS + 1);
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            5,
+        )
+        .await?;
+    store
+        .revoke_decision(&key()?, Topic::Takeover, &octocat(), 6)
+        .await?;
+
+    // Act
+    let refused = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", later, true)?)
+        .await;
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            needs_decision: true,
+            ..
+        }))
+    ));
+
+    Ok(())
+}
+
+pub(crate) async fn the_holding_accounts_own_claims_are_taken_over_without_a_decision(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+
+    // Act
+    let live = store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_2", at(1), true)?)
+        .await?;
+    let stale = store
+        .claim_task(
+            &key()?,
+            1,
+            claim(octocat(), "clm_3", at(STALE_AFTER_MS + 2), true)?,
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(live.replaced.map(|hold| hold.account), Some(octocat()));
+    assert_eq!(stale.replaced.map(|hold| hold.account), Some(octocat()));
+    assert_eq!(stale.entry.hold.map(|hold| hold.account), Some(octocat()));
 
     Ok(())
 }

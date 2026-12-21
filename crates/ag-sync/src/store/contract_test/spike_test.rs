@@ -4,6 +4,7 @@
 //! box ends records that it passed, once.
 
 use ag_sync_types::edit::Request as EditRequest;
+use ag_sync_types::human_input::Topic;
 use ag_sync_types::model::{EventKind, Spike, SpikeOutcome, TaskKind};
 use ag_sync_types::spike::Edit;
 
@@ -443,6 +444,14 @@ pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_account
         .await?;
     store
         .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            5,
+        )
         .await?;
 
     // Act

@@ -25,6 +25,10 @@ pub struct ClaimRequest {
     pub staleness: Staleness,
     /// Whether the caller asks to end another live claim.
     pub takeover: bool,
+    /// Whether the project keeps a `takeover` standing decision, which
+    /// allows taking over another account's stale claim. A store reads it in
+    /// the same step that grants the claim.
+    pub takeover_decision: bool,
     /// The name of the account's worker the claim is for, if any, which
     /// [`check_worker`] must accept before the claim is granted.
     pub worker: Option<String>,
@@ -51,6 +55,7 @@ impl ClaimRequest {
             session: session_label(session)?,
             staleness,
             takeover,
+            takeover_decision: false,
             worker: None,
         })
     }
@@ -162,11 +167,13 @@ impl ClaimDecision {
 }
 
 /// Decides whether `request` may hold `entry`, a task of the project `key`.
-/// A takeover is allowed when the task is stale, or when the caller is the
-/// account that holds it, unless the live claim names one of the account's
-/// workers and the request names another: one worker never ends another's
-/// live claim, while the same worker and a session that names no worker
-/// may. A claim or a takeover that the rules allow is refused while a
+/// A takeover is allowed when the caller is the account that holds the
+/// task, or when the task is stale and the account holds it or the project
+/// keeps a `takeover` standing decision. A live claim that names one of the
+/// account's workers is not taken over by a request that names another: one
+/// worker never ends another's live claim, while the same worker and a
+/// session that names no worker may. A claim or a takeover that the rules
+/// allow is refused while a
 /// `required` forecast due before start has no recorded input, which leaves
 /// a claim already held as it is.
 ///
@@ -174,7 +181,8 @@ impl ClaimDecision {
 ///
 /// Returns [`Refusal::TaskClosed`] for a closed task,
 /// [`Refusal::TaskHeld`] while another claim holds it and no takeover is
-/// asked for or allowed, and then [`Refusal::HumanInputRequired`] for the
+/// asked for or allowed, which says when only the project's `takeover`
+/// decision is missing, and then [`Refusal::HumanInputRequired`] for the
 /// gated claim or takeover.
 pub fn decide(
     entry: &TaskEntry,
@@ -188,8 +196,10 @@ pub fn decide(
         return Ok(ClaimDecision::Fresh);
     };
     let stale = request.staleness.is_stale(hold);
-    let own = hold.account.github_id == request.account.github_id && !other_worker(hold, request);
-    if request.takeover && (stale || own) {
+    let same_account = hold.account.github_id == request.account.github_id;
+    let own = same_account && !other_worker(hold, request);
+    let needs_decision = stale && !same_account && !request.takeover_decision;
+    if request.takeover && (own || (stale && !needs_decision)) {
         entry.task.check_gate(key, When::BeforeStart)?;
 
         return Ok(ClaimDecision::TakeOver);
@@ -204,6 +214,7 @@ pub fn decide(
             TaskState::InProgress
         },
         takeover_refused: request.takeover,
+        needs_decision,
     })
 }
 

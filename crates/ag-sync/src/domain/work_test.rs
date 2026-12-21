@@ -171,7 +171,9 @@ fn a_takeover_claims_the_named_task_under_the_claim_rules() -> Result<(), Refusa
 
     // Act
     let own = decide(&work("Fix it", Some(1), &[])?, &key()?, &tasks, &[])?;
-    let stale = decide(&work("Fix it", Some(2), &[])?, &key()?, &tasks, &[])?;
+    let mut decided = work("Fix it", Some(2), &[])?;
+    decided.claim.takeover_decision = true;
+    let stale = decide(&decided, &key()?, &tasks, &[])?;
     let unclaimed = decide(&work("Fix it", Some(3), &[])?, &key()?, &tasks, &[])?;
 
     // Assert
@@ -195,6 +197,41 @@ fn a_takeover_claims_the_named_task_under_the_claim_rules() -> Result<(), Refusa
             decision: ClaimDecision::Fresh,
             number: 3
         }
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_takeover_of_another_accounts_stale_claim_needs_the_decision() -> Result<(), Refusal> {
+    // Arrange
+    let stale_at = TEST_NOW_MS - STALE_AFTER_MS - 1;
+    let tasks = [held(open_task(1, "Stale elsewhere"), hubot(), stale_at)];
+    let milestones = relay_milestones();
+    let mut named = work("Fix it", Some(1), &[])?;
+    named.claim.takeover = false;
+
+    // Act
+    let takeover = decide(&work("Fix it", Some(1), &[])?, &key()?, &tasks, &milestones);
+    let explicit = decide(&named, &key()?, &tasks, &milestones);
+
+    // Assert
+    assert!(
+        matches!(
+            takeover,
+            Err(Refusal::TaskHeld {
+                number: 1,
+                state: TaskState::Stale,
+                takeover_refused: true,
+                needs_decision: true,
+                ..
+            })
+        ),
+        "{takeover:?}"
+    );
+    assert!(
+        matches!(explicit, Err(Refusal::TaskInProgress { .. })),
+        "{explicit:?}"
     );
 
     Ok(())

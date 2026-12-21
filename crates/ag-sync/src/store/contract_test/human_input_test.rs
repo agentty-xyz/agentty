@@ -615,6 +615,14 @@ pub(crate) async fn an_unanswered_required_forecast_due_before_start_refuses_eve
     let softer = store
         .claim_task(&key()?, 2, claim(hubot(), "clm_h2", at(20), false)?)
         .await;
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            15,
+        )
+        .await?;
     let seq = store.changes(&key()?, 0, 50).await?.latest_seq;
     let quiet = at(STALE_AFTER_MS + 20);
 

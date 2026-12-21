@@ -1679,15 +1679,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         Refusal::OwnerCannotLeave => {
             "The owner cannot leave the project or be removed from it.".to_owned()
         }
-        Refusal::TaskClosed { number, status } => format!(
-            "#{number} is {}, so it takes no claim, note, or finish: a finished task never \
-             reopens. If its work proved incomplete or wrong, create a follow-up with create_task \
-             and follows_up={number}.",
-            match status {
-                TaskStatus::Canceled => "canceled",
-                TaskStatus::Open | TaskStatus::Done => "done",
-            }
-        ),
+        Refusal::TaskClosed { number, status } => closed(*number, *status),
         Refusal::TaskUnclaimed(number) => format!("#{number} has no live claim."),
         Refusal::NoHumanInput(number) => format!(
             "#{number} forecasts no human input, so it takes none: set its human_input first."
@@ -1697,7 +1689,13 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             number,
             state,
             takeover_refused,
-        } => held(*number, holder, *state, *takeover_refused, stale_after_ms),
+            needs_decision,
+        } => held(
+            *number,
+            holder,
+            (*state, *takeover_refused, *needs_decision),
+            stale_after_ms,
+        ),
         Refusal::HumanInputRequired(gated) => format!(
             "{} {}",
             gated.page_message(),
@@ -1730,6 +1728,19 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
     }
 }
 
+/// Returns the text of a claim, note, or finish refused for a closed task.
+fn closed(number: u64, status: TaskStatus) -> String {
+    format!(
+        "#{number} is {}, so it takes no claim, note, or finish: a finished task never reopens. \
+         If its work proved incomplete or wrong, create a follow-up with create_task and \
+         follows_up={number}.",
+        match status {
+            TaskStatus::Canceled => "canceled",
+            TaskStatus::Open | TaskStatus::Done => "done",
+        }
+    )
+}
+
 /// Appends a titled group of tasks, saying how many it left out.
 fn group(text: &mut String, title: &str, tasks: &[TaskSummary], left_out: usize) {
     if tasks.is_empty() {
@@ -1756,8 +1767,9 @@ fn resume_group(text: &mut String, tasks: &[TaskSummary], left_out: usize) {
     }
     let _ = write!(
         text,
-        "\nYours to resume, your own stale claims: call claim_task with takeover=true for each, \
-         from the top, before the tasks ready to take ({}):\n",
+        "\nYours to resume, your own stale claims, which need no standing decision: call \
+         claim_task with takeover=true for each, from the top, before the tasks ready to take \
+         ({}):\n",
         tasks.len() + left_out
     );
     for task in tasks {
@@ -2465,8 +2477,7 @@ fn claim_lines(number: u64, claim_id: &str) -> String {
 fn held(
     number: u64,
     holder: &Holder,
-    state: TaskState,
-    takeover_refused: bool,
+    (state, takeover_refused, needs_decision): (TaskState, bool, bool),
     stale_after_ms: u64,
 ) -> String {
     let quiet = quiet_time(stale_after_ms);
@@ -2476,6 +2487,15 @@ fn held(
         "not your account's claim"
     };
     let holder = holder_text(holder);
+    if needs_decision {
+        return format!(
+            "#{number} is held by {holder}, and it is stale: quiet for longer than {quiet}. It is \
+             another account's claim, and this project keeps no `takeover` standing decision, \
+             which alone allows taking another account's stale claim over, so it cannot be taken \
+             over now. Pick another task, ask the project's owner to set the `takeover` decision, \
+             or ask the holder to release the task."
+        );
+    }
     if takeover_refused {
         return format!(
             "#{number} is held by {holder}. It is not stale and {whose}, so it cannot be taken \

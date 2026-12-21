@@ -1517,7 +1517,8 @@ pub trait Store: Send + Sync {
     /// takeover, and appends `task_claimed` or `claim_taken_over`. A request
     /// that names a worker is first checked by
     /// [`crate::domain::claim::check_worker`] against the names of the
-    /// account's workers, read in the same step. When the new holder's
+    /// account's workers, and sets whether the project keeps a `takeover`
+    /// standing decision, both read in the same step. When the new holder's
     /// task has a time box that has passed, by
     /// [`crate::domain::time_box::due`], it then appends `time_box_passed`.
     ///
@@ -1641,13 +1642,15 @@ pub trait Store: Send + Sync {
     /// `task_created` and `task_claimed`. The task records the session's
     /// repository when [`crate::domain::repository::of_session`] finds it
     /// in the project's list: a created task names it, and a claimed one
-    /// that names none comes to name it, appending `task_repository_set`.
+    /// that names none comes to name it, appending `task_repository_set`. A
+    /// takeover is decided with whether the project keeps a `takeover`
+    /// standing decision, read in the same step.
     ///
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`, with `TaskInProgress`, with
-    /// `MilestoneRequired`, and for a takeover with `Invalid` or
-    /// `TaskClosed`.
+    /// `MilestoneRequired`, and for a takeover with `Invalid`, `TaskClosed`,
+    /// or `TaskHeld` when only the missing decision refuses it.
     async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError>;
 
     /// Returns the members of the project and, when the asking account is
