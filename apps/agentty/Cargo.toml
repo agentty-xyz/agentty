@@ -131,6 +131,7 @@ testty.workspace = true
 mockall.workspace = true
 opentelemetry-proto = { workspace = true, features = ["logs"] }
 prost.workspace = true
+regex.workspace = true
 wiremock.workspace = true
 sqlx = { workspace = true, features = ["sqlx-toml"] }
 tokio = { workspace = true, features = ["test-util"] }

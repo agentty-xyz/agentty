@@ -144,6 +144,22 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
         ],
     )?;
     let exposed = listed.split('\0').filter(|path| !is_hidden(path));
+    // Each text with its case and whether it is distinctive. One set of them
+    // all finds every text in a single pass over a file: searching for each
+    // text alone neared the slow-test limit in CI's coverage run.
+    let texts = answers
+        .iter()
+        .flat_map(|(case, answer)| {
+            let distinctive = answer
+                .distinctive
+                .iter()
+                .map(move |text| (case, text, true));
+            let common = answer.common.iter().map(move |text| (case, text, false));
+
+            distinctive.chain(common)
+        })
+        .collect::<Vec<_>>();
+    let searcher = regex::RegexSet::new(texts.iter().map(|(_, text, _)| regex::escape(text)))?;
 
     // Act
     let mut leaks = Vec::new();
@@ -153,21 +169,23 @@ fn no_file_the_scratch_clone_exposes_spells_out_an_expected_answer() -> Result<(
         let Ok(contents) = fs::read_to_string(repository.join(path)) else {
             continue;
         };
-        for (case, answer) in &answers {
-            if answer
-                .distinctive
-                .iter()
-                .any(|text| contents.contains(text.as_str()))
-            {
-                leaks.push(format!("{path} gives away the answer of `{case}`"));
+        let matched = searcher.matches(&contents);
+        let mut leaked_cases = BTreeSet::new();
+        for (index, (case, text, distinctive)) in texts.iter().enumerate() {
+            if !matched.matched(index) {
+                continue;
             }
-            found_common.extend(
-                answer
-                    .common
-                    .iter()
-                    .filter(|text| contents.contains(text.as_str())),
-            );
+            if *distinctive {
+                leaked_cases.insert(*case);
+            } else {
+                found_common.insert(*text);
+            }
         }
+        leaks.extend(
+            leaked_cases
+                .into_iter()
+                .map(|case| format!("{path} gives away the answer of `{case}`")),
+        );
     }
     let mislabeled = answers
         .values()

@@ -582,6 +582,7 @@ dependencies = [
  "pulldown-cmark",
  "qrcode",
  "ratatui",
+ "regex",
  "reqwest",
  "rustc-hash",
  "rustix",
