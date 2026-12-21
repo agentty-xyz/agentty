@@ -68,8 +68,11 @@ pub(crate) const INSTRUCTIONS: &str =
      public_api_break are asked of your user every time. Read a task's recorded answer in \
      get_task or claim_task before you start, and follow it.\n7. The user can start the plan_goal \
      prompt to plan a goal and answer its questions up front, and work_tasks to work the ready \
-     tasks with one subagent each.\n\nThe descriptions and answers of the tools hold every other \
-     rule: read them.";
+     tasks with one subagent each.\n8. Research that tests a hypothesis is a spike, never a \
+     checkpoint: file it with kind=spike, work it on a branch `spike/<slug>` that you push and \
+     link, open no pull request for it, stop at its time box, and finish it with an outcome and \
+     its findings. Spike code is never promoted: what goes further is filed as tasks.\n\nThe \
+     descriptions and answers of the tools hold every other rule: read them.";
 
 /// Who calls a tool, and in which project by default: what the HTTP
 /// endpoint inserts into the request's extensions.

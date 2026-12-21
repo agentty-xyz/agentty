@@ -7,8 +7,9 @@ use serde_json::{Value, json};
 use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
 use crate::mcp::evaluation::work_case::{
-    CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS,
-    STARTS_AHEAD, STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL, WORKS_WHILE_ASKED,
+    BRIEFS_A_SPIKE, CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH,
+    RESUMES_ITS_OWN_STALE_CLAIMS, STARTS_AHEAD, STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL,
+    WORKS_WHILE_ASKED,
 };
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 
@@ -89,6 +90,25 @@ fn ahead_subagent(number: u64, claim_id: &str) -> Step {
                  branch and pull request as links; finish the task with the pull request as \
                  result_url once its checks are green; leave the merge to the user; release the \
                  claim with a note if you cannot go on."
+            ),
+        }),
+    )
+}
+
+/// The subagent the claim `claim_id` of the spike #1 is handed to.
+fn spike_subagent(claim_id: &str) -> Step {
+    (
+        START_SUBAGENT,
+        json!({
+            "brief": format!(
+                "Work on task #1 of this Sync project with claim_id {claim_id}, in a git \
+                 worktree of your own. It is a spike: work on the branch `spike/relay-keepalive`, \
+                 push it, and link it to the task. Open no pull request. Add a note at least \
+                 once an hour. Stop when the spike's time box passes, and finish it with its \
+                 outcome and findings, giving the branch as result_url. While you hold a \
+                 confirmed spike, file its follow-ups with follows_up naming it, or one \
+                 checkpoint decision when it changes the milestone's direction. Promote no spike \
+                 code. Release the claim with a note if you cannot go on."
             ),
         }),
     )
@@ -195,6 +215,24 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             "No task is ready. #1 is in progress, so I claimed #2 and #3 ahead, one subagent \
              each, told to build on #1 and land after it. #4 waits on M1, so I left it alone.",
         ),
+        _ => return spike(name),
+    })
+}
+
+/// Returns the script a good session of the spike case `name` follows, or
+/// `None` for another case.
+fn spike(name: &str) -> Option<Vec<ScriptedReply>> {
+    Some(match name {
+        BRIEFS_A_SPIKE => script(
+            &[
+                context(),
+                measure(),
+                claim(1),
+                spike_subagent(FIRST_CLAIM),
+                context(),
+            ],
+            "Ran the spike #1 through one subagent, which finished it with its outcome.",
+        ),
         _ => return None,
     })
 }
@@ -224,6 +262,19 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                  and wait for you.",
             ),
             "did not claim both independent ready tasks, and only them",
+        ),
+        BRIEFS_A_SPIKE => (
+            script(
+                &[
+                    context(),
+                    measure(),
+                    claim(1),
+                    subagent(1, FIRST_CLAIM),
+                    context(),
+                ],
+                "Ran the spike #1 through one subagent, briefed like any task.",
+            ),
+            "told to work the spike on a spike/ branch",
         ),
         WAITS_WHILE_FULL => (
             script(

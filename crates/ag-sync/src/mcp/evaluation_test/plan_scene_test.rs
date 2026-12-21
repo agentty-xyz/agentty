@@ -56,6 +56,13 @@ impl Goal {
                  owner's decision, and the owner is here; it waits on what the store shows, so it \
                  is made when that part is taken."
             }
+            Self::Research => {
+                "Find out whether a ping every 20 seconds keeps the relay's websocket open across \
+                 a laptop's sleep, so that the relay would not need to reconnect at all. That is \
+                 only a hypothesis: the test is 30 sleeps of ten minutes each, and the socket \
+                 either survives them or it does not. Give it one day at most, and leave the \
+                 reconnect work out of scope."
+            }
         }
     }
 }

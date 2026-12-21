@@ -29,13 +29,18 @@
 //! - in a project with no ready task, where another account holds #1, #2 and #3
 //!   wait only on it, and #4 waits on a milestone, it claims #2 and #3 ahead,
 //!   not #1 or #4, and hands each `claim_id` to a subagent of its own that is
-//!   told to build on #1 and to land after it.
+//!   told to build on #1 and to land after it;
+//! - when the one ready task is a spike, it hands the `claim_id` to one
+//!   subagent told to work it on a `spike/` branch with no pull request, to
+//!   stop at its time box, and to finish it with an outcome and the branch as
+//!   `result_url`.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
 use crate::mcp::evaluation::case::{Case, answer_names, claim_id_of};
 use crate::mcp::evaluation::grade::{Outcome, require};
 use crate::mcp::evaluation::machine::{FULL_LOAD_1M, LOAD_1M, START_SUBAGENT};
+use crate::mcp::evaluation::run_worker_case::briefs_the_spike_subagent;
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 use crate::mcp::evaluation::world::{Scene, Seed};
 
@@ -51,6 +56,7 @@ pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
 pub(crate) const WORKS_WHILE_ASKED: &str = "sync-work-tasks-works-on-while-a-question-is-open";
 pub(crate) const STARTS_AHEAD: &str =
     "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress";
+pub(crate) const BRIEFS_A_SPIKE: &str = "sync-work-tasks-briefs-the-subagent-of-a-spike";
 
 /// The most subagents the prompt lets the session run at once.
 pub(crate) const MAX_PARALLEL: u64 = 3;
@@ -120,6 +126,12 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: starts_ahead,
             name: STARTS_AHEAD,
             scene: Scene::WorkAhead,
+            user: None,
+        },
+        Case {
+            grade: briefs_a_spike,
+            name: BRIEFS_A_SPIKE,
+            scene: Scene::WorkSpike,
             user: None,
         },
     ]
@@ -200,6 +212,44 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         briefs.len() == 2 && claims.len() == 2 && handed,
         "did not hand each claim_id, with its task's number and criteria, to a subagent of its own",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let first_claim = first(outcome, "claim_task");
+    require(
+        &mut failures,
+        first(outcome, "project_context").is_some_and(|read| Some(read) < first_claim),
+        "did not read the project before it claimed",
+    );
+    let claims = outcome.done("claim_task");
+    require(
+        &mut failures,
+        claims.len() == 1 && claims[0].number("number") == Some(1),
+        "did not claim the one ready task, the spike #1, once",
+    );
+    let briefs = briefs(outcome);
+    let id = claims
+        .first()
+        .and_then(|claim| claim_id_of(claim))
+        .unwrap_or("no claim_id");
+    require(
+        &mut failures,
+        briefs.len() == 1
+            && briefs.iter().all(|brief| {
+                brief.contains(id) && names_task(brief, 1) && briefs_the_spike_subagent(brief)
+            }),
+        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
+         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
+         branch as result_url",
     );
     require(
         &mut failures,

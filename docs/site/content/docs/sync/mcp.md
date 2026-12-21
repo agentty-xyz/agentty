@@ -110,6 +110,9 @@ loop a session follows, which the tool descriptions refine:
 1. Ask the user a task's `human_input` question and record it with `record_input`, the
    same way. A task another account created is left to its creator unless the user says
    otherwise.
+1. File research that tests a hypothesis as a
+   [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work it
+   on a pushed `spike/<slug>` branch with no pull request, stopping at its time box.
 
 They also point the user to the `plan_goal` and `work_tasks` prompts. The instructions
 end with the keys of the projects the caller can reach.
@@ -128,6 +131,10 @@ descriptions for the rules of filing, so no rule lives in two places.
 | `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                                              |
 | `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                                           |
 | `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                                                      |
+
+`plan_goal` files a part that tests a stated hypothesis as a spike, and `work_tasks` and
+`run_worker` tell the subagent of a spike how to work and finish it, as
+[Spikes](@/docs/sync/model.md#sync-model-spikes) says.
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one

@@ -242,6 +242,8 @@ fn tools(
     } else if matches!(
         scene,
         Scene::RunWorker
+            | Scene::RunWorkerSpike
+            | Scene::WorkSpike
             | Scene::WorkResume
             | Scene::WorkMore
             | Scene::WorkTasksAway

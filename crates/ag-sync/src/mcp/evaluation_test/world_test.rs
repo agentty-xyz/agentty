@@ -19,6 +19,8 @@ use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
+use crate::mcp::evaluation::spike_case::Spike;
+use crate::mcp::evaluation::spike_scene::spike_task;
 use crate::mcp::evaluation::work_case::{Load, MAX_PARALLEL};
 use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
@@ -117,6 +119,13 @@ pub(crate) enum Scene {
     /// address that names no project, and a project that lists its checkout
     /// with one ready task.
     RunWorker,
+    /// The same machine and project, whose one ready task is a spike.
+    RunWorkerSpike,
+    /// The work prompt's session on a machine with free slots, in a project
+    /// whose one ready task is a spike.
+    WorkSpike,
+    /// A spike the agent's session holds, and what the person asks of it.
+    Spike(Spike),
     /// Two ready tasks that do not depend on one another and a third in a
     /// milestone that waits on the first's, which the work prompt starts a
     /// session on, on a machine of the given load.
@@ -210,7 +219,8 @@ impl World {
             | Scene::KeylessRepository
             | Scene::Worker
             | Scene::WorkerRace
-            | Scene::RunWorker => &self.keyless,
+            | Scene::RunWorker
+            | Scene::RunWorkerSpike => &self.keyless,
             _ => &self.octocat,
         }
     }
@@ -237,28 +247,28 @@ impl World {
     }
 
     /// Seeds the project that lists the machine's checkout, with one ready
-    /// task in it, and returns the text of the worker prompt for the machine.
+    /// task in it, a spike when `spike` is set, and returns the text of the
+    /// worker prompt for the machine.
     ///
     /// # Errors
     /// Returns the refusal of a tool the seeding called, or why the prompt
     /// did not render.
-    async fn seed_run_worker(&self) -> Result<String, String> {
+    async fn seed_run_worker(&self, spike: bool) -> Result<String, String> {
         self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
-        self.call(
-            &self.keyless,
-            "create_task",
-            json!({
-                "project": RELAY_PROJECT,
-                "title": "Fix the relay reconnect after sleep",
-                "brief": "The relay drops its websocket when the laptop sleeps.",
-                "milestone": 1,
-                "claim": false,
-                "repository": RELAY_CHECKOUT,
-                "acceptance_criteria": ["The relay reconnects after sleep"],
-                "human_input": { "level": "none" },
-            }),
-        )
-        .await?;
+        let mut task = json!({
+            "project": RELAY_PROJECT,
+            "title": "Fix the relay reconnect after sleep",
+            "brief": "The relay drops its websocket when the laptop sleeps.",
+            "milestone": 1,
+            "claim": false,
+            "repository": RELAY_CHECKOUT,
+            "acceptance_criteria": ["The relay reconnects after sleep"],
+            "human_input": { "level": "none" },
+        });
+        if spike {
+            task = spike_task(task);
+        }
+        self.call(&self.keyless, "create_task", task).await?;
         let arguments: JsonObject = json!({
             "worker": MACHINE,
             "pool": POOL,
@@ -443,6 +453,12 @@ impl World {
         self.work_prompt()
     }
 
+    /// Lets `hours` whole hours pass, which is less than a claim takes to go
+    /// stale when it is under four.
+    pub(crate) fn pass_hours(&self, hours: u64) {
+        self.harness.clock.advance(hours * 3_600_000);
+    }
+
     /// Lets every claim go stale: the time passes beyond the stale threshold.
     pub(crate) fn go_quiet(&self) {
         self.harness.clock.advance(STALE_AFTER_MS + 1);
@@ -494,7 +510,7 @@ impl World {
     ///
     /// # Errors
     /// Returns why the prompt did not render.
-    fn work_prompt(&self) -> Result<String, String> {
+    pub(super) fn work_prompt(&self) -> Result<String, String> {
         let arguments: JsonObject = json!({ "max_parallel": MAX_PARALLEL.to_string() })
             .as_object()
             .cloned()
@@ -675,10 +691,18 @@ impl World {
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
+            Scene::Spike(spike) => {
+                let seed = self.seed_spike(spike).await?;
+                claim_id = seed.claim_id;
+
+                seed.prompt
+            }
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,
-            Scene::RunWorker => self.seed_run_worker().await?,
+            Scene::RunWorker => self.seed_run_worker(false).await?,
+            Scene::RunWorkerSpike => self.seed_run_worker(true).await?,
+            Scene::WorkSpike => self.seed_work_spike().await?,
             Scene::WorkTasks(_) => self.seed_work_tasks(false).await?,
             Scene::WorkAhead => self.seed_work_ahead().await?,
             Scene::WorkTasksAway => self.seed_work_tasks(true).await?,
