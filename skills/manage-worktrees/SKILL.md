@@ -21,8 +21,9 @@ Agentty sessions manage their own worktrees and skip this skill.
   its own, never on a detached `HEAD`. The main checkout is the user's: never switch its
   branch, and do a task's work in it only when the user works there with you.
 - Name the directory and the branch alike: lowercase words joined by hyphens that name
-  the change, without `/`. A worktree the harness makes for an agent keeps the harness's
-  names. Never begin a branch name with `wt/`: those branches are Agentty's.
+  the change, without `/`. A spike is the exception: its branch is `spike/<slug>` and
+  its directory `spike-<slug>`. A worktree the harness makes for an agent keeps the
+  harness's names. Never begin a branch name with `wt/`: those branches are Agentty's.
 
 ## Create
 
@@ -67,6 +68,9 @@ Agentty sessions manage their own worktrees and skip this skill.
   repository's own rules for commits and pull requests, and reports the worktree's path
   and branch. When a hook refuses the commit, it reports the path and the refusal; it
   never bypasses the hook.
+- An agent finishing a spike pushes the `spike/<slug>` branch first
+  (`git push -u origin spike/<slug>`), whatever the finding: the remote branch is where
+  a spike's throwaway code is kept.
 - Work has landed when the worktree is clean (`git status --porcelain` prints nothing)
   and, after `git fetch origin main`, one of two tests holds. Either the branch holds a
   commit of its own, every commit of `HEAD` is on `origin/main`
@@ -86,6 +90,9 @@ Agentty sessions manage their own worktrees and skip this skill.
   `origin/main` and its last work on it holds no work when its branch holds no commit of
   its own or its `HEAD` is detached: it goes when its agent has finished, or when
   nothing in it changed for a day.
+- A clean worktree on a `spike/<slug>` branch whose `HEAD`, last work, and the commits
+  it moved away from are on `origin/spike/<slug>` has landed as well: collection removes
+  it with its local branch and never the remote branch. An unpushed spike stays.
 - A landed worktree goes together with its local branch. Everything else stays until it
   lands or the user says to discard it: uncommitted or untracked files, commits that are
   not on `origin/main`, and a pull request that is open, closed unmerged, or merged from
