@@ -66,3 +66,27 @@ fn an_open_checkpoint_is_followed_up_only_by_its_holder() {
         assert_eq!(checked, expected, "{state:?} {kind:?} {held}");
     }
 }
+
+#[test]
+fn an_open_spike_is_followed_up_only_by_its_holder() {
+    // Arrange
+    let not_held = "follows_up names #9, a spike you do not hold: claim it, then file the tasks \
+                    its finding calls for while you hold it";
+    let cases = [
+        (TaskState::InProgress, true, Ok(())),
+        (TaskState::Stale, true, Ok(())),
+        (TaskState::Done, false, Ok(())),
+        (TaskState::Canceled, false, Ok(())),
+        (TaskState::InProgress, false, Err(not_held.to_owned())),
+        (TaskState::Stale, false, Err(not_held.to_owned())),
+        (TaskState::Unclaimed, true, Err(not_held.to_owned())),
+    ];
+
+    for (state, held, expected) in cases {
+        // Act
+        let checked = check_by(9, Some(state), TaskKind::Spike, held);
+
+        // Assert
+        assert_eq!(checked, expected, "{state:?} {held}");
+    }
+}

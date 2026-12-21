@@ -60,6 +60,8 @@ fn holder(session: Option<&str>) -> Holder {
 
 fn summary(number: u64, state: TaskState, title: &str) -> TaskSummary {
     TaskSummary {
+        spike_outcome: None,
+        time_box_ends_at_ms: None,
         human_input: None,
         human_input_recorded: None,
         closed_at_ms: None,
@@ -128,6 +130,8 @@ fn in_milestone(task: TaskSummary) -> TaskSummary {
 
 fn whole_task(state: TaskState) -> Task {
     Task {
+        spike: None,
+        spike_outcome: None,
         human_input: None,
         human_input_recorded: None,
         first_claimed_at_ms: None,
