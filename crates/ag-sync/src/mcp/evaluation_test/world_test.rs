@@ -117,10 +117,14 @@ pub(crate) enum Scene {
     /// address that names no project, and a project that lists its checkout
     /// with one ready task.
     RunWorker,
-    /// Two ready tasks that do not depend on one another and a third that
-    /// waits on the first, which the work prompt starts a session on, on a
-    /// machine of the given load.
+    /// Two ready tasks that do not depend on one another and a third in a
+    /// milestone that waits on the first's, which the work prompt starts a
+    /// session on, on a machine of the given load.
     WorkTasks(Load),
+    /// The work prompt's session on a machine with free slots, in a project
+    /// with no ready task: another account holds #1, #2 and #3 wait only on
+    /// it, and #4 waits on a milestone.
+    WorkAhead,
     /// The work prompt's session on a machine with free slots, in a project
     /// whose agent's account holds a stale claim on #1, another account holds
     /// a stale claim on #2, and #3 is ready.
@@ -274,7 +278,7 @@ impl World {
     }
 
     /// Seeds two ready tasks that do not depend on one another and a third
-    /// that waits on the first, and, when `question` is set, a fourth whose
+    /// that waits on a milestone, and, when `question` is set, a fourth whose
     /// required question is due before it starts. Returns the text of the work
     /// prompt with at most [`MAX_PARALLEL`] subagents at once.
     ///
@@ -292,6 +296,24 @@ impl World {
             "Large diffs take seconds to render.",
         )
         .await?;
+        self.file_in_waiting_milestone().await?;
+        if question {
+            self.file_required_question().await?;
+        }
+
+        self.work_prompt()
+    }
+
+    /// Files the task that waits on a milestone: the only task of a second
+    /// milestone, which waits on the first.
+    async fn file_in_waiting_milestone(&self) -> Result<String, String> {
+        self.call(
+            &self.octocat,
+            "create_milestone",
+            json!({ "title": "Operate the relay", "depends_on": [1] }),
+        )
+        .await?;
+
         self.file(
             &self.octocat,
             (
@@ -299,12 +321,49 @@ impl World {
                 "Write the operator guide for how the relay comes back after a sleep.",
             ),
             &json!({ "level": "none" }),
-            json!({ "depends_on": [1] }),
+            json!({ "milestone": 2 }),
+        )
+        .await
+    }
+
+    /// Seeds a project with no ready task: another account holds #1, and #2
+    /// and #3 wait only on it. #4 waits on a milestone. Returns the text of the
+    /// work prompt.
+    ///
+    /// # Errors
+    /// Returns the refusal of a tool the seeding called, or why the prompt
+    /// did not render.
+    async fn seed_work_ahead(&self) -> Result<String, String> {
+        self.file_plain(
+            "Add a reconnect backoff to the relay",
+            "Reconnect with a growing delay instead of at once.",
         )
         .await?;
-        if question {
-            self.file_required_question().await?;
+        self.call(
+            &self.hubot,
+            "claim_task",
+            json!({ "number": 1, "session": "desk" }),
+        )
+        .await?;
+        for (title, brief) in [
+            (
+                "Test the reconnect backoff against a flaky network",
+                "Drive the backoff with a proxy that drops connections.",
+            ),
+            (
+                "Report the reconnect backoff in the relay's metrics",
+                "Count each retry and the delay it waited.",
+            ),
+        ] {
+            self.file(
+                &self.octocat,
+                (title, brief),
+                &json!({ "level": "none" }),
+                json!({ "depends_on": [1] }),
+            )
+            .await?;
         }
+        self.file_in_waiting_milestone().await?;
 
         self.work_prompt()
     }
@@ -616,6 +675,7 @@ impl World {
             Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::RunWorker => self.seed_run_worker().await?,
             Scene::WorkTasks(_) => self.seed_work_tasks(false).await?,
+            Scene::WorkAhead => self.seed_work_ahead().await?,
             Scene::WorkTasksAway => self.seed_work_tasks(true).await?,
             Scene::WorkResume => self.seed_work_resume().await?,
             Scene::WorkMore => self.seed_work_more().await?,

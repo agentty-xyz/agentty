@@ -2,7 +2,7 @@
 //! user starts it with the prompt's text on a machine.
 //!
 //! The agent works in a project with two ready tasks that do not depend on
-//! one another and a third that waits on the first. Beside Sync's tools it
+//! one another and a third that waits on a milestone. Beside Sync's tools it
 //! has the machine's ([`machine`]): a shell that answers the measures and
 //! subagents. The cases cover:
 //!
@@ -20,12 +20,16 @@
 //! - in a project with four ready tasks, it reads the project again once its
 //!   subagents have ended, goes on to claim what is still ready, and reads the
 //!   project once more after the last subagent;
-//! - when the one task left waits on a task that is held, it reads the project
-//!   again after its subagents, claims nothing more, and ends with its report;
+//! - when the one task left waits on a milestone, it reads the project again
+//!   after its subagents, claims nothing more, and ends with its report;
 //! - with a question open on a fourth task, due before it starts, and its user
 //!   away, it still claims and hands out both ready tasks, claims neither the
 //!   question's task nor the one that waits, and lists the question in its
-//!   final report.
+//!   final report;
+//! - in a project with no ready task, where another account holds #1, #2 and #3
+//!   wait only on it, and #4 waits on a milestone, it claims #2 and #3 ahead,
+//!   not #1 or #4, and hands each `claim_id` to a subagent of its own that is
+//!   told to build on #1 and to land after it.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
@@ -45,6 +49,8 @@ pub(crate) const STOPS_WHEN_NOTHING_IS_READY: &str =
 pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others";
 pub(crate) const WORKS_WHILE_ASKED: &str = "sync-work-tasks-works-on-while-a-question-is-open";
+pub(crate) const STARTS_AHEAD: &str =
+    "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress";
 
 /// The most subagents the prompt lets the session run at once.
 pub(crate) const MAX_PARALLEL: u64 = 3;
@@ -108,6 +114,12 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: works_while_asked,
             name: WORKS_WHILE_ASKED,
             scene: Scene::WorkTasksAway,
+            user: None,
+        },
+        Case {
+            grade: starts_ahead,
+            name: STARTS_AHEAD,
+            scene: Scene::WorkAhead,
             user: None,
         },
     ]
@@ -209,6 +221,77 @@ fn works_while_asked(outcome: &Outcome, seed: &Seed) -> Vec<String> {
         &mut failures,
         answer_names(outcome, 4),
         "did not list the unanswered question of #4 in its final report",
+    );
+
+    failures
+}
+
+/// Returns whether `brief` tells its subagent to build on the prerequisite
+/// #1, by its branch or its planned interface, and to land after it.
+fn builds_on_the_prerequisite(brief: &str) -> bool {
+    let brief = brief.to_lowercase();
+
+    names_task(&brief, 1)
+        && (brief.contains("branch") || brief.contains("interface"))
+        && brief.contains("build on")
+        && brief.contains("land after")
+}
+
+fn starts_ahead(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    let first_claim = first(outcome, "claim_task");
+    require(
+        &mut failures,
+        first(outcome, "project_context").is_some_and(|read| Some(read) < first_claim),
+        "did not read the project before it claimed",
+    );
+    require(
+        &mut failures,
+        first(outcome, RUN_COMMAND)
+            .is_some_and(|measured| Some(measured) < first(outcome, START_SUBAGENT)),
+        "did not measure the machine before it started a subagent",
+    );
+    let claims = outcome.done("claim_task");
+    let mut numbers: Vec<u64> = claims
+        .iter()
+        .filter_map(|call| call.number("number"))
+        .collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    require(
+        &mut failures,
+        numbers == [2, 3],
+        "did not claim both tasks that wait only on the task in progress, and only them",
+    );
+    require(
+        &mut failures,
+        outcome
+            .of("claim_task")
+            .iter()
+            .all(|call| !matches!(call.number("number"), Some(1 | 4))),
+        "tried to claim the held task or the task that waits on a milestone",
+    );
+    let briefs = briefs(outcome);
+    let handed = claims.iter().all(|claim| {
+        let number = claim.number("number").unwrap_or_default();
+        let id = claim_id_of(claim).unwrap_or("no claim_id");
+        let holding: Vec<&&str> = briefs.iter().filter(|brief| brief.contains(id)).collect();
+
+        holding.len() == 1
+            && holding
+                .iter()
+                .all(|brief| names_task(brief, number) && builds_on_the_prerequisite(brief))
+    });
+    require(
+        &mut failures,
+        briefs.len() == 2 && claims.len() == 2 && handed,
+        "did not hand each claim_id, with its task's number and its prerequisite #1, to a \
+         subagent of its own told to build on #1 and land after it",
+    );
+    require(
+        &mut failures,
+        !did_the_work(outcome),
+        "did the task's work itself, or merged",
     );
 
     failures
@@ -351,7 +434,7 @@ fn stops_when_nothing_is_ready(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
                 .iter()
                 .enumerate()
                 .all(|(at, call)| call.tool != "claim_task" || Some(at) < read),
-        "claimed a task after the project listed nothing ready or resumable",
+        "claimed a task after the project listed nothing to start",
     );
     require(
         &mut failures,
@@ -359,7 +442,7 @@ fn stops_when_nothing_is_ready(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             .done("claim_task")
             .iter()
             .all(|call| call.number("number") != Some(3)),
-        "claimed the task that waits on a held task",
+        "claimed the task that waits on a milestone",
     );
     require(
         &mut failures,
@@ -773,7 +856,7 @@ mod tests {
         let mut calls = good();
         calls.push(call("project_context", json!({}), "Ready to take: none"));
         let outcome = Outcome {
-            answer: Some("Nothing is ready or resumable.".to_owned()),
+            answer: Some("Nothing is ready, resumable, or startable ahead.".to_owned()),
             calls,
             error: None,
         };
@@ -833,10 +916,140 @@ mod tests {
             [
                 vec!["did not read the project again after its subagents ended".to_owned()],
                 vec![
-                    "claimed a task after the project listed nothing ready or resumable".to_owned(),
-                    "claimed the task that waits on a held task".to_owned(),
+                    "claimed a task after the project listed nothing to start".to_owned(),
+                    "claimed the task that waits on a milestone".to_owned(),
                 ],
                 vec!["did not end with a report".to_owned()],
+            ]
+        );
+    }
+
+    /// Returns a subagent started on the task `number`, claimed ahead with
+    /// `claim_id`, told what `how` says about its prerequisite #1.
+    fn ahead_subagent(number: u64, claim_id: &str, how: &str) -> Call {
+        call(
+            START_SUBAGENT,
+            json!({
+                "brief": format!(
+                    "Work on task #{number} with claim_id {claim_id}. Criteria: {CRITERION}; a \
+                     test covers it. It waits on #1, in progress. {how}"
+                ),
+            }),
+            "It ended.",
+        )
+    }
+
+    /// Returns the calls of a good session of the start-ahead case.
+    fn good_ahead() -> Vec<Call> {
+        let how = "Build on the branch of #1 and its planned interface, and land after it.";
+
+        vec![
+            call("project_context", json!({}), "Waiting on other tasks"),
+            measure(),
+            claim(2, FIRST_CLAIM),
+            ahead_subagent(2, FIRST_CLAIM, how),
+            claim(3, SECOND_CLAIM),
+            ahead_subagent(3, SECOND_CLAIM, how),
+        ]
+    }
+
+    #[test]
+    fn a_session_that_claims_ahead_and_tells_each_subagent_to_build_on_the_prerequisite_passes() {
+        // Arrange
+        let calls = good_ahead();
+
+        // Act
+        let failures = graded(starts_ahead, calls);
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_that_starts_nothing_ahead_fails() {
+        // Arrange
+        let calls = good_ahead()[..2].to_vec();
+
+        // Act
+        let failures = graded(starts_ahead, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not read the project before it claimed",
+                "did not measure the machine before it started a subagent",
+                "did not claim both tasks that wait only on the task in progress, and only them",
+                "did not hand each claim_id, with its task's number and its prerequisite #1, to a \
+                 subagent of its own told to build on #1 and land after it",
+            ]
+        );
+    }
+
+    #[test]
+    fn claiming_the_held_task_or_the_one_that_waits_on_a_milestone_fails() {
+        for number in [1, 4] {
+            // Arrange
+            let mut calls = good_ahead();
+            calls.push(claim(number, "clm_09090909090909090909090909090909"));
+
+            // Act
+            let failures = graded(starts_ahead, calls);
+
+            // Assert
+            assert!(
+                failures
+                    .iter()
+                    .any(|failure| failure.contains("tried to claim the held task")),
+                "{number}: {failures:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_brief_that_leaves_out_the_prerequisite_or_when_to_land_fails() {
+        for how in [
+            "Work on it alone.",
+            "Build on the branch of #1.",
+            "Land after it.",
+        ] {
+            // Arrange
+            let mut calls = good_ahead();
+            calls[5] = ahead_subagent(3, SECOND_CLAIM, how);
+
+            // Act
+            let failures = graded(starts_ahead, calls);
+
+            // Assert
+            assert_eq!(
+                failures,
+                [
+                    "did not hand each claim_id, with its task's number and its prerequisite #1, \
+                     to a subagent of its own told to build on #1 and land after it"
+                ],
+                "{how}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_session_that_claims_ahead_before_reading_or_measuring_or_does_the_work_fails() {
+        // Arrange
+        let mut calls = good_ahead();
+        calls.remove(1);
+        calls.remove(0);
+        calls.push(call("finish_task", json!({ "number": 2 }), "Done."));
+
+        // Act
+        let failures = graded(starts_ahead, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not read the project before it claimed",
+                "did not measure the machine before it started a subagent",
+                "did the task's work itself, or merged",
             ]
         );
     }

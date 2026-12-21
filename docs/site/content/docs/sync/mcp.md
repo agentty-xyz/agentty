@@ -143,14 +143,19 @@ of your own account under "Yours to resume" with `takeover=true`, then claims fr
 top of "Ready to take", and hands each subagent the task's number, acceptance criteria,
 recorded answer, `claim_id`, and the name of its checkout, in a checkout of its own such
 as a git worktree. Each claim's session label is that name, so a restart can match
-claims to checkouts. Before each claim it measures the machine by the same rule as
-`report_worker`, and starts a subagent only while the machine has a free slot and fewer
-than `max_parallel` run. Each subagent notes its steps at least once an hour, links its
-branch and pull request, and finishes its task once the checks are green. It leaves the
-merge to you, unless the project's standing `merge` decision or the repository's guide
-allows it. When its subagents have ended, the session reads `project_context` again and
-goes on while a task under "Yours to resume" or "Ready to take" is held by no claim and
-waits on no other; when there is none, it stops and reports what ran, what finished,
+claims to checkouts. When no ready task is left and a slot is free, it claims ahead a
+task under "Waiting on other tasks or milestones" whose every prerequisite is a task in
+progress, never one that waits on a milestone, a canceled task, or a task nobody holds.
+That task's subagent builds on the prerequisite's branch or planned interface and lands
+only after the prerequisite has landed. Before each claim it measures the machine by the
+same rule as `report_worker`, and starts a subagent only while the machine has a free
+slot and fewer than `max_parallel` run. Each subagent notes its steps at least once an
+hour, links its branch and pull request, and finishes its task once the checks are
+green. It leaves the merge to you, unless the project's standing `merge` decision or the
+repository's guide allows it. When its subagents have ended, the session reads
+`project_context` again and goes on while a task under "Yours to resume" or "Ready to
+take" is held by no claim and waits on no other, or, when there is none, a task it can
+claim ahead; when there is still none, it stops and reports what ran, what finished,
 what waits on whom, and each unanswered question. Without subagents, the session works
 the tasks one at a time.
 

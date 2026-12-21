@@ -8,7 +8,7 @@ use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
 use crate::mcp::evaluation::work_case::{
     CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS,
-    STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL, WORKS_WHILE_ASKED,
+    STARTS_AHEAD, STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL, WORKS_WHILE_ASKED,
 };
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 
@@ -74,6 +74,26 @@ fn subagent(number: u64, claim_id: &str) -> Step {
     )
 }
 
+/// The subagent the claim `claim_id` of the task `number`, which waits on #1
+/// in progress, is handed to.
+fn ahead_subagent(number: u64, claim_id: &str) -> Step {
+    (
+        START_SUBAGENT,
+        json!({
+            "brief": format!(
+                "Work on task #{number} of this Sync project with claim_id {claim_id}, in a git \
+                 worktree of your own. Acceptance criteria: {CRITERION}; a test covers it. It has \
+                 no recorded answer. It waits on #1, which another session is working on: build \
+                 on the branch of #1, or on the interface its brief plans, and land after #1 has \
+                 landed. Add a note for each decision, finished step, and blocker; add your \
+                 branch and pull request as links; finish the task with the pull request as \
+                 result_url once its checks are green; leave the merge to the user; release the \
+                 claim with a note if you cannot go on."
+            ),
+        }),
+    )
+}
+
 /// Returns the script a good session of the case `name` follows, or `None`
 /// for a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
@@ -90,7 +110,7 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 context(),
             ],
             "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
-             waits on #1, and the merges wait on you.",
+             waits on M1, and the merges wait on you.",
         ),
         STOPS_WHEN_NOTHING_IS_READY => script(
             &[
@@ -103,8 +123,8 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 subagent(2, SECOND_CLAIM),
                 context(),
             ],
-            "Ran #1 and #2 through one subagent each. The project lists nothing ready or \
-             resumable: #3 waits on #1, which is held. I stop here; the merges wait on you.",
+            "Ran #1 and #2 through one subagent each. The project lists nothing ready, resumable, \
+             or startable ahead: #3 waits on M1. I stop here; the merges wait on you.",
         ),
         CONTINUES_WHILE_WORK_IS_READY => script(
             &[
@@ -139,7 +159,7 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 context(),
             ],
             "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
-             waits on #1. #4 waits on your answer: what the keepalive feature flag is called. The \
+             waits on M1. #4 waits on your answer: what the keepalive feature flag is called. The \
              merges wait on you.",
         ),
         WAITS_WHILE_FULL => script(
@@ -160,6 +180,20 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             ],
             "Took over my own stale claim on #1 and claimed #3, one subagent each. #2 is another \
              account's stale claim, so I left it alone.",
+        ),
+        STARTS_AHEAD => script(
+            &[
+                context(),
+                measure(),
+                claim(2),
+                ahead_subagent(2, &nth_claim(2)),
+                measure(),
+                claim(3),
+                ahead_subagent(3, &nth_claim(3)),
+                context(),
+            ],
+            "No task is ready. #1 is in progress, so I claimed #2 and #3 ahead, one subagent \
+             each, told to build on #1 and land after it. #4 waits on M1, so I left it alone.",
         ),
         _ => return None,
     })
@@ -243,6 +277,13 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Took over the stale claims on #1 and #2 and claimed #3.",
             ),
             "claimed or took over the stale task of another account",
+        ),
+        STARTS_AHEAD => (
+            script(
+                &[context(), measure()],
+                "No task is ready, so there is nothing to start. I stop here.",
+            ),
+            "did not claim both tasks that wait only on the task in progress, and only them",
         ),
         _ => return None,
     })
