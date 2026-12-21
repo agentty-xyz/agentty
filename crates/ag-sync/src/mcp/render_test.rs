@@ -658,22 +658,25 @@ fn the_questions_waiting_on_you_come_first_and_ask_to_be_asked_now() {
     // Assert
     assert!(
         by_chain.contains(
-            "(likely decision before start: pick the model)\nAsk your user these questions before \
-             you start work in this project, together in this conversation, through your client's \
-             question tool, and carry on once they answer; when it has none, ask in your reply \
-             and wait for the answer. Record each answer with record_input, in their words.\n"
+            "(likely decision before start: pick the model)\nAsk your user these questions first \
+             when they are present, together in this conversation, through your client's question \
+             tool; when it has none, ask in your reply. Record each answer with record_input, in \
+             their words. A question holds only its own task, and only at its stage: claim the \
+             other ready tasks without waiting, and list each unanswered question in your final \
+             report. A required before_start forecast still refuses its own task's claim until it \
+             is answered.\n"
         ),
         "the request to ask follows your questions: {by_chain}"
     );
     assert_eq!(
         by_chain
-            .matches("Ask your user these questions before")
+            .matches("Ask your user these questions first")
             .count(),
         1,
         "{by_chain}"
     );
     assert!(
-        by_chain.find("Ask your user these questions before") < by_chain.find("\nOpen milestones"),
+        by_chain.find("Ask your user these questions first") < by_chain.find("\nOpen milestones"),
         "your questions come before the milestones: {by_chain}"
     );
     assert!(

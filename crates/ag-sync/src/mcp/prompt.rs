@@ -537,19 +537,20 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          rules of claiming, noting, finishing, and releasing: follow them. Never print a token or \
          write one into a file, an answer, or a commit message.\n\n1. Call project_context for \
          the project your work is in, and ask your user the questions it lists under \"Waiting on \
-         you\" the way the instructions say before you claim anything.\n2. Before each claim, see \
-         whether the machine has a free slot. {rule} Claim the next task only while it has a free \
-         slot{most}. While it has none, start no subagent: wait until a subagent ends or a few \
-         minutes pass, then measure again.\n3. Claim first each task under \"Yours to \
-         resume\"{under}, the stale claims of your own account, with claim_task and \
-         takeover=true, then claim from the top of \"Ready to take\"{under}, and never a task \
-         that waits on another and never one that another account holds. Make each claim with \
-         session set to the name of the checkout its subagent works in, so that a restart can \
-         match claims to checkouts. For each claim, start one subagent for that task alone, in a \
-         checkout of its repository of its own, such as a git worktree on a branch of its own, \
-         and hand it the task's project, its number, its acceptance criteria, its recorded \
-         answer, the claim_id, and the name of its checkout. Start the next as each one ends. \
-         Tasks of different repositories or milestones run side by side unless one waits on \
+         you\" the way the instructions say, when they are present. A question holds only its own \
+         task, and only at its stage: claim the other ready tasks without waiting for an \
+         answer.\n2. Before each claim, see whether the machine has a free slot. {rule} Claim the \
+         next task only while it has a free slot{most}. While it has none, start no subagent: \
+         wait until a subagent ends or a few minutes pass, then measure again.\n3. Claim first \
+         each task under \"Yours to resume\"{under}, the stale claims of your own account, with \
+         claim_task and takeover=true, then claim from the top of \"Ready to take\"{under}, and \
+         never a task that waits on another and never one that another account holds. Make each \
+         claim with session set to the name of the checkout its subagent works in, so that a \
+         restart can match claims to checkouts. For each claim, start one subagent for that task \
+         alone, in a checkout of its repository of its own, such as a git worktree on a branch of \
+         its own, and hand it the task's project, its number, its acceptance criteria, its \
+         recorded answer, the claim_id, and the name of its checkout. Start the next as each one \
+         ends. Tasks of different repositories or milestones run side by side unless one waits on \
          another.\n4. Tell each subagent to record its steps with add_note as it works, at least \
          once an hour, also while it waits on CI; to label any claim it takes with the name of \
          its checkout; to add its branch and pull request as links of its task as soon as each \
@@ -563,7 +564,8 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          When the subagents you started have ended, call project_context again. While a task \
          under \"Yours to resume\"{under} or \"Ready to take\"{under} is held by no claim and \
          waits on no other, go back to step 2 with it. When there is none, stop, and end with \
-         what ran, what finished, what waits on whom, and that nothing is ready or resumable."
+         what ran, what finished, what waits on whom, each question still unanswered, and that \
+         nothing is ready or resumable."
     )
 }
 

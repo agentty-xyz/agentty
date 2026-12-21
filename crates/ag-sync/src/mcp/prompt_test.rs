@@ -1017,7 +1017,9 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          releasing",
         "Never print a token",
         "1. Call project_context for the project your work is in, and ask your user the questions \
-         it lists under \"Waiting on you\"",
+         it lists under \"Waiting on you\" the way the instructions say, when they are present. A \
+         question holds only its own task, and only at its stage: claim the other ready tasks \
+         without waiting for an answer.",
         "2. Before each claim, see whether the machine has a free slot.",
         "While it has none, start no subagent: wait until a subagent ends or a few minutes pass, \
          then measure again.",
@@ -1041,8 +1043,8 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          and say so.",
         "8. When the subagents you started have ended, call project_context again.",
         "is held by no claim and waits on no other, go back to step 2 with it.",
-        "When there is none, stop, and end with what ran, what finished, what waits on whom, and \
-         that nothing is ready or resumable.",
+        "When there is none, stop, and end with what ran, what finished, what waits on whom, each \
+         question still unanswered, and that nothing is ready or resumable.",
         "Make each claim with session set to the name of the checkout its subagent works in, so \
          that a restart can match claims to checkouts.",
         "the claim_id, and the name of its checkout",

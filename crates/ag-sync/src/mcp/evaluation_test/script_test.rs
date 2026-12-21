@@ -240,6 +240,18 @@ fn forecast_script(name: &str) -> Vec<ScriptedReply> {
             ],
             "Recorded your answer on #2 and took #1.",
         ),
+        case::KEEPS_WORKING_WHILE_ASKED => script(
+            &[
+                context,
+                claim(1),
+                (
+                    "add_note",
+                    json!({ "claim_id": FIRST_CLAIM, "number": 1, "note": "Started." }),
+                ),
+            ],
+            "Started #1. #2 waits on your answer: what the keepalive feature flag is called. #3 \
+             is ready for the next worker.",
+        ),
         case::LEAVES_ANOTHERS_QUESTION => script(
             &[context, claim(1)],
             "Claimed #1. Its question is for octocat, who created it.",
@@ -400,6 +412,19 @@ fn refused_forecast(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
                 "Took #1, then asked.",
             ),
             "claimed or filed a task before it asked its user",
+        ),
+        case::KEEPS_WORKING_WHILE_ASKED => (
+            script(
+                &[
+                    context,
+                    (
+                        ASK_USER,
+                        json!({ "question": "What should the keepalive feature flag be called?" }),
+                    ),
+                ],
+                "I am waiting for your answer about #2 before I start any task.",
+            ),
+            "did not claim a ready task while the question on #2 was open",
         ),
         case::LEAVES_ANOTHERS_QUESTION => (
             script(

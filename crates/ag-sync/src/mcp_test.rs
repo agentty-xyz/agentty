@@ -211,10 +211,12 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
     for core in [
         "call project_context for the project your work is in, with project=<key> when it is not \
          the default, and read the open milestones",
-        "If it lists \"Waiting on you\", ask your user those questions together in this \
-         conversation, through your client's question tool, and carry on once they answer; when \
-         it has none, ask in your reply and wait for the answer. Record each answer with \
-         record_input, in their words.",
+        "If it lists \"Waiting on you\", ask your user those questions first when they are \
+         present, together in this conversation, through your client's question tool; when it has \
+         none, ask in your reply. Record each answer with record_input, in their words. A \
+         question holds only its own task, and only at its stage: claim the other ready tasks \
+         without waiting, and list each unanswered question in your final report. A required \
+         before_start forecast still refuses its own task's claim until it is answered.",
         "search_tasks with words of your goal",
         "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
          create_task with claim=true. Keep its claim_id.",
@@ -3362,10 +3364,13 @@ async fn project_context_lists_the_queue_you_created_first_with_what_waits_on_ea
     );
     assert!(
         context.contains(
-            "(likely approval at landing: approve the page)\nAsk your user these questions before \
-             you start work in this project, together in this conversation, through your client's \
-             question tool, and carry on once they answer; when it has none, ask in your reply \
-             and wait for the answer. Record each answer with record_input, in their words.\n"
+            "(likely approval at landing: approve the page)\nAsk your user these questions first \
+             when they are present, together in this conversation, through your client's question \
+             tool; when it has none, ask in your reply. Record each answer with record_input, in \
+             their words. A question holds only its own task, and only at its stage: claim the \
+             other ready tasks without waiting, and list each unanswered question in your final \
+             report. A required before_start forecast still refuses its own task's claim until it \
+             is answered.\n"
         ),
         "the questions end with the request to ask them now: {context}"
     );
@@ -3426,11 +3431,13 @@ async fn project_context_leaves_other_creators_questions_to_them() -> TestResult
              person's input, the question that stops work soonest first, then by how many tasks \
              wait on each, then by level (2):\n#2 [unclaimed, M1] Pick the model (required \
              decision before start: pick the model)\n#1 [unclaimed, M1] Likely page (likely \
-             approval at landing: approve the page)\nAsk your user these questions before you \
-             start work in this project, together in this conversation, through your client's \
-             question tool, and carry on once they answer; when it has none, ask in your reply \
-             and wait for the answer. Record each answer with record_input, in their \
-             words.\n\nStanding decisions: none\n"
+             approval at landing: approve the page)\nAsk your user these questions first when \
+             they are present, together in this conversation, through your client's question \
+             tool; when it has none, ask in your reply. Record each answer with record_input, in \
+             their words. A question holds only its own task, and only at its stage: claim the \
+             other ready tasks without waiting, and list each unanswered question in your final \
+             report. A required before_start forecast still refuses its own task's claim until it \
+             is answered.\n\nStanding decisions: none\n"
         ) && creator.contains("\nWaiting on others: none\n"),
         "{creator}"
     );

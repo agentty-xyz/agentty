@@ -241,7 +241,7 @@ fn tools(
         handlers.extend(workspace::tools(Guide::PullRequests, trace));
     } else if matches!(
         scene,
-        Scene::RunWorker | Scene::WorkResume | Scene::WorkMore
+        Scene::RunWorker | Scene::WorkResume | Scene::WorkMore | Scene::WorkTasksAway
     ) {
         handlers.extend(machine::tools(machine::LOAD_1M, trace));
     } else if let Scene::WorkTasks(load) = scene {

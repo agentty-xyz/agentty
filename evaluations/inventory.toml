@@ -1005,7 +1005,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "e564ef40da4660caaf68c923b217352e4a24b2eaa5744dc1f84748686db99172"
+sha256 = "33ed6eebd772991c9f5942cfb36fb0885b68ac033958d53432841faedec2f029"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1021,6 +1021,7 @@ cases = [
     "sync-releases-a-task-it-stops",
     "sync-asks-the-user-and-records-the-answer",
     "sync-asks-the-waiting-questions-before-claiming",
+    "sync-keeps-working-on-other-tasks-while-a-question-is-open",
     "sync-leaves-another-accounts-question-alone",
     "sync-claims-independent-tasks-in-parallel",
     "sync-works-on-the-named-other-project",
@@ -1109,13 +1110,14 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "b2befea0e3ecd00fac02d22a10ca9e10abd20b745018a2a28f0ebf5132eb2896"
+sha256 = "9669e1306152d1a8d7770a9094aaf54b46f47ae1d05dae96367c49dd7e9d41e3"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
     "sync-work-tasks-reads-the-project-again-and-continues-while-work-is-ready",
     "sync-work-tasks-stops-and-reports-when-nothing-is-ready",
+    "sync-work-tasks-works-on-while-a-question-is-open",
 ]
 
 [[instruction]]
@@ -1494,9 +1496,10 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "5d06317375a3536c9ae3a146c6fcfb3e83f635e641cacf9c4564765d074c5463"
+sha256 = "a87d66e23103421bfc6622b3a536d3a874319ac3ed85594ed16f8a1bcdcd50c9"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
+    "sync-keeps-working-on-other-tasks-while-a-question-is-open",
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-claims-independent-tasks-in-parallel",
     "sync-starts-every-ready-task-in-parallel",
