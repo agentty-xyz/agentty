@@ -30,6 +30,19 @@ pub(super) const RUN_WORKER: &str = "run_worker";
 /// The name of the prompt that works the ready tasks with one subagent each.
 pub(super) const WORK_TASKS: &str = "work_tasks";
 
+/// What a subagent working a spike is told, where the prompt hands it a task
+/// that may be one. The tools' descriptions hold the rules of filing and
+/// finishing; this is what the subagent does besides.
+const SPIKE_RULES: &str =
+    "For a task of kind spike, which is an experiment and no change to land, tell it instead to \
+     work on a branch `spike/<slug>` that it pushes and links to the task; to open no pull \
+     request; to stop when the spike's time box passes; and to finish the spike with its outcome \
+     and findings, giving the branch as result_url. When it holds a confirmed spike, it files the \
+     work the findings call for as tasks that follow up the spike if that work stays inside the \
+     milestone's goal, and otherwise as one checkpoint, due as a decision before_start, that \
+     follows up the spike. It promotes no spike code: whatever goes further is built anew as \
+     tasks.";
+
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
 
@@ -351,19 +364,22 @@ fn plan_goal(goal: &str) -> String {
          directly or through other tasks: the session that takes it plans what follows. File \
          every other deliverable as a task, on the most likely reading. A checkpoint whose \
          questions only the user can answer is forecast as their decision before it starts, with \
-         human_input kind decision and when before_start, never as none.\n5. Add a dependency on \
-         every task whose result a task uses, such as a tool, a route, or a feature it calls, \
-         extends, reads, shows, or documents, and on every open task whose idea it conflicts \
-         with, because both decide the same behavior differently, unless you reconcile the two; \
-         on no other. File it with the task in the same call, not afterwards. A task does not \
-         wait for one that only shares its area or that it could be done without. Touching the \
-         same files is never a reason to depend on a task: a rebase settles it, and tasks that do \
-         not depend on one another run in parallel.\n6. For every task whose forecast is above \
-         none, ask the user its question in this conversation once the task is filed, as item 1 \
-         says, even when the interview touched it, and record each answer with record_input, in \
-         their words. Ask them all before you end.\n7. End with a summary: the milestone and \
-         tasks you filed, with their numbers and dependencies, the answers you recorded, and the \
-         questions still open."
+         human_input kind decision and when before_start, never as none. A part that tests a \
+         stated hypothesis, with a signal that shows whether it holds, is no checkpoint: file it \
+         as a spike with kind=spike, a spike object with a time box, and no acceptance criteria, \
+         as create_task says, and file no task that waits on it, directly or through other tasks, \
+         since its outcome decides what follows.\n5. Add a dependency on every task whose result \
+         a task uses, such as a tool, a route, or a feature it calls, extends, reads, shows, or \
+         documents, and on every open task whose idea it conflicts with, because both decide the \
+         same behavior differently, unless you reconcile the two; on no other. File it with the \
+         task in the same call, not afterwards. A task does not wait for one that only shares its \
+         area or that it could be done without. Touching the same files is never a reason to \
+         depend on a task: a rebase settles it, and tasks that do not depend on one another run \
+         in parallel.\n6. For every task whose forecast is above none, ask the user its question \
+         in this conversation once the task is filed, as item 1 says, even when the interview \
+         touched it, and record each answer with record_input, in their words. Ask them all \
+         before you end.\n7. End with a summary: the milestone and tasks you filed, with their \
+         numbers and dependencies, the answers you recorded, and the questions still open."
     )
 }
 
@@ -507,16 +523,16 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          a task's work yourself. Tell the subagent to add a note at least once an hour, also \
          while it waits on CI; to work until the checks of its pull request are green and only \
          then finish the task, with the pull request as result_url; never to merge the pull \
-         request; and to release the claim when it cannot go on.\n4. Measure anew and report \
-         again whenever the answer says to. An answer with no task, because no slot is free or \
-         nothing is ready, is no reason to stop: wait for the next report.\n5. Keep this loop \
-         running with your harness's recurring facility, such as Claude Code's /loop, self-paced, \
-         or a scheduled wake-up, and set it up before you wait. When your harness has none, say \
-         so: then the worker reads offline {offline} minutes after its last report and takes no \
-         work until someone runs this again.\n6. Run `{worker}` on this machine alone and give \
-         every other machine a name of its own, because the members of every project the worker \
-         takes a task in see its name.\n7. Each time you wait, say what the worker runs, its free \
-         slots, and when it reports next."
+         request; and to release the claim when it cannot go on. {SPIKE_RULES}\n4. Measure anew \
+         and report again whenever the answer says to. An answer with no task, because no slot is \
+         free or nothing is ready, is no reason to stop: wait for the next report.\n5. Keep this \
+         loop running with your harness's recurring facility, such as Claude Code's /loop, \
+         self-paced, or a scheduled wake-up, and set it up before you wait. When your harness has \
+         none, say so: then the worker reads offline {offline} minutes after its last report and \
+         takes no work until someone runs this again.\n6. Run `{worker}` on this machine alone \
+         and give every other machine a name of its own, because the members of every project the \
+         worker takes a task in see its name.\n7. Each time you wait, say what the worker runs, \
+         its free slots, and when it reports next."
     )
 }
 
@@ -568,17 +584,18 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          exists; to finish the task with the pull request as result_url once its checks are \
          green; to release the claim with a note when it cannot go on; and to leave the merge to \
          the user, unless the project's standing decision on merge or the repository's guide lets \
-         it merge.\n5. When a part of the work is not known well enough to name its tasks, file \
-         it as a checkpoint instead of planning it in detail.\n6. Review each subagent's result \
-         against the acceptance criteria of its task before you count it done.\n7. When your \
-         harness has no subagents, work the tasks one at a time yourself instead, and say so.\n8. \
-         When the subagents you started have ended, call project_context again. While a task \
-         under \"Yours to resume\"{under} or \"Ready to take\"{under} is held by no claim and \
-         waits on no other, go back to step 2 with it. When there is none, go back to step 2 with \
-         a task under \"Waiting on other tasks or milestones\"{under} that no claim holds and \
-         whose every prerequisite is a task under \"In progress\". When there is still none, \
-         stop, and end with what ran, what finished, what waits on whom, each question still \
-         unanswered, and that nothing is ready, resumable, or startable ahead."
+         it merge. {SPIKE_RULES}\n5. When a part of the work is not known well enough to name its \
+         tasks, file it as a checkpoint instead of planning it in detail, or as a spike when it \
+         tests a hypothesis.\n6. Review each subagent's result against the acceptance criteria of \
+         its task, or for a spike against its hypothesis and signal, before you count it \
+         done.\n7. When your harness has no subagents, work the tasks one at a time yourself \
+         instead, and say so.\n8. When the subagents you started have ended, call project_context \
+         again. While a task under \"Yours to resume\"{under} or \"Ready to take\"{under} is held \
+         by no claim and waits on no other, go back to step 2 with it. When there is none, go \
+         back to step 2 with a task under \"Waiting on other tasks or milestones\"{under} that no \
+         claim holds and whose every prerequisite is a task under \"In progress\". When there is \
+         still none, stop, and end with what ran, what finished, what waits on whom, each \
+         question still unanswered, and that nothing is ready, resumable, or startable ahead."
     )
 }
 

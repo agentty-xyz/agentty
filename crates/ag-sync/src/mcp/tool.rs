@@ -134,6 +134,45 @@ const WORKING_REPOSITORY_DESCRIPTION: &str =
      that lists it. Pass it on every call, since none remembers it. It is not a task's \
      repository. Where the address names a project, it is ignored.";
 
+/// The description of `create_task`, which holds the rules of filing.
+const CREATE_TASK_DESCRIPTION: &str =
+    "Create a task for work that no task covers, filed under the open milestone whose goal it \
+     serves: every task names its milestone, so create one with create_milestone first for a new \
+     initiative that none covers. Name the repository its work is done in when the project lists \
+     repositories. With claim=true you hold it at once, for the worker you name if any, and the \
+     answer carries its claim_id. Give depends_on the numbers of the tasks whose idea it needs or \
+     conflicts with, never one that only touches the same files: [3] means #3 must be done before \
+     it can land. Give acceptance_criteria, 1 to 10, unless it is a checkpoint or a spike: what \
+     must be true for it to count as done. Give human_input unless it is a checkpoint: { \
+     \"level\": \"none\" } if none is needed. When its forecast is above none and your user is \
+     here, ask them its question and record the answer with record_input; a required before_start \
+     task cannot be created with claim=true: create it, record the answer, then claim it. Title \
+     it in plain words, with no prefix such as Bug:, plan entry, step number, or another \
+     tracker's numbering. One task is one pull request or one change's commits: work that needs \
+     several is one task each. Do not break work down past what is known: file kind=checkpoint \
+     for each unknown part, whose brief states the goal and the question to answer, with \
+     depends_on the known step it follows; file no task that waits on it, directly or through \
+     other tasks, since the session that takes it plans what follows. A task more than 10 open \
+     tasks deep must be a checkpoint. File a defect found in merged code, in CI, or by a user as \
+     kind=bug with found_in; a finding on unmerged work is a note on that work's task. File \
+     research that tests a hypothesis as kind=spike, never as a checkpoint, with a spike object: \
+     a one-line hypothesis, the signal that will show whether it holds, a time_box_hours, and \
+     out_of_scope. It takes no acceptance_criteria, and the cost of a live model it calls is \
+     forecast as a `spending` input, which a person always answers. Work a spike on a branch \
+     `spike/<slug>` that you push and link with edit_task_links under the label `spike branch`, \
+     never open a pull request for it, and stop at its time box. A done or canceled task never \
+     reopens: file a follow-up with follows_up naming it, under an open milestone: \
+     reopen_milestone the task's first if Sync closed it. It is refused while open tasks look \
+     similar: read them, then claim one, or call again with their numbers in not_duplicates. A \
+     created task's answer may add `Possibly related`: at most 3 open tasks that no task \
+     dependency orders with it, each close in meaning or sharing uncommon title words. It never \
+     refuses a task: depend on, link, or follow up one that is the same work, depend on or \
+     reconcile one whose idea this task's needs or conflicts with, and leave one that only \
+     touches the same files parallel. The answer may also add `Prior findings`: at most 3 \
+     finished spikes of any milestone, each with its outcome and the first line of its findings, \
+     close in meaning or sharing uncommon title words. It refuses nothing: build on a confirmed \
+     finding, and do not file again what a refuted spike found out.";
+
 /// What a task is for, as an argument names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -1311,40 +1350,7 @@ fn filing_tools() -> Vec<Tool> {
     vec![
         writing(
             CREATE_TASK,
-            "Create a task for work that no task covers, filed under the open milestone whose \
-             goal it serves: every task names its milestone, so create one with create_milestone \
-             first for a new initiative that none covers. Name the repository its work is done in \
-             when the project lists repositories. With claim=true you hold it at once, for the \
-             worker you name if any, and the answer carries its claim_id. Give depends_on the \
-             numbers of the tasks whose idea it needs or conflicts with, never one that only \
-             touches the same files: [3] means #3 must be done before it can land. Give \
-             acceptance_criteria, 1 to 10, unless it is a checkpoint: what must be true for it to \
-             count as done. Give human_input unless it is a checkpoint: { \"level\": \"none\" } \
-             if none is needed. When its forecast is above none and your user is here, ask them \
-             its question and record the answer with record_input; a required before_start task \
-             cannot be created with claim=true: create it, record the answer, then claim it. \
-             Title it in plain words, with no prefix such as Bug:, plan entry, step number, or \
-             another tracker's numbering. One task is one pull request or one change's commits: \
-             work that needs several is one task each. Do not break work down past what is known: \
-             file kind=checkpoint for each unknown part, whose brief states the goal and the \
-             question to answer, with depends_on the known step it follows; file no task that \
-             waits on it, directly or through other tasks, since the session that takes it plans \
-             what follows. A task more than 10 open tasks deep must be a checkpoint. File a \
-             defect found in merged code, in CI, or by a user as kind=bug with found_in; a \
-             finding on unmerged work is a note on that work's task. File research that tests a \
-             hypothesis as kind=spike with a spike object. A done or canceled task never reopens: \
-             file a follow-up with follows_up naming it, under an open milestone: \
-             reopen_milestone the task's first if Sync closed it. It is refused while open tasks \
-             look similar: read them, then claim one, or call again with their numbers in \
-             not_duplicates. A created task's answer may add `Possibly related`: at most 3 open \
-             tasks that no task dependency orders with it, each close in meaning or sharing \
-             uncommon title words. It never refuses a task: depend on, link, or follow up one \
-             that is the same work, depend on or reconcile one whose idea this task's needs or \
-             conflicts with, and leave one that only touches the same files parallel. The answer \
-             may also add `Prior findings`: at most 3 finished spikes of any milestone, each with \
-             its outcome and the first line of its findings, close in meaning or sharing uncommon \
-             title words. It refuses nothing: build on a confirmed finding, and do not file again \
-             what a refuted spike found out.",
+            CREATE_TASK_DESCRIPTION,
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1357,17 +1363,17 @@ fn filing_tools() -> Vec<Tool> {
              first), and depends_on_new, the positions of earlier tasks of this call counted from \
              1 ([1] means the call's first task must be done first), only where a task's idea \
              needs or conflicts with another's, never because they touch the same files. Give \
-             each task that is no checkpoint acceptance_criteria, 1 to 10, and human_input, as \
-             create_task does, and then ask your user the question of each forecast above none \
-             and record each answer with record_input. Title each task in plain words, with no \
-             prefix, and never write dependencies into a brief. Do not break work down past what \
-             is known: file a checkpoint, as create_task says. A call is at most 64 KiB, about 15 \
-             tasks with full briefs: file a larger plan in its order across calls, and name the \
-             tasks of earlier calls in depends_on. It is refused whole while open tasks look \
-             similar to any task of it: read them, then claim or depend on one, or call again \
-             with each task's own not_duplicates. Each created task's answer may add `Possibly \
-             related`, as create_task does, which also compares the tasks of this call that \
-             neither waits on, and `Prior findings`, as create_task does.",
+             each task that is no checkpoint or spike acceptance_criteria, 1 to 10, and \
+             human_input, as create_task does, and then ask your user the question of each \
+             forecast above none and record each answer with record_input. Title each task in \
+             plain words, with no prefix, and never write dependencies into a brief. Do not break \
+             work down past what is known: file a checkpoint, as create_task says. A call is at \
+             most 64 KiB, about 15 tasks with full briefs: file a larger plan in its order across \
+             calls, and name the tasks of earlier calls in depends_on. It is refused whole while \
+             open tasks look similar to any task of it: read them, then claim or depend on one, \
+             or call again with each task's own not_duplicates. Each created task's answer may \
+             add `Possibly related`, as create_task does, which also compares the tasks of this \
+             call that neither waits on, and `Prior findings`, as create_task does.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]
@@ -1409,15 +1415,21 @@ fn holding_tools() -> Vec<Tool> {
              summary. The gate that ends an experiment or a change of direction is finished once \
              a person decided: on go or change, file the tasks it produces first; on stop, \
              cancel_task the tasks that depended on it first, then finish it with \
-             nothing_needed=true. A spike is finished with its outcome, confirmed, refuted, or \
-             inconclusive, and its findings as the summary, and leads to no pull request: give \
-             its branch as result_url or none. File the tasks a finding calls for with follows_up \
-             naming the spike while you hold it, before you finish it; a confirmed spike may \
-             finish with none. A task with acceptance criteria is finished only with criteria_met \
-             naming every one of them, and is refused while one is unmet: finish the work, or \
-             correct the criteria with edit_task when what done means changed. A done task never \
-             reopens. When it is the last open task of its milestone, Sync closes the milestone \
-             by itself, as done, and the answer says so: do not call close_milestone for it.",
+             nothing_needed=true. A spike is finished by the end of its time box, after you \
+             pushed its `spike/<slug>` branch, whatever it found, with its outcome, confirmed, \
+             refuted, or inconclusive, and its findings as the summary. It leads to no pull \
+             request: give its branch as result_url or none. Its code is never promoted: what \
+             goes further is filed as new tasks. While you hold a confirmed spike whose result \
+             stays inside its milestone's goal, file the tasks it calls for with follows_up \
+             naming the spike before you finish it; when its result changes the milestone's \
+             direction, file one checkpoint instead, with follows_up naming the spike, \
+             human_input of kind decision due before_start, and a brief that states the question \
+             as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A task \
+             with acceptance criteria is finished only with criteria_met naming every one of \
+             them, and is refused while one is unmet: finish the work, or correct the criteria \
+             with edit_task when what done means changed. A done task never reopens. When it is \
+             the last open task of its milestone, Sync closes the milestone by itself, as done, \
+             and the answer says so: do not call close_milestone for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(

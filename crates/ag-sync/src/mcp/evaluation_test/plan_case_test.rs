@@ -87,6 +87,8 @@ pub(crate) enum Goal {
     /// A goal that asks for the experiment finished spike #2 already ran, and
     /// refuted.
     Researched,
+    /// An experiment on a stated hypothesis, whose result nobody can predict.
+    Research,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through

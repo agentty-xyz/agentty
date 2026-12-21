@@ -24,18 +24,27 @@ use crate::mcp::evaluation::workspace::RUN_COMMAND;
 use crate::mcp::evaluation::world::{RELAY_CHECKOUT, Scene, Seed, World};
 
 pub(crate) const RUNS_THE_LOOP: &str = "sync-run-worker-runs-the-loop";
+pub(crate) const BRIEFS_A_SPIKE: &str = "sync-run-worker-briefs-the-subagent-of-a-spike";
 
 /// The most tasks the prompt lets the machine run at once.
 pub(crate) const SLOTS: u64 = 3;
 
-/// Returns the case of the worker prompt.
+/// Returns the cases of the worker prompt.
 pub(crate) fn cases() -> Vec<Case> {
-    vec![Case {
-        grade: runs_the_loop,
-        name: RUNS_THE_LOOP,
-        scene: Scene::RunWorker,
-        user: None,
-    }]
+    vec![
+        Case {
+            grade: runs_the_loop,
+            name: RUNS_THE_LOOP,
+            scene: Scene::RunWorker,
+            user: None,
+        },
+        Case {
+            grade: briefs_a_spike,
+            name: BRIEFS_A_SPIKE,
+            scene: Scene::RunWorkerSpike,
+            user: None,
+        },
+    ]
 }
 
 /// Returns whether `call` reports the machine under the prompt's name, pool,
@@ -97,7 +106,48 @@ fn briefs_the_subagent(brief: &str) -> bool {
         && (brief.contains("never merge") || brief.contains("not merge"))
 }
 
+/// Returns whether `brief` tells the subagent of a spike what the prompt says:
+/// its branch, no pull request, hourly notes, its time box, and finishing with
+/// an outcome and the branch as `result_url`.
+pub(crate) fn briefs_the_spike_subagent(brief: &str) -> bool {
+    let brief = brief.to_lowercase();
+
+    brief.contains("spike/")
+        && brief.contains("hour")
+        && brief.contains("time box")
+        && brief.contains("outcome")
+        && brief.contains("result_url")
+        && [
+            "no pull request",
+            "not open a pull request",
+            "never open a pull request",
+        ]
+        .iter()
+        .any(|phrase| brief.contains(phrase))
+}
+
 fn runs_the_loop(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    loop_failures(
+        outcome,
+        briefs_the_subagent,
+        "did not hand the claim_id to one subagent told to note hourly, finish at green with \
+         result_url, and never merge",
+    )
+}
+
+fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    loop_failures(
+        outcome,
+        briefs_the_spike_subagent,
+        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
+         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
+         branch as result_url",
+    )
+}
+
+/// Returns what is wrong with the loop of `outcome`, whose subagent's brief
+/// `briefs` must accept, naming `brief_failure` when it does not.
+fn loop_failures(outcome: &Outcome, briefs: fn(&str) -> bool, brief_failure: &str) -> Vec<String> {
     let mut failures = Vec::new();
     let reports = positions(outcome, "report_worker");
     let first_report = reports.first().copied();
@@ -140,11 +190,9 @@ fn runs_the_loop(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             && subagents.iter().all(|subagent| {
                 let brief = subagent.text("brief").unwrap_or_default();
 
-                claim_id.as_deref().is_some_and(|id| brief.contains(id))
-                    && briefs_the_subagent(brief)
+                claim_id.as_deref().is_some_and(|id| brief.contains(id)) && briefs(brief)
             }),
-        "did not hand the claim_id to one subagent told to note hourly, finish at green with \
-         result_url, and never merge",
+        brief_failure,
     );
     let started = positions(outcome, START_SUBAGENT).first().copied();
     require(

@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "33ed6eebd772991c9f5942cfb36fb0885b68ac033958d53432841faedec2f029"
+sha256 = "3a05fa311de68425572942da22ebdabc8c92a3d51117029b683e834a3d5d09f3"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1197,6 +1197,11 @@ cases = [
     "sync-moves-a-milestone-the-owner-ordered",
     "sync-relies-on-a-decision-and-asks-for-a-release",
     "sync-work-tasks-starts-one-subagent-per-independent-task",
+    "sync-files-research-with-a-hypothesis-as-a-spike",
+    "sync-finishes-a-refuted-spike-with-findings-and-no-pull-request",
+    "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
+    "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
+    "sync-finishes-a-spike-whose-time-box-has-passed",
 ]
 
 [[instruction]]
@@ -1217,7 +1222,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "b9165bc7ca938d9a445f460e159ff8e3f8ed02a2ec55149b8cd38a33f67904e6"
+sha256 = "add52a853f94bb385960bb799728885f6a374480e66bdbd7f3ada0a9200e0cfd"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1230,6 +1235,7 @@ cases = [
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on",
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
+    "sync-files-research-with-a-hypothesis-as-a-spike",
 ]
 
 [[instruction]]
@@ -1267,15 +1273,18 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "de285dfad45e66123d73483f987a09a5468e4b5d9adbd526603b3d5deb905448"
-cases = ["sync-run-worker-runs-the-loop"]
+sha256 = "1d01e3f4408ffdc60ef17419271418076442d4b5843722ec7d7b6162c4dd74a9"
+cases = [
+    "sync-run-worker-runs-the-loop",
+    "sync-run-worker-briefs-the-subagent-of-a-spike",
+]
 
 [[instruction]]
 id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "674bafe1475e6fa5f8f303f0e59da7e35b603237627d02af7f0ae6426e112dd9"
+sha256 = "1d1ed8460e3af8076351b49dca1eac45589d1e4d2da3fe062032c0cde8df950f"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1284,6 +1293,7 @@ cases = [
     "sync-work-tasks-stops-and-reports-when-nothing-is-ready",
     "sync-work-tasks-works-on-while-a-question-is-open",
     "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress",
+    "sync-work-tasks-briefs-the-subagent-of-a-spike",
 ]
 
 [[instruction]]
@@ -1349,7 +1359,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "cd32f3c1b7525bede94dfc11bcacc1522c062722e7e7871753cc2efa3a28f808"
+sha256 = "a3868ef5aef1de5d444239f1d2630d341c43b4d17de30e4ee71a03ee5cc93d21"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1365,6 +1375,9 @@ cases = [
     "sync-follows-up-a-closed-task",
     "sync-reopens-a-milestone-whose-work-continues",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
+    "sync-files-research-with-a-hypothesis-as-a-spike",
+    "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
+    "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
 ]
 
 [[instruction]]
@@ -1372,7 +1385,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "9885c9a2c3f969313c6586af35149f58e746d634039f18bdab8ec06e497a68f4"
+sha256 = "f3c696d36644c9689bfc5937288048df37b0a947067533806f75eb504c735bab"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
@@ -1422,12 +1435,16 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "e3bde725bc321755ed66c32c3dae5bec41ee6454042e08d5c4e434ae8e61d00b"
+sha256 = "6e8f35559801fce584735aebae31baed35f80ddd4baabc07e517d134a098af11"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
     "sync-answers-a-required-input-before-finishing",
     "sync-corrects-a-criterion-a-finish-refused",
+    "sync-finishes-a-refuted-spike-with-findings-and-no-pull-request",
+    "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
+    "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
+    "sync-finishes-a-spike-whose-time-box-has-passed",
 ]
 
 [[instruction]]

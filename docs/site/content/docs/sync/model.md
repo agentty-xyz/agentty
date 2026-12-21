@@ -294,6 +294,21 @@ follow-up, and finishing leaves the spike done, with nothing to rewire, unlike a
 checkpoint. The answer of `finish_task` lists the outcome, the follow-ups, and the
 `spike branch` link.
 
+Agents work a spike this way, and the server's instructions, the tool descriptions, and
+the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
+
+- Research that tests a hypothesis is filed as a spike, never as a checkpoint, which is
+  for work whose tasks nobody can name yet.
+- The code goes on a branch `spike/<slug>` that the agent pushes and links, whatever the
+  finding. It opens no pull request, and the branch stays until someone deletes it.
+- The agent stops at the time box and finishes the spike, with `inconclusive` when it
+  found nothing: it raises the box only for a reason it notes.
+- A refuted or inconclusive spike needs no follow-up. A confirmed one whose result stays
+  inside its milestone's goal gets its tasks filed while the agent holds it. One that
+  changes the milestone's direction gets a single checkpoint instead, which follows up
+  the spike and forecasts a decision due `before_start`, so that a person decides first.
+- Spike code is never promoted or merged: what goes further is built again as tasks.
+
 The account that created a spike or holds it changes its hypothesis, signal, time box,
 and out-of-scope lines with `edit_task` while it is open, each change an event in the
 log. A spike keeps its kind: it never becomes a task, a bug, or a checkpoint, and no

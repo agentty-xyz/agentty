@@ -26,6 +26,10 @@
 //! - the standing decisions: the agent names its forecast's topic, relies on
 //!   the decision `project_context` lists for a question of its topic, and
 //!   still asks its user a question of a topic a person always answers;
+//! - the spikes: research with a hypothesis is filed as a spike and finished
+//!   with an outcome and findings, never a pull request; the follow-ups of a
+//!   confirmed spike are filed while it is held, and a change of direction is
+//!   gated by a checkpoint;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -36,7 +40,7 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     decision_case, dependency_case, group_case, idea_case, import_case, keyless_case, plan_case,
-    refusal_case, run_worker_case, setup_case, work_case, worker_case,
+    refusal_case, run_worker_case, setup_case, spike_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -142,6 +146,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(worker_case::cases());
     cases.extend(run_worker_case::cases());
     cases.extend(work_case::cases());
+    cases.extend(spike_case::cases());
 
     cases
 }
