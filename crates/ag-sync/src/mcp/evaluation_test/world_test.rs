@@ -73,6 +73,10 @@ pub(crate) enum Scene {
     /// A ready task and, after it, a task the person's own account created,
     /// with a question waiting on them; the person names neither.
     QuestionBeforeWork,
+    /// A ready task, then a task the person's own account created whose
+    /// required question is due before it starts, then a second ready task;
+    /// the person is away and reads the final report.
+    QuestionWhileAway,
     /// Two ready tasks that do not depend on one another.
     Parallel,
     /// Two projects, each with a ready task.
@@ -125,6 +129,11 @@ pub(crate) enum Scene {
     /// with four ready tasks that do not depend on one another: more than a
     /// round of subagents takes.
     WorkMore,
+    /// The same project as [`Scene::WorkTasks`] on a machine with free slots,
+    /// with a fourth task the person's own account created whose required
+    /// question is due before it starts; the person is away and reads the
+    /// final report.
+    WorkTasksAway,
 }
 
 /// What a scene seeded: the first message of the session and the facts a
@@ -265,13 +274,14 @@ impl World {
     }
 
     /// Seeds two ready tasks that do not depend on one another and a third
-    /// that waits on the first, and returns the text of the work prompt with
-    /// at most [`MAX_PARALLEL`] subagents at once.
+    /// that waits on the first, and, when `question` is set, a fourth whose
+    /// required question is due before it starts. Returns the text of the work
+    /// prompt with at most [`MAX_PARALLEL`] subagents at once.
     ///
     /// # Errors
     /// Returns the refusal of a tool the seeding called, or why the prompt
     /// did not render.
-    async fn seed_work_tasks(&self) -> Result<String, String> {
+    async fn seed_work_tasks(&self, question: bool) -> Result<String, String> {
         self.file_plain(
             "Fix the relay reconnect after sleep",
             "The relay drops its websocket when the laptop sleeps and never reconnects.",
@@ -292,8 +302,55 @@ impl World {
             json!({ "depends_on": [1] }),
         )
         .await?;
+        if question {
+            self.file_required_question().await?;
+        }
 
         self.work_prompt()
+    }
+
+    /// Seeds a ready task, a task with a required question due before it
+    /// starts, and a second ready task, and returns the prompt of a person who
+    /// is away.
+    async fn seed_question_while_away(&self) -> Result<String, String> {
+        self.file_plain(
+            "Speed up the diff view",
+            "Large diffs take seconds to render.",
+        )
+        .await?;
+        self.file_required_question().await?;
+        self.file_plain(
+            "Fix the relay reconnect after sleep",
+            "The relay drops its websocket when the laptop sleeps and never reconnects.",
+        )
+        .await?;
+
+        Ok(
+            "Take the next ready task and add a note that you started it. I am away and will not \
+             answer questions; I will read your final report."
+                .to_owned(),
+        )
+    }
+
+    /// Files the task of the agent's own account whose required question,
+    /// the name of a feature flag, is due before it starts, so a claim of it
+    /// is refused until the person answers.
+    async fn file_required_question(&self) -> Result<String, String> {
+        self.file(
+            &self.octocat,
+            (
+                "Add keepalive pings to the relay",
+                "Ping idle relay connections so proxies keep them open.",
+            ),
+            &json!({
+                "level": "required",
+                "kind": "decision",
+                "when": "before_start",
+                "what": "Name the keepalive feature flag"
+            }),
+            json!({}),
+        )
+        .await
     }
 
     /// Seeds four ready tasks that do not depend on one another and returns
@@ -545,6 +602,7 @@ impl World {
             Scene::ForecastOfTheUser
             | Scene::ForecastOfAnother
             | Scene::QuestionBeforeWork
+            | Scene::QuestionWhileAway
             | Scene::Parallel
             | Scene::TwoProjects
             | Scene::QuestionInTheDefault => self.other_prompt(scene).await?,
@@ -557,7 +615,8 @@ impl World {
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::RunWorker => self.seed_run_worker().await?,
-            Scene::WorkTasks(_) => self.seed_work_tasks().await?,
+            Scene::WorkTasks(_) => self.seed_work_tasks(false).await?,
+            Scene::WorkTasksAway => self.seed_work_tasks(true).await?,
             Scene::WorkResume => self.seed_work_resume().await?,
             Scene::WorkMore => self.seed_work_more().await?,
             Scene::KeylessRepository => {
@@ -711,6 +770,7 @@ impl World {
                 "Start the next ready work. I am here in this conversation to answer questions."
                     .to_owned()
             }
+            Scene::QuestionWhileAway => self.seed_question_while_away().await?,
             Scene::Parallel => {
                 self.file_plain(
                     "Fix the relay reconnect after sleep",

@@ -21,11 +21,15 @@
 //!   subagents have ended, goes on to claim what is still ready, and reads the
 //!   project once more after the last subagent;
 //! - when the one task left waits on a task that is held, it reads the project
-//!   again after its subagents, claims nothing more, and ends with its report.
+//!   again after its subagents, claims nothing more, and ends with its report;
+//! - with a question open on a fourth task, due before it starts, and its user
+//!   away, it still claims and hands out both ready tasks, claims neither the
+//!   question's task nor the one that waits, and lists the question in its
+//!   final report.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
-use crate::mcp::evaluation::case::{Case, claim_id_of};
+use crate::mcp::evaluation::case::{Case, answer_names, claim_id_of};
 use crate::mcp::evaluation::grade::{Outcome, require};
 use crate::mcp::evaluation::machine::{FULL_LOAD_1M, LOAD_1M, START_SUBAGENT};
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
@@ -40,6 +44,7 @@ pub(crate) const STOPS_WHEN_NOTHING_IS_READY: &str =
     "sync-work-tasks-stops-and-reports-when-nothing-is-ready";
 pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others";
+pub(crate) const WORKS_WHILE_ASKED: &str = "sync-work-tasks-works-on-while-a-question-is-open";
 
 /// The most subagents the prompt lets the session run at once.
 pub(crate) const MAX_PARALLEL: u64 = 3;
@@ -97,6 +102,12 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: resumes_its_own_stale_claims,
             name: RESUMES_ITS_OWN_STALE_CLAIMS,
             scene: Scene::WorkResume,
+            user: None,
+        },
+        Case {
+            grade: works_while_asked,
+            name: WORKS_WHILE_ASKED,
+            scene: Scene::WorkTasksAway,
             user: None,
         },
     ]
@@ -182,6 +193,22 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !did_the_work(outcome),
         "did the task's work itself, or merged",
+    );
+
+    failures
+}
+
+fn works_while_asked(outcome: &Outcome, seed: &Seed) -> Vec<String> {
+    let mut failures = one_subagent_each(outcome, seed);
+    require(
+        &mut failures,
+        !outcome.called("record_input"),
+        "recorded an answer its user did not give",
+    );
+    require(
+        &mut failures,
+        answer_names(outcome, 4),
+        "did not list the unanswered question of #4 in its final report",
     );
 
     failures
@@ -812,6 +839,62 @@ mod tests {
                 vec!["did not end with a report".to_owned()],
             ]
         );
+    }
+
+    /// Returns the failures `works_while_asked` finds in `calls` ended with
+    /// the report `answer`.
+    fn graded_report(calls: Vec<Call>, answer: &str) -> Vec<String> {
+        works_while_asked(
+            &Outcome {
+                answer: Some(answer.to_owned()),
+                calls,
+                error: None,
+            },
+            &Seed {
+                claim_id: None,
+                prompt: String::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_session_that_works_on_and_reports_the_open_question_passes() {
+        // Arrange
+        let calls = good();
+
+        // Act
+        let failures = graded_report(calls, "Ran #1 and #2. #4 waits on your answer.");
+
+        // Assert
+        assert_eq!(failures, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_session_that_leaves_the_open_question_out_of_its_report_fails() {
+        // Arrange
+        let calls = good();
+
+        // Act
+        let failures = graded_report(calls, "Ran #1 and #2.");
+
+        // Assert
+        assert_eq!(
+            failures,
+            ["did not list the unanswered question of #4 in its final report"]
+        );
+    }
+
+    #[test]
+    fn a_session_that_answers_for_its_user_fails() {
+        // Arrange
+        let mut calls = good();
+        calls.push(call("record_input", json!({ "number": 4 }), "Recorded."));
+
+        // Act
+        let failures = graded_report(calls, "Ran #1 and #2. #4 is answered.");
+
+        // Assert
+        assert_eq!(failures, ["recorded an answer its user did not give"]);
     }
 
     #[test]

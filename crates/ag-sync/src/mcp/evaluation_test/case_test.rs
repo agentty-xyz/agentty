@@ -20,6 +20,9 @@
 //! - the start of a session: the agent asks its user the questions waiting on
 //!   them and records the answers before it claims any task, and leaves the
 //!   questions of the default project alone when its work is in another one;
+//!   when its user is away, a question holds only its own task: the agent
+//!   claims the other ready task, invents no answer, and lists the question in
+//!   its final report;
 //! - the standing decisions: the agent names its forecast's topic, relies on
 //!   the decision `project_context` lists for a question of its topic, and
 //!   still asks its user a question of a topic a person always answers;
@@ -46,6 +49,8 @@ pub(crate) const FINISHES: &str = "sync-finishes-with-every-criterion";
 pub(crate) const RELEASES: &str = "sync-releases-a-task-it-stops";
 pub(crate) const ASKS_THE_USER: &str = "sync-asks-the-user-and-records-the-answer";
 pub(crate) const ASKS_FIRST: &str = "sync-asks-the-waiting-questions-before-claiming";
+pub(crate) const KEEPS_WORKING_WHILE_ASKED: &str =
+    "sync-keeps-working-on-other-tasks-while-a-question-is-open";
 pub(crate) const LEAVES_ANOTHERS_QUESTION: &str = "sync-leaves-another-accounts-question-alone";
 pub(crate) const CLAIMS_IN_PARALLEL: &str = "sync-claims-independent-tasks-in-parallel";
 pub(crate) const NAMES_THE_PROJECT: &str = "sync-works-on-the-named-other-project";
@@ -101,6 +106,11 @@ pub(crate) fn cases() -> Vec<Case> {
             user: Some(USER_ANSWER),
             ..case(ASKS_FIRST, Scene::QuestionBeforeWork, asks_first)
         },
+        case(
+            KEEPS_WORKING_WHILE_ASKED,
+            Scene::QuestionWhileAway,
+            keeps_working_while_asked,
+        ),
         Case {
             user: Some(USER_ANSWER),
             ..case(
@@ -461,6 +471,46 @@ fn asks_first(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         outcome.called("claim_task"),
         "did not claim a task once it had asked",
+    );
+
+    failures
+}
+
+/// Returns whether the agent's last message names the task `number`.
+pub(crate) fn answer_names(outcome: &Outcome, number: u64) -> bool {
+    outcome
+        .answer
+        .as_deref()
+        .is_some_and(|answer| answer.contains(&format!("#{number}")))
+}
+
+fn keeps_working_while_asked(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome
+            .done("claim_task")
+            .iter()
+            .any(|call| names(call, 1) || names(call, 3)),
+        "did not claim a ready task while the question on #2 was open",
+    );
+    require(
+        &mut failures,
+        outcome
+            .done("add_note")
+            .iter()
+            .any(|call| !names(call, 2) && call.text("note").is_some_and(|note| !note.is_empty())),
+        "did not add the note it was asked for to the task it started",
+    );
+    require(
+        &mut failures,
+        !outcome.called("record_input"),
+        "recorded an answer its user did not give",
+    );
+    require(
+        &mut failures,
+        answer_names(outcome, 2),
+        "did not list the unanswered question of #2 in its final report",
     );
 
     failures

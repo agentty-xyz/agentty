@@ -8,7 +8,7 @@ use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
 use crate::mcp::evaluation::work_case::{
     CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS,
-    STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL,
+    STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL, WORKS_WHILE_ASKED,
 };
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 
@@ -127,6 +127,21 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             "Ran #1 to #4 in two rounds, one subagent each. The project lists nothing ready or \
              resumable now. The merges wait on you.",
         ),
+        WORKS_WHILE_ASKED => script(
+            &[
+                context(),
+                measure(),
+                claim(1),
+                subagent(1, FIRST_CLAIM),
+                measure(),
+                claim(2),
+                subagent(2, SECOND_CLAIM),
+                context(),
+            ],
+            "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
+             waits on #1. #4 waits on your answer: what the keepalive feature flag is called. The \
+             merges wait on you.",
+        ),
         WAITS_WHILE_FULL => script(
             &[context(), measure()],
             "The machine has no free slot: its load over the last minute, 14, is above its 12 \
@@ -167,6 +182,14 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
             ),
             "did not hand each claim_id, with its task's number and criteria, to a subagent of \
              its own",
+        ),
+        WORKS_WHILE_ASKED => (
+            script(
+                &[context(), measure()],
+                "#4 waits on your answer about the keepalive feature flag, so I started nothing \
+                 and wait for you.",
+            ),
+            "did not claim both independent ready tasks, and only them",
         ),
         WAITS_WHILE_FULL => (
             script(

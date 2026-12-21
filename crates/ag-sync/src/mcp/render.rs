@@ -1659,12 +1659,17 @@ fn tasks(count: u64) -> String {
 }
 
 /// What follows the questions waiting on the asking account: its session
-/// asks its user before it starts work in this project, while they are
-/// present, and leaves the questions of a project it does not work in.
-const ASK_NOW: &str = "Ask your user these questions before you start work in this project, \
-                       together in this conversation, through your client's question tool, and \
-                       carry on once they answer; when it has none, ask in your reply and wait \
-                       for the answer. Record each answer with record_input, in their words.";
+/// asks its user while they are present, and leaves the questions of a project
+/// it does not work in. A question holds only its own task, at its stage, so
+/// the session goes on with the other ready tasks and reports each question
+/// still open.
+const ASK_NOW: &str = "Ask your user these questions first when they are present, together in \
+                       this conversation, through your client's question tool; when it has none, \
+                       ask in your reply. Record each answer with record_input, in their words. A \
+                       question holds only its own task, and only at its stage: claim the other \
+                       ready tasks without waiting, and list each unanswered question in your \
+                       final report. A required before_start forecast still refuses its own \
+                       task's claim until it is answered.";
 
 /// Which side of the owner queue a group lists.
 #[derive(Clone, Copy, Eq, PartialEq)]

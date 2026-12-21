@@ -93,9 +93,11 @@ loop a session follows, which the tool descriptions refine:
 
 1. Call `project_context` for the project the work is in, with `project=<key>` when it
    is not the default, and read the open milestones, ask the user the questions listed
-   under "Waiting on you" the way
+   under "Waiting on you" first, while they are present, the way
    [Human Input](@/docs/sync/human-input.md#sync-human-input-record) describes, then
-   `search_tasks` with words of the goal.
+   `search_tasks` with words of the goal. A question holds only its own task, and only
+   at its stage: claim the other ready tasks without waiting, and list each unanswered
+   question in the final report.
 1. Claim the top task under "Ready to take" with `claim_task`, or `create_task` with
    `claim=true`, and keep the `claim_id`.
 1. Depend on a task only when the work's idea needs or conflicts with what that task
@@ -135,21 +137,22 @@ it again. Each subagent finishes its task once the checks of its pull request ar
 with the pull request as `result_url`, and leaves the merge to you.
 
 `work_tasks` works a project's ready tasks from the session you start it in, with no
-worker or pool. The session only coordinates: it asks the questions waiting on you,
-takes over the stale claims of your own account under "Yours to resume" with
-`takeover=true`, then claims from the top of "Ready to take", and hands each subagent
-the task's number, acceptance criteria, recorded answer, `claim_id`, and the name of its
-checkout, in a checkout of its own such as a git worktree. Each claim's session label is
-that name, so a restart can match claims to checkouts. Before each claim it measures the
-machine by the same rule as `report_worker`, and starts a subagent only while the
-machine has a free slot and fewer than `max_parallel` run. Each subagent notes its steps
-at least once an hour, links its branch and pull request, and finishes its task once the
-checks are green. It leaves the merge to you, unless the project's standing `merge`
-decision or the repository's guide allows it. When its subagents have ended, the session
-reads `project_context` again and goes on while a task under "Yours to resume" or "Ready
-to take" is held by no claim and waits on no other; when there is none, it stops and
-reports what ran, what finished, and what waits on whom. Without subagents, the session
-works the tasks one at a time.
+worker or pool. The session only coordinates: it asks the questions waiting on you when
+you are present and goes on without waiting for an answer, takes over the stale claims
+of your own account under "Yours to resume" with `takeover=true`, then claims from the
+top of "Ready to take", and hands each subagent the task's number, acceptance criteria,
+recorded answer, `claim_id`, and the name of its checkout, in a checkout of its own such
+as a git worktree. Each claim's session label is that name, so a restart can match
+claims to checkouts. Before each claim it measures the machine by the same rule as
+`report_worker`, and starts a subagent only while the machine has a free slot and fewer
+than `max_parallel` run. Each subagent notes its steps at least once an hour, links its
+branch and pull request, and finishes its task once the checks are green. It leaves the
+merge to you, unless the project's standing `merge` decision or the repository's guide
+allows it. When its subagents have ended, the session reads `project_context` again and
+goes on while a task under "Yours to resume" or "Ready to take" is held by no claim and
+waits on no other; when there is none, it stops and reports what ran, what finished,
+what waits on whom, and each unanswered question. Without subagents, the session works
+the tasks one at a time.
 
 ## Tools
 
