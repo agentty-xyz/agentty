@@ -255,10 +255,12 @@ fn decide(
 pub fn found_in(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<Option<TaskLink>, String> {
     match (kind, found_in) {
         (_, None) => Ok(None),
-        (TaskKind::Task | TaskKind::Checkpoint | TaskKind::Spike, Some(_)) => Err(format!(
-            "found_in names where a bug was found, and a task of kind {} has none",
-            kind.as_str()
-        )),
+        (TaskKind::Task | TaskKind::Checkpoint | TaskKind::Spike | TaskKind::Review, Some(_)) => {
+            Err(format!(
+                "found_in names where a bug was found, and a task of kind {} has none",
+                kind.as_str()
+            ))
+        }
         (TaskKind::Bug, Some(link)) => clean(link)
             .map(Some)
             .map_err(|invalid| invalid.message().replacen("add", "found_in", 1)),

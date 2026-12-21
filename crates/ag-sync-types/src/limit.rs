@@ -68,6 +68,27 @@ pub const SPIKE_OUT_OF_SCOPE_MAX: usize = 5;
 /// Most characters of one line of a spike's `out_of_scope`.
 pub const SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS: usize = 200;
 
+/// Fewest days between the reviews of a lens.
+pub const REVIEW_EVERY_DAYS_MIN: u64 = 1;
+
+/// Most days between the reviews of a lens.
+pub const REVIEW_EVERY_DAYS_MAX: u64 = 180;
+
+/// Most characters of a review schedule's `scope` template.
+pub const REVIEW_SCOPE_MAX_CHARS: usize = 1_000;
+
+/// Most findings a review's record lists.
+pub const REVIEW_FINDINGS_MAX: usize = 50;
+
+/// Most earlier findings a review's record lists as still open.
+pub const REVIEW_STILL_OPEN_MAX: usize = 100;
+
+/// Most commits a review's record names, one for each repository it read.
+pub const REVIEW_COMMITS_MAX: usize = 20;
+
+/// Most characters of the commit a review's record names.
+pub const REVIEW_COMMIT_MAX_CHARS: usize = 64;
+
 /// Most tasks a task depends on, and most numbers each of a dependency
 /// change's `add` and `remove` names.
 pub const DEPENDENCIES_MAX: usize = 20;

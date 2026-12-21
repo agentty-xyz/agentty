@@ -308,6 +308,7 @@ fn only_a_bug_names_where_it_was_found() {
     let empty = found_in(TaskKind::Bug, Some(&link(None, " ")));
     let checkpoint = found_in(TaskKind::Checkpoint, Some(&run));
     let spike = found_in(TaskKind::Spike, Some(&run));
+    let review = found_in(TaskKind::Review, Some(&run));
 
     // Assert
     assert_eq!(
@@ -333,6 +334,10 @@ fn only_a_bug_names_where_it_was_found() {
     assert_eq!(
         spike,
         Err("found_in names where a bug was found, and a task of kind spike has none".to_owned())
+    );
+    assert_eq!(
+        review,
+        Err("found_in names where a bug was found, and a task of kind review has none".to_owned())
     );
     assert_eq!(
         empty,

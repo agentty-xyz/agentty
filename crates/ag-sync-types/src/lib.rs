@@ -27,6 +27,7 @@ pub mod onboarding;
 pub mod owner_queue;
 pub mod proposal;
 pub mod repository;
+pub mod review;
 pub mod roadmap;
 pub mod spike;
 pub mod text;

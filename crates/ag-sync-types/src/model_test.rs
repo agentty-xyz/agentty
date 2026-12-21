@@ -14,6 +14,7 @@ use crate::model::{
     TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, WaitedOn, WaveCounts,
     WaveWidth, WeekTiming,
 };
+use crate::review::{Lens, ReviewTask};
 use crate::roadmap::RoadmapState;
 /// Result type for tests.
 type TestResult = Result<(), serde_json::Error>;
@@ -249,6 +250,7 @@ fn task_kinds_serialize_as_their_names() -> TestResult {
         TaskKind::Bug,
         TaskKind::Checkpoint,
         TaskKind::Spike,
+        TaskKind::Review,
     ];
 
     // Act
@@ -258,7 +260,7 @@ fn task_kinds_serialize_as_their_names() -> TestResult {
     assert_eq!(task_kind_json, json!(task_kinds.map(TaskKind::as_str)));
     assert_eq!(
         task_kind_json,
-        json!(["task", "bug", "checkpoint", "spike"])
+        json!(["task", "bug", "checkpoint", "spike", "review"])
     );
 
     Ok(())
@@ -712,6 +714,7 @@ fn a_status_lists_its_blocked_tasks_with_their_reason() -> TestResult {
 /// and #5 and follows up #9.
 fn done_task() -> Task {
     Task {
+        review: None,
         spike: None,
         spike_outcome: None,
         human_input: None,
@@ -955,6 +958,7 @@ fn a_task_names_its_repository_only_when_it_has_one() -> TestResult {
 
 fn whole_task() -> Task {
     Task {
+        review: None,
         spike: None,
         spike_outcome: None,
         human_input: None,
@@ -1572,6 +1576,59 @@ fn the_event_of_a_passed_time_box_serializes_as_its_name() -> TestResult {
 }
 
 #[test]
+fn the_events_of_review_schedules_and_records_serialize_as_their_names() -> TestResult {
+    // Arrange
+    let kinds = [
+        EventKind::ReviewScheduleSet,
+        EventKind::ReviewScheduleRemoved,
+        EventKind::ReviewRecorded,
+    ];
+
+    // Act
+    let json = serde_json::to_value(kinds)?;
+
+    // Assert
+    let names = [
+        "review_schedule_set",
+        "review_schedule_removed",
+        "review_recorded",
+    ];
+    assert_eq!(json, json!(names));
+    assert_eq!(kinds.map(EventKind::as_str), names);
+
+    Ok(())
+}
+
+#[test]
+fn a_task_carries_its_review_only_when_it_has_one() -> TestResult {
+    // Arrange
+    let mut review = whole_task();
+    review.kind = TaskKind::Review;
+    review.review = Some(ReviewTask {
+        lens: Lens::Security,
+        since_seq: 120,
+        since_ms: 5_000,
+        time_box_hours: 4,
+    });
+
+    // Act
+    let plain = serde_json::to_value(whole_task())?;
+    let review_json = serde_json::to_value(&review)?;
+
+    // Assert
+    assert!(plain.get("review").is_none(), "{plain}");
+    assert_eq!(
+        review_json["review"],
+        json!({ "lens": "security", "since_seq": 120, "since_ms": 5_000, "time_box_hours": 4 })
+    );
+    assert_eq!(review_json["kind"], json!("review"));
+    assert_eq!(serde_json::from_value::<Task>(review_json)?, review);
+    assert_eq!(serde_json::from_value::<Task>(plain)?, whole_task());
+
+    Ok(())
+}
+
+#[test]
 fn a_task_carries_its_spike_and_outcome_only_when_it_has_them() -> TestResult {
     // Arrange
     let spike = Spike {
@@ -1852,6 +1909,7 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
         TaskKind::Bug,
         TaskKind::Checkpoint,
         TaskKind::Spike,
+        TaskKind::Review,
     ];
     let outcomes = SpikeOutcome::ALL;
     let states = [
@@ -1883,7 +1941,7 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
     assert_eq!(
         bytes,
         [
-            r#"["task","bug","checkpoint","spike"]"#,
+            r#"["task","bug","checkpoint","spike","review"]"#,
             r#"["confirmed","refuted","inconclusive"]"#,
             r#"["unclaimed","in_progress","stale","done","canceled"]"#,
             r#"["open","done","canceled"]"#,

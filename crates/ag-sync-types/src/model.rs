@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::human_input::{Kind, Level, Topic, When};
+use crate::review::ReviewTask;
 use crate::roadmap::RoadmapState;
 
 /// The person a request acts for, as the server vouches for them.
@@ -17,8 +18,8 @@ pub struct Actor {
 }
 
 /// What a task is for: ordinary work, the fix of a defect found in merged
-/// code, in CI, or by a user, a checkpoint for work not planned yet, or a
-/// spike that tests a hypothesis.
+/// code, in CI, or by a user, a checkpoint for work not planned yet, a spike
+/// that tests a hypothesis, or a review of the project's health.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
@@ -33,6 +34,10 @@ pub enum TaskKind {
     /// A time-boxed experiment on a hypothesis that ends in a recorded
     /// outcome rather than in landed work; see [`Spike`].
     Spike,
+    /// A time-boxed review of the project through one lens, which Sync files
+    /// when its schedule is due and which ends in a recorded review rather
+    /// than in landed work; see [`ReviewTask`].
+    Review,
 }
 
 impl TaskKind {
@@ -43,6 +48,7 @@ impl TaskKind {
             Self::Bug => "bug",
             Self::Checkpoint => "checkpoint",
             Self::Spike => "spike",
+            Self::Review => "review",
         }
     }
 
@@ -253,6 +259,17 @@ pub enum EventKind {
     /// A held task's time box passed before it finished; the body is the
     /// time box, as `8 hours`.
     TimeBoxPassed,
+    /// The owner set the review schedule of a lens, or edited it; the body is
+    /// the lens's name. The event names no task, and a milestone only as the
+    /// schedule's.
+    ReviewScheduleSet,
+    /// The owner removed the review schedule of a lens; the body is the
+    /// lens's name. The event names no task.
+    ReviewScheduleRemoved,
+    /// A review was finished with its record; the body is the lens's name,
+    /// then `: ` and `clean` or the number of findings. The event names the
+    /// review task.
+    ReviewRecorded,
 }
 
 impl EventKind {
@@ -299,6 +316,9 @@ impl EventKind {
             Self::IdeaAccepted => "idea_accepted",
             Self::IdeaRejected => "idea_rejected",
             Self::TimeBoxPassed => "time_box_passed",
+            Self::ReviewScheduleSet => "review_schedule_set",
+            Self::ReviewScheduleRemoved => "review_schedule_removed",
+            Self::ReviewRecorded => "review_recorded",
         }
     }
 }
@@ -521,7 +541,8 @@ pub struct TaskSummary {
     /// When the time box of a spike that has been claimed ends, as
     /// [`time_box::ends_at`](crate::time_box::ends_at) reads it
     /// from [`Task::first_claimed_at_ms`]. Left out for a task that is no
-    /// spike or was never claimed, and by a Sync older than the field.
+    /// spike or review or was never claimed, and by a Sync older than the
+    /// field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_box_ends_at_ms: Option<u64>,
     /// The task's title.
@@ -1387,9 +1408,9 @@ pub struct Task {
     /// someone answers, and by a Sync older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_input_recorded: Option<HumanInputRecorded>,
-    /// Whether it is ordinary work, a bug, a checkpoint, or a spike; left
-    /// out for `task`, which is also what a Sync older than the field
-    /// means.
+    /// Whether it is ordinary work, a bug, a checkpoint, a spike, or a
+    /// review; left out for `task`, which is also what a Sync older than the
+    /// field means.
     #[serde(default, skip_serializing_if = "TaskKind::is_task")]
     pub kind: TaskKind,
     /// Its links in order, the latest last: answered by the task's read, and
@@ -1408,6 +1429,11 @@ pub struct Task {
     pub repository: Option<String>,
     /// What the work produced, such as its pull request.
     pub result_url: Option<String>,
+    /// The lens, the point its delta counts from, and the time box of a
+    /// review; left out for every other kind, and by a Sync older than the
+    /// field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewTask>,
     /// The hypothesis, signal, time box, and exclusions of a spike; left
     /// out for every other kind, and by a Sync older than the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
