@@ -11,6 +11,7 @@ use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
+use ag_sync_types::health::BoardHealth;
 use ag_sync_types::human_input::Forecast;
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
@@ -30,7 +31,6 @@ use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
 
 use crate::access::AccessTokens;
-use crate::body;
 use crate::body::{
     CancelTask, ChangeMilestoneDependencies, ChangeProjectRepositories, ChangeTaskDependencies,
     ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMcpToken, CreateMilestone,
@@ -69,6 +69,7 @@ use crate::store::{
     Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
     Overview, PlannedTask, Releaser, StatusLimits, Store, TaskView,
 };
+use crate::{body, health};
 
 /// What idea answers call the model ideas go to, until a host names it.
 pub const DEFAULT_PLANNER_MODEL: &str = "the planner's model";
@@ -154,6 +155,9 @@ pub struct Context {
     /// The project's standing decisions, ordered by topic, which a session
     /// reads to know which questions are answered.
     pub decisions: Vec<model::StandingDecision>,
+    /// How the board reads, derived by Sync alone from the state this
+    /// context holds.
+    pub health: BoardHealth,
     /// The login of the account that created each task of the board's owner
     /// queue, by task number, which splits the queue by who asks.
     pub queue_creators: BTreeMap<u64, String>,
@@ -903,6 +907,10 @@ impl SyncService {
             .store
             .status(project, StatusLimits::ANSWER, staleness)
             .await?;
+        let overview = self.store.overview(project, 0, 0, staleness).await?;
+        let (_, parallel) = self
+            .parallel_work(project, &overview, RoadmapLimits::ANSWER)
+            .await?;
 
         Ok(ProjectStatus {
             active: summaries(&status.active, staleness),
@@ -911,6 +919,7 @@ impl SyncService {
             counts: counts_api(status.counts),
             open_bugs: Some(status.counts.open_bugs),
             forecast: Some(status.forecast),
+            health: Some(health::of(&overview, staleness, &parallel)),
             finished: status.finished.iter().map(TaskEntry::to_finished).collect(),
             milestones: status
                 .milestones
@@ -2640,6 +2649,7 @@ impl SyncService {
             },
             blocked,
             decisions,
+            health: health::of(&overview, staleness, &parallel),
             milestone_statuses: overview
                 .milestones
                 .iter()
@@ -2685,18 +2695,7 @@ impl SyncService {
         staleness: Staleness,
         limits: RoadmapLimits,
     ) -> Result<ReadyTasks, SyncError> {
-        let (order, parallel) = if has_waiting_tasks(&overview.unmet) {
-            self.ready_order(project, limits).await?
-        } else if overview.open.len() > limits.open_tasks {
-            (ReadyOrder::Number, ParallelWork::Unread)
-        } else {
-            (
-                ReadyOrder::Number,
-                ParallelWork::Independent {
-                    open: count(overview.open.len()),
-                },
-            )
-        };
+        let (order, parallel) = self.parallel_work(project, overview, limits).await?;
         let positions = effective_positions(&lane_milestones(&overview.milestones));
         let mut tasks = open_groups(overview, staleness, None).ready;
         sort_ready(&mut tasks, &order, &positions);
@@ -2707,6 +2706,31 @@ impl SyncService {
             positions,
             tasks,
         })
+    }
+
+    /// Returns how the tasks ready to take of `project` are ordered and how
+    /// much of its open work can run at once, read from its `overview`: by a
+    /// second read, a roadmap of the whole project, only when some open task
+    /// waits on another, and not given when the project has more open tasks
+    /// than `limits` lets a roadmap read.
+    async fn parallel_work(
+        &self,
+        project: &ProjectAccess,
+        overview: &Overview,
+        limits: RoadmapLimits,
+    ) -> Result<(ReadyOrder, ParallelWork), SyncError> {
+        if has_waiting_tasks(&overview.unmet) {
+            self.ready_order(project, limits).await
+        } else if overview.open.len() > limits.open_tasks {
+            Ok((ReadyOrder::Number, ParallelWork::Unread))
+        } else {
+            Ok((
+                ReadyOrder::Number,
+                ParallelWork::Independent {
+                    open: count(overview.open.len()),
+                },
+            ))
+        }
     }
 
     /// Returns how the tasks ready to take of `project` are ordered, by a

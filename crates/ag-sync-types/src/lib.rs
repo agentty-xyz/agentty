@@ -17,6 +17,7 @@ pub mod edit;
 pub mod error;
 pub mod follow_up;
 pub mod funnel;
+pub mod health;
 pub mod human_input;
 pub mod idea;
 pub mod limit;

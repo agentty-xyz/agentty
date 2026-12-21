@@ -353,6 +353,30 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 - Removing a worker is refused while it is online, and removing an offline one deletes
   only its record: no task, claim, or event changes.
 
+## Board Health
+
+<a id="sync-model-health"></a>
+
+Sync reads how a project's board stands each time it answers `project_context` or the
+project's status, from the board alone: no agent and no model runs for it, and nothing
+is stored. Each signal reads `watch` or `act` at its threshold, and the board's level is
+the highest of them, `ok` when none reaches `watch`.
+
+| Signal       | Reads                                                                                                                | `watch`                                                           | `act`                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
+| stale claims | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more |
+| block        | the longest-blocked open task                                                                                        | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days      |
+| question     | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days   |
+| drift        | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones     |
+| chain        | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                           | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks         |
+
+A chain that passes an open checkpoint takes at least that many tasks, and a project
+with more open tasks than a roadmap reads has no chain to judge. The status of a project
+carries the figures as `health`: `level`, `stale_claims`, `oldest_block_age_ms`,
+`unanswered_questions`, `oldest_question_age_ms`, `drifting_milestones`,
+`longest_chain`, and `chain_passes_checkpoint`. A Sync older than the field leaves
+`health` out.
+
 ## Events
 
 <a id="sync-model-events"></a>

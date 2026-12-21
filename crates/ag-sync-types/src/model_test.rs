@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use crate::health::BoardHealth;
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::model::{
     Activity, ActivityCounts, Actor, Blocked, Board, ChainDependency, ChainStep, DayActivity,
@@ -487,6 +488,7 @@ fn project_status_has_stable_json() -> TestResult {
         stale_after_ms: 14_400_000,
         timing: None,
         forecast: None,
+        health: None,
     };
 
     // Act
@@ -538,6 +540,41 @@ fn project_status_has_stable_json() -> TestResult {
     assert_eq!(
         serde_json::from_value::<ProjectStatus>(status_json)?,
         status
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_status_with_health_names_it_and_one_without_leaves_it_out() -> TestResult {
+    // Arrange
+    let quiet: ProjectStatus = serde_json::from_value(json!({
+        "active": [], "counts": counts_json(), "finished": [], "milestones": [],
+        "more_milestones": 0,
+        "project": {
+            "created_at_ms": 1000, "key": "acme", "name": "Acme", "repositories": []
+        },
+        "read_at_ms": 7000, "stale": [], "stale_after_ms": 14_400_000
+    }))?;
+    let with_health = ProjectStatus {
+        health: Some(BoardHealth::default()),
+        ..quiet.clone()
+    };
+
+    // Act
+    let quiet_json = serde_json::to_value(&quiet)?;
+    let health_json = serde_json::to_value(&with_health)?;
+
+    // Assert
+    assert_eq!(quiet.health, None);
+    assert!(quiet_json.get("health").is_none());
+    assert_eq!(
+        health_json["health"],
+        json!({"level": "ok", "longest_chain": 0, "stale_claims": 0, "unanswered_questions": 0})
+    );
+    assert_eq!(
+        serde_json::from_value::<ProjectStatus>(health_json)?,
+        with_health
     );
 
     Ok(())
