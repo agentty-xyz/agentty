@@ -12,7 +12,7 @@
 use std::fmt::{self, Display, Formatter};
 use std::sync::Arc;
 
-use ag_sync_types::model::{Event, Milestone, TaskSummary};
+use ag_sync_types::model::{Event, Milestone, SpikeOutcome, TaskSummary};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -154,7 +154,8 @@ pub fn definition(kind: Kind) -> Definition {
         Kind::ListTasks => (
             LIST_TASKS,
             "List the project's open tasks and its most recently closed ones, with their state, \
-             kind, milestone, and repository, optionally of one milestone or one state. Read-only.",
+             kind, a finished spike's outcome, milestone, and repository, optionally of one \
+             milestone or one state. Read-only.",
             json!({
                 "type": "object",
                 "properties": {
@@ -166,8 +167,8 @@ pub fn definition(kind: Kind) -> Definition {
         ),
         Kind::GetTask => (
             GET_TASK,
-            "Read one task of the project: its brief, acceptance criteria, dependencies, outcome, \
-             and latest notes. Read-only.",
+            "Read one task of the project: its brief, acceptance criteria, dependencies, summary, \
+             a finished spike's outcome, and latest notes. Read-only.",
             json!({
                 "type": "object",
                 "properties": { "number": { "type": "integer", "minimum": 1 } },
@@ -178,7 +179,9 @@ pub fn definition(kind: Kind) -> Definition {
         Kind::SearchTasks => (
             SEARCH_TASKS,
             "Search the project's tasks by their words and by their meaning, best first, to find \
-             work that already covers a goal. Needs a word of at least three letters. Read-only.",
+             work that already covers a goal, finished spikes included: the row of a finished \
+             spike carries its outcome and the first line of its findings. Needs a word of at \
+             least three letters. Read-only.",
             json!({
                 "type": "object",
                 "properties": {
@@ -400,6 +403,7 @@ impl Reader {
                     "kind": task.kind.as_str(),
                     "milestone": task.milestone,
                     "repository": task.repository,
+                    "spike_outcome": task.spike_outcome.map(SpikeOutcome::as_str),
                     "brief": cut(&task.brief, BRIEF_BYTES),
                     "acceptance_criteria": sentences(&task.acceptance_criteria),
                     "summary": task.summary.as_deref().map(|text| cut(text, SENTENCE_BYTES)),
@@ -433,6 +437,10 @@ impl Reader {
                     let mut row = task_row(&hit.task);
                     row["first_line_of_brief"] = json!(cut(&hit.brief_line, BRIEF_LINE_BYTES));
                     row["close_in_meaning"] = json!(hit.close);
+                    row["first_line_of_findings"] = json!(hit
+                        .findings_line
+                        .as_deref()
+                        .map(|line| cut(line, BRIEF_LINE_BYTES)));
                     row
                 }).collect::<Vec<_>>(),
                 "ranked_by_word_match_alone": found.word_match_only.is_some(),
@@ -518,6 +526,7 @@ fn task_row(task: &TaskSummary) -> Value {
         "kind": task.kind.as_str(),
         "milestone": task.milestone,
         "repository": task.repository,
+        "spike_outcome": task.spike_outcome.map(SpikeOutcome::as_str),
     })
 }
 

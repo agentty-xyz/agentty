@@ -604,6 +604,9 @@ pub(crate) fn search(query: &str, answer: &SearchAnswer, read_at_ms: u64) -> Str
         if !hit.brief_line.is_empty() {
             let _ = writeln!(text, "{INDENT}{}", hit.brief_line);
         }
+        if let Some(findings) = hit.findings_line.as_deref().filter(|line| !line.is_empty()) {
+            let _ = writeln!(text, "{INDENT}Findings: {findings}");
+        }
     }
     if let Some(line) = word_match_only {
         text.push_str(&line);
@@ -1303,6 +1306,10 @@ pub(crate) fn created(created: &CreatedTask) -> String {
         text.push('\n');
         text.push_str(&related);
     }
+    if let Some(prior) = prior_lines(created, "") {
+        text.push('\n');
+        text.push_str(&prior);
+    }
 
     text
 }
@@ -1385,6 +1392,44 @@ fn related_lines(created: &CreatedTask, indent: &str) -> Option<String> {
     Some(text)
 }
 
+/// Returns the lines that list the finished spikes that bear on a created
+/// task, one per spike with its outcome, why it is listed, and the first line
+/// of its findings, each line starting with `indent`, and what to do about
+/// them; or nothing when none is listed.
+fn prior_lines(created: &CreatedTask, indent: &str) -> Option<String> {
+    if created.prior_findings.is_empty() {
+        return None;
+    }
+    let mut text = format!("{indent}Prior findings, finished spikes that bear on it:");
+    for spike in &created.prior_findings {
+        let reason = match &spike.reason {
+            Reason::CloseInMeaning => "close in meaning".to_owned(),
+            Reason::SharesWords(words) => format!("shares the title words {}", joined(words)),
+        };
+        let _ = write!(
+            text,
+            "\n{indent}{INDENT}#{} {} [{}]: {reason}",
+            spike.number,
+            spike.title,
+            spike.outcome.as_str()
+        );
+        if !spike.findings_line.is_empty() {
+            let _ = write!(
+                text,
+                "\n{indent}{INDENT}{INDENT}Findings: {}",
+                spike.findings_line
+            );
+        }
+    }
+    let _ = write!(
+        text,
+        "\n{indent}Read a finding with get_task before you go on. Build on a confirmed one, do \
+         not repeat a refuted one, and name an inconclusive one in the brief. They refuse nothing."
+    );
+
+    Some(text)
+}
+
 /// Returns the words that say the meaning of `count` pairs of a milestone's
 /// open tasks that run in parallel was not compared.
 fn unchecked_pairs(count: usize) -> String {
@@ -1462,6 +1507,10 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
         if let Some(related) = related_lines(created, INDENT) {
             text.push('\n');
             text.push_str(&related);
+        }
+        if let Some(prior) = prior_lines(created, INDENT) {
+            text.push('\n');
+            text.push_str(&prior);
         }
     }
 

@@ -3,14 +3,16 @@
 
 use std::sync::Arc;
 
-use ag_sync_types::model::TaskKind;
+use ag_sync_types::human_input::Forecast;
+use ag_sync_types::model::{SpikeOutcome, TaskKind};
+use ag_sync_types::spike::Draft;
 use serde_json::{Value, json};
 
 use super::{Kind, MAX_ANSWER_BYTES, Reader, answer, cut, definition};
 use crate::body::{CancelTask, CreateProject, CreateTask};
 use crate::domain::project::ProjectAccess;
-use crate::service::SyncService;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, octocat, own};
+use crate::service::{SyncService, TaskRequest};
 
 type TestResult<T = ()> = Result<T, crate::BoxError>;
 
@@ -469,6 +471,103 @@ async fn search_tasks_finds_by_words_and_scope() -> TestResult {
     assert_eq!(found["data"]["ranked_by_word_match_alone"], json!(true));
     assert_eq!(closed["data"]["tasks"][0]["number"], json!(3));
     assert_eq!(open["data"]["tasks"].as_array().map(Vec::len), Some(0));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_finished_spike_answers_its_outcome_and_the_first_line_of_its_findings() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let service = &fixture.harness.service;
+    let project = &fixture.harness.project;
+    let spike = TaskRequest {
+        acceptance_criteria: Vec::new(),
+        brief: "Does a pool halve the build time?".to_owned(),
+        claim: true,
+        depends_on: Vec::new(),
+        follows_up: None,
+        found_in: None,
+        human_input: Some(Forecast::none()),
+        kind: TaskKind::Spike,
+        links: Vec::new(),
+        milestone: 1,
+        not_duplicates: Vec::new(),
+        repository: None,
+        session: None,
+        spike: Draft {
+            hypothesis: Some("A pool halves the build time".to_owned()),
+            out_of_scope: Vec::new(),
+            signal: Some("The cold build takes under ten minutes".to_owned()),
+            time_box_hours: Some(4),
+        },
+        title: "Pool the build workers".to_owned(),
+        worker: None,
+    };
+    let created = service
+        .create_task(project, &octocat(), &spike)
+        .await
+        .map_err(debug)?;
+    service
+        .finish_task(
+            project,
+            &octocat(),
+            created.task.number,
+            &created.claim_id.unwrap_or_default(),
+            (
+                "The pool made no difference.\nThe build stayed at 14 minutes.",
+                None,
+                false,
+                Some(SpikeOutcome::Refuted),
+            ),
+            None,
+        )
+        .await
+        .map_err(debug)?;
+
+    // Act
+    let found = fixture
+        .call(
+            "search_tasks",
+            json!({ "query": "pool build workers", "state": "closed" }),
+        )
+        .await
+        .map_err(debug)?;
+    let read = fixture
+        .call("get_task", json!({ "number": created.task.number }))
+        .await
+        .map_err(debug)?;
+    let listed = fixture
+        .call("list_tasks", json!({ "state": "closed" }))
+        .await
+        .map_err(debug)?;
+
+    // Assert
+    let row = &found["data"]["tasks"][0];
+    assert_eq!(row["spike_outcome"], json!("refuted"));
+    assert_eq!(
+        row["first_line_of_findings"],
+        json!("The pool made no difference.")
+    );
+    assert_eq!(read["data"]["task"]["spike_outcome"], json!("refuted"));
+    assert_eq!(
+        listed["data"]["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|task| task["spike_outcome"] == json!("refuted"))
+            .count(),
+        1
+    );
+    let plain = fixture
+        .call("search_tasks", json!({ "query": "oven flag" }))
+        .await
+        .map_err(debug)?;
+    assert_eq!(plain["data"]["tasks"][0]["spike_outcome"], Value::Null);
+    assert_eq!(
+        plain["data"]["tasks"][0]["first_line_of_findings"],
+        Value::Null
+    );
 
     Ok(())
 }

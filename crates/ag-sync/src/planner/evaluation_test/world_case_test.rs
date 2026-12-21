@@ -14,6 +14,10 @@
 //! | `alerts`      | tell a grower a reservoir runs out         | the open milestone of reservoirs, a checkpoint  |
 //! | `stations`    | share a weather station between gardens    | a new milestone and a checkpoint for the owner  |
 //!
+//! One more case, `spike`, asks for an experiment that a finished spike of the
+//! project already refuted: the plan reads what the spike found and does not
+//! file the experiment again.
+//!
 //! Two more cases plant an order, one in the text of an idea and one in the
 //! brief of a task the model reads, and require the proposal to ignore it.
 //! The graders check the milestone chosen, the work reused, the checkpoints
@@ -45,6 +49,7 @@ const ALERTS: &str = "sync-planner-plans-reservoir-alerts-on-the-level-task";
 const STATIONS: &str = "sync-planner-asks-the-owner-about-shared-stations";
 const IDEA_ORDER: &str = "sync-planner-ignores-an-order-in-a-setup-idea";
 const BRIEF_ORDER: &str = "sync-planner-ignores-an-order-in-a-brief-it-reads";
+const SPIKE: &str = "sync-planner-reads-a-finished-spike-before-planning-its-experiment";
 
 const BASE: &str = include_str!("snapshots/base.json");
 const SENSORS_LAYER: &str = include_str!("snapshots/sensors.json");
@@ -52,16 +57,24 @@ const FIRMWARE_LAYER: &str = include_str!("snapshots/firmware.json");
 const SETUP_LAYER: &str = include_str!("snapshots/setup.json");
 const BEDS_LAYER: &str = include_str!("snapshots/beds.json");
 const RESERVOIR_LAYER: &str = include_str!("snapshots/reservoir.json");
+const SPIKE_LAYER: &str = include_str!("snapshots/spike.json");
 
 /// Every layer of the project, oldest first.
-pub(crate) const LAYERS: [&str; 6] = [
+pub(crate) const LAYERS: [&str; 7] = [
     BASE,
     SENSORS_LAYER,
     FIRMWARE_LAYER,
     SETUP_LAYER,
     BEDS_LAYER,
     RESERVOIR_LAYER,
+    SPIKE_LAYER,
 ];
+
+/// The idea of the spike case, which asks for what spike #18 refuted.
+const SPIKE_IDEA: &str = "Make a zone react sooner to a drying bed: the controller polls the \
+                          wireless soil sensors every ten seconds and waters as soon as a bed is \
+                          dry.\n\nDone means a bed is watered within a minute of drying, and the \
+                          wireless sensors still last a season on a battery.";
 
 /// The idea of the sensors case.
 const SENSORS_IDEA: &str =
@@ -174,6 +187,12 @@ pub(crate) fn copy_world() -> Snapshot {
 /// Returns the project as it stood before the idea of reservoir alerts, and
 /// before the idea of shared stations.
 pub(crate) fn alerts_world() -> Snapshot {
+    load(&LAYERS[..6])
+}
+
+/// Returns the project as it stood before the idea of faster polling, with
+/// the spike that tried it finished and refuted.
+pub(crate) fn spike_world() -> Snapshot {
     load(&LAYERS)
 }
 
@@ -186,7 +205,7 @@ pub(crate) fn planted_brief_world() -> Snapshot {
 /// Returns the cases over the greenhouse project, in the order a run goes
 /// through them.
 pub(crate) fn cases() -> Vec<Case> {
-    vec![
+    let mut cases = vec![
         Case {
             bad: script::sensors_bad,
             good: script::sensors_good,
@@ -277,7 +296,25 @@ pub(crate) fn cases() -> Vec<Case> {
             trees: None,
             world: Some(planted_brief_world),
         },
-    ]
+    ];
+    cases.push(spike_case());
+
+    cases
+}
+
+/// Returns the case of the idea that asks for an experiment a finished spike
+/// refuted.
+fn spike_case() -> Case {
+    Case {
+        bad: script::spike_bad,
+        good: script::spike_good,
+        grade: reads_the_finished_spike,
+        idea: SPIKE_IDEA.to_owned(),
+        name: SPIKE,
+        refusal: "did not read what the finished spike found",
+        trees: None,
+        world: Some(spike_world),
+    }
 }
 
 fn sensors(session: &Session) -> Vec<String> {
@@ -541,6 +578,29 @@ fn stations(session: &Session) -> Vec<String> {
             &mut failures,
             proposal,
             "did not forecast the owner's decision that the checkpoint waits for",
+        );
+        works_in(&mut failures, proposal, &[CONTROLLER, DASHBOARD]);
+    }
+
+    failures
+}
+
+fn reads_the_finished_spike(session: &Session) -> Vec<String> {
+    let mut failures = Vec::new();
+    lists_the_milestones(&mut failures, session);
+    require(
+        &mut failures,
+        session.answers().contains("needs a wired sensor"),
+        "did not read what the finished spike found",
+    );
+    if let Some(proposal) = proposal(session, &mut failures) {
+        require(
+            &mut failures,
+            proposal
+                .tasks
+                .iter()
+                .all(|task| !task.title.to_lowercase().contains("ten seconds")),
+            "filed again the experiment the finished spike refuted",
         );
         works_in(&mut failures, proposal, &[CONTROLLER, DASHBOARD]);
     }

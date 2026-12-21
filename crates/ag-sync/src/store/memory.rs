@@ -43,7 +43,7 @@ use crate::domain::notice::{
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::related::Embedded;
+use crate::domain::related::{Embedded, Finished};
 use crate::domain::roster::{self, RosterMember};
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -404,6 +404,36 @@ impl Store for MemoryStore {
                     number: task.number,
                     title: task.title.clone(),
                     vector: vector.clone(),
+                })
+            })
+            .collect())
+    }
+
+    async fn finished_spikes(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<Vec<Finished>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+
+        Ok(ledger
+            .tasks
+            .iter()
+            .filter_map(|task| {
+                let outcome = task.spike_outcome?;
+                let vector = ledger
+                    .embeddings
+                    .get(&task.number)
+                    .filter(|(made_by, _)| Some(made_by.as_str()) == model)
+                    .map(|(_, vector)| vector.clone());
+
+                Some(Finished {
+                    findings: task.summary.clone().unwrap_or_default(),
+                    number: task.number,
+                    outcome,
+                    title: task.title.clone(),
+                    vector,
                 })
             })
             .collect())

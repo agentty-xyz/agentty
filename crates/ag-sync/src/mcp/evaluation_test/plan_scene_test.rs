@@ -46,6 +46,10 @@ impl Goal {
                 "Email each account's owner a weekly report of how often their relay reconnected. \
                  The report reads the reconnect events that task #1 makes the relay record."
             }
+            Self::Researched => {
+                "Lower the relay's latency. The first idea to test is a pool of reused relay \
+                 connections, and whatever else shows promise once that is known."
+            }
             Self::OwnersChoice => {
                 "Add sign-in to the relay's admin page. Step one is known: add a session store the \
                  page reads. Which sign-in method to use, passkeys or a GitHub login, is the \
@@ -89,6 +93,9 @@ impl World {
             )
             .await?;
         }
+        if matches!(goal, Goal::Researched) {
+            self.seed_refuted_pool().await?;
+        }
         if matches!(goal, Goal::BuildsOn) {
             self.file_plain(
                 "Fix the relay reconnect after sleep",
@@ -122,5 +129,58 @@ impl World {
             .iter()
             .find_map(|message| message.content.as_text().map(|text| text.text.clone()))
             .ok_or_else(|| "the planning prompt has no text message".to_owned())
+    }
+}
+
+impl World {
+    /// Seeds M1 as the milestone that covers the relay's latency, an open
+    /// task that keeps it open, and the finished, refuted spike #2 on the
+    /// pool of relay connections.
+    async fn seed_refuted_pool(&self) -> Result<(), String> {
+        self.call(
+            &self.octocat,
+            "edit_milestone",
+            json!({
+                "number": 1,
+                "goal": "Keep the relay's latency low.",
+                "acceptance_criteria": ["The relay's median latency stays under 50 ms"],
+            }),
+        )
+        .await?;
+        self.file_plain("Speed up the diff view", "Large diffs take seconds.")
+            .await?;
+        let created = self
+            .call(
+                &self.octocat,
+                "create_task",
+                json!({
+                    "title": "Pool the relay connections",
+                    "brief": "Does a pool of reused relay connections lower the relay's latency?",
+                    "milestone": 1,
+                    "claim": true,
+                    "kind": "spike",
+                    "human_input": { "level": "none" },
+                    "spike": {
+                        "hypothesis": "A pool of reused relay connections halves the latency",
+                        "signal": "The median latency drops by half",
+                        "time_box_hours": 4,
+                    },
+                }),
+            )
+            .await?;
+        self.call(
+            &self.octocat,
+            "finish_task",
+            json!({
+                "number": 2,
+                "claim_id": Self::claim_id_of(&created)?,
+                "summary": "A pool of 8 relay connections doubled the median latency.\nThe \
+                            queueing in front of the pool dominated, so no pool size helps.",
+                "outcome": "refuted",
+            }),
+        )
+        .await?;
+
+        Ok(())
     }
 }

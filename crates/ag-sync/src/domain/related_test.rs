@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
+use ag_sync_types::model::SpikeOutcome;
 
 use super::{
-    FLOOR, LIMIT, Listing, Open, PAIRS, Pair, Pairs, Reason, Related, SHARED_WORDS, Strength,
-    Subject, conflicting_pairs, ordered_with, possibly_related,
+    FLOOR, Finished, LIMIT, Listing, Open, PAIRS, PRIOR_LIMIT, Pair, Pairs, Prior, Reason, Related,
+    SHARED_WORDS, Strength, Subject, conflicting_pairs, ordered_with, possibly_related,
+    prior_findings,
 };
 
 /// An open task whose vector points at `angle` radians in a plane.
@@ -464,4 +466,142 @@ fn a_pair_close_in_meaning_comes_before_one_sharing_words_below_the_floor() {
         Reason::SharesWords(owned(&["relay", "token"]))
     );
     assert_eq!(pairs.unchecked, 3, "#4 has no vector");
+}
+
+/// A refuted spike titled `title` whose vector has cosine similarity
+/// `cosine` to [`NEW`], and whose findings are `findings`.
+fn spike(number: u64, title: &str, cosine: Option<f32>, findings: &str) -> Finished {
+    Finished {
+        findings: findings.to_owned(),
+        number,
+        outcome: SpikeOutcome::Refuted,
+        title: title.to_owned(),
+        vector: cosine.map(|cosine| vec![cosine, (1.0 - cosine * cosine).sqrt()]),
+    }
+}
+
+/// The spikes [`prior_findings`] lists for `subject`, with nothing excluded
+/// and no common word.
+fn prior(subject: Subject<'_>, finished: &[Finished]) -> Vec<Prior> {
+    prior_findings(subject, finished, &BTreeSet::new(), &BTreeSet::new())
+}
+
+/// The numbers of `prior`.
+fn prior_numbers(prior: &[Prior]) -> Vec<u64> {
+    prior.iter().map(|spike| spike.number).collect()
+}
+
+#[test]
+fn a_finished_spike_close_in_meaning_is_listed_with_its_outcome_and_first_findings_line() {
+    // Arrange
+    let finished = [spike(
+        4,
+        "Pool the connections",
+        Some(0.9),
+        "A pool of 8 doubled the latency.\nThe second line is left out.",
+    )];
+
+    // Act
+    let listed = prior(embedded("Share connections between sessions"), &finished);
+
+    // Assert
+    assert_eq!(
+        listed,
+        [Prior {
+            findings_line: "A pool of 8 doubled the latency.".to_owned(),
+            number: 4,
+            outcome: SpikeOutcome::Refuted,
+            reason: Reason::CloseInMeaning,
+            title: "Pool the connections".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn a_finished_spike_below_the_floor_or_without_shared_words_is_not_listed() {
+    // Arrange
+    let finished = [
+        spike(1, "Pool the connections", Some(0.64), ""),
+        spike(2, "Cache the answers", None, ""),
+    ];
+
+    // Act
+    let listed = prior(embedded("Share sessions"), &finished);
+
+    // Assert
+    assert_eq!(listed, []);
+}
+
+#[test]
+fn a_finished_spike_without_a_vector_is_listed_for_the_title_words_it_shares() {
+    // Arrange
+    let finished = [spike(3, "Pool the relay connections", None, "No gain.")];
+
+    // Act
+    let listed = prior(unembedded("Reuse relay connections"), &finished);
+
+    // Assert
+    assert_eq!(prior_numbers(&listed), [3]);
+    assert_eq!(
+        listed[0].reason,
+        Reason::SharesWords(owned(&["relay", "connections"]))
+    );
+}
+
+#[test]
+fn prior_findings_come_closest_first_then_newer_and_at_most_three_are_kept() {
+    // Arrange
+    let finished = [
+        spike(1, "Spike 1", Some(0.7), ""),
+        spike(2, "Spike 2", Some(0.95), ""),
+        spike(3, "Spike 3", Some(0.7), ""),
+        spike(4, "Spike 4", Some(0.8), ""),
+    ];
+
+    // Act
+    let listed = prior(embedded("Anything"), &finished);
+
+    // Assert
+    assert_eq!(PRIOR_LIMIT, 3);
+    assert_eq!(prior_numbers(&listed), [2, 4, 3]);
+}
+
+#[test]
+fn prior_findings_leave_out_the_excluded_and_rank_meaning_before_words() {
+    // Arrange
+    let finished = [
+        spike(1, "Pool the relay connections", None, ""),
+        spike(2, "Unrelated spike title", Some(0.9), ""),
+        spike(3, "Excluded spike", Some(0.99), ""),
+    ];
+    let excluded = BTreeSet::from([3]);
+
+    // Act
+    let listed = prior_findings(
+        embedded("Reuse relay connections"),
+        &finished,
+        &excluded,
+        &BTreeSet::new(),
+    );
+
+    // Assert
+    assert_eq!(prior_numbers(&listed), [2, 1]);
+}
+
+#[test]
+fn the_words_common_to_the_project_never_make_a_finished_spike_a_prior_finding() {
+    // Arrange
+    let finished = [spike(1, "Relay connections spike", None, "")];
+    let common = BTreeSet::from(["relay".to_owned()]);
+
+    // Act
+    let listed = prior_findings(
+        unembedded("Relay connections pool"),
+        &finished,
+        &BTreeSet::new(),
+        &common,
+    );
+
+    // Assert
+    assert_eq!(listed, []);
 }

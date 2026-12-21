@@ -292,6 +292,9 @@ pub struct SearchHit {
     pub brief_line: String,
     /// Whether its meaning is close to the query's.
     pub close: bool,
+    /// The first line of a finished spike's findings, its summary; none for
+    /// any other task.
+    pub findings_line: Option<String>,
     /// How many of the counted words match its title.
     pub in_title: usize,
     /// How many of the counted words match its title, brief, or summary;
@@ -436,6 +439,10 @@ pub struct CreatedTask {
     /// The open tasks that no task dependency orders with it and whose idea may
     /// conflict with its, as [`related::possibly_related`] picks them.
     pub related: Vec<Related>,
+    /// The finished spikes, of any milestone, that bear on it, as
+    /// [`related::prior_findings`] picks them: what earlier experiments
+    /// found out that its work may build on or must not repeat.
+    pub prior_findings: Vec<related::Prior>,
     /// The created task.
     pub task: TaskSummary,
     /// How many open tasks that can run beside it were compared with it by
@@ -549,6 +556,8 @@ struct Neighbors {
     graph: Option<OpenGraph>,
     /// The open tasks, with the vector each has of the model, if any.
     open: Vec<related::Open>,
+    /// The finished spikes, with the vector each has of the model, if any.
+    finished: Vec<related::Finished>,
     /// Whether the open tasks' vectors were read, so meaning compares.
     vectors_read: bool,
 }
@@ -558,11 +567,13 @@ impl Neighbors {
     /// and their dependencies, and `embedded`, the open tasks' vectors,
     /// each `None` when the store did not answer, with `call`, the vectors
     /// the call's own tasks were embedded as. Without the overview, the open
-    /// tasks are the embedded ones and the graph is unknown.
+    /// tasks are the embedded ones and the graph is unknown. `finished` are
+    /// the project's finished spikes, none when the store did not answer.
     fn new(
         overview: Option<Overview>,
         embedded: Option<Vec<related::Embedded>>,
         call: BTreeMap<u64, Vec<f32>>,
+        finished: Vec<related::Finished>,
     ) -> Self {
         let vectors_read = embedded.is_some();
         let embedded = embedded.unwrap_or_default();
@@ -591,6 +602,7 @@ impl Neighbors {
 
         Self {
             common: guard::common_words(titles.iter().map(|(_, title)| title.as_str())),
+            finished,
             graph,
             open: titles
                 .into_iter()
@@ -609,11 +621,21 @@ impl Neighbors {
     /// all of them when it has no vector or the open tasks' vectors were not
     /// read. The list leaves out the task itself, what the request settled,
     /// and the open tasks ordered with it, or, when the dependencies could
-    /// not be read, the rest of its call.
+    /// not be read, the rest of its call. It also lists the finished spikes
+    /// that bear on it, leaving out only what the request settled.
     fn list(&self, settled: Settled<'_>, vector: Option<&[f32]>) -> related::Listing {
         let number = settled.entry.task.number;
         let mut excluded = settled.excluded;
         excluded.insert(number);
+        let prior = related::prior_findings(
+            related::Subject {
+                title: &settled.entry.task.title,
+                vector,
+            },
+            &self.finished,
+            &excluded,
+            &self.common,
+        );
         match &self.graph {
             Some(graph) => excluded.extend(related::ordered_with(graph, number)),
             None => excluded.extend(settled.call),
@@ -623,7 +645,10 @@ impl Neighbors {
             vector: vector.filter(|_| self.vectors_read),
         };
 
-        related::possibly_related(subject, &self.open, &excluded, &self.common)
+        related::Listing {
+            prior,
+            ..related::possibly_related(subject, &self.open, &excluded, &self.common)
+        }
     }
 }
 
@@ -3247,6 +3272,12 @@ impl SyncService {
                     .map(|found| SearchHit {
                         brief_line: text::first_line(&found.entry.task.brief).to_owned(),
                         close: found.close,
+                        findings_line: found
+                            .entry
+                            .task
+                            .spike_outcome
+                            .and(found.entry.task.summary.as_deref())
+                            .map(|findings| text::first_line(findings).to_owned()),
                         in_title: found.in_title,
                         matched: found.matched,
                         task: found.entry.to_summary(staleness),
@@ -3356,6 +3387,7 @@ impl SyncService {
             claim_id,
             costs,
             dependencies,
+            prior_findings: listing.prior,
             related: listing.related,
             task: entry.to_summary(staleness),
             unchecked: listing.unchecked,
@@ -3408,6 +3440,7 @@ impl SyncService {
                     .copied()
                     .collect(),
                 dependencies,
+                prior_findings: listing.prior,
                 related: listing.related,
                 task: entry.to_summary(staleness),
                 unchecked: listing.unchecked,
@@ -3566,7 +3599,12 @@ impl SyncService {
             tracing::warn!("possibly related tasks leave out the whole call: no open dependencies");
         }
 
-        Neighbors::new(overview, embedded, call)
+        let finished = self.store.finished_spikes(project, model).await.ok();
+        if finished.is_none() {
+            tracing::warn!("prior findings are left out: the store did not answer");
+        }
+
+        Neighbors::new(overview, embedded, call, finished.unwrap_or_default())
     }
 
     /// Changes what task `number` depends on by `change` as `caller`,

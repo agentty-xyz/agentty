@@ -94,6 +94,13 @@ instruction, and it reads only the idea's own project, through five read-only to
 `list_milestones`, `get_milestone`, `list_tasks`, `get_task`, and `search_tasks`. It
 changes nothing, and ends with a proposal in a fixed schema.
 
+A finished [spike](@/docs/sync/model.md#sync-model-spikes) shows its `spike_outcome` in
+every task row the tools answer, and a `search_tasks` row adds the first line of its
+findings. The guide tells the planner to search the words of the idea over closed tasks
+and read those findings with `get_task` before it plans an experiment or research: it
+builds on a confirmed finding, never proposes again what a refuted one found out, and
+says in a brief or a question what an inconclusive one left open.
+
 A host can also let the planner read the repositories its project lists, which helps it
 place tasks and name repositories. Set
 [`SYNC_PLANNER_CHECKOUTS`](@/docs/sync/configuration.md#sync-config-planner) to

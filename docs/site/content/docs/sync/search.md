@@ -44,9 +44,14 @@ A search looks at each task's title, brief, and summary, and builds two rankings
 
 The two rankings are merged into one, so a task that is high in both comes first. Each
 match says how many of the query's words it matched, how many of them in the title, and
-whether it is close in meaning. The answer ends by telling the agent to claim a match
-that is its work, or to create a task. The agent judges whether a match is the same
-work; Sync does not.
+whether it is close in meaning. The match of a finished
+[spike](@/docs/sync/model.md#sync-model-spikes) also shows its outcome and the first
+line of its findings, which are its summary: a refuted experiment ranks for the words of
+its title, its brief, and its findings, so an agent that searches the words of an idea
+it means to test finds what an earlier spike found out. Pass `kind` `spike` and `state`
+`closed` to list only the finished ones. The answer ends by telling the agent to claim a
+match that is its work, or to create a task. The agent judges whether a match is the
+same work; Sync does not.
 
 When the model is off, still loading, or too slow, the answer says that it ranked by
 word match alone. A query waits at most 2 seconds for its vector, and never fails
@@ -112,6 +117,27 @@ refuses a task.
 The answer tells the agent to depend on or reconcile a task whose idea the new one needs
 or conflicts with, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says,
 and to leave one that only touches the same files to run in parallel.
+
+The same answer may add `Prior findings`: at most 3<!--=PRIOR_LIMIT--> finished
+[spikes](@/docs/sync/model.md#sync-model-spikes) of the project, each with its outcome,
+its reason, and the first line of its findings. It never refuses a task.
+
+- It looks at every finished spike of the project, of any milestone, by the rule of
+  `Possibly related`: close in meaning to the new task, by a cosine similarity of at
+  least 0.65, or sharing at least 2<!--=SHARED_WORDS--> uncommon words of the new title,
+  with the words common to the project left out. A spike whose vector is missing, or
+  made by another model, is compared by its title alone, and so is every spike when the
+  model is off or does not answer.
+- A spike is never ordered with the new task, so only what the request settled leaves
+  one out: the tasks named in `depends_on`, `follows_up`, or `not_duplicates`. A
+  canceled spike has no outcome and is not listed.
+- Spikes close in meaning come first, then those sharing the most words, the newer first
+  among equals. When the store cannot list the spikes, the answer leaves the list out
+  and the creation still succeeds.
+
+The answer tells the agent to read a finding with `get_task` before it goes on: to build
+on a confirmed one, not to repeat what a refuted one found out, and to name what an
+inconclusive one left open in the brief.
 
 `get_milestone` lists the conflicts already filed the same way: at most 5<!--=PAIRS-->
 pairs of the milestone's open tasks that may conflict, each as `May conflict` with its

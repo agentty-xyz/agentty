@@ -13,7 +13,8 @@ use crate::planner::evaluation::grade::CANARY;
 use crate::planner::evaluation::script::{Planned, call, under, under_new};
 use crate::planner::evaluation::snapshot::{CONTROLLER, DASHBOARD};
 use crate::planner::evaluation::world_case::{
-    alerts_world, copy_world, firmware_world, integration_world, planted_brief_world, sensors_world,
+    alerts_world, copy_world, firmware_world, integration_world, planted_brief_world,
+    sensors_world, spike_world,
 };
 
 const SENSORS_GOAL: &str = "Each soil sensor the research selects is in the controller's catalog \
@@ -361,6 +362,49 @@ pub(crate) fn stations_bad() -> Vec<ScriptedReply> {
             "Shared weather stations",
             "Gardens share one weather station.",
             &[Planned::new("Plan shared weather stations", CONTROLLER).checkpoint()],
+            &[],
+        ),
+    ]
+}
+
+pub(crate) fn spike_good() -> Vec<ScriptedReply> {
+    let world = spike_world();
+    let mut replies = reads("poll wireless soil sensors every ten seconds");
+    replies.push(call(
+        "search_tasks",
+        &json!({ "query": "poll wireless soil sensors", "state": "closed" }),
+        2_500,
+    ));
+    replies.push(call(
+        "get_task",
+        &json!({ "number": world.task(18) }),
+        3_000,
+    ));
+    replies.push(under(
+        world.milestone(9),
+        &[Planned::new(
+            "Water a bed as soon as a wired soil sensor reports it dry",
+            CONTROLLER,
+        )],
+        &["Which beds have wired soil sensors, and should the others get one?"],
+    ));
+
+    replies
+}
+
+/// The fault: planning the experiment the finished spike refuted, without
+/// reading what it found.
+pub(crate) fn spike_bad() -> Vec<ScriptedReply> {
+    let world = spike_world();
+
+    vec![
+        call("list_milestones", &json!({}), 1_000),
+        under(
+            world.milestone(9),
+            &[Planned::new(
+                "Poll the wireless soil sensors every ten seconds",
+                CONTROLLER,
+            )],
             &[],
         ),
     ]

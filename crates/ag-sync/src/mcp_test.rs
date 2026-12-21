@@ -3938,3 +3938,65 @@ async fn move_milestone_places_before_or_after_skips_noops_and_refuses_invalid()
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_lists_it()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let task = |title: &str| json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": title, "brief": "Goal", "milestone": 1, "claim": false });
+    fixture
+        .ok("create_task", task("Keep the milestone open"))
+        .await?;
+    let created = fixture
+        .ok(
+            "create_task",
+            json!({ "title": "Pool the relay connections", "brief": "Does one pool of relay connections halve the latency?", "milestone": 1, "claim": true, "kind": "spike", "human_input": { "level": "none" }, "spike": { "hypothesis": "A pool of relay connections halves the latency", "signal": "The median latency drops by half", "time_box_hours": 4 } }),
+        )
+        .await?;
+    fixture
+        .ok(
+            "finish_task",
+            json!({ "number": 2, "claim_id": claim_id_of(&created)?, "summary": "A pool of 8 relay connections doubled the median latency.\nThe queueing in front of it dominated.", "outcome": "refuted" }),
+        )
+        .await?;
+
+    // Act
+    let found = fixture
+        .ok(
+            "search_tasks",
+            json!({ "query": "pool relay connections latency" }),
+        )
+        .await?;
+    let filed = fixture
+        .ok(
+            "create_task",
+            task("Share relay connections between sessions"),
+        )
+        .await?;
+    let unrelated = fixture.ok("create_task", task("Write a changelog")).await?;
+
+    // Assert
+    assert!(
+        found.contains("#2 [done, spike, refuted, M1] Pool the relay connections\n\x20   matched"),
+        "{found}"
+    );
+    assert!(
+        found.contains(
+            "\x20   Findings: A pool of 8 relay connections doubled the median latency.\n"
+        ),
+        "{found}"
+    );
+    assert!(
+        filed.contains(
+            "\nPrior findings, finished spikes that bear on it:\n\x20   #2 Pool the relay \
+             connections [refuted]: shares the title words relay and connections\n\x20   \x20   \
+             Findings: A pool of 8 relay connections doubled the median latency.\nRead a finding \
+             with get_task before you go on."
+        ),
+        "{filed}"
+    );
+    assert!(!unrelated.contains("Prior findings"), "{unrelated}");
+
+    Ok(())
+}

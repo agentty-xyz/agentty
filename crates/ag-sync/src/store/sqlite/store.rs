@@ -34,7 +34,7 @@ use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
-use crate::domain::related::Embedded;
+use crate::domain::related::{Embedded, Finished};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
@@ -255,6 +255,19 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             open_embeddings(project, model)
+        )
+    }
+
+    async fn finished_spikes(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<Vec<Finished>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            finished_spikes(project, model)
         )
     }
 

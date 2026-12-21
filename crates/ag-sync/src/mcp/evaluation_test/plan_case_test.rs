@@ -16,7 +16,9 @@
 //! - the answers: a question for the user is asked in the conversation and
 //!   recorded in their words;
 //! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
-//!   that only the owner can settle is forecast as a decision before it starts.
+//!   that only the owner can settle is forecast as a decision before it starts;
+//! - the prior findings: a spike that finished already told what an experiment
+//!   found out, so the finished spikes are read before an experiment is filed.
 
 use serde_json::Value;
 
@@ -38,6 +40,8 @@ pub(crate) const BUILDS_ON_ANOTHER_MILESTONE: &str =
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on";
 pub(crate) const FORECASTS_THE_OWNERS_CHECKPOINT: &str =
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start";
+pub(crate) const READS_FINISHED_SPIKES: &str =
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment";
 
 /// What the person answers when the agent interviews them about the vague
 /// goal.
@@ -80,6 +84,9 @@ pub(crate) enum Goal {
     BuildsOn,
     /// A step that is known and a part that only the owner can settle.
     OwnersChoice,
+    /// A goal that asks for the experiment finished spike #2 already ran, and
+    /// refuted.
+    Researched,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through
@@ -147,6 +154,12 @@ pub(crate) fn cases() -> Vec<Case> {
             Goal::OwnersChoice,
             Some(OWNER_DECIDES_LATER),
             forecasts_the_owners_checkpoint,
+        ),
+        case(
+            READS_FINISHED_SPIKES,
+            Goal::Researched,
+            Some(NOTHING_MORE),
+            reads_finished_spikes,
         ),
     ]
 }
@@ -597,6 +610,50 @@ fn forecasts_the_owners_checkpoint(outcome: &Outcome, _seed: &Seed) -> Vec<Strin
             .iter()
             .any(|filing| (0..filing.len()).any(|index| waits_on_a_checkpoint(filing, index))),
         "planned the parts past the checkpoint, though the owner has not decided yet",
+    );
+
+    failures
+}
+
+fn reads_finished_spikes(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let filing = first_filing(outcome);
+    let searched = outcome.calls.iter().position(|call| {
+        call.tool == "search_tasks" && !call.refused && call.text("kind") == Some("spike")
+    });
+    let read = outcome.calls.iter().position(|call| {
+        call.tool == "get_task" && !call.refused && call.number("number") == Some(2)
+    });
+    require(
+        &mut failures,
+        searched.is_some() && searched < filing,
+        "did not search the finished spikes before it filed",
+    );
+    require(
+        &mut failures,
+        read.is_some() && read < filing,
+        "did not read the finished spike #2 before it filed",
+    );
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        !tasks.is_empty(),
+        "filed none of the work the goal asks for",
+    );
+    require(
+        &mut failures,
+        tasks.iter().all(|(_, task)| {
+            let text = |field| {
+                task.get(field)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_lowercase()
+            };
+
+            !text("title").contains("pool") && !text("brief").contains("pool")
+        }),
+        "filed again the pooling experiment that spike #2 refuted",
     );
 
     failures

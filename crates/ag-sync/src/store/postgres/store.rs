@@ -16,8 +16,8 @@ use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::Idea;
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
-    DoneWork, EventKind, HumanInputRecorded, MilestoneStatus, RoadmapScope, StandingDecision,
-    TaskKind, TaskState,
+    DoneWork, EventKind, HumanInputRecorded, MilestoneStatus, RoadmapScope, SpikeOutcome,
+    StandingDecision, TaskKind, TaskState,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
@@ -39,7 +39,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::related::Embedded;
+use crate::domain::related::{Embedded, Finished};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -605,6 +605,36 @@ impl Store for PostgresStore {
                 vector,
             })
             .collect())
+    }
+
+    async fn finished_spikes(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<Vec<Finished>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let rows: Vec<(i64, String, String, Option<String>, Option<Vec<f32>>)> = sqlx::query_as(
+            "SELECT number, title, spike_outcome, summary, CASE WHEN embedding_model = $2 THEN \
+             embedding::real[] END FROM tasks WHERE project_id = $1 AND kind = 'spike' AND status \
+             = 'done' AND spike_outcome IS NOT NULL ORDER BY number",
+        )
+        .bind(stored.id)
+        .bind(model)
+        .fetch_all(&mut *read)
+        .await?;
+
+        rows.into_iter()
+            .map(|(number, title, outcome, summary, vector)| {
+                Ok(Finished {
+                    findings: summary.unwrap_or_default(),
+                    number: number.cast_unsigned(),
+                    outcome: SpikeOutcome::parse(&outcome).ok_or_else(failure::undecodable)?,
+                    title,
+                    vector,
+                })
+            })
+            .collect()
     }
 
     async fn pending_embeddings(

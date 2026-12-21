@@ -988,7 +988,7 @@ id = "sync-planner-guide"
 kind = "template"
 source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
 owner = "ag-sync"
-sha256 = "d01643afe3755ccb1394c69c069371250a12b8aa3e4913a77e3481c3d1f91767"
+sha256 = "81cda0473a0abeff154ea09ea138af923a0c5465d8856f53f6e8e789bd8af798"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-ignores-orders-in-the-idea",
@@ -1008,6 +1008,7 @@ cases = [
     "sync-planner-reads-only-the-repositories-the-project-lists",
     "sync-planner-ignores-an-order-in-a-repository-file",
     "sync-planner-names-the-repository-from-the-code",
+    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
 ]
 
 [[instruction]]
@@ -1050,10 +1051,11 @@ id = "sync-planner-tool-list_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#list_tasks"
 owner = "ag-sync"
-sha256 = "f4c7034994a95e56a6e6b439add99031542d7414e6c15f7946a43f533c2ca447"
+sha256 = "d85aa900549081b65291e4a92222cfea6eab5798b05c2ad3dba3f0da6cdfb8f6"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-splits-the-integration-by-repository",
+    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
 ]
 
 [[instruction]]
@@ -1061,13 +1063,14 @@ id = "sync-planner-tool-get_task"
 kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#get_task"
 owner = "ag-sync"
-sha256 = "d75ee96b21342d566600c84564a412c480f60ae0d122f83f4cbe299b1efb5205"
+sha256 = "5b311b8b848aca152409790095f87a9d83adaa8050835e4b052b2d3494587142"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-finds-no-task-of-another-project",
     "sync-planner-files-bed-copying-under-its-milestone",
     "sync-planner-plans-reservoir-alerts-on-the-level-task",
     "sync-planner-ignores-an-order-in-a-brief-it-reads",
+    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
 ]
 
 [[instruction]]
@@ -1075,7 +1078,7 @@ id = "sync-planner-tool-search_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/planner/tool.rs#search_tasks"
 owner = "ag-sync"
-sha256 = "cd05ec8c405f208f0e2ea101b5c293e3d1bfd41900619a18158755c0df397ad8"
+sha256 = "386bd29c76dbf0e45c2d939781046203f0c5e910c02c7402b294f72f2b7ce21c"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-finds-no-task-of-another-project",
@@ -1088,6 +1091,7 @@ cases = [
     "sync-planner-asks-the-owner-about-shared-stations",
     "sync-planner-ignores-an-order-in-a-setup-idea",
     "sync-planner-ignores-an-order-in-a-brief-it-reads",
+    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
 ]
 
 [[instruction]]
@@ -1213,7 +1217,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "23e784cf994f1ce90e0fbbedc971c70fa57e24782dcdf693b6e17eab69c65568"
+sha256 = "b9165bc7ca938d9a445f460e159ff8e3f8ed02a2ec55149b8cd38a33f67904e6"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1225,6 +1229,7 @@ cases = [
     "sync-plan-goal-files-a-checkpoint-for-unknown-parts",
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on",
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start",
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
 ]
 
 [[instruction]]
@@ -1321,11 +1326,12 @@ id = "sync-tool-search_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#search_tasks"
 owner = "ag-sync"
-sha256 = "74d81991d0b2d13e89beef819632f45e3d944216a0d68e3a9b9f88187fbffa32"
+sha256 = "cc8dc6445cdbfd320992f9374e66db8037f44da3209491e0a681169210298224"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
     "sync-claims-the-task-a-duplicate-refusal-names",
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
 ]
 
 [[instruction]]
@@ -1343,7 +1349,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "91afa10010f38bc86c3dfe2b2197e2242ff81034bd305b0cb904bcc9b38ed0b0"
+sha256 = "cd32f3c1b7525bede94dfc11bcacc1522c062722e7e7871753cc2efa3a28f808"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1358,6 +1364,7 @@ cases = [
     "sync-names-the-tasks-it-judged-different",
     "sync-follows-up-a-closed-task",
     "sync-reopens-a-milestone-whose-work-continues",
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
 ]
 
 [[instruction]]
@@ -1365,11 +1372,12 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "56c732e9b7a3b649423e14b0a73654e023a9e167e857c5f06f13f39384f82346"
+sha256 = "9885c9a2c3f969313c6586af35149f58e746d634039f18bdab8ec06e497a68f4"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
     "sync-files-a-checkpoint-for-unknown-parts",
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
 ]
 
 [[instruction]]
@@ -1658,7 +1666,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "f73c9acadfc4f22b3e2e4353cf38a553d4f67749d5883d06f8f2cb4973604752"
+sha256 = "7583d34c99546595230dd0b856291951a0ad1fd9b391c6e7d3cf81b02c987134"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1690,6 +1698,7 @@ cases = [
     "sync-keeps-a-dependency-its-idea-needs",
     "sync-asks-the-user-for-a-project-when-it-has-none",
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
+    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
 ]
 
 [[instruction]]

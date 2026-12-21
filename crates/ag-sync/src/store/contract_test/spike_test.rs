@@ -10,12 +10,13 @@ use ag_sync_types::model::{EventKind, MilestoneStatus, Spike, SpikeOutcome, Task
 use ag_sync_types::spike::Edit;
 
 use super::support_test::{
-    TestResult, admin, at, cancellation, claim, create_tasks, key, new_milestone, new_task,
-    new_task_in, seed,
+    OWNER, TestResult, admin, at, cancellation, claim, create_tasks, key, new_milestone, new_task,
+    new_task_in, owned, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::related::Finished;
 use crate::domain::search::{Scope, SearchQuery};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange};
@@ -688,6 +689,88 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
             .map(|task| (task.task.number, task.state(at(0))))
             .collect::<Vec<_>>(),
         [(3, TaskState::Unclaimed)]
+    );
+
+    Ok(())
+}
+
+pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_vector_of_a_model(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a refuted spike, an inconclusive one, an open one, a canceled
+    // one, and a plain task done, in a project beside another's.
+    const MODEL: &str = "test-model@1";
+    seed(store).await?;
+    for title in [
+        "Try the pool",
+        "Try the cache",
+        "Try the queue",
+        "Try the lock",
+    ] {
+        store.create_task(&key()?, new_spike(title)?).await?;
+    }
+    create_tasks(store, &["Plain task"]).await?;
+    for number in [1, 2] {
+        store
+            .claim_task(
+                &key()?,
+                number,
+                claim(octocat(), &format!("clm_{number}"), at(0), false)?,
+            )
+            .await?;
+    }
+    finish_spike(store, 1, Some(SpikeOutcome::Refuted), None).await?;
+    finish_spike(store, 2, Some(SpikeOutcome::Inconclusive), None).await?;
+    store
+        .cancel_task(&key()?, 4, &cancellation(), &admin(), TEST_NOW_MS)
+        .await?;
+    let pending = store
+        .pending_embeddings(MODEL, None, 100)
+        .await?
+        .into_iter()
+        .find(|pending| pending.position.number == 1)
+        .ok_or_else(|| SyncError::Internal("the spike is not waiting for a vector".into()))?;
+    assert!(store.store_embedding(&pending, MODEL, &[0.6, 0.8]).await?);
+
+    // Act
+    let of_model = store.finished_spikes(&key()?, Some(MODEL)).await?;
+    let of_another = store.finished_spikes(&key()?, Some("test-model@2")).await?;
+    let of_none = store.finished_spikes(&key()?, None).await?;
+    let nowhere = store
+        .finished_spikes(&owned("nowhere", OWNER)?, Some(MODEL))
+        .await;
+
+    // Assert
+    let finished = |number, title: &str, outcome, vector: Option<Vec<f32>>| Finished {
+        findings: "Tried it: the cold build took 7 minutes".to_owned(),
+        number,
+        outcome,
+        title: title.to_owned(),
+        vector,
+    };
+    assert_eq!(
+        of_model,
+        [
+            finished(
+                1,
+                "Try the pool",
+                SpikeOutcome::Refuted,
+                Some(vec![0.6, 0.8])
+            ),
+            finished(2, "Try the cache", SpikeOutcome::Inconclusive, None),
+        ]
+    );
+    for read in [of_another, of_none] {
+        assert_eq!(
+            read.iter()
+                .map(|spike| (spike.number, spike.vector.clone()))
+                .collect::<Vec<_>>(),
+            [(1, None), (2, None)]
+        );
+    }
+    assert!(
+        matches!(nowhere, Err(SyncError::Refused(Refusal::ProjectNotFound))),
+        "{nowhere:?}"
     );
 
     Ok(())

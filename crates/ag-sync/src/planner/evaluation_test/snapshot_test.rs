@@ -15,7 +15,8 @@
 
 use std::collections::BTreeSet;
 
-use ag_sync_types::model::TaskKind;
+use ag_sync_types::model::{SpikeOutcome, TaskKind};
+use ag_sync_types::spike::Draft;
 use serde::Deserialize;
 
 use crate::body::{CreateProject, CreateTask};
@@ -73,10 +74,19 @@ struct Task {
     criteria: Vec<String>,
     #[serde(default)]
     depends_on: Vec<u64>,
+    /// What a finished spike found: its summary.
+    #[serde(default)]
+    findings: Option<String>,
+    /// What a spike tests, as its hypothesis says.
+    #[serde(default)]
+    hypothesis: Option<String>,
     #[serde(default)]
     kind: TaskKind,
     milestone: u64,
     label: u64,
+    /// What a finished spike found out about its hypothesis.
+    #[serde(default)]
+    outcome: Option<SpikeOutcome>,
     repository: String,
     #[serde(default)]
     state: State,
@@ -237,7 +247,12 @@ impl Snapshot {
         }
         for task in &self.tasks {
             let request = CreateTask {
-                spike: None,
+                spike: (task.kind == TaskKind::Spike).then(|| Draft {
+                    hypothesis: task.hypothesis.clone(),
+                    out_of_scope: Vec::new(),
+                    signal: Some("The measurement shows whether the hypothesis holds".to_owned()),
+                    time_box_hours: Some(4),
+                }),
                 human_input: None,
                 acceptance_criteria: task.criteria.clone(),
                 actor: actor(),
@@ -274,7 +289,12 @@ impl Snapshot {
                     &octocat(),
                     number,
                     &claim.claim_id,
-                    ("Done.", None, task.kind == TaskKind::Checkpoint, None),
+                    (
+                        task.findings.as_deref().unwrap_or("Done."),
+                        None,
+                        task.kind == TaskKind::Checkpoint,
+                        task.outcome,
+                    ),
                     (!met.is_empty()).then_some(met.as_slice()),
                 )
                 .await
