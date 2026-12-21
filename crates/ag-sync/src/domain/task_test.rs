@@ -93,6 +93,7 @@ fn entries_answer_their_summary_and_whole_task() {
     assert_eq!(
         whole,
         model::Task {
+            review: None,
             spike: None,
             spike_outcome: None,
             human_input: None,
@@ -805,15 +806,20 @@ fn only_a_required_forecast_due_before_start_refuses_a_claim_at_creation() {
 }
 
 #[test]
-fn a_spike_is_no_kind_a_task_takes_until_a_store_keeps_it() {
+fn a_spike_or_review_is_no_kind_a_task_takes_until_a_store_keeps_it() {
     // Act
     let spike = check_kind(TaskKind::Spike, None);
+    let review = check_kind(TaskKind::Review, None);
     let others = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint]
         .map(|kind| check_kind(kind, None).map(|change| change.kind));
 
     // Assert
     assert_eq!(
         spike,
+        Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
+    );
+    assert_eq!(
+        review,
         Err(Refusal::invalid("kind must be task, bug, or checkpoint"))
     );
     assert_eq!(

@@ -130,6 +130,7 @@ fn in_milestone(task: TaskSummary) -> TaskSummary {
 
 fn whole_task(state: TaskState) -> Task {
     Task {
+        review: None,
         spike: None,
         spike_outcome: None,
         human_input: None,
