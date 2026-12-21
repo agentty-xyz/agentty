@@ -8,8 +8,8 @@ use tempfile::TempDir;
 
 use crate::config::{
     Cli, Command, DecisionCommand, Fetch, IdeaCommand, InvalidEmbedding, InvalidPlanner,
-    InvalidStore, MemberCommand, ModelCommand, ProjectCommand, ProjectMemberCommand, Serve,
-    Storage, TokenCommand,
+    InvalidStore, MemberCommand, ModelCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand,
+    Serve, Storage, TokenCommand,
 };
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
@@ -63,6 +63,7 @@ fn storage(line: &[&str]) -> Storage {
         | Command::Token { storage, .. }
         | Command::Project { storage, .. }
         | Command::Idea { storage, .. }
+        | Command::Review { storage, .. }
         | Command::Decision { storage, .. } => Some(storage),
         _ => None,
     }
@@ -1156,6 +1157,87 @@ fn idea_and_decision_commands_parse_their_arguments() {
         &commands[7],
         Command::Decision { command: DecisionCommand::Revoke { project, topic }, .. }
             if project == "acme" && topic == "merge"
+    ));
+}
+
+#[test]
+fn review_commands_parse_their_arguments() {
+    // Arrange
+    let lines: [&[&str]; 5] = [
+        &["review", "list", "acme"],
+        &["review", "set", "acme", "docs"],
+        &[
+            "review",
+            "set",
+            "acme",
+            "security",
+            "--enabled",
+            "false",
+            "--every-days",
+            "7",
+            "--milestone",
+            "3",
+            "--on-dependency-change",
+            "true",
+            "--scope",
+            "Secrets",
+            "--time-box-hours",
+            "2",
+        ],
+        &["review", "remove", "acme", "docs"],
+        &["review", "preset", "acme", "--milestone", "3"],
+    ];
+
+    // Act
+    let commands = lines.map(command);
+
+    // Assert
+    assert!(matches!(
+        &commands[0],
+        Command::Review { command: ReviewCommand::List { project }, .. } if project == "acme"
+    ));
+    assert!(matches!(
+        &commands[1],
+        Command::Review {
+            command: ReviewCommand::Set {
+                lens,
+                enabled: None,
+                every_days: None,
+                milestone: None,
+                on_dependency_change: None,
+                scope: None,
+                time_box_hours: None,
+                ..
+            },
+            ..
+        } if lens == "docs"
+    ));
+    assert!(matches!(
+        &commands[2],
+        Command::Review {
+            command: ReviewCommand::Set {
+                enabled: Some(false),
+                every_days: Some(7),
+                milestone: Some(3),
+                on_dependency_change: Some(true),
+                scope: Some(scope),
+                time_box_hours: Some(2),
+                ..
+            },
+            ..
+        } if scope == "Secrets"
+    ));
+    assert!(matches!(
+        &commands[3],
+        Command::Review { command: ReviewCommand::Remove { project, lens }, .. }
+            if project == "acme" && lens == "docs"
+    ));
+    assert!(matches!(
+        &commands[4],
+        Command::Review {
+            command: ReviewCommand::Preset { milestone: 3, .. },
+            ..
+        }
     ));
 }
 

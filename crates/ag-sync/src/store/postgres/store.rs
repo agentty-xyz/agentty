@@ -20,6 +20,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskState,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
+use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
@@ -49,7 +50,7 @@ use crate::domain::task::{
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, idea, repository, roadmap};
+use crate::domain::{checkpoint, decision, idea, repository, review, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
@@ -1243,6 +1244,113 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(())
+    }
+
+    async fn review_schedules(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        record::review_schedules(&mut read, stored.id).await
+    }
+
+    async fn set_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        schedule: &Schedule,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<ReviewSchedule, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let current = ledger.review_schedule(schedule.lens).await?;
+        let home = ledger.find_milestone(schedule.milestone).await?;
+        let set = review::set(
+            ledger.role(),
+            (schedule, home.as_ref()),
+            current.as_ref(),
+            (actor, at_ms),
+        )?;
+        if let Some(body) = set.body {
+            ledger.store_review_schedule(&set.schedule).await?;
+            ledger
+                .append(
+                    Subject::milestone(set.schedule.schedule.milestone),
+                    EventKind::ReviewScheduleSet,
+                    actor,
+                    None,
+                    Some(body),
+                    at_ms,
+                )
+                .await?;
+        }
+        ledger.commit().await?;
+
+        Ok(set.schedule)
+    }
+
+    async fn remove_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let current = ledger.review_schedule(lens).await?;
+        let removal = review::remove(ledger.role(), current.as_ref())?;
+        if let Some(removal) = removal {
+            ledger.delete_review_schedule(lens).await?;
+            ledger
+                .append(
+                    Subject::milestone(removal.milestone),
+                    EventKind::ReviewScheduleRemoved,
+                    actor,
+                    None,
+                    Some(removal.body),
+                    at_ms,
+                )
+                .await?;
+        }
+        ledger.commit().await?;
+
+        Ok(())
+    }
+
+    async fn apply_review_preset(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Vec<ReviewSchedule>, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let current = ledger.review_schedules().await?;
+        let home = ledger.find_milestone(milestone).await?;
+        let added = review::apply_preset(
+            ledger.role(),
+            (milestone, home.as_ref()),
+            &current,
+            (actor, at_ms),
+        )?;
+        for kept in &added {
+            ledger.store_review_schedule(kept).await?;
+            ledger
+                .append(
+                    Subject::milestone(milestone),
+                    EventKind::ReviewScheduleSet,
+                    actor,
+                    None,
+                    Some(kept.schedule.lens.as_str().to_owned()),
+                    at_ms,
+                )
+                .await?;
+        }
+        let kept = ledger.review_schedules().await?;
+        ledger.commit().await?;
+
+        Ok(kept)
     }
 
     async fn submit_idea(

@@ -10,6 +10,7 @@ use Kind::{Blob, Int, Text};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{StandingDecision, TaskLink};
+use ag_sync_types::review::ReviewSchedule;
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::SqliteConnection;
 
@@ -209,6 +210,19 @@ static DECISION: Table = Table {
     ],
     key: 2,
     name: "decision",
+    order: "position",
+};
+
+/// A project's review schedules, in the order of the lenses.
+static REVIEW_SCHEDULE: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("lens", Text),
+        ("position", Int),
+        ("schedule", Text),
+    ],
+    key: 2,
+    name: "review_schedule",
     order: "position",
 };
 
@@ -412,6 +426,7 @@ pub(super) async fn load(
         milestones: milestones(&MILESTONE.select(connection, own).await?)?,
         notices: notices(&NOTICE.select(connection, own).await?)?,
         project,
+        review_schedules: review_schedules(&REVIEW_SCHEDULE.select(connection, own).await?)?,
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
     }))
@@ -479,6 +494,16 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
                 .json(&decision.topic)?
                 .int(position)
                 .json(decision)?,
+        );
+    }
+    for (position, kept) in (0..).zip(&ledger.review_schedules) {
+        snapshot.insert(
+            &REVIEW_SCHEDULE,
+            Row::new()
+                .text(project)
+                .json(&kept.schedule.lens)?
+                .int(position)
+                .json(kept)?,
         );
     }
     for (position, idea) in (0..).zip(&ledger.ideas) {
@@ -1037,6 +1062,19 @@ fn events(rows: &[Row]) -> Result<Vec<Event>, SqliteError> {
 
 /// Reads the standing decisions of a project in their order.
 fn decisions(rows: &[Row]) -> Result<Vec<StandingDecision>, SqliteError> {
+    rows.iter()
+        .map(|row| {
+            let mut cells = after_project(row)?;
+            cells.text()?;
+            cells.int()?;
+
+            cells.json()
+        })
+        .collect()
+}
+
+/// Reads the review schedules of a project in the order of the lenses.
+fn review_schedules(rows: &[Row]) -> Result<Vec<ReviewSchedule>, SqliteError> {
     rows.iter()
         .map(|row| {
             let mut cells = after_project(row)?;

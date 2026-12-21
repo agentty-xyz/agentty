@@ -1,7 +1,7 @@
 +++
 title = "Members, Tokens, and Operator Commands"
-description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas and standing decisions with the sync-server command."
-weight = 8
+description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas, standing decisions, and review schedules with the sync-server command."
+weight = 9
 [extra]
 api_reference = true
 api_constants = [ "crates/ag-sync-types/src/limit.rs"]
@@ -23,8 +23,9 @@ project where the owner would act.
   must be the one the server runs on. `--in-memory` is not accepted, because a store in
   another process's memory cannot be reached. The flags may come before or after the
   subcommand.
-- `project`, `idea`, and `decision` also take `--json`, which prints one JSON document
-  instead of tab-separated lines. `member` and `token` print tab-separated lines only.
+- `project`, `idea`, `decision`, and `review` also take `--json`, which prints one JSON
+  document instead of tab-separated lines. `member` and `token` print tab-separated
+  lines only.
 - The answer goes to standard output, and logs go to standard error as JSON lines, so
   output is safe to pipe. A command that fails exits with a non-zero status and logs the
   reason, which never quotes a secret.
@@ -118,6 +119,21 @@ new task that some open tasks were compared with by title alone. See
 
 The [human input page](@/docs/sync/human-input.md#sync-human-input-decisions) says what
 a decision answers.
+
+## Review Schedules
+
+<a id="sync-admin-reviews"></a>
+
+| Command                                  | Does                                                                                                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `sync-server review list PROJECT`        | Lists the schedules ordered by lens: the lens, `on` or `off`, days between reviews, time box in hours, milestone, next due time, and scope.                              |
+| `sync-server review set PROJECT LENS`    | Sets or edits the schedule of a lens. Each of `--enabled`, `--every-days`, `--milestone`, `--on-dependency-change`, `--scope`, and `--time-box-hours` changes one field. |
+| `sync-server review remove PROJECT LENS` | Removes the schedule of a lens.                                                                                                                                          |
+| `sync-server review preset PROJECT`      | Adds the preset schedule of each lens the project has none of, in the milestone `--milestone` names.                                                                     |
+
+A lens with no schedule needs `--milestone` on its first `set`; the other fields start
+from the lens's preset. The [review page](@/docs/sync/reviews.md#sync-reviews-change)
+says what a change does.
 
 ## Add a Teammate
 

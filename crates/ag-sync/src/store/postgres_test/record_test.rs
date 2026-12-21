@@ -64,6 +64,9 @@ fn event_kinds_round_trip_and_an_unknown_one_is_undecodable() {
         EventKind::IdeaAccepted,
         EventKind::IdeaRejected,
         EventKind::TimeBoxPassed,
+        EventKind::ReviewScheduleSet,
+        EventKind::ReviewScheduleRemoved,
+        EventKind::ReviewRecorded,
     ];
 
     // Act

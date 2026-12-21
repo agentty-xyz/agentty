@@ -14,6 +14,8 @@ mod database_test;
 mod failure_test;
 #[path = "postgres_test/record_test.rs"]
 mod record_test;
+#[path = "postgres_test/review_schedule_test.rs"]
+mod review_schedule_test;
 #[path = "postgres_test/schema_test.rs"]
 mod schema_test;
 #[path = "postgres_test/spike_test.rs"]

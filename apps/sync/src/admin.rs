@@ -27,7 +27,8 @@ pub(crate) enum Action {
     Member(MemberCommand),
     /// A command about tokens.
     Token(TokenCommand),
-    /// A command about projects, ideas, or decisions, whose answer is JSON
+    /// A command about projects, ideas, decisions, or review schedules, whose
+    /// answer is JSON
     /// when the flag is set.
     Operator(operator::Action, bool),
 }

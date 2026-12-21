@@ -1,7 +1,7 @@
 +++
 title = "Configuration"
 description = "Every flag and environment variable of the sync-server binary: serving, stores, embeddings, the planner, the local model files, and the operator commands."
-weight = 9
+weight = 10
 +++
 
 <a id="sync-config"></a> The `sync-server` binary reads its settings from flags. Every
@@ -26,6 +26,7 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 | `sync-server project`     | Manages projects, their repositories, and their members.                                       |
 | `sync-server idea`        | Lists ideas and decides on their proposals.                                                    |
 | `sync-server decision`    | Manages a project's standing decisions.                                                        |
+| `sync-server review`      | Manages a project's review schedules.                                                          |
 
 `--help` works on every command, and `--version` on `sync-server` itself.
 

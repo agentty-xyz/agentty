@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ag_sync_types::human_input::Forecast;
 use ag_sync_types::model::{MemberRole, MilestoneStatus, TaskKind, TaskLink};
+use ag_sync_types::review::{Lens, ScheduleEdit};
 use tokio::sync::Notify;
 
 use super::test_support::{
@@ -13,10 +14,11 @@ use super::test_support::{
 };
 use super::{SyncService, TaskRequest, runway_of};
 use crate::body::{
-    ChangeMilestoneDependencies, ChangeProjectRepositories, ChangeTaskDependencies, ChangeTaskKind,
-    ChangeTaskLinks, CloseMilestone, CreateMilestone, CreateToken, EditMilestone, InviteMember,
-    MoveMilestone, SetStandingDecision, SetTaskBlocked, SetTaskMilestone, SetTaskRepository,
-    SubmitIdea, TaskAction,
+    ApplyReviewPreset, ChangeMilestoneDependencies, ChangeProjectRepositories,
+    ChangeTaskDependencies, ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMilestone,
+    CreateToken, EditMilestone, InviteMember, MoveMilestone, SetReviewSchedule,
+    SetStandingDecision, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, SubmitIdea,
+    TaskAction,
 };
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
@@ -550,6 +552,101 @@ async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() ->
             .collect::<Vec<_>>(),
         [taken.id]
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_schedules_are_set_edited_listed_removed_and_preset_by_request() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let admin = actor();
+    let set = |edit| SetReviewSchedule {
+        actor: admin.clone(),
+        edit,
+    };
+
+    // Act
+    let none_yet = service.review_schedules(project).await?;
+    let without_milestone = service
+        .set_review_schedule(project, "security", &set(ScheduleEdit::default()))
+        .await;
+    let first = service
+        .set_review_schedule(
+            project,
+            "security",
+            &set(ScheduleEdit {
+                milestone: Some(1),
+                ..ScheduleEdit::default()
+            }),
+        )
+        .await?;
+    let edited = service
+        .set_review_schedule(
+            project,
+            "security",
+            &set(ScheduleEdit {
+                every_days: Some(7),
+                ..ScheduleEdit::default()
+            }),
+        )
+        .await?;
+    let unknown = service
+        .set_review_schedule(project, "speed", &set(ScheduleEdit::default()))
+        .await;
+    let preset = service
+        .apply_review_preset(
+            project,
+            &ApplyReviewPreset {
+                actor: admin.clone(),
+                milestone: 1,
+            },
+        )
+        .await?;
+    service
+        .remove_review_schedule(
+            project,
+            "board",
+            &TaskAction {
+                actor: admin.clone(),
+            },
+        )
+        .await?;
+    let removed = service.review_schedules(project).await?;
+    let unknown_removal = service
+        .remove_review_schedule(project, "speed", &TaskAction { actor: admin })
+        .await;
+
+    // Assert
+    assert_eq!(none_yet.schedules, Vec::new());
+    assert!(matches!(
+        without_milestone,
+        Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with("milestone")
+    ));
+    assert_eq!(first.schedule.lens, Lens::Security);
+    assert_eq!(
+        first.schedule.every_days, 14,
+        "the lens's preset fills the rest"
+    );
+    assert_eq!(first.schedule.milestone, 1);
+    assert_eq!(edited.schedule.every_days, 7);
+    assert_eq!(
+        edited.schedule.time_box_hours, 4,
+        "an edit keeps what it leaves out"
+    );
+    assert!(matches!(
+        unknown,
+        Err(SyncError::Refused(Refusal::Invalid(_)))
+    ));
+    assert_eq!(preset.schedules.len(), 6);
+    assert_eq!(preset.schedules.get(1), Some(&edited));
+    assert_eq!(removed.schedules.len(), 5);
+    assert!(matches!(
+        unknown_removal,
+        Err(SyncError::Refused(Refusal::Invalid(_)))
+    ));
 
     Ok(())
 }

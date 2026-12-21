@@ -101,6 +101,17 @@ async fn run(cli: Cli) -> Result<(), BoxError> {
             )
             .await
         }
+        Command::Review {
+            storage,
+            output,
+            command,
+        } => {
+            operate(
+                storage.persistent()?,
+                Action::Operator(operator::Action::Review(command), output.json),
+            )
+            .await
+        }
     }
 }
 

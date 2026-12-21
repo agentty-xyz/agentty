@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use ag_sync_types::model::MemberRole;
+use ag_sync_types::review::{Lens, Schedule};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
@@ -25,9 +26,9 @@ use crate::store::contract::{
     edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
-    noticed_scenarios, ownership_test, project_test, repository_test, roadmap_test, roster_test,
-    scenarios, spike_test, status_test, task_test, token_test, work_test, work_time_test,
-    worker_test,
+    noticed_scenarios, ownership_test, project_test, repository_test, review_schedule_test,
+    roadmap_test, roster_test, scenarios, spike_test, status_test, task_test, token_test,
+    work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -213,7 +214,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 6);
+    assert_eq!(migrations, 7);
 
     Ok(())
 }
@@ -254,8 +255,58 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 6);
+    assert_eq!(migrations, 7);
     assert!(spike.entry.task.spike.is_some());
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_review_schedule_migration_applies_to_a_file_that_holds_rows() -> TestResult {
+    // Arrange: a populated file in the state before the migration, which has
+    // no table of schedules and no record of the migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Login rate limit"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "DROP TABLE review_schedule",
+        "DELETE FROM _sqlx_migrations WHERE description = 'review schedule'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let schedule = reopened
+        .set_review_schedule(
+            &key()?,
+            &Schedule {
+                enabled: true,
+                every_days: 14,
+                lens: Lens::Security,
+                milestone: 1,
+                next_due_at_ms: None,
+                on_dependency_change: false,
+                scope: String::new(),
+                time_box_hours: 4,
+            },
+            &octocat(),
+            5,
+        )
+        .await?;
+    let kept = reopened.review_schedules(&key()?).await?;
+    let after = reopened.task(&key()?, 1, None).await?;
+
+    // Assert
+    assert_eq!(kept, [schedule]);
+    assert_eq!(after.entry, before.entry);
 
     Ok(())
 }

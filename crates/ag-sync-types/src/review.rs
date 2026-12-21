@@ -119,6 +119,28 @@ pub struct Schedule {
     pub time_box_hours: u64,
 }
 
+/// The schedule of a lens as a project keeps it: the schedule, with who last
+/// set it and when.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ReviewSchedule {
+    /// The schedule.
+    pub schedule: Schedule,
+    /// The GitHub login of the account that last set it.
+    pub updated_by: String,
+    /// When it was last changed, in milliseconds since the Unix epoch.
+    pub updated_at_ms: u64,
+}
+
+/// Orders `schedules` by lens, as [`Lens::ALL`] lists the lenses, which is
+/// how every read answers them.
+pub fn sort(schedules: &mut [ReviewSchedule]) {
+    schedules.sort_by_key(|kept| {
+        Lens::ALL
+            .iter()
+            .position(|lens| *lens == kept.schedule.lens)
+    });
+}
+
 /// A lens at its agreed cadence, before a project gives it a milestone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Preset {
@@ -156,28 +178,89 @@ impl Preset {
 ///
 /// The board is computed by Sync itself, so its time box is the shortest.
 pub fn preset() -> [Preset; 6] {
-    [
-        preset_of(Lens::Board, 1, false, 1),
-        preset_of(Lens::Security, 14, true, 4),
-        preset_of(Lens::Structure, 30, false, 3),
-        preset_of(Lens::Docs, 30, false, 2),
-        preset_of(Lens::Design, 90, false, 3),
-        preset_of(Lens::Delivery, 90, false, 2),
-    ]
+    Lens::ALL.map(Lens::preset)
 }
 
-/// Returns the preset of `lens`.
-fn preset_of(
-    lens: Lens,
-    every_days: u64,
-    on_dependency_change: bool,
-    time_box_hours: u64,
-) -> Preset {
-    Preset {
-        every_days,
-        lens,
-        on_dependency_change,
-        time_box_hours,
+impl Lens {
+    /// Returns the cadence a project starts the lens with.
+    pub fn preset(self) -> Preset {
+        let (every_days, on_dependency_change, time_box_hours) = match self {
+            Self::Board => (1, false, 1),
+            Self::Security => (14, true, 4),
+            Self::Structure => (30, false, 3),
+            Self::Docs => (30, false, 2),
+            Self::Design => (90, false, 3),
+            Self::Delivery => (90, false, 2),
+        };
+
+        Preset {
+            every_days,
+            lens: self,
+            on_dependency_change,
+            time_box_hours,
+        }
+    }
+}
+
+/// What an owner changes of a lens's schedule: each field left out keeps the
+/// schedule's value, or for a lens with no schedule yet, the lens's
+/// [`Lens::preset`].
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ScheduleEdit {
+    /// Whether Sync files reviews of the lens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Days between reviews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_days: Option<u64>,
+    /// The number of the milestone that holds the review tasks; required
+    /// for a lens with no schedule yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<u64>,
+    /// Whether a large change of dependencies makes a review due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_dependency_change: Option<bool>,
+    /// What the review reads and looks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// How many whole hours a review may take.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_box_hours: Option<u64>,
+}
+
+impl ScheduleEdit {
+    /// Returns the schedule of `lens` after the edit, on a project whose
+    /// schedule of the lens is `current`. It is not checked: [`check_schedule`]
+    /// does that.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal's text, which names `milestone` first, for a lens
+    /// with no schedule and no milestone to hold its reviews.
+    pub fn apply(&self, lens: Lens, current: Option<&Schedule>) -> Result<Schedule, String> {
+        let base = match (current, self.milestone) {
+            (Some(current), _) => current.clone(),
+            (None, Some(milestone)) => lens.preset().schedule(milestone),
+            (None, None) => {
+                return Err(format!(
+                    "milestone must be set: the {} lens has no schedule yet, so name the \
+                     milestone that holds its reviews",
+                    lens.as_str()
+                ));
+            }
+        };
+
+        Ok(Schedule {
+            enabled: self.enabled.unwrap_or(base.enabled),
+            every_days: self.every_days.unwrap_or(base.every_days),
+            milestone: self.milestone.unwrap_or(base.milestone),
+            on_dependency_change: self
+                .on_dependency_change
+                .unwrap_or(base.on_dependency_change),
+            scope: self.scope.clone().unwrap_or(base.scope),
+            time_box_hours: self.time_box_hours.unwrap_or(base.time_box_hours),
+            ..base
+        })
     }
 }
 

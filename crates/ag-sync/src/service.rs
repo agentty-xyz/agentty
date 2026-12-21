@@ -26,6 +26,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
+use ag_sync_types::review::ReviewSchedule;
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
@@ -62,7 +63,9 @@ use crate::domain::task::{
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Work};
-use crate::domain::{decision, funnel, guard, onboarding, roadmap as domain_roadmap, text, worker};
+use crate::domain::{
+    decision, funnel, guard, onboarding, review, roadmap as domain_roadmap, text, worker,
+};
 use crate::embedding::Source;
 use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailable};
 use crate::entropy::Entropy;
@@ -1556,6 +1559,99 @@ impl SyncService {
         self.store
             .revoke_decision(project, topic, &actor, self.clock.now_ms())
             .await
+    }
+
+    /// Returns the review schedules of the project `project` names, ordered
+    /// by lens.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn review_schedules(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<body::ReviewSchedules, SyncError> {
+        Ok(body::ReviewSchedules {
+            schedules: self.store.review_schedules(project).await?,
+        })
+    }
+
+    /// Sets the review schedule of the lens `lens` names, for the project
+    /// `project` names, as `request` asks, for its owner, and returns the
+    /// schedule the project keeps. A field `request` leaves out keeps the
+    /// schedule's value, or the lens's preset for a lens with no schedule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: &str,
+        request: &body::SetReviewSchedule,
+    ) -> Result<ReviewSchedule, SyncError> {
+        let lens = review::lens(lens)?;
+        let actor = Account::from_actor(&request.actor)?;
+        let current = self
+            .store
+            .review_schedules(project)
+            .await?
+            .into_iter()
+            .find(|kept| kept.schedule.lens == lens);
+        let schedule = request
+            .edit
+            .apply(lens, current.as_ref().map(|kept| &kept.schedule))
+            .map_err(Refusal::invalid)?;
+
+        self.store
+            .set_review_schedule(project, &schedule, &actor, self.clock.now_ms())
+            .await
+    }
+
+    /// Removes the review schedule of the lens `lens` names, for the project
+    /// `project` names, as `request` asks, for its owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn remove_review_schedule(
+        &self,
+        project: &ProjectAccess,
+        lens: &str,
+        request: &TaskAction,
+    ) -> Result<(), SyncError> {
+        let lens = review::lens(lens)?;
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.store
+            .remove_review_schedule(project, lens, &actor, self.clock.now_ms())
+            .await
+    }
+
+    /// Adds the preset schedule of each lens the project `project` names
+    /// keeps none of, as `request` asks, for its owner, and returns every
+    /// schedule the project keeps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn apply_review_preset(
+        &self,
+        project: &ProjectAccess,
+        request: &body::ApplyReviewPreset,
+    ) -> Result<body::ReviewSchedules, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        Ok(body::ReviewSchedules {
+            schedules: self
+                .store
+                .apply_review_preset(project, request.milestone, &actor, self.clock.now_ms())
+                .await?,
+        })
     }
 
     /// Blocks or unblocks task `number` of the project `project`

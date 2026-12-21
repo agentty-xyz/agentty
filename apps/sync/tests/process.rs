@@ -1193,6 +1193,39 @@ async fn a_sqlite_file_keeps_the_ideas_that_an_owner_accepts_or_rejects() -> Tes
 }
 
 #[test]
+fn a_sqlite_file_keeps_the_review_schedules_of_a_project() -> TestResult {
+    // Arrange
+    let roster = Roster::new()?;
+
+    // Act
+    let set = roster.run(&[
+        "review",
+        "set",
+        "acme",
+        "security",
+        "--milestone",
+        "1",
+        "--every-days",
+        "7",
+    ])?;
+    let preset = roster.run(&["review", "preset", "acme", "--milestone", "1"])?;
+    let listed: serde_json::Value =
+        serde_json::from_str(&roster.run(&["review", "list", "acme", "--json"])?)?;
+    let removed = roster.run(&["review", "remove", "acme", "board"])?;
+    let none = roster.refused(&["review", "set", "acme", "docs", "--every-days", "0"])?;
+
+    // Assert
+    assert!(set.starts_with("security\ton\t7\t4\tM1\t-\t"), "{set}");
+    assert_eq!(preset.lines().count(), 6);
+    assert_eq!(listed.as_array().map(Vec::len), Some(6));
+    assert_eq!(listed[1]["schedule"]["every_days"], 7);
+    assert_eq!(removed, "");
+    assert!(none.contains("sync-server failed"), "{none}");
+
+    Ok(())
+}
+
+#[test]
 fn a_sqlite_file_keeps_the_standing_decisions_of_a_project() -> TestResult {
     // Arrange
     let roster = Roster::new()?;
