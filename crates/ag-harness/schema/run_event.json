@@ -213,6 +213,13 @@
                 }
               ]
             },
+            "delegate_call_id": {
+              "description": "Provider identifier of the `delegate` tool call whose child loop\nsent this request ([`crate::Delegation`]); absent for every\nother request, so a consumer can tell the run's own requests\nfrom its children's.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "model": {
               "description": "Catalog identifier of the model that answered this request, such\nas the summary model answering a round summary request, when the\nharness selected it from a [`crate::ModelCatalog`]; `None` for a\nmodel the host supplied directly.",
               "anyOf": [
@@ -232,6 +239,29 @@
           "required": [
             "type",
             "usage"
+          ]
+        },
+        {
+          "description": "The child loop answering a `delegate` tool call\n([`crate::Delegation`]) finished one tool call of its own. It falls\nbetween the `delegate` call's [`Self::ToolCallRequested`] and\n[`Self::ItemCompleted`]; the child's calls open no items, and their\narguments and results are not reported.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "delegate_tool_call"
+            },
+            "activity": {
+              "description": "What the child's call did.",
+              "$ref": "#/$defs/DelegateToolActivity"
+            },
+            "call_id": {
+              "description": "Provider identifier of the `delegate` call the child answers.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "activity",
+            "call_id"
           ]
         },
         {
@@ -996,6 +1026,36 @@
         "cache_read",
         "reasoning",
         "unreported_requests"
+      ]
+    },
+    "DelegateToolActivity": {
+      "description": "One tool call of a delegated child loop, carried by\n[`RunEventKind::DelegateToolCall`]: what a [`ToolCallItem`] reports\nwithout the call's arguments and result.",
+      "type": "object",
+      "properties": {
+        "duration_ms": {
+          "description": "Time the call took to answer, in whole milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "name": {
+          "description": "Function name the child's model called.",
+          "type": "string"
+        },
+        "status": {
+          "description": "How the call was answered.",
+          "$ref": "#/$defs/ToolCallStatus"
+        },
+        "summary": {
+          "description": "Bounded one-line description of what the call did.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "duration_ms",
+        "name",
+        "status",
+        "summary"
       ]
     },
     "ContextActivity": {

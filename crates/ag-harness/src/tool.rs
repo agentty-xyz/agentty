@@ -137,6 +137,18 @@ const WRITE_DESCRIPTION: &str = concat!(
     "not be read again."
 );
 const WRITE_NAME: &str = "write";
+/// Function name of the tool a turn that delegates offers.
+pub(crate) const DELEGATE_NAME: &str = "delegate";
+/// `delegate` description: when to hand work over, and that the helper
+/// knows only the question.
+const DELEGATE_DESCRIPTION: &str =
+    "Ask a helper to search and read the repository in its own context and return only a short \
+     answer, so the files it reads stay out of yours. The helper is read-only and sees nothing of \
+     this conversation. Use it for a question that would take several reads to answer; read a \
+     file you already know directly.";
+/// Schema description of the `delegate` `question` argument.
+const DELEGATE_QUESTION_PARAMETER: &str =
+    "What to find out, self-contained: name the paths, identifiers, or text you already know.";
 
 /// A built-in tool, bound to a turn's repository and options when the turn
 /// starts and dispatched, like every tool, through its handler. Variants
@@ -403,6 +415,28 @@ impl ToolDefinition {
             WRITE_NAME,
             WRITE_DESCRIPTION.to_string(),
             write_parameters(),
+        )
+    }
+
+    /// Defines the `delegate` function tool, which a turn offers only when
+    /// its options enable delegation ([`crate::Delegation`]); it is no
+    /// [`Builtin`], so no [`ToolSet`] holds it.
+    pub(crate) fn delegate() -> Self {
+        Self::builtin(
+            DELEGATE_NAME,
+            DELEGATE_DESCRIPTION.to_string(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": DELEGATE_QUESTION_PARAMETER
+                    }
+                },
+                "required": ["question"],
+                "additionalProperties": false
+            }),
         )
     }
 

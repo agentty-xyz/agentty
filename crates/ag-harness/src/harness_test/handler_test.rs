@@ -44,6 +44,10 @@ const BUILTIN_DEFINITIONS_SHA256: &str =
 /// parameters]`.
 const BUILTIN_DEFINITIONS: &str = include_str!("builtin_definitions.json");
 
+/// The `delegate` definition a delegating turn advertises, as `[name,
+/// description, parameters]`.
+const DELEGATE_DEFINITION: &str = include_str!("delegate_definition.json");
+
 /// How the [`Recorder`] handler answers a call.
 #[derive(Clone, Copy)]
 enum Answer {
@@ -1032,6 +1036,26 @@ fn triple(definition: &ToolDefinition) -> Value {
         definition.description(),
         definition.parameters()
     ])
+}
+
+#[tokio::test]
+async fn the_delegate_definition_sent_to_the_model_is_unchanged() {
+    // Arrange
+    let builtins: Value = serde_json::from_str(BUILTIN_DEFINITIONS).expect("golden JSON");
+    let delegate: Value = serde_json::from_str(DELEGATE_DEFINITION).expect("golden JSON");
+    let (model, requests) = scripted(vec![output()]);
+    let harness = harness(model, ToolSet::empty()).repository(Repository::fixture("repo"));
+    let options = TurnOptions::from_output(object_schema())
+        .with_tools(selected_builtins(&[Builtin::Read]))
+        .with_delegation(crate::Delegation::new());
+
+    // Act
+    harness.turn("inspect", options).await.expect("turn");
+
+    // Assert
+    let requests = requests.lock().expect("requests lock");
+    let sent: Vec<Value> = requests[0].tools().iter().map(triple).collect();
+    assert_eq!(sent, [builtins["read"].clone(), delegate]);
 }
 
 #[tokio::test]
