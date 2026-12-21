@@ -312,13 +312,20 @@ A claim says one session holds one task.
   dead one. After the stale threshold without activity the task reads `stale`. Work that
   runs on a worker adds a note at least hourly, waits on CI included, so that its claim
   goes stale only when the work is abandoned.
-- A takeover ends the live claim and gives the caller a new one. It is allowed when the
-  task is stale, or when the caller's own account holds the claim, which is how a
-  session that lost its `claim_id` recovers. It is always explicit and recorded.
+- A takeover ends the live claim and gives the caller a new one. It is always explicit
+  and recorded, and it is allowed in two cases:
+  - The caller's own account holds the claim, stale or not, which is how a session that
+    lost its `claim_id` recovers.
+  - The claim is stale and the project keeps a `takeover`
+    [standing decision](@/docs/sync/human-input.md#sync-human-input-decisions). Another
+    account's stale claim is refused without one, and the refusal says to ask the
+    project's owner to set the decision, or the holder to release the task. Revoking the
+    decision refuses these takeovers again. Another account's live claim is always
+    refused.
 - One worker never takes over another worker's live claim: a takeover of a claim that is
   not stale and names a worker is refused when it names another worker. The same worker,
-  and a session of the account that names no worker, may still take it over, and anyone
-  may take over a stale claim.
+  and a session of the account that names no worker, may still take it over, and the
+  account's own stale claims are taken over whichever worker held them.
 
 A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
 optionally the `result_url` of its pull request, which a task that links a pull request

@@ -443,6 +443,11 @@ impl World {
         self.work_prompt()
     }
 
+    /// Lets every claim go stale: the time passes beyond the stale threshold.
+    pub(crate) fn go_quiet(&self) {
+        self.harness.clock.advance(STALE_AFTER_MS + 1);
+    }
+
     /// Seeds three tasks, the first claimed by the agent's account and the
     /// second by another account, and lets both claims go stale; returns the
     /// text of the work prompt.

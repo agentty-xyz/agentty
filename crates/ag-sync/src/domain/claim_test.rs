@@ -134,6 +134,7 @@ fn a_held_task_is_refused_without_a_takeover() -> Result<(), Refusal> {
             number: 2,
             state: TaskState::Stale,
             takeover_refused: false,
+            needs_decision: true,
         }) if holder.github_login == "octocat"
     ));
 
@@ -141,7 +142,8 @@ fn a_held_task_is_refused_without_a_takeover() -> Result<(), Refusal> {
 }
 
 #[test]
-fn a_takeover_is_allowed_when_stale_or_by_the_holding_account() -> Result<(), Refusal> {
+fn a_takeover_is_allowed_by_the_holding_account_or_for_a_stale_claim_with_a_decision()
+-> Result<(), Refusal> {
     // Arrange
     let quiet = held(
         open_task(1, "Quiet"),
@@ -150,11 +152,15 @@ fn a_takeover_is_allowed_when_stale_or_by_the_holding_account() -> Result<(), Re
     );
     let own = held(open_task(2, "Own"), hubot(), TEST_NOW_MS);
     let other = held(open_task(3, "Other"), octocat(), TEST_NOW_MS);
+    let decided = ClaimRequest {
+        takeover_decision: true,
+        ..request(true)?
+    };
 
     // Act
-    let quiet_decision = decide(&quiet, &request(true)?, &key()?);
+    let quiet_decision = decide(&quiet, &decided, &key()?);
     let own_decision = decide(&own, &request(true)?, &key()?);
-    let other_decision = decide(&other, &request(true)?, &key()?);
+    let other_decision = decide(&other, &decided, &key()?);
 
     // Assert
     assert_eq!(quiet_decision, Ok(ClaimDecision::TakeOver));
@@ -165,9 +171,89 @@ fn a_takeover_is_allowed_when_stale_or_by_the_holding_account() -> Result<(), Re
             number: 3,
             state: TaskState::InProgress,
             takeover_refused: true,
+            needs_decision: false,
             ..
         })
     ));
+
+    Ok(())
+}
+
+#[test]
+fn another_accounts_stale_claim_needs_the_takeover_decision() -> Result<(), Refusal> {
+    // Arrange
+    let quiet = held(
+        open_task(1, "Quiet"),
+        octocat(),
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+
+    // Act
+    let refused = decide(&quiet, &request(true)?, &key()?);
+    let not_asked = decide(&quiet, &request(false)?, &key()?);
+    let decided = ClaimRequest {
+        takeover_decision: true,
+        ..request(false)?
+    };
+    let decided_not_asked = decide(&quiet, &decided, &key()?);
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(Refusal::TaskHeld {
+            number: 1,
+            state: TaskState::Stale,
+            takeover_refused: true,
+            needs_decision: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        not_asked,
+        Err(Refusal::TaskHeld {
+            takeover_refused: false,
+            needs_decision: true,
+            ..
+        })
+    ));
+    assert!(matches!(
+        decided_not_asked,
+        Err(Refusal::TaskHeld {
+            takeover_refused: false,
+            needs_decision: false,
+            ..
+        })
+    ));
+
+    Ok(())
+}
+
+#[test]
+fn the_holding_accounts_claims_stay_takeable_without_the_decision() -> Result<(), Refusal> {
+    // Arrange
+    let live = held(open_task(1, "Live"), hubot(), TEST_NOW_MS);
+    let quiet = held(
+        open_task(2, "Quiet"),
+        hubot(),
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+    let studio_quiet = held_by_worker(
+        open_task(3, "Studio"),
+        hubot(),
+        "studio",
+        TEST_NOW_MS - STALE_AFTER_MS - 1,
+    );
+    let laptop = request(true)?.for_worker(Some("laptop"));
+
+    // Act
+    let live_decision = decide(&live, &request(true)?, &key()?);
+    let quiet_decision = decide(&quiet, &request(true)?, &key()?);
+    let other_worker_stale = decide(&studio_quiet, &laptop, &key()?);
+
+    // Assert
+    assert_eq!(live_decision, Ok(ClaimDecision::TakeOver));
+    assert_eq!(quiet_decision, Ok(ClaimDecision::TakeOver));
+    assert_eq!(other_worker_stale, Ok(ClaimDecision::TakeOver));
 
     Ok(())
 }
@@ -375,7 +461,11 @@ fn a_takeover_of_a_gated_task_is_refused_after_the_other_refusals() -> Result<()
     let other = held(gate(), octocat(), TEST_NOW_MS);
 
     // Act
-    let stale_takeover = decide(&stale, &request(true)?, &key()?);
+    let decided = ClaimRequest {
+        takeover_decision: true,
+        ..request(true)?
+    };
+    let stale_takeover = decide(&stale, &decided, &key()?);
     let own_takeover = decide(&own, &request(true)?, &key()?);
     let other_takeover = decide(&other, &request(true)?, &key()?);
 

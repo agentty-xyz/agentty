@@ -1895,7 +1895,8 @@ impl Store for PostgresStore {
         request: ClaimRequest,
     ) -> Result<Claimed, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let request = ledger.checked_worker(request).await?;
+        let mut request = ledger.checked_worker(request).await?;
+        request.takeover_decision = ledger.decision(Topic::Takeover).await?.is_some();
         let current = ledger.entry(number).await?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
         ledger.grant(number, &request, decision).await?;
@@ -2092,8 +2093,13 @@ impl Store for PostgresStore {
         Ok(ClosedTask { entry, milestone })
     }
 
-    async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError> {
+    async fn start_work(
+        &self,
+        project: &ProjectAccess,
+        mut work: Work,
+    ) -> Result<Started, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
+        work.claim.takeover_decision = ledger.decision(Topic::Takeover).await?.is_some();
         let project = ledger.project().await?;
         let tasks = match work.named_number() {
             Some(number) => ledger.find_entry(number).await?.into_iter().collect(),

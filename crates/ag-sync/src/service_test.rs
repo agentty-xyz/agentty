@@ -2525,11 +2525,31 @@ async fn takeovers_name_the_holder_they_replaced() -> TestResult {
     harness.clock.advance(STALE_AFTER_MS + 1);
 
     // Act
+    let refused = service
+        .claim_task(project, &hubot(), 1, None, true, None)
+        .await;
+    service
+        .set_decision(
+            project,
+            "takeover",
+            &crate::body::SetStandingDecision {
+                actor: actor(),
+                text: "Agents may take over.".to_owned(),
+            },
+        )
+        .await?;
     let taken = service
         .claim_task(project, &hubot(), 1, None, true, None)
         .await?;
 
     // Assert
+    assert!(matches!(
+        refused,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            needs_decision: true,
+            ..
+        }))
+    ));
     assert_eq!(
         taken.replaced.map(|holder| holder.github_login),
         Some("octocat".to_owned())

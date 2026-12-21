@@ -43,6 +43,10 @@ pub enum Refusal {
         state: TaskState,
         /// Whether the caller asked for a takeover that the rules refuse.
         takeover_refused: bool,
+        /// Whether the claim is stale and another account's, and the
+        /// project keeps no `takeover` standing decision, so only that
+        /// decision keeps the caller from taking it over.
+        needs_decision: bool,
     },
     /// A `required` forecast of the task has no recorded input, so it takes
     /// no claim or takeover when it is due before start, and no finish when

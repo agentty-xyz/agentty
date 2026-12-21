@@ -1466,7 +1466,8 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let workers = state.worker_names(request.account.github_id);
         let ledger = state.ledger_mut(project)?;
-        let request = claim::check_worker(request, &workers)?;
+        let mut request = claim::check_worker(request, &workers)?;
+        request.takeover_decision = ledger.decision_of(Topic::Takeover).is_some();
         let decision = claim::decide(&ledger.entry(number)?, &request, &project.project.key)?;
         let replaced = ledger.grant(number, &request, decision);
         let passed = ledger.note_time_box(number, &request.account, request.staleness.now_ms)?;
@@ -1645,9 +1646,14 @@ impl Store for MemoryStore {
         })
     }
 
-    async fn start_work(&self, project: &ProjectAccess, work: Work) -> Result<Started, SyncError> {
+    async fn start_work(
+        &self,
+        project: &ProjectAccess,
+        mut work: Work,
+    ) -> Result<Started, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
+        work.claim.takeover_decision = ledger.decision_of(Topic::Takeover).is_some();
         let project = ledger.project.clone();
         let tasks: Vec<TaskEntry> = ledger.entries().collect();
         let session_repository = repository::of_session(&project.repositories, &work.repository);

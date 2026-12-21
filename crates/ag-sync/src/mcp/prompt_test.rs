@@ -1024,7 +1024,8 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "While it has none, start no subagent: wait until a subagent ends or a few minutes pass, \
          then measure again.",
         "3. Claim first each task under \"Yours to resume\", the stale claims of your own \
-         account, with claim_task and takeover=true, then claim from the top of \"Ready to take\"",
+         account, which need no standing decision, with claim_task and takeover=true, then claim \
+         from the top of \"Ready to take\"",
         "and never one that another account holds",
         "When no ready task is left and a slot is free, claim ahead: take a task under \"Waiting \
          on other tasks or milestones\" whose every prerequisite is a task under \"In progress\".",
