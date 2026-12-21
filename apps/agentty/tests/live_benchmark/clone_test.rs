@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use tempfile::tempdir;
 
@@ -268,4 +269,89 @@ fn is_hidden(path: &str) -> bool {
         path.strip_prefix(hidden)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     })
+}
+
+/// Temporary CI diagnostic: reports where the exposed-file scan spends time.
+#[test]
+fn zz_ci_scan_phase_timings() -> Result<(), DynError> {
+    // Arrange
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let answers = answer::load()?.ok_or("no answers")?;
+
+    // Act
+    let start = Instant::now();
+    let listed = git(
+        &repository,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    let list = start.elapsed();
+    let paths = listed
+        .split('\0')
+        .filter(|path| !is_hidden(path))
+        .collect::<Vec<_>>();
+    let start = Instant::now();
+    let mut bytes = 0;
+    for path in &paths {
+        if let Ok(contents) = fs::read(repository.join(path)) {
+            bytes += contents.len();
+        }
+    }
+    let cold = start.elapsed();
+    let start = Instant::now();
+    let texts = paths
+        .iter()
+        .filter_map(|path| fs::read_to_string(repository.join(path)).ok())
+        .collect::<Vec<_>>();
+    let warm = start.elapsed();
+    let threads = std::thread::available_parallelism()?.get();
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        for part in paths.chunks(paths.len().div_ceil(threads)) {
+            let repository = &repository;
+            scope.spawn(move || {
+                part.iter()
+                    .filter_map(|path| fs::read_to_string(repository.join(path)).ok())
+                    .count()
+            });
+        }
+    });
+    let parallel = start.elapsed();
+    let needles = answers
+        .values()
+        .flat_map(|answer| answer.distinctive.iter().chain(&answer.common))
+        .collect::<Vec<_>>();
+    let searcher = regex::RegexSet::new(needles.iter().map(|text| regex::escape(text)))?;
+    let start = Instant::now();
+    let set_hits = texts
+        .iter()
+        .map(|text| searcher.matches(text).iter().count())
+        .sum::<usize>();
+    let set = start.elapsed();
+    let start = Instant::now();
+    let contains_hits = texts
+        .iter()
+        .map(|text| {
+            needles
+                .iter()
+                .filter(|needle| text.contains(needle.as_str()))
+                .count()
+        })
+        .sum::<usize>();
+    let contains = start.elapsed();
+
+    // Assert
+
+    Err(format!(
+        "files={} bytes={bytes} threads={threads} list={list:?} cold_read={cold:?} \
+         warm_read={warm:?} parallel_read={parallel:?} set={set:?} hits={set_hits} \
+         contains={contains:?} hits={contains_hits}",
+        paths.len()
+    )
+    .into())
 }
