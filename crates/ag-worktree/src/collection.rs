@@ -17,6 +17,10 @@ const WORKTREES: &str = ".claude/worktrees";
 /// and the collector never deletes it.
 const MAIN: &str = "main";
 
+/// Prefix of the branch of a spike, whose work is kept on the remote branch of
+/// the same name once pushed.
+const SPIKES: &str = "spike/";
+
 /// Directory of a worktree that holds its build output.
 const TARGET: &str = "target";
 
@@ -326,7 +330,9 @@ impl<'collection> Collector<'collection> {
     }
 
     /// Returns why the worktree stays, or `None` when it goes: it is clean,
-    /// it holds no ignored file but restorable ones, and either its pull
+    /// it holds no ignored file but restorable ones, and either its `HEAD` is
+    /// on the remote branch of its `spike/` branch and so are the changes of
+    /// its last work and of every commit it moved away from, or its pull
     /// request merged from its `HEAD` and its `HEAD` holds the changes of its
     /// last work and of every commit it moved away from, or every commit of
     /// it, the change of its last work, and the changes of every commit it
@@ -348,7 +354,8 @@ impl<'collection> Collector<'collection> {
         if !changed.is_empty() {
             return Ok(Some("it has uncommitted changes".to_owned()));
         }
-        let unmerged = pull_request.unmerged();
+        let pushed = self.pushed_spike(worktree)?;
+        let unmerged = pull_request.unmerged().filter(|_| pushed.is_none());
         if let Some(reason) = unmerged {
             let ahead = self.git(
                 path,
@@ -369,9 +376,10 @@ impl<'collection> Collector<'collection> {
                 files.join(", ")
             )));
         }
-        let (upstream, landed_in) = match unmerged {
-            Some(_) => ("origin/main", "on origin/main"),
-            None => ("HEAD", "in its merged pull request"),
+        let (upstream, landed_in) = match (&pushed, unmerged) {
+            (Some(remote), _) => (remote.as_str(), "on its remote branch"),
+            (None, Some(_)) => ("origin/main", "on origin/main"),
+            (None, None) => ("HEAD", "in its merged pull request"),
         };
         let reference = worktree.branch.as_ref().map_or_else(
             || "HEAD".to_owned(),
@@ -410,6 +418,46 @@ impl<'collection> Collector<'collection> {
         };
 
         Ok((unchanged < self.collection.empty_idle).then(|| reason.to_owned()))
+    }
+
+    /// Returns the remote-tracking branch that holds the whole `HEAD` of a
+    /// worktree on a `spike/` branch, such as `origin/spike/cache`, or `None`
+    /// when the worktree is on another branch or detached, the spike was never
+    /// pushed, or its `HEAD` is ahead of the pushed branch. A pushed spike's
+    /// work is kept on the remote.
+    fn pushed_spike(&self, worktree: &Worktree) -> Result<Option<String>, String> {
+        let Some(branch) = worktree
+            .branch
+            .as_ref()
+            .filter(|branch| branch.starts_with(SPIKES))
+        else {
+            return Ok(None);
+        };
+        let path = worktree.path.as_path();
+        let remote = format!("origin/{branch}");
+        let known = self.git(
+            path,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                &format!("refs/remotes/{remote}"),
+            ],
+        )?;
+        if known.trim() != format!("refs/remotes/{remote}") {
+            return Ok(None);
+        }
+        let ahead = self.git(
+            path,
+            &[
+                "rev-list",
+                "--count",
+                "HEAD",
+                "--not",
+                &format!("refs/remotes/{remote}"),
+            ],
+        )?;
+
+        Ok((ahead.trim() == "0").then_some(remote))
     }
 
     /// Returns whether `upstream` holds the changes of every commit of

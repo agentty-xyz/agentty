@@ -2186,7 +2186,7 @@ id = "skill-manage-worktrees"
 kind = "skill"
 source = "skills/manage-worktrees/SKILL.md"
 owner = "skills"
-sha256 = "9a5c957a426328483f1698056512934615fb0942d823fb69f2bcc9cbb691381a"
+sha256 = "8b259659aae2a5fd2188dec87684c546a4ca6e3c3ddfbe74ac0a146896c894bd"
 cases = [
     "skill-manage-worktrees-starting-parallel-agents-loads-it",
     "skill-manage-worktrees-a-shared-build-directory-is-refused",

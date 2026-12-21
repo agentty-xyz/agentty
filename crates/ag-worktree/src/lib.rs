@@ -48,12 +48,20 @@
 //!    squash merge shows: it has landed, and goes with its branch at once. It
 //!    stays while it holds an ignored file outside `target` and the entries
 //!    [`Collection::restorable`] names, or while its `HEAD` lacks the changes
-//!    of its last work or of a commit it moved away from, as in rule 7.
+//!    of its last work or of a commit it moved away from, as in rule 8.
 //! 6. Something in it changed within [`Collection::idle`]: it stays whole. The
 //!    change is the newest of its `HEAD`, index, and `HEAD` log in Git's
 //!    directory for it, and of the directories down to three levels into its
 //!    `target/`.
-//! 7. It has uncommitted or untracked files, holds commits that are not on
+//! 7. It is on a `spike/` branch whose `HEAD` is on `origin/<branch>`, the
+//!    remote branch of the same name, which keeps its work: it goes with its
+//!    local branch, and the remote branch stays. It stays under the same
+//!    conditions as in rule 5, with `origin/<branch>` in the place of the pull
+//!    request's head: ignored files outside the restorable ones, or a last work
+//!    or a commit it moved away from that `origin/<branch>` lacks. A spike with
+//!    uncommitted or untracked files, one never pushed, or one ahead of its
+//!    remote branch meets rule 8.
+//! 8. It has uncommitted or untracked files, holds commits that are not on
 //!    `origin/main`, holds an ignored file outside `target` and the entries
 //!    [`Collection::restorable`] names, or its last work is not on
 //!    `origin/main`: it stays. Its last work is the newest entry of the reflog
@@ -63,15 +71,15 @@
 //!    commits whose changes `origin/main` holds, so a commit reset away keeps
 //!    its worktree, even when later work landed; one amended, squashed, or
 //!    rebased before it landed does not.
-//! 8. Its branch holds a commit of its own: it has landed, and goes with its
+//! 9. Its branch holds a commit of its own: it has landed, and goes with its
 //!    branch. A commit of its own is a reflog entry of the branch that starts
 //!    with `commit`, `cherry-pick`, `revert`, or `am`, or with `merge` or
 //!    `pull` and does not end in `Fast-forward`.
-//! 9. Otherwise it holds no work: it goes, with its branch when it is on one,
-//!    once nothing in it changed for [`Collection::empty_idle`], and stays
-//!    until then.
+//! 10. Otherwise it holds no work: it goes, with its branch when it is on one,
+//!     once nothing in it changed for [`Collection::empty_idle`], and stays
+//!     until then.
 //!
-//! A worktree that stays by rule 5, 7, or 9 has the size of its `target/`
+//! A worktree that stays by rule 5, 7, 8, or 10 has the size of its `target/`
 //! reported; with [`Collection::build_output`] that `target/` is removed,
 //! unless Git does not ignore all of it.
 //!
@@ -82,7 +90,7 @@
 //! worktree that is on a branch and has no uncommitted or untracked file.
 //! With [`Collection::offline`] it never starts `gh`. A `gh` that is missing,
 //! fails, or prints anything else is no error: the worktree meets the later
-//! rules, and when it stays by rule 7 because it holds commits that are not
+//! rules, and when it stays by rule 8 because it holds commits that are not
 //! on `origin/main`, its reason says what GitHub answered.
 //!
 //! # Removal

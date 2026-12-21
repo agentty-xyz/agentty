@@ -195,6 +195,30 @@ impl Repo {
         path
     }
 
+    /// Adds a worktree `spike-<slug>` on the branch `spike/<slug>` at
+    /// `origin/main`, with a commit of its own.
+    pub(crate) fn spike(&self, slug: &str) -> PathBuf {
+        let path = self
+            .main
+            .join(".claude/worktrees")
+            .join(format!("spike-{slug}"));
+        git(
+            &self.main,
+            &[
+                "worktree",
+                "add",
+                "--no-track",
+                "-b",
+                &format!("spike/{slug}"),
+                &path.to_string_lossy(),
+                "origin/main",
+            ],
+        );
+        commit(&path, slug);
+
+        path
+    }
+
     /// Locks the worktree at `path` with `reason`.
     pub(crate) fn lock(&self, path: &Path, reason: &str) {
         git(

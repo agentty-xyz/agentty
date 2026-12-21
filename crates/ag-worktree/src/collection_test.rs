@@ -14,5 +14,7 @@ mod removal;
 mod report;
 #[path = "collection_test/scope_test.rs"]
 mod scope;
+#[path = "collection_test/spike_test.rs"]
+mod spike;
 #[path = "collection_test/stop_test.rs"]
 mod stop;
