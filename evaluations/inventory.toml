@@ -1110,7 +1110,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "9669e1306152d1a8d7770a9094aaf54b46f47ae1d05dae96367c49dd7e9d41e3"
+sha256 = "9c927114faf28821a575d3086e27bd90bff4aa0c5e2701ffa0f2ff792bb875db"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1118,6 +1118,7 @@ cases = [
     "sync-work-tasks-reads-the-project-again-and-continues-while-work-is-ready",
     "sync-work-tasks-stops-and-reports-when-nothing-is-ready",
     "sync-work-tasks-works-on-while-a-question-is-open",
+    "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress",
 ]
 
 [[instruction]]

@@ -544,28 +544,37 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          wait until a subagent ends or a few minutes pass, then measure again.\n3. Claim first \
          each task under \"Yours to resume\"{under}, the stale claims of your own account, with \
          claim_task and takeover=true, then claim from the top of \"Ready to take\"{under}, and \
-         never a task that waits on another and never one that another account holds. Make each \
-         claim with session set to the name of the checkout its subagent works in, so that a \
-         restart can match claims to checkouts. For each claim, start one subagent for that task \
-         alone, in a checkout of its repository of its own, such as a git worktree on a branch of \
-         its own, and hand it the task's project, its number, its acceptance criteria, its \
-         recorded answer, the claim_id, and the name of its checkout. Start the next as each one \
-         ends. Tasks of different repositories or milestones run side by side unless one waits on \
-         another.\n4. Tell each subagent to record its steps with add_note as it works, at least \
-         once an hour, also while it waits on CI; to label any claim it takes with the name of \
-         its checkout; to add its branch and pull request as links of its task as soon as each \
-         exists; to finish the task with the pull request as result_url once its checks are \
-         green; to release the claim with a note when it cannot go on; and to leave the merge to \
-         the user, unless the project's standing decision on merge or the repository's guide lets \
-         it merge.\n5. When a part of the work is not known well enough to name its tasks, file \
-         it as a checkpoint instead of planning it in detail.\n6. Review each subagent's result \
-         against the acceptance criteria of its task before you count it done.\n7. When your \
-         harness has no subagents, work the tasks one at a time yourself instead, and say so.\n8. \
-         When the subagents you started have ended, call project_context again. While a task \
-         under \"Yours to resume\"{under} or \"Ready to take\"{under} is held by no claim and \
-         waits on no other, go back to step 2 with it. When there is none, stop, and end with \
-         what ran, what finished, what waits on whom, each question still unanswered, and that \
-         nothing is ready or resumable."
+         never one that another account holds. When no ready task is left and a slot is free, \
+         claim ahead: take a task under \"Waiting on other tasks or milestones\"{under} whose \
+         every prerequisite is a task under \"In progress\". Never claim ahead a task that waits \
+         on a milestone, on a canceled task, or on a task that nobody holds. A task claimed ahead \
+         builds on the branch of its prerequisite, or on the interface its prerequisite plans, \
+         and lands only after its prerequisite has landed. Make each claim with session set to \
+         the name of the checkout its subagent works in, so that a restart can match claims to \
+         checkouts. For each claim, start one subagent for that task alone, in a checkout of its \
+         repository of its own, such as a git worktree on a branch of its own, and hand it the \
+         task's project, its number, its acceptance criteria, its recorded answer, the claim_id, \
+         and the name of its checkout. For a task claimed ahead, hand it also the number and \
+         branch of each prerequisite and the interface its brief plans, and tell it to build on \
+         them and to land after them. Start the next as each one ends. Tasks of different \
+         repositories or milestones run side by side unless one waits on another.\n4. Tell each \
+         subagent to record its steps with add_note as it works, at least once an hour, also \
+         while it waits on CI; to label any claim it takes with the name of its checkout; to add \
+         its branch and pull request as links of its task as soon as each exists; to finish the \
+         task with the pull request as result_url once its checks are green; to release the claim \
+         with a note when it cannot go on; and to leave the merge to the user, unless the \
+         project's standing decision on merge or the repository's guide lets it merge.\n5. When a \
+         part of the work is not known well enough to name its tasks, file it as a checkpoint \
+         instead of planning it in detail.\n6. Review each subagent's result against the \
+         acceptance criteria of its task before you count it done.\n7. When your harness has no \
+         subagents, work the tasks one at a time yourself instead, and say so.\n8. When the \
+         subagents you started have ended, call project_context again. While a task under \"Yours \
+         to resume\"{under} or \"Ready to take\"{under} is held by no claim and waits on no \
+         other, go back to step 2 with it. When there is none, go back to step 2 with a task \
+         under \"Waiting on other tasks or milestones\"{under} that no claim holds and whose \
+         every prerequisite is a task under \"In progress\". When there is still none, stop, and \
+         end with what ran, what finished, what waits on whom, each question still unanswered, \
+         and that nothing is ready, resumable, or startable ahead."
     )
 }
 

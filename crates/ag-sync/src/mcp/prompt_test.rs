@@ -1025,7 +1025,15 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          then measure again.",
         "3. Claim first each task under \"Yours to resume\", the stale claims of your own \
          account, with claim_task and takeover=true, then claim from the top of \"Ready to take\"",
-        "never a task that waits on another and never one that another account holds",
+        "and never one that another account holds",
+        "When no ready task is left and a slot is free, claim ahead: take a task under \"Waiting \
+         on other tasks or milestones\" whose every prerequisite is a task under \"In progress\".",
+        "Never claim ahead a task that waits on a milestone, on a canceled task, or on a task \
+         that nobody holds.",
+        "A task claimed ahead builds on the branch of its prerequisite, or on the interface its \
+         prerequisite plans, and lands only after its prerequisite has landed.",
+        "For a task claimed ahead, hand it also the number and branch of each prerequisite and \
+         the interface its brief plans, and tell it to build on them and to land after them.",
         "start one subagent for that task alone, in a checkout of its repository of its own, such \
          as a git worktree on a branch of its own",
         "hand it the task's project, its number, its acceptance criteria, its recorded answer, \
@@ -1043,8 +1051,12 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          and say so.",
         "8. When the subagents you started have ended, call project_context again.",
         "is held by no claim and waits on no other, go back to step 2 with it.",
-        "When there is none, stop, and end with what ran, what finished, what waits on whom, each \
-         question still unanswered, and that nothing is ready or resumable.",
+        "When there is none, go back to step 2 with a task under \"Waiting on other tasks or \
+         milestones\" that no claim holds and whose every prerequisite is a task under \"In \
+         progress\".",
+        "When there is still none, stop, and end with what ran, what finished, what waits on \
+         whom, each question still unanswered, and that nothing is ready, resumable, or startable \
+         ahead.",
         "Make each claim with session set to the name of the checkout its subagent works in, so \
          that a restart can match claims to checkouts.",
         "the claim_id, and the name of its checkout",
