@@ -32,7 +32,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
-use crate::domain::related::Embedded;
+use crate::domain::related::{Embedded, Finished};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
 use crate::domain::secret::SecretHash;
@@ -874,6 +874,23 @@ pub trait Store: Send + Sync {
         project: &ProjectAccess,
         model: &str,
     ) -> Result<Vec<Embedded>, SyncError>;
+
+    /// Returns every finished spike of the project, of any milestone, with
+    /// its number, title, outcome, and findings, oldest first, read in one
+    /// read-only transaction. A spike has the vector of `model`, when it
+    /// has one and `model` is given; one without is still returned, to be
+    /// compared by its title. A spike that was canceled has no outcome and is
+    /// left out. Like [`Self::search`] it is a scan that an index replaces
+    /// when a project outgrows it.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn finished_spikes(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<Vec<Finished>, SyncError>;
 
     /// Returns at most `limit` tasks of every project whose vector is
     /// missing or made by a model other than `model`, after `after` in the

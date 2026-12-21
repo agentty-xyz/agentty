@@ -3,6 +3,12 @@
 //! never refuses on them, and behind the pairs of a milestone's open tasks
 //! that its read lists as possibly conflicting.
 //!
+//! The same rule lists the prior findings of a new task: the finished spikes
+//! of the project, of any milestone, whose meaning is close to the new task's
+//! or whose titles share uncommon words with it. A finished spike is never a
+//! parallel neighbor and no dependency orders it, so only what the request
+//! settled is left out.
+//!
 //! A candidate is a parallel neighbor of the new task: an open task that no
 //! dependency orders with it in either direction, since a task ordered with
 //! it lands before or after it and builds on it. Among those, a task is
@@ -15,9 +21,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
+use ag_sync_types::model::SpikeOutcome;
 
 use crate::domain::guard::{self, words_match};
 use crate::domain::search::cosine;
+use crate::domain::text::first_line;
 
 /// The most tasks a created task lists as possibly related.
 pub const LIMIT: usize = 3;
@@ -29,6 +37,9 @@ pub const FLOOR: f64 = 0.65;
 /// The fewest uncommon title words a task must share with the new task to
 /// be possibly related by its title.
 pub const SHARED_WORDS: usize = 2;
+
+/// The most finished spikes a created task lists as prior findings.
+pub const PRIOR_LIMIT: usize = 3;
 
 /// The most pairs of a milestone's open tasks that its read lists as
 /// possibly conflicting.
@@ -53,6 +64,22 @@ pub struct Open {
     /// The task's title.
     pub title: String,
     /// The task's vector of the model that embedded the new task, if it has
+    /// one.
+    pub vector: Option<Vec<f32>>,
+}
+
+/// A finished spike a new task is compared with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    /// The spike's findings: the summary it finished with.
+    pub findings: String,
+    /// The spike's number.
+    pub number: u64,
+    /// What the spike found out about its hypothesis.
+    pub outcome: SpikeOutcome,
+    /// The spike's title.
+    pub title: String,
+    /// The spike's vector of the model that embedded the new task, if it has
     /// one.
     pub vector: Option<Vec<f32>>,
 }
@@ -89,10 +116,28 @@ pub struct Related {
     pub title: String,
 }
 
-/// The open tasks listed for a new task, and how many candidates were
-/// compared by title alone.
+/// A finished spike listed as a prior finding of a new task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Prior {
+    /// The first line of the spike's findings.
+    pub findings_line: String,
+    /// The spike's number.
+    pub number: u64,
+    /// What the spike found out about its hypothesis.
+    pub outcome: SpikeOutcome,
+    /// Why it is listed.
+    pub reason: Reason,
+    /// The spike's title.
+    pub title: String,
+}
+
+/// The open tasks listed for a new task, how many candidates were compared
+/// by title alone, and the finished spikes listed as its prior findings.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Listing {
+    /// The finished spikes listed by [`prior_findings`], at most
+    /// [`PRIOR_LIMIT`]; [`possibly_related`] leaves them empty.
+    pub prior: Vec<Prior>,
     /// The tasks listed, at most [`LIMIT`].
     pub related: Vec<Related>,
     /// How many candidates' meaning could not be compared with the new
@@ -190,6 +235,7 @@ pub fn possibly_related(
     listed.truncate(LIMIT);
 
     Listing {
+        prior: Vec::new(),
         related: listed
             .into_iter()
             .map(|(task, _, reason)| Related {
@@ -200,6 +246,59 @@ pub fn possibly_related(
             .collect(),
         unchecked,
     }
+}
+
+/// Returns at most [`PRIOR_LIMIT`] of the finished spikes `finished` that
+/// bear on `subject`, leaving out the tasks `excluded` names, which the
+/// request already links or settled.
+///
+/// A spike is listed by the rule of [`possibly_related`]: its cosine
+/// similarity to the new task is at least [`FLOOR`], or its title shares at
+/// least [`SHARED_WORDS`] uncommon words with the new title, leaving out
+/// `common`. Spikes close in meaning come first, the most similar first,
+/// then those sharing the most words; the newer first among equals. Nothing
+/// here refuses a task: a spike whose meaning cannot be compared is judged
+/// by its title alone.
+pub fn prior_findings(
+    subject: Subject<'_>,
+    finished: &[Finished],
+    excluded: &BTreeSet<u64>,
+    common: &BTreeSet<String>,
+) -> Vec<Prior> {
+    let new_words = uncommon_words(subject.title, common);
+    let mut listed: Vec<(&Finished, Strength, Reason)> = finished
+        .iter()
+        .filter(|spike| !excluded.contains(&spike.number))
+        .filter_map(|spike| {
+            let (_, matched) = compare(
+                (subject.vector, &new_words),
+                (
+                    spike.vector.as_deref(),
+                    uncommon_words(&spike.title, common),
+                ),
+            );
+            let (strength, reason) = matched?;
+
+            Some((spike, strength, reason))
+        })
+        .collect();
+    listed.sort_by(|left, right| {
+        left.1
+            .stronger_first(right.1)
+            .then(right.0.number.cmp(&left.0.number))
+    });
+    listed.truncate(PRIOR_LIMIT);
+
+    listed
+        .into_iter()
+        .map(|(spike, _, reason)| Prior {
+            findings_line: first_line(&spike.findings).to_owned(),
+            number: spike.number,
+            outcome: spike.outcome,
+            reason,
+            title: spike.title.clone(),
+        })
+        .collect()
 }
 
 /// Returns the pairs of `tasks`, open tasks of one milestone that a caller

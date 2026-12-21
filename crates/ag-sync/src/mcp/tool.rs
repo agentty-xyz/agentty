@@ -1256,7 +1256,7 @@ fn account_tools() -> Vec<Tool> {
 
 /// Returns the tools that read a project and file its tasks.
 fn work_tools() -> Vec<Tool> {
-    vec![
+    let mut tools = vec![
         reading(
             PROJECT_CONTEXT,
             "Read this project's state: its repositories, its standing decisions, its open \
@@ -1284,11 +1284,13 @@ fn work_tools() -> Vec<Tool> {
              it in meaning, best first: two lists, the tasks that share the most words, and the \
              tasks closest in meaning, fused so that a task high in both comes first. Each match \
              says how many words it matched, how many of them in the title, and whether it is \
-             close in meaning. Words in more than a fifth of the project's open titles, once it \
-             has ten, do not count, unless the query has no other word. When the embedding model \
-             is off, loading, or slow, the answer says it ranked by word match alone. Search with \
-             words of your goal before you create a task, and judge yourself whether a match is \
-             the same work. Give repository to search only the tasks done in it.",
+             close in meaning. A finished spike's match shows its outcome and the first line of \
+             its findings, which are its summary. Words in more than a fifth of the project's \
+             open titles, once it has ten, do not count, unless the query has no other word. When \
+             the embedding model is off, loading, or slow, the answer says it ranked by word \
+             match alone. Search with words of your goal before you create a task, and judge \
+             yourself whether a match is the same work. Give repository to search only the tasks \
+             done in it.",
             schema_for_type::<SearchArguments>(),
         ),
         reading(
@@ -1298,6 +1300,15 @@ fn work_tools() -> Vec<Tool> {
              20 events. A spike also shows its hypothesis, signal, time box, and exclusions.",
             schema_for_type::<TaskArguments>(),
         ),
+    ];
+    tools.extend(filing_tools());
+
+    tools
+}
+
+/// Returns the tools that file tasks.
+fn filing_tools() -> Vec<Tool> {
+    vec![
         writing(
             CREATE_TASK,
             "Create a task for work that no task covers, filed under the open milestone whose \
@@ -1329,7 +1340,11 @@ fn work_tools() -> Vec<Tool> {
              tasks that no task dependency orders with it, each close in meaning or sharing \
              uncommon title words. It never refuses a task: depend on, link, or follow up one \
              that is the same work, depend on or reconcile one whose idea this task's needs or \
-             conflicts with, and leave one that only touches the same files parallel.",
+             conflicts with, and leave one that only touches the same files parallel. The answer \
+             may also add `Prior findings`: at most 3 finished spikes of any milestone, each with \
+             its outcome and the first line of its findings, close in meaning or sharing uncommon \
+             title words. It refuses nothing: build on a confirmed finding, and do not file again \
+             what a refuted spike found out.",
             schema_for_type::<CreateArguments>(),
         ),
         writing(
@@ -1352,7 +1367,7 @@ fn work_tools() -> Vec<Tool> {
              similar to any task of it: read them, then claim or depend on one, or call again \
              with each task's own not_duplicates. Each created task's answer may add `Possibly \
              related`, as create_task does, which also compares the tasks of this call that \
-             neither waits on.",
+             neither waits on, and `Prior findings`, as create_task does.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]

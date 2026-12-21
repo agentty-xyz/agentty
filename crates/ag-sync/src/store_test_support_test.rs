@@ -27,7 +27,7 @@ use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
-use crate::domain::related::Embedded;
+use crate::domain::related::{Embedded, Finished};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
@@ -138,6 +138,14 @@ impl Store for FailingStore {
         _project: &ProjectAccess,
         _model: &str,
     ) -> Result<Vec<Embedded>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn finished_spikes(
+        &self,
+        _project: &ProjectAccess,
+        _model: Option<&str>,
+    ) -> Result<Vec<Finished>, SyncError> {
         Err(unavailable())
     }
 

@@ -31,6 +31,11 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      A proposal holds at least one task: when existing work covers the whole idea, file the one \
      task that remains once it lands, depending on it, and name the task that overlaps in \
      `questions`.
+- Read what finished spikes found before you plan an experiment or research: `search_tasks` with \
+     `state` closed on the idea's words lists them, each row with its `spike_outcome` and the \
+     first line of its findings, and `get_task` reads the whole finding. Build on a confirmed \
+     one, never propose again what a refuted one found out, and say in the brief or in \
+     `questions` what an inconclusive one left open.
 - Give every task a title, a brief that says the goal and what done means, and 1 to 10 short \
      acceptance criteria, each a fact that must be true when the task is done. Name the \
      repository each task is done in when the project lists repositories, and use `null` when it \

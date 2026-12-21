@@ -9,8 +9,8 @@ use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
     Blocked, Board, ChainDependency, Event, EventKind, Holder, HumanInput, HumanInputRecorded,
     Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Parallel,
-    Project, Spike, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
-    TaskSummary, WaitedOn, WaveWidth,
+    Project, Spike, SpikeOutcome, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind,
+    TaskLink, TaskState, TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
@@ -28,7 +28,7 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::Cost;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::{Pair, Pairs, Reason, Related};
+use crate::domain::related::{Pair, Pairs, Prior, Reason, Related};
 use crate::domain::task::TaskStatus;
 use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
@@ -1446,6 +1446,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
         SearchHit {
             brief_line: "Limit sign-in attempts".to_owned(),
             close: false,
+            findings_line: None,
             in_title: 2,
             matched: 2,
             task: held_summary(12, "Login rate limit"),
@@ -1454,6 +1455,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
         SearchHit {
             brief_line: String::new(),
             close: false,
+            findings_line: None,
             in_title: 0,
             matched: 1,
             task: summary(9, TaskState::Done, "Rate limit API"),
@@ -1463,6 +1465,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
     let single = [SearchHit {
         brief_line: String::new(),
         close: false,
+        findings_line: None,
         in_title: 1,
         matched: 1,
         task: summary(9, TaskState::Done, "Rate limit API"),
@@ -1504,6 +1507,7 @@ fn search_says_why_a_match_ranks_by_words_by_meaning_or_both() {
     let hit = |matched: usize, close: bool| SearchHit {
         brief_line: String::new(),
         close,
+        findings_line: None,
         in_title: usize::from(matched > 0),
         matched,
         task: summary(9, TaskState::Done, "Rate limit API"),
@@ -1545,6 +1549,7 @@ fn search_says_in_one_line_when_the_embedding_model_did_not_rank() {
     let hit = SearchHit {
         brief_line: String::new(),
         close: false,
+        findings_line: None,
         in_title: 1,
         matched: 1,
         task: summary(9, TaskState::Done, "Rate limit API"),
@@ -2003,6 +2008,7 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
     // Arrange
     let task_summary = |number, state| summary(number, state, "A step");
     let created_with = |dependencies| CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
         dependencies,
@@ -2090,6 +2096,7 @@ fn a_new_dependency_says_what_it_costs_after_what_the_task_waits_on() {
         },
     };
     let created_with = |costs| CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: None,
         costs,
         dependencies: vec![summary(3, TaskState::Unclaimed, "A step")],
@@ -2179,6 +2186,7 @@ fn a_bug_says_so_on_its_line_and_where_it_was_found() {
         &answer_of(vec![SearchHit {
             brief_line: String::new(),
             close: false,
+            findings_line: None,
             in_title: 1,
             matched: 1,
             task: line,
@@ -2245,6 +2253,7 @@ fn a_block_says_why_since_when_and_how_it_clears() {
         &answer_of(vec![SearchHit {
             brief_line: String::new(),
             close: false,
+            findings_line: None,
             in_title: 1,
             matched: 1,
             task: line,
@@ -2278,6 +2287,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     // Arrange
     let claim_id = "clm_0123";
     let with_claim = CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: Some(claim_id.to_owned()),
         costs: Vec::new(),
         dependencies: Vec::new(),
@@ -2286,6 +2296,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         unchecked: 0,
     };
     let without_claim = CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
         dependencies: Vec::new(),
@@ -3044,6 +3055,7 @@ fn a_call_answers_every_created_task_by_its_position() {
     // Arrange
     let created = [
         CreatedTask {
+            prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
             dependencies: Vec::new(),
@@ -3052,6 +3064,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             unchecked: 0,
         },
         CreatedTask {
+            prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
             dependencies: vec![
@@ -3093,6 +3106,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         },
     ];
     let claimed = CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: Some("clm_0123".to_owned()),
         costs: Vec::new(),
         dependencies: Vec::new(),
@@ -3101,6 +3115,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         unchecked: 0,
     };
     let unclaimed = CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
         dependencies: vec![summary(3, TaskState::InProgress, "Lay the base")],
@@ -3141,6 +3156,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
     // Arrange
     let created = [
         CreatedTask {
+            prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
             dependencies: Vec::new(),
@@ -3153,6 +3169,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             unchecked: 2,
         },
         CreatedTask {
+            prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
             dependencies: Vec::new(),
@@ -3161,6 +3178,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             unchecked: 1,
         },
         CreatedTask {
+            prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
             dependencies: Vec::new(),
@@ -3702,6 +3720,7 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         ..summary(52, TaskState::Unclaimed, "Draw the roadmap")
     };
     let create = |task: TaskSummary| CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
         dependencies: Vec::new(),
@@ -4028,6 +4047,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
     };
 
     let created_held = CreatedTask {
+        prior_findings: Vec::new(),
         claim_id: Some("clm_1".to_owned()),
         costs: Vec::new(),
         dependencies: Vec::new(),
@@ -4229,4 +4249,111 @@ fn the_account_token_refusal_names_the_tool_and_the_fix() {
     // Assert
     assert!(names_tool);
     assert!(text.ends_with("Report with your personal token."));
+}
+
+/// A refuted spike #8 listed as a prior finding for the reason `reason`, with
+/// the first findings line `findings`.
+fn prior(reason: Reason, findings: &str) -> Prior {
+    Prior {
+        findings_line: findings.to_owned(),
+        number: 8,
+        outcome: SpikeOutcome::Refuted,
+        reason,
+        title: "Pool the relay connections".to_owned(),
+    }
+}
+
+#[test]
+fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing() {
+    // Arrange
+    let create = |prior_findings: Vec<Prior>| CreatedTask {
+        prior_findings,
+        claim_id: None,
+        costs: Vec::new(),
+        dependencies: Vec::new(),
+        related: Vec::new(),
+        task: summary(52, TaskState::Unclaimed, "Share relay connections"),
+        unchecked: 0,
+    };
+    let findings = vec![
+        prior(Reason::CloseInMeaning, "A pool of 8 doubled the latency."),
+        Prior {
+            number: 9,
+            outcome: SpikeOutcome::Inconclusive,
+            title: "Reuse sockets".to_owned(),
+            ..prior(
+                Reason::SharesWords(vec!["relay".to_owned(), "sockets".to_owned()]),
+                "",
+            )
+        },
+    ];
+
+    // Act
+    let single = created(&create(findings.clone()));
+    let nothing = created(&create(Vec::new()));
+    let call = created_call(&[create(findings)]);
+
+    // Assert
+    assert_eq!(
+        single,
+        "Created #52 Share relay connections. It is unclaimed: call claim_task with number=52 \
+         before you work on it.\nPrior findings, finished spikes that bear on it:\n\x20   #8 Pool \
+         the relay connections [refuted]: close in meaning\n\x20   \x20   Findings: A pool of 8 \
+         doubled the latency.\n\x20   #9 Reuse sockets [inconclusive]: shares the title words \
+         relay and sockets\nRead a finding with get_task before you go on. Build on a confirmed \
+         one, do not repeat a refuted one, and name an inconclusive one in the brief. They refuse \
+         nothing."
+    );
+    assert!(!nothing.contains("Prior findings"), "{nothing}");
+    assert!(
+        call.contains(
+            "@1 is #52 Share relay connections\n\x20   Prior findings, finished spikes that bear \
+             on it:\n\x20   \x20   #8 Pool the relay connections [refuted]: close in \
+             meaning\n\x20   \x20   \x20   Findings: A pool of 8 doubled the latency.\n"
+        ),
+        "{call}"
+    );
+}
+
+#[test]
+fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_of_its_findings() {
+    // Arrange
+    let spike = TaskSummary {
+        kind: TaskKind::Spike,
+        spike_outcome: Some(SpikeOutcome::Refuted),
+        ..summary(8, TaskState::Done, "Pool the relay connections")
+    };
+    let hit = |task, findings_line| SearchHit {
+        brief_line: "Does a pool help?".to_owned(),
+        close: true,
+        findings_line,
+        in_title: 1,
+        matched: 1,
+        task,
+        words: 1,
+    };
+
+    // Act
+    let listed = search(
+        "pool",
+        &SearchAnswer {
+            hits: vec![
+                hit(spike, Some("A pool of 8 doubled the latency.".to_owned())),
+                hit(summary(9, TaskState::Done, "Pool the cache"), None),
+            ],
+            word_match_only: None,
+        },
+        READ_AT_MS,
+    );
+
+    // Assert
+    assert!(
+        listed.contains(
+            "#8 [done, spike, refuted, M1] Pool the relay connections\n\x20   matched 1 of 1 \
+             word, 1 in the title; close in meaning\n\x20   Does a pool help?\n\x20   Findings: A \
+             pool of 8 doubled the latency.\n#9"
+        ),
+        "{listed}"
+    );
+    assert_eq!(listed.matches("Findings:").count(), 1, "{listed}");
 }

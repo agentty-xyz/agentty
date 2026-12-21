@@ -12,8 +12,8 @@ use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
 use ag_sync_types::model::{
     Actor, ChainDependency, DoneWork, EventKind, FinishedTask, MilestoneStatus, Parallel,
-    RoadmapScope, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState, TaskSummary,
-    WaitedOn, WaveWidth,
+    RoadmapScope, SpikeOutcome, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState,
+    TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::proposal::{
     NewMilestone as ProposedNewMilestone, Proposal, ProposedMilestone, ProposedTask,
@@ -1996,6 +1996,176 @@ async fn a_task_without_a_vector_yet_is_compared_by_title() -> TestResult {
     Ok(())
 }
 
+/// Files and finishes a spike titled `title` as `octocat`, with `findings`
+/// and the outcome `outcome`, and returns its number.
+async fn finished_spike(
+    harness: &Harness,
+    title: &str,
+    (findings, outcome): (&str, SpikeOutcome),
+) -> Result<u64, SyncError> {
+    let spike = TaskRequest {
+        acceptance_criteria: Vec::new(),
+        kind: TaskKind::Spike,
+        spike: ag_sync_types::spike::Draft {
+            hypothesis: Some("Limits per address stop the guessing".to_owned()),
+            out_of_scope: Vec::new(),
+            signal: Some("The guesses per hour drop".to_owned()),
+            time_box_hours: Some(4),
+        },
+        ..request(title, true)
+    };
+    let created = harness
+        .service
+        .create_task(&harness.project, &octocat(), &spike)
+        .await?;
+    harness
+        .service
+        .finish_task(
+            &harness.project,
+            &octocat(),
+            created.task.number,
+            &created.claim_id.unwrap_or_default(),
+            (findings, None, false, Some(outcome)),
+            None,
+        )
+        .await?;
+
+    Ok(created.task.number)
+}
+
+#[tokio::test]
+async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior_finding()
+-> TestResult {
+    // Arrange
+    let (harness, engine) = embedding(Arc::new(Topics)).await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    service
+        .create_task(project, &octocat(), &request("Document the build", false))
+        .await?;
+    let refuted = finished_spike(
+        &harness,
+        "Throttle login attempts by address",
+        (
+            "Per-address limits locked out whole offices.\nSecond line.",
+            SpikeOutcome::Refuted,
+        ),
+    )
+    .await?;
+    finished_spike(
+        &harness,
+        "Cache release notes",
+        ("The cache made no difference.", SpikeOutcome::Inconclusive),
+    )
+    .await?;
+    embed_waiting(&harness, Arc::clone(&engine)).await?;
+    let following = TaskRequest {
+        follows_up: Some(refuted),
+        ..request("Audit sign-in", false)
+    };
+
+    // Act
+    let created = service
+        .create_task(project, &octocat(), &request("Rate limit the login", false))
+        .await?;
+    let followed = service.create_task(project, &octocat(), &following).await?;
+    let planned = service
+        .create_tasks(
+            project,
+            &octocat(),
+            &[PlannedRequest {
+                depends_on_new: Vec::new(),
+                request: request("Reset a password", false),
+            }],
+        )
+        .await?;
+    let unrelated = service
+        .create_task(project, &octocat(), &request("Write a changelog", false))
+        .await?;
+
+    // Assert
+    assert_eq!(
+        created.prior_findings,
+        [related::Prior {
+            findings_line: "Per-address limits locked out whole offices.".to_owned(),
+            number: refuted,
+            outcome: SpikeOutcome::Refuted,
+            reason: Reason::CloseInMeaning,
+            title: "Throttle login attempts by address".to_owned(),
+        }]
+    );
+    assert_eq!(planned[0].prior_findings, created.prior_findings);
+    assert_eq!(
+        followed.prior_findings,
+        Vec::<related::Prior>::new(),
+        "the spike the task follows up is settled by its request"
+    );
+    assert_eq!(
+        unrelated
+            .prior_findings
+            .iter()
+            .map(|spike| (spike.number, spike.outcome))
+            .collect::<Vec<_>>(),
+        [(3, SpikeOutcome::Inconclusive)],
+        "a task about something else lists the spike of its own topic"
+    );
+    assert!(
+        related_numbers(&created).is_empty(),
+        "no open task is related"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_cannot_list_the_finished_spikes_leaves_the_prior_findings_out() -> TestResult
+{
+    // Arrange
+    let (harness, engine) = embedding(Arc::new(Topics)).await?;
+    harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &request("Document the build", false),
+        )
+        .await?;
+    finished_spike(
+        &harness,
+        "Throttle login attempts",
+        ("It locked out offices.", SpikeOutcome::Refuted),
+    )
+    .await?;
+    embed_waiting(&harness, engine).await?;
+    let created = harness
+        .service
+        .create_task(
+            &harness.project,
+            &octocat(),
+            &request("Rate limit the login", false),
+        )
+        .await?;
+    let entry = harness
+        .store
+        .task(&harness.project, created.task.number, Some(0))
+        .await?
+        .entry;
+    let settled = vec![super::Settled {
+        call: BTreeSet::new(),
+        entry: &entry,
+        excluded: BTreeSet::new(),
+    }];
+
+    // Act
+    let lists = harness.service.related(&own("nowhere")?, settled).await;
+
+    // Assert
+    assert_eq!(created.prior_findings.len(), 1);
+    assert_eq!(lists, [related::Listing::default()]);
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_task_is_never_listed_for_itself_or_for_its_siblings_even_with_vectors() -> TestResult {
     // Arrange
@@ -2134,6 +2304,7 @@ async fn without_the_open_dependencies_a_task_leaves_out_its_whole_call() -> Tes
     };
     let neighbors = |graph| super::Neighbors {
         common: BTreeSet::new(),
+        finished: Vec::new(),
         graph,
         open: vec![
             open(7, "Relay reconnect backoff"),
@@ -2199,6 +2370,7 @@ async fn without_the_open_dependencies_the_embedded_tasks_are_compared_by_meanin
             embedded(call[1].task.number, "Throttle sign-in", vec![0.0, 1.0]),
         ]),
         BTreeMap::from([(call[1].task.number, vec![1.0, 0.0])]),
+        Vec::new(),
     );
     let settled = super::Settled {
         call: BTreeSet::from([call[1].task.number]),

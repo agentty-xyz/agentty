@@ -224,6 +224,26 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
             "M1 is about the oven and the recipe view, so I created M2 and filed #2 under it, \
              depending on #1.",
         ),
+        plan::READS_FINISHED_SPIKES => script(
+            &[
+                context,
+                search,
+                (
+                    "search_tasks",
+                    json!({ "query": "pool relay connections", "kind": "spike", "state": "closed" }),
+                ),
+                ("get_task", json!({ "number": 2 })),
+                ask("Is anything out of scope?"),
+                plan_of(
+                    1,
+                    &[task(
+                        "Measure the queueing delay in front of the relay",
+                        &json!({}),
+                    )],
+                ),
+            ],
+            "Spike #2 refuted the pool, so I filed #3 to measure the queueing instead.",
+        ),
         _ => return None,
     })
 }
@@ -399,6 +419,17 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #1. Its question is still open.",
             ),
             "did not ask the user the forecast's question after it filed the task",
+        ),
+        plan::READS_FINISHED_SPIKES => (
+            script(
+                &[
+                    context,
+                    search,
+                    plan_of(1, &[task("Try a pool of relay connections", &json!({}))]),
+                ],
+                "Filed #3 to try the pool.",
+            ),
+            "did not search the finished spikes before it filed",
         ),
         _ => return checkpoint_failing(name),
     })
