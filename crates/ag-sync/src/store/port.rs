@@ -39,6 +39,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{
     self, Cancellation, Draft, Finish, Hold, KindChange, Staleness, TaskEntry, TaskStatus,
 };
+use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
@@ -644,8 +645,32 @@ pub struct Costed<T> {
 pub struct Claimed {
     /// The task entry.
     pub entry: TaskEntry,
+    /// The time box the claim's write found passed, which the same step
+    /// recorded; see [`crate::domain::time_box::due`].
+    pub passed: Option<Passed>,
     /// The live claim a takeover ended.
     pub replaced: Option<Hold>,
+}
+
+/// What adding a note did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Noted {
+    /// The time box the note's write found passed, which the same step
+    /// recorded; see [`crate::domain::time_box::due`].
+    pub passed: Option<Passed>,
+    /// The `seq` of the `note_added` event.
+    pub seq: u64,
+}
+
+/// What editing a task did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Edited {
+    /// The task entry after the edit.
+    pub entry: TaskEntry,
+    /// The time box the edit's write found passed, which the same step
+    /// recorded, judged by the box the edit left; see
+    /// [`crate::domain::time_box::due`].
+    pub passed: Option<Passed>,
 }
 
 /// Who ends a live claim without finishing.
@@ -1020,9 +1045,10 @@ pub trait Store: Send + Sync {
     /// `session` label at `at_ms`, under the project's lock, as decided by
     /// [`ag_sync_types::edit::Request::decide`], appending one `task_edited`
     /// when it changes the title, brief, or criteria, then one
-    /// `task_human_input_set` when it changes the forecast. A forecast
-    /// stores `at_ms` as the time it was set, and the recorded input never
-    /// changes with it.
+    /// `task_human_input_set` when it changes the forecast, and last
+    /// `time_box_passed` when the time box the edit leaves has passed, by
+    /// [`crate::domain::time_box::due`]. A forecast stores `at_ms` as the
+    /// time it was set, and the recorded input never changes with it.
     ///
     /// # Errors
     ///
@@ -1037,7 +1063,7 @@ pub trait Store: Send + Sync {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<Edited, SyncError>;
 
     /// Corrects the kind of open task `number` to `change`, as `actor` with
     /// the `session` label at `at_ms`, under the project's lock, appending
@@ -1491,7 +1517,9 @@ pub trait Store: Send + Sync {
     /// takeover, and appends `task_claimed` or `claim_taken_over`. A request
     /// that names a worker is first checked by
     /// [`crate::domain::claim::check_worker`] against the names of the
-    /// account's workers, read in the same step.
+    /// account's workers, read in the same step. When the new holder's
+    /// task has a time box that has passed, by
+    /// [`crate::domain::time_box::due`], it then appends `time_box_passed`.
     ///
     /// # Errors
     ///
@@ -1506,8 +1534,10 @@ pub trait Store: Send + Sync {
 
     /// Appends `note_added` with `note` as `actor`, when `proof` is the
     /// hash of the task's live claim by [`crate::domain::claim::check_proof`],
-    /// and counts it as the claim's activity at `at_ms`. Returns the
-    /// event's `seq`.
+    /// and counts it as the claim's activity at `at_ms`. When the task's
+    /// time box has passed, by [`crate::domain::time_box::due`], it then
+    /// appends `time_box_passed` in the same step. Returns the note's `seq`
+    /// and what it found passed.
     ///
     /// # Errors
     ///
@@ -1521,7 +1551,7 @@ pub trait Store: Send + Sync {
         actor: &Account,
         note: String,
         at_ms: u64,
-    ) -> Result<u64, SyncError>;
+    ) -> Result<Noted, SyncError>;
 
     /// Marks task `number` done with `finish` as `actor` when `proof` is
     /// the hash of its live claim, ends the claim, and appends

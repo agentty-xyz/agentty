@@ -27,6 +27,7 @@ pub mod search;
 pub mod secret;
 pub mod task;
 pub mod text;
+pub mod time_box;
 pub mod token;
 pub mod work;
 pub mod worker;

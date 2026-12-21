@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::render::INTERNAL_FAILURE;
 use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller};
 use crate::body::{RecordHumanInput, SetStandingDecision};
+use crate::clock::test_support::ManualClock;
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
 use crate::service::SyncService;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
@@ -42,6 +43,8 @@ type TestResult<Value = ()> = Result<Value, Box<dyn std::error::Error>>;
 
 /// A server over a fresh harness, and the callers of its project.
 struct Fixture {
+    /// The clock under the service, which the suites move.
+    clock: ManualClock,
     hubot: McpCaller,
     octocat: McpCaller,
     server: SyncMcp,
@@ -55,6 +58,7 @@ impl Fixture {
         let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
 
         Ok(Self {
+            clock: harness.clock,
             hubot: McpCaller {
                 account: hubot(),
                 project: Some(harness.project.clone()),
@@ -1933,6 +1937,88 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
         "{to_spike:?}"
     );
     assert!(read.contains("16 hours"), "{read}");
+
+    Ok(())
+}
+
+/// One minute, in milliseconds.
+const MINUTE_MS: u64 = 60_000;
+
+/// The notice a write of a task's holder answers when its time box passed.
+const BOX_NOTICE: &str = "Time box passed: the time box of #1 ended";
+
+#[tokio::test]
+async fn a_holders_first_note_after_the_time_box_carries_the_notice_and_logs_one_event()
+-> TestResult {
+    // Arrange: a spike with a four-hour box, claimed as it is filed, and a
+    // plain task held the same way.
+    let fixture = Fixture::new().await?;
+    let filed = fixture
+        .ok(
+            "create_task",
+            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": true, "session": "api", "kind": "spike", "human_input": { "level": "none" }, "spike": { "hypothesis": "A pool halves the build", "signal": "Under ten minutes", "time_box_hours": 4 } }),
+        )
+        .await?;
+    let spike = claim_id_of(&filed)?;
+    let plain = fixture.claimed("Plain task").await?;
+    let note = |number: u64, claim_id: &str| json!({ "number": number, "claim_id": claim_id, "note": "Step" });
+    let events = |read: &str| read.matches("time_box_passed").count();
+
+    // Act
+    fixture.clock.advance(3 * 60 * MINUTE_MS);
+    let inside = fixture.ok("add_note", note(1, &spike)).await?;
+    let inside_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    fixture.clock.advance(140 * MINUTE_MS);
+    let first = fixture.ok("add_note", note(1, &spike)).await?;
+    let first_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    fixture.clock.advance(MINUTE_MS);
+    let second = fixture.ok("add_note", note(1, &spike)).await?;
+    let second_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let task_note = fixture.ok("add_note", note(2, &plain)).await?;
+    let raise = json!({ "number": 1, "spike": { "time_box_hours": 8 } });
+    let raised = fixture.ok("edit_task", raise).await?;
+    fixture.clock.advance(3 * 60 * MINUTE_MS);
+    let again = fixture.ok("add_note", note(1, &spike)).await?;
+    let again_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let raise = json!({ "number": 1, "spike": { "time_box_hours": 10 } });
+    fixture.ok("edit_task", raise).await?;
+    fixture.clock.advance(2 * 60 * MINUTE_MS);
+    let edit = json!({ "number": 1, "title": "Try the larger pool" });
+    let by_edit = fixture.ok("edit_task", edit).await?;
+    let plain_read = fixture.ok("get_task", json!({ "number": 2 })).await?;
+
+    // Assert
+    assert!(!inside.contains("Time box passed"), "{inside}");
+    assert!(
+        inside_read.contains("Time box: 4 hours, ends "),
+        "{inside_read}"
+    );
+    assert_eq!(events(&inside_read), 0, "{inside_read}");
+    assert!(
+        first.contains(BOX_NOTICE) && first.contains("1h20m ago"),
+        "{first}"
+    );
+    assert!(
+        first.contains(
+            "Finish it with an outcome (inconclusive is fine), or raise the box with edit_task \
+             and say why in a note."
+        ),
+        "{first}"
+    );
+    assert!(
+        first_read.contains("Time box: 4 hours, passed 1h20m ago"),
+        "{first_read}"
+    );
+    assert_eq!(events(&first_read), 1, "{first_read}");
+    assert!(!second.contains("Time box passed"), "{second}");
+    assert_eq!(events(&second_read), 1, "{second_read}");
+    assert!(!task_note.contains("Time box passed"), "{task_note}");
+    assert!(!raised.contains("Time box passed"), "{raised}");
+    assert!(again.contains(BOX_NOTICE), "{again}");
+    assert_eq!(events(&again_read), 2, "{again_read}");
+    assert!(by_edit.contains(BOX_NOTICE), "{by_edit}");
+    assert!(!plain_read.contains("Time box"), "{plain_read}");
+    assert_eq!(events(&plain_read), 0, "{plain_read}");
 
     Ok(())
 }

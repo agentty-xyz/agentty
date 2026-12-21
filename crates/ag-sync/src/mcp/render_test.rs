@@ -18,10 +18,10 @@ use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, Worker
 
 use super::{
     INTERNAL_FAILURE, NO_SUCH_PROJECT, WORKER_NEEDS_ACCOUNT_TOKEN, blocked, canceled, changes,
-    claimed, context, created, created_call, dependencies_edited, finished, idea, idea_submitted,
-    kind, links, milestone, milestone_closed, milestone_created, milestone_edited, milestone_moved,
-    milestone_reopened, noted, reach, refusal, released, search, task, task_milestone, unblocked,
-    worker_reported,
+    claimed, context, created, created_call, dependencies_edited, edited, finished, idea,
+    idea_submitted, kind, links, milestone, milestone_closed, milestone_created, milestone_edited,
+    milestone_moved, milestone_reopened, noted, reach, refusal, released, search, task,
+    task_milestone, unblocked, worker_reported,
 };
 use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
@@ -30,11 +30,12 @@ use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Pair, Pairs, Reason, Related};
 use crate::domain::task::TaskStatus;
+use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FinishedWork, GrantedClaim,
-    MilestoneRead, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -1697,6 +1698,111 @@ fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
 }
 
 #[test]
+fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_not() {
+    // Arrange
+    let spike = |state: TaskState| TaskDetail {
+        dependencies: None,
+        dependents: None,
+        events: Vec::new(),
+        follow_ups: None,
+        follows_up: None,
+        holder: None,
+        milestone: oven_milestone(),
+        more_dependents: 0,
+        more_follow_ups: 0,
+        task: Task {
+            first_claimed_at_ms: Some(TEST_NOW_MS),
+            kind: TaskKind::Spike,
+            spike: Some(Spike {
+                hypothesis: "A pool halves the time".to_owned(),
+                out_of_scope: Vec::new(),
+                signal: "Under ten minutes".to_owned(),
+                time_box_hours: 4,
+            }),
+            ..whole_task(state)
+        },
+    };
+    let hour_ms = 3_600_000;
+    let ended_at_ms = TEST_NOW_MS + 4 * hour_ms;
+
+    // Act
+    let at_the_end = task(&spike(TaskState::InProgress), ended_at_ms);
+    let over = task(&spike(TaskState::Stale), ended_at_ms + 80 * 60_000);
+    let done = task(&spike(TaskState::Done), ended_at_ms + 80 * 60_000);
+
+    // Assert
+    assert!(
+        at_the_end.contains("Time box: 4 hours, passed under 1m ago\n"),
+        "{at_the_end}"
+    );
+    assert!(
+        over.contains("Time box: 4 hours, passed 1h20m ago\n"),
+        "{over}"
+    );
+    assert!(
+        done.contains("Time box: 4 hours, ends 2026-11-24T14:00:00Z\n"),
+        "{done}"
+    );
+}
+
+#[test]
+fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
+    // Arrange
+    let passed = |over_ms: u64| {
+        Some(Passed {
+            ends_at_ms: TEST_NOW_MS,
+            noticed_at_ms: TEST_NOW_MS + over_ms,
+        })
+    };
+    let notice = |over: &str| {
+        format!(
+            "\nTime box passed: the time box of #12 ended {over} ago. Finish it with an outcome \
+             (inconclusive is fine), or raise the box with edit_task and say why in a note."
+        )
+    };
+    let fresh = GrantedClaim {
+        claim_id: "clm_0123".to_owned(),
+        passed: passed(2 * 3_600_000),
+        replaced: None,
+        task: held_summary(12, "Add search"),
+        waits_on: Vec::new(),
+    };
+    let edited_task = Task {
+        number: 12,
+        title: "Add search".to_owned(),
+        ..whole_task(TaskState::InProgress)
+    };
+
+    // Act
+    let by_note = noted(
+        12,
+        &NoteAdded {
+            passed: passed(45 * 60_000),
+            seq: 7,
+        },
+    );
+    let by_claim = claimed(&fresh);
+    let by_edit = edited(&edited_task, false, passed(60 * 60_000 + 5 * 60_000));
+    let not_over = edited(&edited_task, false, None);
+
+    // Assert
+    assert_eq!(
+        by_note,
+        format!("Added the note to #12 as seq 7.{}", notice("45m"))
+    );
+    assert!(by_claim.contains(&notice("2h")), "{by_claim}");
+    assert!(
+        by_claim.ends_with("no other answer shows it again."),
+        "the claim_id stays last: {by_claim}"
+    );
+    assert_eq!(
+        by_edit,
+        format!("#12 is titled: Add search.{}", notice("1h5m"))
+    );
+    assert_eq!(not_over, "#12 is titled: Add search.");
+}
+
+#[test]
 fn a_finished_task_shows_its_outcome_and_an_empty_brief() {
     // Arrange
     let detail = TaskDetail {
@@ -2188,6 +2294,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     };
     let fresh = GrantedClaim {
         claim_id: claim_id.to_owned(),
+        passed: None,
         replaced: None,
         task: held_summary(12, "Add search"),
         waits_on: Vec::new(),
@@ -2280,7 +2387,13 @@ fn notes_finishes_and_releases_confirm_what_changed() {
     };
 
     // Act
-    let note = noted(12, 43);
+    let note = noted(
+        12,
+        &NoteAdded {
+            passed: None,
+            seq: 43,
+        },
+    );
     let with_url = finished(&finished_task);
     let without_url = finished(&plain);
     let many_ready = finished(&unlocking);
@@ -3520,6 +3633,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
     };
     let granted = GrantedClaim {
         claim_id: "clm_0123".to_owned(),
+        passed: None,
         replaced: None,
         task: TaskSummary {
             human_input: Some(forecast.clone()),
@@ -3869,6 +3983,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
     };
     let granted = GrantedClaim {
         claim_id: "clm_1".to_owned(),
+        passed: None,
         replaced: None,
         task: task.clone(),
         waits_on: Vec::new(),

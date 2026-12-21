@@ -1,6 +1,7 @@
 //! A spike: its experiment is kept and read back by every store, the
 //! account that created or holds it changes the experiment while it is open,
-//! and its kind never changes.
+//! its kind never changes, and the first write of its holder after its time
+//! box ends records that it passed, once.
 
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::model::{EventKind, Spike, SpikeOutcome, TaskKind};
@@ -13,9 +14,11 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery};
+use crate::domain::secret::SecretHash;
 use crate::domain::task::KindChange;
+use crate::domain::time_box::Passed;
 use crate::service::test_support::{hubot, octocat};
-use crate::store::{NewTask, PlannedTask, Store};
+use crate::store::{Edited, NewTask, PlannedTask, Store};
 
 /// The experiment the scenarios file.
 fn experiment() -> Spike {
@@ -279,6 +282,204 @@ pub(crate) async fn a_spike_keeps_its_kind(store: &dyn Store) -> TestResult {
     assert_eq!(read.kind, TaskKind::Spike);
     assert_eq!(read.spike, Some(experiment()));
     assert_eq!(read.events, 1);
+
+    Ok(())
+}
+
+/// One hour, in milliseconds.
+const HOUR_MS: u64 = 3_600_000;
+
+/// Returns the time `hours` after [`TEST_NOW_MS`].
+fn after(hours: u64) -> u64 {
+    TEST_NOW_MS + hours * HOUR_MS
+}
+
+/// Notes task `number` as `account`, holding the claim `claim_id`, at
+/// `at_ms`, and returns what the note found passed.
+async fn note(
+    store: &dyn Store,
+    (number, claim_id): (u64, &str),
+    account: &Account,
+    at_ms: u64,
+) -> TestResult<Option<Passed>> {
+    let noted = store
+        .add_note(
+            &key()?,
+            number,
+            SecretHash::of(claim_id),
+            account,
+            "Step".to_owned(),
+            at_ms,
+        )
+        .await?;
+
+    Ok(noted.passed)
+}
+
+/// Edits task `number` as `actor` at `at_ms` by `edit`, and by `title`.
+async fn edit_at(
+    store: &dyn Store,
+    number: u64,
+    (title, edit): (Option<&str>, Option<Edit>),
+    (actor, at_ms): (&Account, u64),
+) -> Result<Edited, SyncError> {
+    let request = EditRequest::new(title, None, None, None, edit).map_err(Refusal::Invalid)?;
+
+    store
+        .edit_task(&key()?, number, request, actor, None, at_ms)
+        .await
+}
+
+/// Returns who and when each `time_box_passed` event of task `number` names.
+async fn passed_events(
+    store: &dyn Store,
+    number: u64,
+) -> TestResult<Vec<(String, Option<String>, u64)>> {
+    let read = store.task(&key()?, number, None).await?;
+
+    Ok(read
+        .events
+        .iter()
+        .filter(|event| event.kind == EventKind::TimeBoxPassed)
+        .map(|event| (event.actor.clone(), event.session.clone(), event.at_ms))
+        .collect())
+}
+
+pub(crate) async fn the_holders_first_write_after_the_box_records_it_once_until_it_is_raised(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a spike with an eight-hour box, held from the start, and a
+    // plain task held the same way.
+    seed(store).await?;
+    store
+        .create_task(&key()?, new_spike("Try the pool")?)
+        .await?;
+    create_tasks(store, &["Plain task"]).await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    store
+        .claim_task(&key()?, 2, claim(octocat(), "clm_2", at(0), false)?)
+        .await?;
+    let ends_at_ms = after(8);
+
+    // Act
+    let inside = note(store, (1, "clm_1"), &octocat(), after(7)).await?;
+    let none_inside = passed_events(store, 1).await?;
+    let first = note(store, (1, "clm_1"), &octocat(), after(9)).await?;
+    let one = passed_events(store, 1).await?;
+    let second = note(store, (1, "clm_1"), &octocat(), after(10)).await?;
+    let still_one = passed_events(store, 1).await?;
+    let plain = note(store, (2, "clm_2"), &octocat(), after(100)).await?;
+    let plain_events = passed_events(store, 2).await?;
+    let raised = edit_at(
+        store,
+        1,
+        (None, Some(time_box(12))),
+        (&octocat(), after(10)),
+    )
+    .await?;
+    let inside_the_raise = note(store, (1, "clm_1"), &octocat(), after(11)).await?;
+    let past_the_raise = note(store, (1, "clm_1"), &octocat(), after(13)).await?;
+    let two = passed_events(store, 1).await?;
+    let raised_again = edit_at(
+        store,
+        1,
+        (None, Some(time_box(20))),
+        (&octocat(), after(14)),
+    )
+    .await?;
+    let by_edit = edit_at(
+        store,
+        1,
+        (Some("Try the larger pool"), None),
+        (&octocat(), after(21)),
+    )
+    .await?;
+    let three = passed_events(store, 1).await?;
+
+    // Assert
+    assert_eq!(inside, None);
+    assert_eq!(none_inside, Vec::new());
+    assert_eq!(
+        first,
+        Some(Passed {
+            ends_at_ms,
+            noticed_at_ms: after(9)
+        })
+    );
+    assert_eq!(
+        one,
+        [("octocat".to_owned(), Some("api".to_owned()), after(9))]
+    );
+    assert_eq!(second, None);
+    assert_eq!(still_one, one, "a box that stays passed is recorded once");
+    assert_eq!((plain, plain_events), (None, Vec::new()));
+    assert_eq!(raised.passed, None);
+    assert_eq!(inside_the_raise, None);
+    assert_eq!(
+        past_the_raise.map(|passed| passed.ends_at_ms),
+        Some(after(12))
+    );
+    assert_eq!(two.len(), 2, "the raised box passed again: {two:?}");
+    assert_eq!(raised_again.passed, None);
+    assert_eq!(
+        by_edit.passed.map(|passed| passed.ends_at_ms),
+        Some(after(20))
+    );
+    assert_eq!(three.len(), 3, "an edit is a write too: {three:?}");
+
+    Ok(())
+}
+
+pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_accounts_edit_does_not(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a spike claimed by octocat at the start, with an eight-hour
+    // box, and a takeover once the box and the stale threshold passed.
+    seed(store).await?;
+    store
+        .create_task(&key()?, new_spike("Try the pool")?)
+        .await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+
+    // Act
+    let taken = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_2", at(9 * HOUR_MS), true)?)
+        .await?;
+    let by_the_creator = edit_at(
+        store,
+        1,
+        (Some("Try the larger pool"), None),
+        (&octocat(), after(10)),
+    )
+    .await?;
+    let by_the_holder = edit_at(
+        store,
+        1,
+        (Some("Try the largest pool"), None),
+        (&hubot(), after(11)),
+    )
+    .await?;
+    let events = passed_events(store, 1).await?;
+
+    // Assert
+    assert_eq!(
+        taken.passed,
+        Some(Passed {
+            ends_at_ms: after(8),
+            noticed_at_ms: after(9)
+        }),
+        "the box runs from the first claim, through the takeover"
+    );
+    assert_eq!(by_the_creator.passed, None);
+    assert_eq!(by_the_holder.passed, None);
+    assert_eq!(
+        events,
+        [("hubot".to_owned(), Some("api".to_owned()), after(9))]
+    );
 
     Ok(())
 }

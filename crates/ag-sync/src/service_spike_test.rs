@@ -275,7 +275,7 @@ async fn a_spikes_time_box_is_edited_and_its_kind_is_not() -> TestResult {
 
     // Assert
     assert_eq!(
-        edited.task.spike.map(|spike| spike.time_box_hours),
+        edited.detail.task.spike.map(|spike| spike.time_box_hours),
         Some(16)
     );
     assert!(

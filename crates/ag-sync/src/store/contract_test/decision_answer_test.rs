@@ -80,6 +80,7 @@ async fn forecast_as(
             TEST_NOW_MS + offset_ms,
         )
         .await
+        .map(|edited| edited.entry)
 }
 
 /// Returns the recorded input of each of the tasks 1 to `last`.

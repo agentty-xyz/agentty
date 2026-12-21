@@ -33,6 +33,7 @@ use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus, follow_up_body};
+use crate::domain::time_box::{self, Passed};
 use crate::domain::{checkpoint, dependency, guard, repository};
 use crate::store::postgres::invitation;
 use crate::store::postgres::record::{self, bound, column, decision_columns};
@@ -1809,6 +1810,42 @@ impl Ledger {
         .await?;
 
         Ok(())
+    }
+
+    /// Appends `time_box_passed` for task `number` as `actor` at `at_ms`
+    /// when [`time_box::due`] says its write found the box passed, and
+    /// returns what it found.
+    pub(crate) async fn note_time_box(
+        &mut self,
+        number: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Option<Passed>, SyncError> {
+        let entry = self.entry(number).await?;
+        let last: Option<i64> = sqlx::query_scalar(
+            "SELECT max(at_ms) FROM events WHERE project_id = $1 AND task_number = $2 AND kind = \
+             'time_box_passed'",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .fetch_one(&mut *self.transaction)
+        .await?;
+        let last = last.map(i64::cast_unsigned);
+        let Some(passed) = time_box::due(&entry, actor.github_id, last, at_ms) else {
+            return Ok(None);
+        };
+        let session = entry.hold.and_then(|hold| hold.session);
+        self.append(
+            Subject::task(number),
+            EventKind::TimeBoxPassed,
+            actor,
+            session,
+            None,
+            at_ms,
+        )
+        .await?;
+
+        Ok(Some(passed))
     }
 
     /// Ends task `number`'s live claim at `at_ms`, if it has one.

@@ -56,10 +56,10 @@ use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{invitation, record, roster, worker};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Filing, Listed,
-    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Overview, PlannedTask,
-    Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
-    TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing, Listed,
+    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
+    PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status, StatusLimits, StatusRead,
+    Store, TakenIdea, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -935,7 +935,7 @@ impl Store for PostgresStore {
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<Edited, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let entry = ledger.entry(number).await?;
         let task = entry.task.clone();
@@ -1001,10 +1001,11 @@ impl Store for PostgresStore {
                     .await?;
             }
         }
+        let passed = ledger.note_time_box(number, actor, at_ms).await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(Edited { entry, passed })
     }
 
     async fn record_human_input(
@@ -1898,11 +1899,15 @@ impl Store for PostgresStore {
         let current = ledger.entry(number).await?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
         ledger.grant(number, &request, decision).await?;
+        let passed = ledger
+            .note_time_box(number, &request.account, request.staleness.now_ms)
+            .await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
         Ok(Claimed {
             entry,
+            passed,
             replaced: current.hold,
         })
     }
@@ -1915,7 +1920,7 @@ impl Store for PostgresStore {
         actor: &Account,
         note: String,
         at_ms: u64,
-    ) -> Result<u64, SyncError> {
+    ) -> Result<Noted, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let session = ledger.proven_session(number, &proof).await?;
         ledger.touch_claim(number, at_ms).await?;
@@ -1929,9 +1934,10 @@ impl Store for PostgresStore {
                 at_ms,
             )
             .await?;
+        let passed = ledger.note_time_box(number, actor, at_ms).await?;
         ledger.commit().await?;
 
-        Ok(seq)
+        Ok(Noted { passed, seq })
     }
 
     async fn finish_task(

@@ -61,6 +61,7 @@ async fn set(
             TEST_NOW_MS + offset_ms,
         )
         .await
+        .map(|edited| edited.entry)
 }
 
 /// Records `text` for task `number` as `octocat`, `offset_ms` after
