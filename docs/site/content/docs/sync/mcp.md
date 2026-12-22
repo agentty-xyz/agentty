@@ -207,6 +207,11 @@ signals and their thresholds are in
 reviewed, the line continues with `Reviews:` and how each lens stands, as
 [Reading How Lenses Stand](@/docs/sync/reviews.md#sync-reviews-health) says.
 
+"Blocked" lists each blocked task with its reason, followed by what it waits on and its
+recheck date when the block names them, as in
+`the review (waits on person mona, check at 2026-12-24)`. `get_task` shows the same
+text.
+
 A stale task that the calling account holds is listed under "Yours to resume", before
 "Ready to take", and not under "In progress": each row gives the holder's session label,
 when it was last active, and the task's latest link, and the group says to take it over
@@ -255,8 +260,13 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).   |
 | `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                       |
 | `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                 |
-| `block_task`   | Blocks an open task on something no session can do, with a one-line reason.                                                                                                                                                            |
+| `block_task`   | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).     |
 | `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                 |
+
+`block_task` with a `reason` alone waits on something `outside`, also when it replaces a
+block that named a person or a date. `check_at` is a date, which is the start of that
+day in UTC, or an RFC 3339 time. A `waits_on` that names a task is refused: the blocked
+task depends on it instead, through `edit_task_dependencies`.
 
 A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
 [review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has

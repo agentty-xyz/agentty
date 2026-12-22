@@ -25,6 +25,7 @@ use super::row::Snapshot;
 use super::scope::Scope;
 use super::session::{Mode, Session, snapshot};
 use crate::domain::account::Account;
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
@@ -1047,6 +1048,15 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             members(project, now_ms)
+        )
+    }
+
+    async fn member_logins(&self, project: &ProjectAccess) -> Result<Vec<KnownLogin>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project).with_member_logins(),
+            Mode::Read,
+            member_logins(project)
         )
     }
 

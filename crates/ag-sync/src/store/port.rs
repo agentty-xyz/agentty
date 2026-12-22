@@ -21,6 +21,7 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
@@ -1616,9 +1617,16 @@ pub trait Store: Send + Sync {
     /// `task_blocked` or `task_unblocked`. It returns the task and whether
     /// the request changed it; one that leaves it as it was appends nothing.
     ///
+    /// A change that waits on a member is decided by
+    /// [`crate::domain::block_wait::check`] first: the account must still be a
+    /// member, and the actor counts the other open tasks that wait on it and
+    /// whose latest `task_blocked` event is the actor's, by login in any
+    /// letter case.
+    ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `TaskClosed`.
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `TaskClosed`, and
+    /// as [`crate::domain::block_wait::check`] does.
     async fn set_task_blocked(
         &self,
         project: &ProjectAccess,
@@ -1939,6 +1947,17 @@ pub trait Store: Send + Sync {
     /// Refuses with `ProjectNotFound`.
     async fn members(&self, project: &ProjectAccess, now_ms: u64) -> Result<Members, SyncError>;
 
+    /// Returns the logins the project's current members are known by, in no
+    /// order: those of the roster, of the member's stored tokens, of the
+    /// project's tasks it holds, and of the tasks it created there. A member
+    /// row keeps only an identifier, so a member with none of these is known
+    /// by no login, and one whose login changed is known by several.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn member_logins(&self, project: &ProjectAccess) -> Result<Vec<KnownLogin>, SyncError>;
+
     /// Invites `invitation.invitee` to the project for the asking account,
     /// under the invitee's account lock and then the project's lock, as
     /// [`crate::domain::member::check_invite`] decides over the members, the
@@ -2009,8 +2028,11 @@ pub trait Store: Send + Sync {
     /// account: in one change under the project's lock, it ends each live
     /// claim `departing` holds there, by ascending task number, appending
     /// `claim_released` as `actor` at `at_ms` with no session and the
-    /// departure's note, then deletes its member row. Tasks, notes, events,
-    /// and ended claims stay. Returns how it departed.
+    /// departure's note. Then it changes each block that waits on
+    /// `departing`, by ascending task number, as
+    /// [`ag_sync_types::block::depart`] decides, appending its event the same
+    /// way, and deletes the member row. Tasks, notes, events, and ended
+    /// claims stay. Returns how it departed.
     ///
     /// # Errors
     ///

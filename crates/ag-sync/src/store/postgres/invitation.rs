@@ -10,6 +10,8 @@ use ag_sync_types::model::MemberRole;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool};
 
+use crate::domain::account::Account;
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::member::{
     self, Invitation, InvitationId, InviteContext, Member, Members, Received,
 };
@@ -75,6 +77,38 @@ pub(crate) async fn members(
         invitations,
         members,
     })
+}
+
+/// Returns the logins the members of the project whose row is `project` are
+/// known by: of the roster, of their tokens, of the claims they hold there,
+/// and of the tasks they created there, each login of a member once.
+pub(crate) async fn member_logins(
+    connection: &mut PgConnection,
+    project: i64,
+) -> Result<Vec<KnownLogin>, SyncError> {
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT k.github_id, k.login, max(k.seen_at_ms) FROM (SELECT id AS github_id, login, \
+         added_at_ms AS seen_at_ms FROM roster_members UNION ALL SELECT github_id, github_login \
+         COLLATE \"C\", created_at_ms FROM tokens UNION ALL SELECT github_id, github_login \
+         COLLATE \"C\", claimed_at_ms FROM claims WHERE project_id = $1 AND ended_at_ms IS NULL \
+         UNION ALL SELECT created_by_github_id, created_by COLLATE \"C\", created_at_ms FROM \
+         tasks WHERE project_id = $1) k JOIN project_members m ON m.project_id = $1 AND \
+         m.github_id = k.github_id GROUP BY k.github_id, k.login",
+    )
+    .bind(project)
+    .fetch_all(connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(github_id, github_login, seen_at_ms)| KnownLogin {
+            account: Account {
+                github_id: github_id.cast_unsigned(),
+                github_login,
+            },
+            seen_at_ms: seen_at_ms.cast_unsigned(),
+        })
+        .collect())
 }
 
 /// Returns the invitations of the project whose row is `project` pending

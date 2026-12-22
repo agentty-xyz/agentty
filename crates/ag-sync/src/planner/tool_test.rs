@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::{Kind, MAX_ANSWER_BYTES, Reader, answer, cut, definition};
 use crate::body::{CancelTask, CreateProject, CreateTask};
 use crate::clock::Clock;
+use crate::domain::block_wait::Named;
 use crate::domain::project::ProjectAccess;
 use crate::domain::review::{Outcome, Request};
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, octocat, own};
@@ -384,6 +385,7 @@ async fn get_task_names_why_a_task_is_blocked() -> TestResult {
             &octocat(),
             2,
             (Some("Waits for the vendor"), None),
+            Named::default(),
             None,
         )
         .await

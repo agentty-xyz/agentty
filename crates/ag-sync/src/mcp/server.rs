@@ -30,6 +30,7 @@ use super::tool::{
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
 use crate::domain::account::Account;
+use crate::domain::block_wait::Named;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::link::LinkChange;
 use crate::domain::project::{self, ProjectAccess, ProjectKey};
@@ -1050,6 +1051,11 @@ impl SyncMcp {
                 &caller.account,
                 arguments.number,
                 (Some(arguments.reason.as_str()), None),
+                Named {
+                    check_at: arguments.check_at.as_deref(),
+                    member: arguments.member.as_deref(),
+                    waits_on: arguments.waits_on.as_deref(),
+                },
                 arguments.session.as_deref(),
             )
             .await;
@@ -1065,6 +1071,7 @@ impl SyncMcp {
                 &caller.account,
                 arguments.number,
                 (None, arguments.note.as_deref()),
+                Named::default(),
                 arguments.session.as_deref(),
             )
             .await;

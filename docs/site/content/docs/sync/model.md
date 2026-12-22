@@ -47,8 +47,9 @@ canceling them included. Only the owner changes the project's repositories, sets
 [standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), and accepts
 or rejects [ideas](@/docs/sync/planner.md). Every read and write finds a project through
 the caller's membership, so a project the caller is not a member of does not exist for
-it and answers `404`. Removing a member releases every claim it holds and leaves its
-tasks, notes, and events as they were.
+it and answers `404`. Removing a member releases every claim it holds, turns each
+[wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks, notes,
+and events as they were.
 
 The server has no web pages and no invitations: the operator creates projects and adds
 members with [`sync-server project`](@/docs/sync/administration.md#sync-admin-projects).
@@ -254,8 +255,14 @@ A block also says what it waits on and when to look at it again:
 - A block written before waits existed reads as an `outside` wait with no `check_at`. A
   new reason, wait, or date replaces the old one and keeps when the task was first
   blocked. The `task_blocked` event names the wait and the date.
+- The member of a `person` wait is named by login, and is a current member of the
+  project whom Sync knows by that login: from the roster, from a token of theirs, or
+  from a task they filed or hold in the project. Naming anyone else is refused.
 - One member blocks at most 5<!--=PERSON_WAITS_PER_BLOCKER_RECIPIENT--> open tasks on
-  the same other member.
+  the same other member, counting each task for whoever blocked it last. Blocking on
+  oneself, as an agent does on its own user, has no such limit.
+- When a member leaves the project or is removed from it, each wait on them becomes an
+  `outside` wait with the same reason and date, and a `task_blocked` event says why.
 - When the `check_at` of a `date` wait passes, Sync unblocks the task by itself. The
   `task_unblocked` event says that the date passed, under the account that set the block
   and the session label `block date`. A block that was cleared or changed first is left
@@ -270,8 +277,8 @@ A block also says what it waits on and when to look at it again:
 - Each wait notice is checked again before it goes out. It ends without a call when the
   task was unblocked or closed, its wait changed, or the member left the project.
 
-These are the shared rules for a wait. `block_task` takes a reason alone, so every block
-it sets is an `outside` wait without a `check_at`, and no wait notice is sent.
+`block_task` sets the wait and its date, and `get_task` and `project_context` show both
+after the reason. Every block but a `date` one stays until `unblock_task` clears it.
 
 ### Checkpoints
 

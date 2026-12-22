@@ -5,6 +5,7 @@
 use ag_sync_types::block::Request;
 use ag_sync_types::model::{EventKind, Wait};
 
+use super::invitation_test::{invitation, invitation_id};
 use super::support_test::{
     Noticed, OWNER, STRANGER, TestResult, admin, cancellation, create_tasks, key, new_milestone,
     new_task, owned, project, seed,
@@ -38,6 +39,19 @@ fn notice(task: u64, check_at_ms: u64) -> WaitKey {
         check_at_ms,
         recipient_github_id: STRANGER,
     }
+}
+
+/// Makes [`STRANGER`] a member of the project `access` names, through the
+/// invitation numbered `number`.
+async fn admit_hubot(store: &dyn Store, access: &ProjectAccess, number: u64) -> TestResult {
+    store
+        .invite(access, invitation(number, STRANGER, 0)?)
+        .await?;
+    store
+        .accept_invitation(STRANGER, &invitation_id(number)?, TEST_NOW_MS)
+        .await?;
+
+    Ok(())
 }
 
 /// Blocks task `number` of the project `access` names as `admin` on
@@ -85,7 +99,8 @@ async fn record(
     store.insert_wait_notice(access, key, now_ms).await
 }
 
-/// Creates the project [`OTHER`] with its task 1 and returns it as its owner
+/// Creates the project [`OTHER`] with its task 1 and [`STRANGER`] as a member,
+/// and returns it as its owner
 /// asks for it.
 async fn seed_other(store: &dyn Store) -> TestResult<ProjectAccess> {
     let other = owned(OTHER, OWNER)?;
@@ -96,6 +111,7 @@ async fn seed_other(store: &dyn Store) -> TestResult<ProjectAccess> {
         .create_milestone(&other, new_milestone("Ship")?)
         .await?;
     store.create_task(&other, new_task("Elsewhere")?).await?;
+    admit_hubot(store, &other, 2).await?;
 
     Ok(other)
 }
@@ -120,6 +136,7 @@ pub(crate) async fn the_next_waits_are_the_dates_and_the_members_not_yet_told_by
 ) -> TestResult {
     // Arrange: a wait of each kind, a told member, and a closed task.
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(
         store,
         &["Date", "Person", "Vendor", "Told", "Closed", "Free"],
@@ -216,6 +233,7 @@ pub(crate) async fn a_block_that_was_cleared_or_changed_or_waits_for_no_date_is_
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(store, &["Cleared", "Moved", "Outside", "Person", "Closed"]).await?;
     let own = key()?;
     let date = TEST_NOW_MS + 100;
@@ -259,6 +277,7 @@ pub(crate) async fn a_wait_notice_is_recorded_once_per_task_and_date_whoever_it_
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(store, &["One", "Two"]).await?;
     let own = key()?;
     let to_owner = WaitKey {
@@ -299,6 +318,7 @@ pub(crate) async fn a_wait_notice_is_recorded_only_while_the_block_waits_on_the_
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(store, &["Free", "Member", "Date", "Closed"]).await?;
     let own = key()?;
     for number in [2, 4] {
@@ -340,6 +360,7 @@ pub(crate) async fn a_wait_notice_is_put_off_retried_and_ended_as_the_worker_dec
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(store, &["One"]).await?;
     let own = key()?;
     let changes = [
@@ -419,6 +440,7 @@ pub(crate) async fn the_sent_wait_notices_of_a_member_are_read_across_projects_l
 ) -> TestResult {
     // Arrange: sent at 200, 300, and 300, one to the owner, and one skipped.
     seed(store).await?;
+    admit_hubot(store, &key()?, 1).await?;
     create_tasks(store, &["One", "Two"]).await?;
     let own = key()?;
     let other = seed_other(store).await?;

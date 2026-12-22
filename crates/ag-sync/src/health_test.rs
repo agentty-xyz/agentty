@@ -9,6 +9,7 @@ use ag_sync_types::model::{MilestoneStatus, Parallel, TaskKind};
 use super::of;
 use crate::body::{CreateTask, RecordHumanInput};
 use crate::clock::Clock;
+use crate::domain::block_wait::Named;
 use crate::domain::refusal::SyncError;
 use crate::domain::task::Staleness;
 use crate::service::ParallelWork;
@@ -135,6 +136,7 @@ async fn a_block_raises_the_level_by_its_age_and_an_unblock_clears_it() -> TestR
             &octocat(),
             1,
             (Some("Waits on the vendor"), None),
+            Named::default(),
             None,
         )
         .await?;
@@ -149,7 +151,7 @@ async fn a_block_raises_the_level_by_its_age_and_an_unblock_clears_it() -> TestR
         .advance(HEALTH_BLOCK_ACT_MS - HEALTH_BLOCK_WATCH_MS);
     let act = service.context(project, "octocat").await?;
     service
-        .set_task_blocked(project, &octocat(), 1, (None, None), None)
+        .set_task_blocked(project, &octocat(), 1, (None, None), Named::default(), None)
         .await?;
     let cleared = service.context(project, "octocat").await?;
 

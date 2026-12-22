@@ -16,13 +16,13 @@ use ag_sync_types::limit::{
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
     OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
-    TaskSummary,
+    TaskSummary, Wait,
 };
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
-use ag_sync_types::time_box;
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
+use ag_sync_types::{block, time_box};
 
 use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
@@ -827,7 +827,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
             text,
             "Blocked since {}: {}",
             rfc3339(blocked.since_ms),
-            blocked.reason
+            block::describe(blocked)
         );
     }
     let _ = writeln!(
@@ -1025,17 +1025,16 @@ pub(crate) fn kind(detail: &TaskDetail) -> String {
     }
 }
 
-/// Returns the answer of `block_task`: the task's reason, as stored.
+/// Returns the answer of `block_task`: the task's reason, what it waits on,
+/// and when to check it again, as stored.
 pub(crate) fn blocked(task: &Task) -> String {
-    let reason = task
-        .blocked
-        .as_ref()
-        .map_or("", |blocked| blocked.reason.as_str());
+    let reason = task.blocked.as_ref().map_or_default(block::describe);
+    let next = match task.blocked.as_ref().map(|blocked| &blocked.waits_on) {
+        Some(Wait::Date) => "Sync unblocks it when that date comes",
+        _ => "Call unblock_task when it clears",
+    };
 
-    format!(
-        "#{} is blocked: {reason}. Call unblock_task when it clears.",
-        task.number
-    )
+    format!("#{} is blocked: {reason}. {next}.", task.number)
 }
 
 /// Returns the answer of `record_input`: the task and who gave the answer
@@ -2706,7 +2705,7 @@ fn task_line(task: &TaskSummary) -> String {
         );
     }
     if let Some(blocked) = &task.blocked {
-        let _ = write!(line, " (blocked: {})", blocked.reason);
+        let _ = write!(line, " (blocked: {})", block::describe(blocked));
     }
 
     line

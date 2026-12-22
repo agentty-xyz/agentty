@@ -29,6 +29,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::domain::account::Account;
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, Note};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::event::Subject;
@@ -2014,6 +2015,9 @@ impl Store for PostgresStore {
         task::check_open(&task)?;
         let change = request.decide(task.blocked.as_ref(), at_ms);
         if let Some(change) = &change {
+            if let Some(blocked) = &change.blocked {
+                ledger.check_wait(number, &blocked.waits_on, actor).await?;
+            }
             ledger.set_blocked(number, change.blocked.as_ref()).await?;
             ledger
                 .append(
@@ -2629,6 +2633,13 @@ impl Store for PostgresStore {
         invitation::members(&self.pool, project, now_ms).await
     }
 
+    async fn member_logins(&self, project: &ProjectAccess) -> Result<Vec<KnownLogin>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        invitation::member_logins(&mut read, stored.id).await
+    }
+
     async fn invite(
         &self,
         project: &ProjectAccess,
@@ -2687,6 +2698,19 @@ impl Store for PostgresStore {
                     actor,
                     None,
                     Some(departure.note(&login)),
+                    at_ms,
+                )
+                .await?;
+        }
+        for (number, change) in ledger.waits_ended_by(departing).await? {
+            ledger.set_blocked(number, change.blocked.as_ref()).await?;
+            ledger
+                .append(
+                    Subject::task(number),
+                    change.kind,
+                    actor,
+                    None,
+                    change.body,
                     at_ms,
                 )
                 .await?;

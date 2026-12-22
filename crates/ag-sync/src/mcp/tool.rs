@@ -1172,6 +1172,16 @@ pub(crate) struct EditKindArguments {
 /// Arguments of `block_task`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct BlockArguments {
+    /// When to look at the block again, at most 90 days ahead: a date, as
+    /// YYYY-MM-DD, which is the start of that day in UTC, or an RFC 3339
+    /// time. Required for `person` and `date`.
+    #[serde(default)]
+    pub(crate) check_at: Option<String>,
+    /// For `person` only, and required there: the login of the project
+    /// member who must act, who may be your own user. A person outside the
+    /// project is an `outside` wait named in the reason.
+    #[serde(default)]
+    pub(crate) member: Option<String>,
     /// The task's number.
     pub(crate) number: u64,
     /// What the task waits for that no session can do, such as a person's
@@ -1182,6 +1192,12 @@ pub(crate) struct BlockArguments {
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
+    /// What the task waits on: `person` when a member of the project must
+    /// act, such as review a pull request; `date` when only a day must come;
+    /// `outside`, the default, for any other event, such as a vendor's
+    /// answer. Never a task: add that one with `edit_task_dependencies`.
+    #[serde(default)]
+    pub(crate) waits_on: Option<String>,
 }
 
 /// Arguments of `unblock_task`.
@@ -1850,10 +1866,16 @@ fn correcting_tools() -> Vec<Tool> {
             BLOCK_TASK,
             "Block an open task that cannot move until something outside Sync happens, such as a \
              person's decision or access, with the reason, and call unblock_task when it clears. \
-             For work a session could do, create a task for it and depend on that instead. Keep \
-             the gate of an experiment or a change of direction blocked while a person decides. A \
-             block lists the task, with its reason, under \"Blocked\" in project_context, which a \
-             note never does. A block changes no claim. Works with or without a claim.",
+             When a member must act, such as the owner reviewing a pull request, pass \
+             waits_on=person, their login in member, and check_at, the date to look again; when \
+             only a day must come, waits_on=date and check_at, and Sync ends the block then. A \
+             call on a blocked task replaces its whole block, so repeat those arguments when only \
+             the reason changes. When it waits on another task, or on work a session could do, \
+             which you create a task for first, depend on that instead, with \
+             edit_task_dependencies. Keep the gate of an experiment or a change of direction \
+             blocked while a person decides. A block lists the task, with its reason, under \
+             \"Blocked\" in project_context, which a note never does. A block changes no claim. \
+             Works with or without a claim.",
             schema_for_type::<BlockArguments>(),
         ),
         writing(

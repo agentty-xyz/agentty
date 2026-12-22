@@ -2,18 +2,26 @@
 //! out of a claim, cleared by closing the task, and answered by the status
 //! and the roadmap.
 
+use std::collections::BTreeSet;
+
 use ag_sync_types::block::{Request, WaitInput};
 use ag_sync_types::model::{Actor, Blocked, EventKind, RoadmapScope, TaskLink, Wait};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits};
 
-use super::support_test::{TestResult, admin, at, cancellation, claim, create_tasks, key, seed};
+use super::invitation_test::{admit, as_member};
+use super::support_test::{
+    STRANGER, TestResult, admin, at, cancellation, claim, create_tasks, key, seed,
+};
+use super::token_test::new_token;
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::account::Account;
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::link::LinkChange;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskStatus};
-use crate::service::test_support::octocat;
-use crate::store::{StatusLimits, Store};
+use crate::service::test_support::{hubot, octocat};
+use crate::store::{Releaser, StatusLimits, Store};
 
 /// Blocks task `number` for `reason`, or unblocks it with `note` when there
 /// is no reason, as `admin` with the label `triage`, `offset_ms` after
@@ -491,6 +499,211 @@ pub(crate) async fn closing_a_task_clears_what_its_block_waits_on(store: &dyn St
         };
         assert_eq!((task.status, task.blocked), (closed, None), "#{number}");
     }
+
+    Ok(())
+}
+
+/// Blocks task `number` as `actor` on a review by `member`, to be checked
+/// `days` days after [`TEST_NOW_MS`], and returns whether it changed the
+/// task.
+async fn wait_on(
+    store: &dyn Store,
+    actor: &Account,
+    number: u64,
+    member: &Account,
+    days: u64,
+) -> Result<bool, SyncError> {
+    let request = Request::Block {
+        check_at_ms: Some(TEST_NOW_MS + days * DAY_MS),
+        reason: "the review".to_owned(),
+        wait: Wait::Person {
+            github_id: member.github_id,
+            github_login: member.github_login.clone(),
+        },
+    };
+    let (_, changed) = store
+        .set_task_blocked(&key()?, number, request, actor, None, TEST_NOW_MS)
+        .await?;
+
+    Ok(changed)
+}
+
+/// Returns whether `outcome` is the refusal of one more wait on a member.
+fn over_the_limit(outcome: &Result<bool, SyncError>) -> bool {
+    matches!(outcome, Err(SyncError::Refused(Refusal::LimitReached(_))))
+}
+
+pub(crate) async fn one_member_blocks_five_open_tasks_on_another_and_any_number_on_itself(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(
+        store,
+        &["One", "Two", "Three", "Four", "Five", "Six", "Seven"],
+    )
+    .await?;
+    admit(store, &[STRANGER], 1).await?;
+    let (owner, member) = (octocat(), hubot());
+    let shouted = Account {
+        github_login: "OCTOCAT".to_owned(),
+        ..octocat()
+    };
+    for number in 1..=5 {
+        wait_on(store, &owner, number, &member, 1).await?;
+    }
+    let before = store.changes(&key()?, 0, 200).await?.latest_seq;
+
+    // Act: the limit, then each way under it.
+    let sixth = wait_on(store, &owner, 6, &member, 1).await;
+    let in_another_case = wait_on(store, &shouted, 6, &member, 1).await;
+    let refused = store.changes(&key()?, 0, 200).await?.latest_seq;
+    let unblocked = block_of(store, 6).await?;
+    let moved = wait_on(store, &owner, 1, &member, 2).await;
+    let by_itself = wait_on(store, &member, 6, &member, 1).await;
+    let still_over = wait_on(store, &owner, 7, &member, 1).await;
+    let taken = wait_on(store, &member, 2, &member, 3).await;
+    let after_taken = wait_on(store, &owner, 7, &member, 1).await;
+    set(store, 6, (None, None), 0).await?;
+    let over_again = wait_on(store, &owner, 6, &member, 1).await;
+    store
+        .cancel_task(&key()?, 3, &cancellation(), &admin(), TEST_NOW_MS)
+        .await?;
+    let after_closing = wait_on(store, &owner, 6, &member, 1).await;
+
+    // Assert
+    assert!(over_the_limit(&sixth), "{sixth:?}");
+    assert!(over_the_limit(&in_another_case), "{in_another_case:?}");
+    assert_eq!(
+        (refused, unblocked),
+        (before, None),
+        "a refusal changes nothing"
+    );
+    assert!(moved?, "a task it blocks already is not one more");
+    assert!(by_itself?, "another blocker has a limit of its own");
+    assert!(
+        over_the_limit(&still_over),
+        "another's wait is not the owner's"
+    );
+    assert!(taken?);
+    assert!(
+        after_taken?,
+        "the wait belongs to the account that set it last"
+    );
+    assert!(over_the_limit(&over_again), "{over_again:?}");
+    assert!(after_closing?, "a closed task waits on nobody");
+
+    Ok(())
+}
+
+pub(crate) async fn a_wait_on_an_account_that_is_no_member_is_refused_and_changes_nothing(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["Review"]).await?;
+    let before = store.changes(&key()?, 0, 200).await?.latest_seq;
+
+    // Act
+    let outcome = wait_on(store, &octocat(), 1, &hubot(), 1).await;
+
+    // Assert
+    assert!(
+        matches!(&outcome, Err(SyncError::Refused(Refusal::Invalid(message)))
+            if message.starts_with("member must be the login of a current member")),
+        "{outcome:?}"
+    );
+    assert_eq!(block_of(store, 1).await?, None);
+    assert_eq!(store.changes(&key()?, 0, 200).await?.latest_seq, before);
+
+    Ok(())
+}
+
+pub(crate) async fn members_are_known_by_the_logins_of_the_roster_their_tokens_and_their_tasks(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: `octocat` created the tasks, `hubot` claims one, `alice` is
+    // on the roster, `mona` only has a token, and account 4242 did nothing.
+    // `bob` and `lisa`, who has a token, are no members.
+    seed(store).await?;
+    create_tasks(store, &["One", "Two"]).await?;
+    let mona = Account {
+        github_id: 4_243,
+        github_login: "mona".to_owned(),
+    };
+    let lisa = Account {
+        github_id: 4_244,
+        github_login: "lisa".to_owned(),
+    };
+    for (account, secret) in [(mona.clone(), "ags_m"), (lisa, "ags_l")] {
+        store
+            .create_token(new_token(account, "tok_1", secret, TEST_NOW_MS + 7)?)
+            .await?;
+    }
+    let alice = store.add_roster_member("alice", TEST_NOW_MS).await?;
+    store.add_roster_member("bob", TEST_NOW_MS).await?;
+    admit(store, &[STRANGER, alice.id, mona.github_id, 4_242], 1).await?;
+    store
+        .claim_task(
+            &as_member(STRANGER)?,
+            1,
+            claim(hubot(), "clm_1", at(5), false)?,
+        )
+        .await?;
+
+    // Act
+    let known = store.member_logins(&key()?).await?;
+    let outsider = store.member_logins(&as_member(77)?).await;
+    store
+        .release_task(
+            &key()?,
+            1,
+            Releaser::Holder {
+                note: None,
+                proof: SecretHash::of("clm_1"),
+            },
+            &hubot(),
+            TEST_NOW_MS + 6,
+        )
+        .await?;
+    let released = store.member_logins(&key()?).await?;
+    store
+        .remove_member(&key()?, STRANGER, &octocat(), TEST_NOW_MS)
+        .await?;
+    let without = store.member_logins(&key()?).await?;
+
+    // Assert
+    let logins = |known: Vec<KnownLogin>| -> BTreeSet<(u64, String, u64)> {
+        known
+            .into_iter()
+            .map(|known| {
+                (
+                    known.account.github_id,
+                    known.account.github_login,
+                    known.seen_at_ms - TEST_NOW_MS,
+                )
+            })
+            .collect()
+    };
+    let owner = (octocat().github_id, "octocat".to_owned(), 0);
+    let listed = (alice.id, "alice".to_owned(), 0);
+    let connected = (mona.github_id, "mona".to_owned(), 7);
+    assert_eq!(
+        logins(known),
+        BTreeSet::from([
+            owner.clone(),
+            (STRANGER, "hubot".to_owned(), 5),
+            listed.clone(),
+            connected.clone(),
+        ])
+    );
+    let rest = BTreeSet::from([owner, listed, connected]);
+    assert_eq!(logins(released), rest, "an ended claim names nobody");
+    assert_eq!(logins(without), rest);
+    assert!(matches!(
+        outsider,
+        Err(SyncError::Refused(Refusal::ProjectNotFound))
+    ));
 
     Ok(())
 }

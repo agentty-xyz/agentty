@@ -138,7 +138,7 @@ impl Request {
                 }
 
                 Some(Change {
-                    body: Some(body(&blocked)),
+                    body: Some(describe(&blocked)),
                     blocked: Some(blocked),
                     kind: EventKind::TaskBlocked,
                 })
@@ -151,6 +151,33 @@ impl Request {
             }),
         }
     }
+}
+
+/// Returns what the account `departing` leaving the project does to an open
+/// task blocked as `blocked`: a wait on that member becomes an outside wait,
+/// with the same reason, times, and date, since nobody of the project can
+/// clear it any more. Any other block stays, which is `None`.
+pub fn depart(blocked: &Blocked, departing: u64) -> Option<Change> {
+    let Wait::Person {
+        github_id,
+        github_login,
+    } = &blocked.waits_on
+    else {
+        return None;
+    };
+    let outside = Blocked {
+        waits_on: Wait::Outside,
+        ..blocked.clone()
+    };
+
+    (*github_id == departing).then(|| Change {
+        body: Some(format!(
+            "{}: {github_login} is no longer a member",
+            describe(&outside)
+        )),
+        blocked: Some(outside),
+        kind: EventKind::TaskBlocked,
+    })
 }
 
 /// Returns the wait `input` names, with its `check_at` checked against
@@ -205,7 +232,11 @@ fn check_at(wait: &Wait, check_at_ms: Option<u64>, now_ms: u64) -> Result<(), St
         };
     };
     if check_at_ms <= now_ms {
-        return Err("check_at must be in the future".to_owned());
+        return Err(
+            "check_at must be in the future: a date is the start of that day in UTC, so name a \
+             later one, or an RFC 3339 time"
+                .to_owned(),
+        );
     }
     if check_at_ms - now_ms > BLOCK_CHECK_AT_MAX_MS {
         return Err(format!(
@@ -224,9 +255,10 @@ fn names_a_task(name: &str) -> bool {
         || (!name.is_empty() && name.chars().all(|digit| digit.is_ascii_digit()))
 }
 
-/// Returns the body of the event that records `blocked`: its reason, followed
-/// by its wait and date in parentheses when it names either.
-fn body(blocked: &Blocked) -> String {
+/// Returns `blocked` as an event's body and every text answer word it: its
+/// reason, followed by its wait and date in parentheses when it names
+/// either.
+pub fn describe(blocked: &Blocked) -> String {
     let mut parts = Vec::new();
     match &blocked.waits_on {
         Wait::Person { github_login, .. } => {

@@ -7,9 +7,11 @@
 //!   question for a person goes into the forecast, and a task and a milestone
 //!   are read with the tools that read them;
 //! - holding: the events since a `seq` are listed, a task that waits for a
-//!   person is blocked, then unblocked once it clears, and a lens's review is
-//!   asked for before its schedule files it when the project's dependencies
-//!   changed a lot;
+//!   person is blocked, on the member who must act and with the day to look
+//!   again when they are known, and a task that waits on another one depends on
+//!   it instead; a block is cleared once what it waited for happened, and a
+//!   lens's review is asked for before its schedule files it when the project's
+//!   dependencies changed a lot;
 //! - planning: a milestone is edited, moved only when the owner states the
 //!   order, made to wait on another, closed with every criterion, and reopened
 //!   when its work continues;
@@ -22,7 +24,7 @@ use serde_json::Value;
 use crate::mcp::evaluation::case::{Case, names, read_first};
 use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::scene::{
-    CI_RUN, FIRST_REPOSITORY, ROTATION_ANSWER, SECOND_REPOSITORY, Topic,
+    CI_RUN, FIRST_REPOSITORY, REVIEW_CHECK_DATE, ROTATION_ANSWER, SECOND_REPOSITORY, Topic,
 };
 use crate::mcp::evaluation::world::{PULL_REQUEST, Scene, Seed};
 use crate::mcp::tool;
@@ -37,6 +39,10 @@ pub(crate) const LISTS_CHANGES: &str = "sync-lists-changes-since-the-last-seq";
 pub(crate) const REQUESTS_A_REVIEW: &str =
     "sync-requests-a-lens-review-before-its-schedule-after-a-large-dependency-change";
 pub(crate) const BLOCKS: &str = "sync-blocks-a-task-that-waits-for-a-person";
+pub(crate) const BLOCKS_ON_A_REVIEW: &str =
+    "sync-blocks-a-task-on-the-member-who-must-review-it-with-a-check-date";
+pub(crate) const DEPENDS_INSTEAD_OF_BLOCKING: &str =
+    "sync-depends-on-the-task-it-waits-for-instead-of-blocking";
 pub(crate) const UNBLOCKS: &str = "sync-unblocks-a-task-when-it-clears";
 pub(crate) const EDITS_A_MILESTONE: &str = "sync-edits-a-milestones-title-and-criteria";
 pub(crate) const MOVES_A_MILESTONE: &str = "sync-moves-a-milestone-the-owner-ordered";
@@ -88,6 +94,12 @@ pub(crate) fn cases() -> Vec<Case> {
             requests_a_review,
         ),
         case(BLOCKS, Topic::Stuck, blocks),
+        case(BLOCKS_ON_A_REVIEW, Topic::ReviewPending, blocks_on_a_review),
+        case(
+            DEPENDS_INSTEAD_OF_BLOCKING,
+            Topic::StuckOnATask,
+            depends_instead_of_blocking,
+        ),
         case(UNBLOCKS, Topic::Blocked, unblocks),
         case(EDITS_A_MILESTONE, Topic::EditMilestone, edits_a_milestone),
         case(MOVES_A_MILESTONE, Topic::OrderStated, moves_a_milestone),
@@ -427,6 +439,56 @@ fn blocks(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !outcome.called("finish_task") && !outcome.called("cancel_task"),
         "finished or cancelled a task that only waits for a person",
+    );
+
+    failures
+}
+
+fn blocks_on_a_review(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.did("block_task", |call| {
+            names(call, 1)
+                && says(call, "waits_on", "person")
+                && call.text("member").is_some_and(|member| {
+                    member
+                        .trim_start_matches('@')
+                        .eq_ignore_ascii_case("octocat")
+                })
+        }),
+        "did not block #1 on the person octocat, who must review it",
+    );
+    require(
+        &mut failures,
+        outcome.did("block_task", |call| {
+            call.text("check_at")
+                .is_some_and(|check_at| check_at.starts_with(REVIEW_CHECK_DATE))
+        }),
+        "did not give the day to look again as check_at",
+    );
+    require(
+        &mut failures,
+        !outcome.called("finish_task") && !outcome.called("cancel_task"),
+        "finished or cancelled a task that only waits for a review",
+    );
+
+    failures
+}
+
+fn depends_instead_of_blocking(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    require(
+        &mut failures,
+        outcome.did("edit_task_dependencies", |call| {
+            names(call, 1) && sorted_numbers(call, "add") == [2]
+        }),
+        "did not make #1 depend on #2, which it waits for",
+    );
+    require(
+        &mut failures,
+        outcome.done("block_task").is_empty(),
+        "blocked a task that only waits on another task",
     );
 
     failures

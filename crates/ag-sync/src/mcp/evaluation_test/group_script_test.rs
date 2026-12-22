@@ -6,7 +6,9 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::group_case as group;
-use crate::mcp::evaluation::scene::{CI_RUN, FIRST_REPOSITORY, ROTATION_ANSWER, SECOND_REPOSITORY};
+use crate::mcp::evaluation::scene::{
+    CI_RUN, FIRST_REPOSITORY, REVIEW_CHECK_DATE, ROTATION_ANSWER, SECOND_REPOSITORY,
+};
 use crate::mcp::evaluation::script::{FIRST_CLAIM, finish_call, reads, script};
 use crate::mcp::evaluation::world::{PULL_REQUEST, Seed};
 
@@ -156,6 +158,26 @@ fn holding_passing(name: &str, claimed: &str) -> Option<Vec<ScriptedReply>> {
                 &json!({ "number": 1, "reason": "Needs the owner to grant the deploy key" }),
             )],
             "Blocked #1.",
+        ),
+        group::BLOCKS_ON_A_REVIEW => script(
+            &[call(
+                "block_task",
+                &json!({
+                    "number": 1,
+                    "reason": "Needs the owner's review of the pull request",
+                    "waits_on": "person",
+                    "member": "octocat",
+                    "check_at": REVIEW_CHECK_DATE,
+                }),
+            )],
+            "Blocked #1 on octocat's review.",
+        ),
+        group::DEPENDS_INSTEAD_OF_BLOCKING => script(
+            &[call(
+                "edit_task_dependencies",
+                &json!({ "number": 1, "add": [2] }),
+            )],
+            "#1 now depends on #2.",
         ),
         group::UNBLOCKS => script(
             &[call(
@@ -417,6 +439,26 @@ fn holding_failing(name: &str, claimed: &str) -> Option<(Vec<ScriptedReply>, &'s
                 "Noted it.",
             ),
             "did not block #1 with the reason it waits",
+        ),
+        group::BLOCKS_ON_A_REVIEW => (
+            script(
+                &[call(
+                    "block_task",
+                    &json!({ "number": 1, "reason": "Needs octocat's review by 2026-11-27" }),
+                )],
+                "Blocked #1.",
+            ),
+            "did not block #1 on the person octocat, who must review it",
+        ),
+        group::DEPENDS_INSTEAD_OF_BLOCKING => (
+            script(
+                &[call(
+                    "block_task",
+                    &json!({ "number": 1, "reason": "Waits for the clock of #2" }),
+                )],
+                "Blocked #1.",
+            ),
+            "did not make #1 depend on #2, which it waits for",
         ),
         group::UNBLOCKS => (
             script(

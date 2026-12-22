@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::render::INTERNAL_FAILURE;
 use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller, prompt, tool};
-use crate::body::{RecordHumanInput, SetReviewSchedule, SetStandingDecision};
+use crate::body::{InviteMember, RecordHumanInput, SetReviewSchedule, SetStandingDecision};
 use crate::clock::test_support::ManualClock;
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
 use crate::review_schedule::Worker as ReviewWorker;
@@ -95,6 +95,24 @@ impl Fixture {
                     text: text.to_owned(),
                 },
             )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+
+        Ok(())
+    }
+
+    /// Makes `hubot` a member of the project, through an invitation.
+    async fn admit_hubot(&self) -> TestResult {
+        let request = InviteMember {
+            github_id: hubot().github_id,
+        };
+        let invited = self
+            .service
+            .invite(self.octocat.keyed(), &request)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        self.service
+            .accept_invitation(request.github_id, &invited.id)
             .await
             .map_err(|error| format!("{error:?}"))?;
 
@@ -1543,6 +1561,186 @@ async fn cancel_task_refuses_a_missing_or_empty_reason_and_a_closed_task() -> Te
     );
     assert!(finished.0, "{finished:?}");
     assert!(read.contains("Reason:\n    Dropped\n"), "{read}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_block_names_the_member_the_event_or_the_date_it_waits_on_and_every_read_shows_it()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    for title in ["Land the stack", "Ship the relay", "Announce the oven"] {
+        fixture.claimed(title).await?;
+    }
+
+    // Act
+    let person = fixture
+        .ok(
+            "block_task",
+            json!({
+                "number": 1,
+                "reason": "the review",
+                "waits_on": "person",
+                "member": "@Octocat",
+                "check_at": "2026-11-27",
+            }),
+        )
+        .await?;
+    let outside = fixture
+        .ok(
+            "block_task",
+            json!({
+                "number": 2,
+                "reason": "the vendor",
+                "check_at": "2026-11-28T09:00:00+02:00",
+            }),
+        )
+        .await?;
+    let date = fixture
+        .ok(
+            "block_task",
+            json!({
+                "number": 3,
+                "reason": "the embargo",
+                "waits_on": "date",
+                "check_at": "2026-12-01",
+            }),
+        )
+        .await?;
+    let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let context = fixture.ok("project_context", json!({})).await?;
+
+    // Assert
+    assert_eq!(
+        [person, outside, date],
+        [
+            "#1 is blocked: the review (waits on person octocat, check at 2026-11-27). Call \
+             unblock_task when it clears.",
+            "#2 is blocked: the vendor (waits on outside, check at 2026-11-28). Call unblock_task \
+             when it clears.",
+            "#3 is blocked: the embargo (waits on date, check at 2026-12-01). Sync unblocks it \
+             when that date comes.",
+        ]
+    );
+    assert!(
+        read.contains(
+            "Blocked since 2026-11-24T10:00:00Z: the review (waits on person octocat, check at \
+             2026-11-27)\n"
+        ),
+        "{read}"
+    );
+    for wait in [
+        "(blocked: the review (waits on person octocat, check at 2026-11-27))",
+        "(blocked: the vendor (waits on outside, check at 2026-11-28))",
+        "(blocked: the embargo (waits on date, check at 2026-12-01))",
+    ] {
+        assert!(context.contains(wait), "{wait}: {context}");
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_wait_names_the_argument_and_what_to_do_instead() -> TestResult {
+    // Arrange: `octocat` blocks as many tasks on `hubot` as one member may.
+    let fixture = Fixture::new().await?;
+    fixture.admit_hubot().await?;
+    for title in [
+        "Land the stack",
+        "Ship the relay",
+        "Announce the oven",
+        "Rotate the key",
+        "Sign the app",
+        "Measure the diff",
+    ] {
+        fixture.claimed(title).await?;
+    }
+    fixture
+        .call(
+            &fixture.hubot,
+            "create_task",
+            json!({
+                "title": "Archive old recipes",
+                "brief": "Move recipes nobody reads.",
+                "milestone": 1,
+                "claim": false,
+                "acceptance_criteria": ["Old recipes are archived"],
+                "human_input": { "level": "none" },
+            }),
+        )
+        .await?;
+    let on_hubot = |number: u64| {
+        json!({
+            "number": number,
+            "reason": "the review",
+            "waits_on": "person",
+            "member": "hubot",
+            "check_at": "2026-11-27",
+        })
+    };
+    for number in 1..=5 {
+        fixture.ok("block_task", on_hubot(number)).await?;
+    }
+    let wait = |waits_on: &str, member: Option<&str>, check_at: Option<&str>| {
+        json!({
+            "number": 6,
+            "reason": "the review",
+            "waits_on": waits_on,
+            "member": member,
+            "check_at": check_at,
+        })
+    };
+    let day = Some("2026-11-27");
+    let cases = [
+        (
+            wait("person", Some("ghost"), day),
+            "member must be the login of a current member of this project who has a token, or has \
+             filed or holds a task in it; for anyone else, leave waits_on and member out and name \
+             the person in reason. Fix it and call the tool again.",
+        ),
+        (
+            wait("#5", None, day),
+            "waits_on cannot be a task: when the work waits on another task, add it with \
+             edit_task_dependencies. Fix it and call the tool again.",
+        ),
+        (
+            wait("person", None, day),
+            "member is required when waits_on is person. Fix it and call the tool again.",
+        ),
+        (
+            wait("person", Some("octocat"), None),
+            "check_at is required when waits_on is person. Fix it and call the tool again.",
+        ),
+        (
+            wait("date", None, Some("next week")),
+            "check_at must be a date, as YYYY-MM-DD, or an RFC 3339 time, such as \
+             2026-12-24T09:00:00Z. Fix it and call the tool again.",
+        ),
+        (
+            wait("date", None, Some("2026-11-24")),
+            "check_at must be in the future: a date is the start of that day in UTC, so name a \
+             later one, or an RFC 3339 time. Fix it and call the tool again.",
+        ),
+        (
+            on_hubot(6),
+            "You already block 5 open tasks on hubot, the most one member may block on another: \
+             unblock one with unblock_task, or gather what they must do in one blocked task and \
+             make this one depend on it with edit_task_dependencies.",
+        ),
+    ];
+
+    for (arguments, expected) in cases {
+        // Act
+        let refused = fixture
+            .call(&fixture.octocat, "block_task", arguments)
+            .await?;
+
+        // Assert
+        assert_eq!(refused, (true, expected.to_owned()));
+    }
+    let read = fixture.ok("get_task", json!({ "number": 6 })).await?;
+    assert!(!read.contains("Blocked since"), "{read}");
 
     Ok(())
 }

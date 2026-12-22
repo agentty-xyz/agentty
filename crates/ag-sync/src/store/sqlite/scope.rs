@@ -1,7 +1,7 @@
 //! Which rows an operation reads: the projects, tokens, roster, and workers it
 //! concerns.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use sqlx::{Sqlite, Transaction};
 
@@ -47,6 +47,8 @@ enum Tokens {
     Account(u64),
     /// The token with the hash of its secret.
     Hash(SecretHash),
+    /// The tokens of the members of the projects the operation reads.
+    Members,
     /// None.
     None,
 }
@@ -142,6 +144,16 @@ impl Scope {
         }
     }
 
+    /// Returns this scope with the roster and the tokens of the projects'
+    /// members added, which name those members by login.
+    pub(super) fn with_member_logins(self) -> Self {
+        Self {
+            roster: true,
+            tokens: Tokens::Members,
+            ..self
+        }
+    }
+
     /// Returns this scope with the workers of the account `github_id`
     /// added, which a claim that names a worker is checked against.
     pub(super) fn with_workers(self, github_id: u64) -> Self {
@@ -205,6 +217,21 @@ impl Scope {
             Tokens::Hash(hash) => {
                 ledger::load_tokens(connection, ("hash", &Cell::Blob(hash.as_bytes().to_vec())))
                     .await?
+            }
+            Tokens::Members => {
+                let members: BTreeSet<u64> = state
+                    .projects
+                    .values()
+                    .flat_map(|ledger| ledger.members.keys().copied())
+                    .collect();
+                let mut tokens = HashMap::new();
+                for member in members {
+                    tokens.extend(
+                        ledger::load_tokens(connection, ("github_id", &Cell::int(member))).await?,
+                    );
+                }
+
+                tokens
             }
             Tokens::None => HashMap::default(),
         };

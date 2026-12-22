@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::block::{self, Change, Request as BlockRequest};
 use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{self as standing, sort};
@@ -17,8 +17,8 @@ use ag_sync_types::human_input::{self, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
-    DoneWork, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, RoadmapScope,
-    StandingDecision, TaskKind, TaskLink,
+    Blocked, DoneWork, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus,
+    RoadmapScope, StandingDecision, TaskKind, TaskLink, Wait,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{
@@ -31,6 +31,7 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
+use crate::domain::block_wait::{self, KnownLogin};
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange, Note};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::event::{Event, Subject};
@@ -1585,9 +1586,10 @@ impl Store for MemoryStore {
         task::check_open(&task)?;
         let change = request.decide(task.blocked.as_ref(), at_ms);
         if let Some(change) = &change {
-            for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
-                stored.blocked.clone_from(&change.blocked);
+            if let Some(blocked) = &change.blocked {
+                ledger.check_wait(number, &blocked.waits_on, actor)?;
             }
+            ledger.set_blocked(number, change.blocked.as_ref());
             ledger.append(
                 Subject::task(number),
                 change.kind,
@@ -2391,9 +2393,62 @@ impl Store for MemoryStore {
                 at_ms,
             );
         }
+        let waits: Vec<(u64, Change)> = ledger
+            .tasks
+            .iter()
+            .filter_map(|task| {
+                let change = block::depart(task.blocked.as_ref()?, departing)?;
+
+                Some((task.number, change))
+            })
+            .collect();
+        for (number, change) in waits {
+            ledger.set_blocked(number, change.blocked.as_ref());
+            ledger.append(
+                Subject::task(number),
+                change.kind,
+                actor,
+                None,
+                change.body,
+                at_ms,
+            );
+        }
         ledger.members.remove(&departing);
 
         Ok(departure)
+    }
+
+    async fn member_logins(&self, project: &ProjectAccess) -> Result<Vec<KnownLogin>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let listed = state.roster.values().map(|member| KnownLogin {
+            account: member.account(),
+            seen_at_ms: member.added_at_ms,
+        });
+        let connected = state.tokens.values().map(|token| KnownLogin {
+            account: token.account.clone(),
+            seen_at_ms: token.created_at_ms,
+        });
+        let holders = ledger.claims.values().map(|claim| KnownLogin {
+            account: claim.hold.account.clone(),
+            seen_at_ms: claim.hold.claimed_at_ms,
+        });
+        let creators = ledger.tasks.iter().filter_map(|task| {
+            Some(KnownLogin {
+                account: Account {
+                    github_id: task.created_by_github_id?,
+                    github_login: task.created_by.clone(),
+                },
+                seen_at_ms: task.created_at_ms,
+            })
+        });
+
+        Ok(listed
+            .chain(connected)
+            .chain(holders)
+            .chain(creators)
+            .filter(|known| ledger.role_of(known.account.github_id).is_some())
+            .collect())
     }
 
     async fn transfer_ownership(
@@ -2667,9 +2722,7 @@ impl Store for MemoryStore {
             .iter()
             .rfind(|event| event.task == Some(number) && event.kind == EventKind::TaskBlocked)
             .map_or(task.created_by, |event| event.actor.clone());
-        for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
-            stored.blocked.clone_from(&change.blocked);
-        }
+        ledger.set_blocked(number, change.blocked.as_ref());
         ledger.append_by(
             Subject::task(number),
             change.kind,
@@ -3377,6 +3430,47 @@ impl Ledger {
     /// Returns the role of the member `github_id`, if it is one.
     fn role_of(&self, github_id: u64) -> Option<MemberRole> {
         self.members.get(&github_id).map(|member| member.role)
+    }
+
+    /// Stores task `number` as `blocked`, or as not blocked.
+    fn set_blocked(&mut self, number: u64, blocked: Option<&Blocked>) {
+        for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.blocked = blocked.cloned();
+        }
+    }
+
+    /// Decides whether `actor` may block task `number` on `wait`, as
+    /// [`block_wait::check`] does.
+    fn check_wait(&self, number: u64, wait: &Wait, actor: &Account) -> Result<(), Refusal> {
+        let Wait::Person { github_id, .. } = wait else {
+            return Ok(());
+        };
+        let on_member = |blocked: &Blocked| matches!(&blocked.waits_on, Wait::Person { github_id: other, .. } if other == github_id);
+        let others = self
+            .tasks
+            .iter()
+            .filter(|task| task.number != number && task.blocked.as_ref().is_some_and(on_member))
+            .filter(|task| self.blocked_by(task.number, &actor.github_login))
+            .count();
+
+        block_wait::check(
+            wait,
+            actor,
+            block_wait::Standing {
+                is_member: self.role_of(*github_id).is_some(),
+                others: u64::try_from(others).unwrap_or(u64::MAX),
+            },
+        )
+    }
+
+    /// Returns whether the account whose login is `login` appended the
+    /// latest `task_blocked` event of task `number`.
+    fn blocked_by(&self, number: u64, login: &str) -> bool {
+        self.events
+            .iter()
+            .rev()
+            .find(|event| event.task == Some(number) && event.kind == EventKind::TaskBlocked)
+            .is_some_and(|event| roster::same_login(&event.actor, login))
     }
 
     /// Returns the links of task `number`, in the order they were added.
