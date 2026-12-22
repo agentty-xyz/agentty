@@ -782,6 +782,9 @@ pub struct SyncService {
     queries: Arc<Queries>,
     stale_after_ms: u64,
     store: Arc<dyn Store>,
+    /// Wakes the wait worker after a write; none until
+    /// [`Self::with_wait_wake`].
+    wait_wake: Option<Arc<Notify>>,
 }
 
 impl SyncService {
@@ -807,6 +810,7 @@ impl SyncService {
             queries: Arc::new(Queries::off(QUERY_TIME_LIMIT)),
             stale_after_ms,
             store,
+            wait_wake: None,
         }
     }
 
@@ -819,6 +823,15 @@ impl SyncService {
             notice_wake,
             ..self
         }
+    }
+
+    /// Returns the service waking the wait worker
+    /// ([`crate::wait_notices::Worker`]) through `wait_wake`, when there is
+    /// one, after each write an API or MCP endpoint makes. Each worker needs a
+    /// wake of its own: a wake reaches one of its waiters.
+    #[must_use]
+    pub fn with_wait_wake(self, wait_wake: Option<Arc<Notify>>) -> Self {
+        Self { wait_wake, ..self }
     }
 
     /// Returns the service whose idea answers name `planner_model`.
@@ -881,9 +894,10 @@ impl SyncService {
         }
     }
 
-    /// Wakes the question notifier, when there is one.
+    /// Wakes the question notifier and the wait worker, each when there is
+    /// one.
     pub fn wake_notices(&self) {
-        if let Some(wake) = &self.notice_wake {
+        for wake in self.notice_wake.iter().chain(&self.wait_wake) {
             wake.notify_one();
         }
     }

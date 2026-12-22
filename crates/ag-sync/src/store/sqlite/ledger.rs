@@ -20,7 +20,7 @@ use crate::domain::account::Account;
 use crate::domain::event::Event;
 use crate::domain::member::{Invitation, InvitationId, Member};
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey, WaitKey};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
@@ -323,6 +323,25 @@ static STALE_CLAIM_NOTICE: Table = Table {
     order: "task, quiet_since_ms, reminder",
 };
 
+/// A project's wait notices, one per task and date.
+static WAIT_NOTICE: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("task", Int),
+        ("check_at_ms", Int),
+        ("recipient", Int),
+        ("attempts", Int),
+        ("created_at_ms", Int),
+        ("due_at_ms", Int),
+        ("outcome", Text),
+        ("status", Text),
+        ("updated_at_ms", Int),
+    ],
+    key: 3,
+    name: "wait_notice",
+    order: "task, check_at_ms",
+};
+
 /// The live tokens, found by the hash of their secret.
 static TOKEN: Table = Table {
     columns: &[
@@ -488,6 +507,7 @@ pub(super) async fn load(
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
         stale_notices: stale_notices(&STALE_CLAIM_NOTICE.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
+        wait_notices: wait_notices(&WAIT_NOTICE.select(connection, own).await?)?,
     }))
 }
 
@@ -615,6 +635,9 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
     }
     for notice in ledger.stale_notices.values() {
         snapshot.insert(&STALE_CLAIM_NOTICE, stale_notice_row(project, notice));
+    }
+    for notice in ledger.wait_notices.values() {
+        snapshot.insert(&WAIT_NOTICE, wait_notice_row(project, notice));
     }
 
     Ok(())
@@ -1332,6 +1355,21 @@ fn stale_notice_row(project: &str, notice: &Notice<StaleKey>) -> Row {
         .int(notice.updated_at_ms)
 }
 
+/// Returns the row of the wait `notice` of the project `project`.
+fn wait_notice_row(project: &str, notice: &Notice<WaitKey>) -> Row {
+    Row::new()
+        .text(project)
+        .int(notice.key.task)
+        .int(notice.key.check_at_ms)
+        .int(notice.key.recipient_github_id)
+        .int(notice.attempts)
+        .int(notice.created_at_ms)
+        .int(notice.due_at_ms)
+        .opt_text(notice.outcome.map(notice::outcome_name))
+        .text(notice.status.as_str())
+        .int(notice.updated_at_ms)
+}
+
 /// Reads the stale-claim notices of a project.
 fn stale_notices(rows: &[Row]) -> Result<BTreeMap<StaleKey, Notice<StaleKey>>, SqliteError> {
     let mut stale = BTreeMap::new();
@@ -1365,6 +1403,36 @@ fn stale_notices(rows: &[Row]) -> Result<BTreeMap<StaleKey, Notice<StaleKey>>, S
     }
 
     Ok(stale)
+}
+
+/// Reads the wait notices of a project.
+fn wait_notices(rows: &[Row]) -> Result<BTreeMap<WaitKey, Notice<WaitKey>>, SqliteError> {
+    rows.iter()
+        .map(|row| {
+            let mut cells = after_project(row)?;
+            let key = WaitKey {
+                task: cells.int()?,
+                check_at_ms: cells.int()?,
+                recipient_github_id: cells.int()?,
+            };
+
+            Ok((
+                key,
+                Notice {
+                    attempts: cells.int()?,
+                    created_at_ms: cells.int()?,
+                    due_at_ms: cells.int()?,
+                    key,
+                    outcome: cells
+                        .opt_text()?
+                        .map(|name| notice::parse_outcome(&name).ok_or(SqliteError::Malformed))
+                        .transpose()?,
+                    status: NoticeStatus::parse(&cells.text()?).ok_or(SqliteError::Malformed)?,
+                    updated_at_ms: cells.int()?,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// Reads a worker and its key, the account and the lowercase of its name,

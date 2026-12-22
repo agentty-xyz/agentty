@@ -96,10 +96,10 @@ pub fn router(service: Arc<SyncService>, sign_in: Option<SignIn>) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
-/// Wakes the question notifier after a request that may have written and
-/// succeeded: any but a `GET` or `HEAD`, which includes every MCP call. The
-/// notifier reads what changed itself, so a call that wrote nothing costs it
-/// one read of the projects' latest events.
+/// Wakes the workers that send notices after a request that may have written
+/// and succeeded: any but a `GET` or `HEAD`, which includes every MCP call. The
+/// workers read what changed themselves, so a call that wrote nothing costs
+/// them a few reads, each of which loads every project on `SQLite`.
 async fn wake_notices_after_write(
     State(state): State<AppState>,
     request: Request,

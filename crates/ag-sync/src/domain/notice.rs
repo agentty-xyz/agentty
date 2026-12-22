@@ -92,6 +92,36 @@ impl StaleKey {
     }
 }
 
+/// What names a wait notice within its project: the task, the `check_at` of
+/// its block, and the member the block waits on. A store keeps one per task
+/// and date, whoever it tells; a date that moves is a new key.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct WaitKey {
+    /// The number of the blocked task.
+    pub task: u64,
+    /// The block's `check_at`, in Unix epoch milliseconds.
+    pub check_at_ms: u64,
+    /// The GitHub identifier of the member the block waits on, who is told.
+    pub recipient_github_id: u64,
+}
+
+impl WaitKey {
+    /// Returns the identifier of the notice in the project `project`: the hex
+    /// of a SHA-256 over the project, the task, the date, and the member, so
+    /// it is unique per notice and a delivery can send under it once.
+    pub fn id(&self, project: &ProjectKey) -> String {
+        let name = format!(
+            "sync/wait-notice/v1/{}/{}/{}/{}",
+            project.as_str(),
+            self.task,
+            self.check_at_ms,
+            self.recipient_github_id
+        );
+
+        hex::encode(SecretHash::of(&name).as_bytes())
+    }
+}
+
 /// Where a notice stands.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum NoticeStatus {
@@ -196,9 +226,26 @@ impl NoticeEnding {
     }
 }
 
+/// What becomes of a pending notice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticeChange {
+    /// It stays pending and is due at `due_at_ms`; no call was made.
+    Defer {
+        /// When it is due again.
+        due_at_ms: u64,
+    },
+    /// It ends.
+    End(NoticeEnding),
+    /// A call failed, and it is tried again at `due_at_ms`.
+    Retry {
+        /// When it is due again.
+        due_at_ms: u64,
+    },
+}
+
 /// A notice as the store keeps it, named by `Key`: a [`NoticeKey`] for a
 /// question, a [`ClosureKey`] for a milestone that closed, a [`StaleKey`] for a
-/// claim that went stale.
+/// claim that went stale, a [`WaitKey`] for a block that waits on a member.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Notice<Key = NoticeKey> {
     /// How many calls were made for it.
@@ -253,6 +300,26 @@ impl<Key: Copy> Notice<Key> {
             updated_at_ms: now_ms,
             ..*self
         })
+    }
+
+    /// Returns the pending notice put off at `now_ms` until `due_at_ms`
+    /// without an attempt, or `None` when it is no longer pending.
+    pub fn deferred(&self, due_at_ms: u64, now_ms: u64) -> Option<Self> {
+        (self.status == NoticeStatus::Pending).then_some(Self {
+            due_at_ms,
+            updated_at_ms: now_ms,
+            ..*self
+        })
+    }
+
+    /// Returns the pending notice as `change` leaves it at `now_ms`, or
+    /// `None` when it is no longer pending.
+    pub fn changed(&self, change: NoticeChange, now_ms: u64) -> Option<Self> {
+        match change {
+            NoticeChange::Defer { due_at_ms } => self.deferred(due_at_ms, now_ms),
+            NoticeChange::End(ending) => self.ended(ending, now_ms),
+            NoticeChange::Retry { due_at_ms } => self.rescheduled(due_at_ms, now_ms),
+        }
     }
 }
 

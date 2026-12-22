@@ -3,7 +3,7 @@
 use ag_sync_types::model::MemberRole;
 
 use crate::domain::member::Member;
-use crate::domain::notice::{ClosureKey, Notice, NoticeKey, StaleKey};
+use crate::domain::notice::{ClosureKey, Notice, NoticeKey, StaleKey, WaitKey};
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
 use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
@@ -15,7 +15,8 @@ use crate::store::contract::{
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, quota_test, repository_test, review_due_test,
     review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, spike_test,
-    stale_notice_test, status_test, task_test, token_test, work_test, work_time_test, worker_test,
+    stale_notice_test, status_test, task_test, token_test, wait_test, work_test, work_time_test,
+    worker_test,
 };
 use crate::store::memory::MemoryStore;
 
@@ -105,6 +106,21 @@ impl Noticed for MemoryStore {
             .get(project)
             .ok_or(Refusal::ProjectNotFound)?
             .stale_notices
+            .get(&key)
+            .copied())
+    }
+
+    async fn wait_notice(
+        &self,
+        project: &ProjectId,
+        key: WaitKey,
+    ) -> TestResult<Option<Notice<WaitKey>>> {
+        Ok(self
+            .state()
+            .projects
+            .get(project)
+            .ok_or(Refusal::ProjectNotFound)?
+            .wait_notices
             .get(&key)
             .copied())
     }

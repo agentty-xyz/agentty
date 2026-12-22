@@ -33,7 +33,7 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
@@ -44,6 +44,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::{NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -1291,6 +1292,70 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             reschedule_stale_notice(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError> {
+        delegate!(self, Scope::all(), Mode::Read, next_waits(limit))
+    }
+
+    async fn end_date_wait(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            end_date_wait(project, number, now_ms)
+        )
+    }
+
+    async fn insert_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            insert_wait_notice(project, key, now_ms)
+        )
+    }
+
+    async fn next_wait_notices(&self, limit: usize) -> Result<Vec<DueNotice<WaitKey>>, SyncError> {
+        delegate!(self, Scope::all(), Mode::Read, next_wait_notices(limit))
+    }
+
+    async fn change_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            change_wait_notice(project, key, change, now_ms)
+        )
+    }
+
+    async fn sent_wait_notices(
+        &self,
+        recipient_github_id: u64,
+        after_ms: u64,
+    ) -> Result<Vec<SentWait>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            sent_wait_notices(recipient_github_id, after_ms)
         )
     }
 

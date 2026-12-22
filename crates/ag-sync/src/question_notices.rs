@@ -573,7 +573,7 @@ impl Worker {
 
 /// Returns when the failed attempt number `attempts` of a notice is tried
 /// again, after `now_ms`, or `None` when it was the last attempt.
-fn retry_at(attempts: u64, now_ms: u64) -> Option<u64> {
+pub(crate) fn retry_at(attempts: u64, now_ms: u64) -> Option<u64> {
     (attempts < MAX_ATTEMPTS).then(|| now_ms + (BACKOFF_START_MS << (attempts - 1)))
 }
 

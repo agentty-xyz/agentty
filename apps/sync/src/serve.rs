@@ -1,9 +1,9 @@
 //! The service's runtime: [`run`] joins the store, the clock, the random
 //! source, the embedding model, the worker that fills embeddings, the planner
 //! and its worker when one is configured, the worker that files due reviews,
-//! the router, and the stop signals. A
-//! signal that arrives while the model loads stops the process at once, which
-//! loses nothing.
+//! the worker that acts on the blocks whose date passed, the router, and the
+//! stop signals. A signal that arrives while the model loads stops the process
+//! at once, which loses nothing.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,7 @@ use ag_sync::store::Store;
 use ag_sync::store::memory::MemoryStore;
 use ag_sync::store::postgres::PostgresStore;
 use ag_sync::store::sqlite::SqliteStore;
+use ag_sync::wait_notices::Worker as WaitWorker;
 use ag_sync::{BoxError, http};
 use axum::Router;
 use tokio::net::TcpListener;
@@ -60,6 +61,9 @@ const PLANNING_GRACE: Duration = Duration::from_secs(30);
 
 /// How long the review scheduler waits after a round the store interrupted.
 const REVIEW_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// How long the wait worker waits after a round the store interrupted.
+const WAIT_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// How long a stopping service waits for the requests in flight before it
 /// cuts them off.
@@ -174,6 +178,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     tracing::info!(address = %listener.local_addr()?, "sync-server listening");
     let wake = Arc::new(Notify::new());
     let queries = Arc::new(Queries::loading(QUERY_TIME_LIMIT));
+    let wait_wake = Arc::new(Notify::new());
     let planning = planner.map(|planner| (planner, Arc::new(Notify::new())));
     let mut service = SyncService::new(
         Arc::clone(&opened.store),
@@ -183,6 +188,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         Arc::clone(&wake),
     )
     .with_queries(Arc::clone(&queries))
+    .with_wait_wake(Some(Arc::clone(&wait_wake)))
     .with_planner_wake(planning.as_ref().map(|(_, wake)| Arc::clone(wake)));
     if let Some((planner, _)) = &planning {
         service = service.with_planner_model(planner.choice.to_string());
@@ -206,6 +212,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         )
         .run(),
     );
+    let waits = start_waits(Arc::clone(&opened.store), wait_wake);
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
     serve(
         listener,
@@ -218,6 +225,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     stop_task(worker).await;
     stop_task(Some(sweeper)).await;
     stop_task(Some(reviews)).await;
+    stop_task(Some(waits)).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;
     }
@@ -316,6 +324,15 @@ fn start_planning(
         )
         .run(),
     ))
+}
+
+/// Starts the worker that ends the blocks whose date passed, whenever `wake`
+/// is notified or a date comes, and returns its task. The server delivers no
+/// notice, so the ones for members end unsent.
+pub(crate) fn start_waits(store: Arc<dyn Store>, wake: Arc<Notify>) -> JoinHandle<()> {
+    tokio::spawn(
+        WaitWorker::new((store, Arc::new(SystemClock)), None, wake, WAIT_RETRY_AFTER).run(),
+    )
 }
 
 /// Starts what embeds tasks with `choice`, and returns its task, or none

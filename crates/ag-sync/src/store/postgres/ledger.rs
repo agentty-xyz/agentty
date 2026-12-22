@@ -29,7 +29,7 @@ use crate::domain::dependency::Cost;
 use crate::domain::event::Subject;
 use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, Milestone, MilestoneText};
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey, WaitKey};
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
@@ -374,6 +374,89 @@ impl Ledger {
         .await?;
 
         Ok(())
+    }
+
+    /// Inserts the pending wait notice `notice` unless its task and date have
+    /// a row, and returns whether it did.
+    pub(crate) async fn insert_wait_notice(
+        &mut self,
+        notice: &Notice<WaitKey>,
+    ) -> Result<bool, SyncError> {
+        let done = sqlx::query(
+            "INSERT INTO wait_notices (project_id, task_number, check_at_ms, recipient_github_id, \
+             status, attempts, due_at_ms, created_at_ms, updated_at_ms) VALUES ($1, $2, $3, $4, \
+             'pending', 0, $5, $6, $6) ON CONFLICT (project_id, task_number, check_at_ms) DO \
+             NOTHING",
+        )
+        .bind(self.project)
+        .bind(notice.key.task.cast_signed())
+        .bind(notice.key.check_at_ms.cast_signed())
+        .bind(notice.key.recipient_github_id.cast_signed())
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.created_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Returns the wait notice `key`, locking its row `FOR UPDATE`, if the
+    /// project has it.
+    pub(crate) async fn find_wait_notice(
+        &mut self,
+        key: WaitKey,
+    ) -> Result<Option<Notice<WaitKey>>, SyncError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            record::wait_notice_columns!(),
+            " FROM wait_notices n WHERE n.project_id = $1 AND n.task_number = $2 AND \
+             n.check_at_ms = $3 AND n.recipient_github_id = $4 FOR UPDATE"
+        ))
+        .bind(self.project)
+        .bind(bound(key.task))
+        .bind(bound(key.check_at_ms))
+        .bind(bound(key.recipient_github_id))
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+
+        row.as_ref().map(record::wait_notice_of).transpose()
+    }
+
+    /// Stores what `notice` changed: its status, outcome, attempts, due
+    /// time, and update time.
+    pub(crate) async fn store_wait_notice(
+        &mut self,
+        notice: &Notice<WaitKey>,
+    ) -> Result<(), SyncError> {
+        sqlx::query(
+            "UPDATE wait_notices SET status = $4, outcome = $5, attempts = $6, due_at_ms = $7, \
+             updated_at_ms = $8 WHERE project_id = $1 AND task_number = $2 AND check_at_ms = $3",
+        )
+        .bind(self.project)
+        .bind(notice.key.task.cast_signed())
+        .bind(notice.key.check_at_ms.cast_signed())
+        .bind(notice.status.as_str())
+        .bind(notice.outcome.map(notice::outcome_name))
+        .bind(notice.attempts.cast_signed())
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.updated_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Returns the login of the account that blocked task `number` last, if
+    /// the log says.
+    pub(crate) async fn blocked_by(&mut self, number: u64) -> Result<Option<String>, SyncError> {
+        Ok(sqlx::query_scalar(
+            "SELECT actor FROM events WHERE project_id = $1 AND task_number = $2 AND kind = \
+             'task_blocked' ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .fetch_optional(&mut *self.transaction)
+        .await?)
     }
 
     /// Closes the milestone of task `number`, which has just closed, when

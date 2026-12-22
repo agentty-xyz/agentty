@@ -1,6 +1,6 @@
 use crate::domain::notice::{
-    ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, outcome_name,
-    parse_outcome,
+    ClosureKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
+    outcome_name, parse_outcome,
 };
 use crate::domain::project::ProjectKey;
 use crate::notice::NoticeOutcome;
@@ -251,6 +251,76 @@ fn a_stale_claim_notice_is_named_by_task_quiet_and_whether_it_is_the_reminder() 
         ids.iter()
             .all(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
     );
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 6);
+}
+
+#[test]
+fn a_change_defers_retries_or_ends_a_pending_notice_and_no_other() {
+    // Arrange
+    let defer = NoticeChange::Defer { due_at_ms: 900 };
+    let retry = NoticeChange::Retry { due_at_ms: 800 };
+    let end = NoticeChange::End(NoticeEnding::Failed);
+
+    // Act
+    let changed = [defer, retry, end].map(|change| {
+        pending()
+            .changed(change, 710)
+            .expect("a pending notice changes")
+    });
+    let ended = [defer, retry, end].map(|change| changed[2].changed(change, 720));
+
+    // Assert
+    assert_eq!(
+        changed.map(|notice| (
+            notice.status,
+            notice.attempts,
+            notice.due_at_ms,
+            notice.updated_at_ms
+        )),
+        [
+            (NoticeStatus::Pending, 0, 900, 710),
+            (NoticeStatus::Pending, 1, 800, 710),
+            (NoticeStatus::Failed, 1, 700, 710),
+        ],
+        "putting a notice off counts no attempt"
+    );
+    assert_eq!(ended, [None; 3]);
+}
+
+#[test]
+fn a_wait_identifier_differs_by_project_task_date_and_member() {
+    // Arrange
+    let project = ProjectKey::parse("acme").expect("a key");
+    let other = ProjectKey::parse("oven").expect("a key");
+    let key = WaitKey {
+        task: 3,
+        check_at_ms: 40,
+        recipient_github_id: 7,
+    };
+
+    // Act
+    let mut ids = vec![
+        key.id(&project),
+        key.id(&other),
+        WaitKey { task: 4, ..key }.id(&project),
+        WaitKey {
+            check_at_ms: 41,
+            ..key
+        }
+        .id(&project),
+        WaitKey {
+            recipient_github_id: 8,
+            ..key
+        }
+        .id(&project),
+        KEY.id(&project),
+    ];
+
+    // Assert
+    assert_eq!(key.id(&project), key.id(&project));
+    assert!(ids.iter().all(|id| id.len() == 64));
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 6);

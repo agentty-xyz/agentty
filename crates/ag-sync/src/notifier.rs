@@ -1,8 +1,8 @@
 //! The notifier boundary: the calls that tell a task's creator that an
-//! unanswered question is about to stop the work, and a project's owner that
-//! Sync closed a milestone, and the account that holds a claim that went
-//! stale. The program that embeds
-//! Sync chooses the adapter, and none is built when it configures no
+//! unanswered question is about to stop the work, a project's owner that Sync
+//! closed a milestone, the account that holds a claim that it went stale, and a
+//! member that the date of a block that waits on them came. The program that
+//! embeds Sync chooses the adapter, and none is built when it configures no
 //! destination. A failure names what went wrong and never a credential, the
 //! answer, or any task text, because failures are logged.
 
@@ -11,7 +11,9 @@ use std::fmt::{self, Display, Formatter};
 
 use async_trait::async_trait;
 
-use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice};
+use crate::notice::{
+    MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice, WaitNotice,
+};
 
 /// A port that delivers the notices Sync sends.
 #[async_trait]
@@ -48,6 +50,21 @@ pub trait Notifier: Send + Sync {
         &self,
         notice: &StaleClaimNotice,
     ) -> Result<NoticeOutcome, NotifyFailure>;
+
+    /// Returns what the delivery did with `notice`, which tells a member that
+    /// the date of a block that waits on them came. It ends the notice. The
+    /// call can come again for a notice that was sent, from another process or
+    /// after a crash, so a delivery sends once per
+    /// [`WaitNotice::notice_id`]. One that does not send these answers
+    /// [`NoticeOutcome::Unconfigured`], as this default does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
+    /// was not answered with an outcome. Every failure is retried.
+    async fn send_wait(&self, _notice: &WaitNotice) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Unconfigured)
+    }
 }
 
 /// A call that ended no notice: it is tried again.

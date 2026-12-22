@@ -39,7 +39,7 @@ use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
 use crate::domain::event::Event;
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey, WaitKey};
 use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
@@ -1479,6 +1479,31 @@ pub(crate) fn stale_of(row: &PgRow) -> Result<Notice<StaleKey>, SyncError> {
     notice_state(row, key)
 }
 
+/// The columns of `wait_notices n` that [`wait_notice_of`] reads.
+macro_rules! wait_notice_columns {
+    () => {
+        "n.task_number, n.check_at_ms, n.recipient_github_id, n.status, n.outcome, n.attempts, \
+         n.due_at_ms, n.created_at_ms, n.updated_at_ms"
+    };
+}
+
+pub(crate) use wait_notice_columns;
+
+/// Returns the wait notice a row of [`wait_notice_columns`] holds. A status
+/// or an outcome no rule spells is undecodable.
+pub(crate) fn wait_notice_of(row: &PgRow) -> Result<Notice<WaitKey>, SyncError> {
+    let task: i64 = column(row, "task_number")?;
+    let check_at_ms: i64 = column(row, "check_at_ms")?;
+    let recipient_github_id: i64 = column(row, "recipient_github_id")?;
+    let key = WaitKey {
+        task: task.cast_unsigned(),
+        check_at_ms: check_at_ms.cast_unsigned(),
+        recipient_github_id: recipient_github_id.cast_unsigned(),
+    };
+
+    notice_state(row, key)
+}
+
 /// The columns of `question_notices n` that [`notice_of`] reads.
 macro_rules! notice_columns {
     () => {
@@ -1540,20 +1565,27 @@ where
 
 /// Returns the project a row of a [`projects`] statement holds.
 pub(crate) fn project_of(row: &PgRow) -> Result<Project, SyncError> {
-    let key: String = column(row, "key")?;
-    let owner: i64 = column(row, "owner_github_id")?;
     let created_at_ms: i64 = column(row, "created_at_ms")?;
     let created_by: i64 = column(row, "created_by_github_id")?;
 
     Ok(Project {
         created_by: created_by.cast_unsigned(),
         created_at_ms: created_at_ms.cast_unsigned(),
-        id: ProjectId {
-            key: ProjectKey::parse(&key).ok().ok_or_else(undecodable)?,
-            owner: owner.cast_unsigned(),
-        },
+        id: project_id_of(row)?,
         name: column(row, "name")?,
         repositories: column(row, "repositories")?,
+    })
+}
+
+/// Returns what names the project whose `key` and `owner_github_id` a row
+/// holds.
+pub(crate) fn project_id_of(row: &PgRow) -> Result<ProjectId, SyncError> {
+    let key: String = column(row, "key")?;
+    let owner: i64 = column(row, "owner_github_id")?;
+
+    Ok(ProjectId {
+        key: ProjectKey::parse(&key).ok().ok_or_else(undecodable)?,
+        owner: owner.cast_unsigned(),
     })
 }
 

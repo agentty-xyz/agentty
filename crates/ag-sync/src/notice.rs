@@ -1,10 +1,11 @@
 //! The bodies of the notices Sync sends and what their delivery came to: a
 //! question notice tells who must answer that an unanswered forecast is about
 //! to stop the work, a milestone-closed notice tells a project's owner
-//! that Sync closed a milestone because its last open task closed, and a
-//! stale-claim notice tells an account that a claim it holds went stale. Each
-//! carries the project, what it is about, and an identifier that a delivery
-//! can send under once.
+//! that Sync closed a milestone because its last open task closed, a
+//! stale-claim notice tells an account that a claim it holds went stale, and a
+//! wait notice tells a member that the date of a block that waits on them came.
+//! Each carries the project, what it is about, and an identifier that a
+//! delivery can send under once.
 
 use ag_sync_types::human_input::{Kind, Level, When};
 use ag_sync_types::model::MilestoneStatus;
@@ -18,8 +19,8 @@ pub struct NoticeProject {
     pub name: String,
 }
 
-/// The task a notice is about: the one whose forecast is the question, or
-/// whose claim went stale.
+/// The task a notice is about: the one whose forecast is the question, whose
+/// claim went stale, or whose block waits on a member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NoticeTask {
     /// The task's number.
@@ -127,6 +128,25 @@ pub struct StaleClaimNotice {
     /// How long a claim may be quiet before it is stale, in milliseconds.
     pub stale_after_ms: u64,
     /// The task whose claim is stale.
+    pub task: NoticeTask,
+}
+
+/// A block that waits on a member and whose date came: who is told, which task
+/// it is, and what it waits for. It is sent once per task and date.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WaitNotice {
+    /// The block's `check_at`, in Unix epoch milliseconds.
+    pub check_at_ms: u64,
+    /// The notice's identifier, unique per task, date, and member; a delivery
+    /// that sends under it sends nothing twice.
+    pub notice_id: String,
+    /// The project.
+    pub project: NoticeProject,
+    /// Why the task is blocked, one line.
+    pub reason: String,
+    /// The GitHub identifier of the member the block waits on, who is told.
+    pub recipient_github_id: u64,
+    /// The blocked task.
     pub task: NoticeTask,
 }
 

@@ -27,7 +27,7 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
@@ -38,6 +38,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::{NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -844,6 +845,50 @@ impl Store for FailingStore {
         _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn next_waits(&self, _limit: usize) -> Result<Vec<NextWait>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn end_date_wait(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn insert_wait_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: WaitKey,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn next_wait_notices(&self, _limit: usize) -> Result<Vec<DueNotice<WaitKey>>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_wait_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: WaitKey,
+        _change: NoticeChange,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn sent_wait_notices(
+        &self,
+        _recipient_github_id: u64,
+        _after_ms: u64,
+    ) -> Result<Vec<SentWait>, SyncError> {
         Err(unavailable())
     }
 

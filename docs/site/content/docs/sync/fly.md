@@ -105,7 +105,8 @@ What each part does:
   directory, which the `[mounts]` section replaces with the volume. The image already
   listens on `0.0.0.0:8788`, which `internal_port` names.
 - `auto_stop_machines = "off"` keeps the machine running. The server has background
-  workers for embeddings and the planner, and a stopped machine would run none of them.
+  workers for embeddings, the planner, due reviews, and blocks that wait on a date, and
+  a stopped machine would run none of them.
 - The check calls the [`/healthz` probe](@/docs/sync/mcp.md#sync-mcp-addresses), which
   answers `ok` without a credential. Fly.io marks the machine unhealthy when it fails.
 - The `[[vm]]` size is a starting point: a machine needs memory for the server and the
