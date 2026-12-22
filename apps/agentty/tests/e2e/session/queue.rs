@@ -518,7 +518,10 @@ async fn session_queue_chat_messages_during_in_progress_turn() -> E2eResult {
                         "Compact queued messages appear below the active status in order",
                     )
                     .press_key("ctrl+c")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["first queued"],
+                        &["second queued"],
+                    ))
                     .viewing_pause_ms(1000)
                     .capture_labeled(
                         "first_ctrl_c_pops_last_queued",
@@ -526,7 +529,10 @@ async fn session_queue_chat_messages_during_in_progress_turn() -> E2eResult {
                          running turn",
                     )
                     .press_key("ctrl+c")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["Working..."],
+                        &["first queued"],
+                    ))
                     .viewing_pause_ms(1000)
                     .capture_labeled(
                         "second_ctrl_c_pops_remaining_queued",

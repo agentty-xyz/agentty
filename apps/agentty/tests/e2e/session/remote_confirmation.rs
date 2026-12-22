@@ -187,6 +187,10 @@ async fn cancelling_the_remote_prompt_pushes_nothing() -> E2eResult {
                     .wait_for_stable_frame(300, 5000)
                     .capture_labeled("remote_prompt", "The prompt before the first publish")
                     .press_key("n")
+                    .step(common::wait_for_frame_text(
+                        &["Review-ready session shortcuts"],
+                        &[PROMPT_TITLE],
+                    ))
                     .wait_for_stable_frame(500, 5000)
             },
             move |frame, report| {

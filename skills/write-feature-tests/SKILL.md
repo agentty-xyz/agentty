@@ -96,6 +96,7 @@ async fn test_{name}() -> Result<(), Box<dyn std::error::Error>> {
                     .viewing_pause_ms(1500)
                     // Perform the feature interaction.
                     .press_key("a")
+                    .wait_for_text("expected text", 5000)
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled("label", "Description of captured state")
@@ -136,12 +137,13 @@ assertions when migrating to `FeatureTest`. `FeatureDemo` itself defaults to
 
 A stable-frame wait costs at least its full window. Before input or an assertion, wait
 for the content it depends on with `wait_for_text`, or with
-`common::wait_for_frame_text` in unpublished scenarios. Keep `wait_for_stable_frame`
-before captures that need a settled frame, for style-only changes, for checks that text
-stays absent, and where no deterministic content signal exists. Keys handled
-synchronously need no wait between them, except after `Esc`: wait for its effect so the
-next key is not read as an `Alt` chord. VHS replays `Step::eventually` as a sleep for
-its full timeout, so published scenarios avoid it.
+`common::wait_for_frame_text` in unpublished scenarios: on a loaded machine a stable
+frame can still be the one from before a key press. Keep `wait_for_stable_frame` before
+captures that need a settled frame, for style-only changes, for checks that text stays
+absent, and where no deterministic content signal exists. Keys handled synchronously
+need no wait between them, except after `Esc`: wait for its effect so the next key is
+not read as an `Alt` chord. VHS replays `Step::eventually` as a sleep for its full
+timeout, so published scenarios avoid it.
 
 ## Focused Validation
 

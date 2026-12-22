@@ -649,6 +649,10 @@ async fn test_pr_bypass_merge_confirmation() -> E2eResult {
                         "A bypass merge warns that it bypasses branch protections",
                     )
                     .press_key("n")
+                    .step(common::wait_for_frame_text(
+                        &[SESSION_COMPOSER_MARKER],
+                        &["Bypass Merge PR #42"],
+                    ))
                     .wait_for_stable_frame(300, 5000)
             },
             |frame, report| {
@@ -1152,6 +1156,7 @@ async fn test_merged_review_request_waits_for_manual_sync() -> E2eResult {
                     )
                     .compose(&common::open_selected_session_view())
                     .press_key("?")
+                    .wait_for_text("Show diff", 5000)
                     .wait_for_stable_frame(300, 5000)
                     .capture_labeled(
                         "merged_read_only_actions",

@@ -883,9 +883,11 @@ async fn session_creation_keeps_navigation_responsive() -> E2eResult {
                     .press_key("a")
                     .wait_for_text("Regular", 5000)
                     .press_key("Enter")
+                    .step(common::wait_for_prompt_composer())
                     // The nerpa greeting surfaces before it settles.
                     .wait_for_stable_frame(300, 5000)
                     .write_text("Typing while workspace prepares")
+                    .wait_for_text("Typing while workspace prepares", 5000)
                     .capture_labeled("creating", "Composer accepts input during setup")
                     .press_key("Tab")
                     .wait_for_text("q: sessions", 2000)
@@ -1265,6 +1267,9 @@ async fn session_creation_opens_prompt_mode() -> E2eResult {
                     .viewing_pause_ms(1500)
                     .capture_labeled("creation_selector", "Session creation selector")
                     .press_key("Enter")
+                    // A stable frame alone can still show the selector if the key
+                    // has not been handled yet; only the prompt shows its footer.
+                    .step(common::wait_for_prompt_composer())
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled("prompt_mode", "Prompt mode after choosing Regular")

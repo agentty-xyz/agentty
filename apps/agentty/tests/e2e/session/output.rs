@@ -843,6 +843,7 @@ async fn session_active_loader_uses_tachyonfx_glyph() -> E2eResult {
                     .compose(&common::wait_for_agentty_startup())
                     .compose(&common::switch_to_tab("Sessions"))
                     .press_key("Enter")
+                    .wait_for_text("Working...", 5000)
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled(
@@ -850,7 +851,10 @@ async fn session_active_loader_uses_tachyonfx_glyph() -> E2eResult {
                         "Active session view with Tachyonfx loader",
                     )
                     .press_key("g")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["Completed output line"],
+                        &["Working..."],
+                    ))
                     .capture_labeled(
                         "scrolled_transcript",
                         "Composer margin remains blank while reading earlier output",
@@ -916,7 +920,10 @@ async fn session_long_transcript_scrolls() -> E2eResult {
                     .wait_for_text("Transcript line 00", 5000)
                     .capture_labeled("oldest", "Oldest rows of a long transcript")
                     .press_key("Ctrl+d")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["Transcript line"],
+                        &["Transcript line 00"],
+                    ))
                     .capture_labeled("page_down", "Half-page scroll through cached rows")
                     .write_text("G")
                     .wait_for_text("Message 0255", 5000)
@@ -969,6 +976,7 @@ async fn session_output_scrollbar_is_visible() -> E2eResult {
                     .press_key("Enter")
                     .wait_for_text("Scrollable output (+", 5000)
                     .press_key("g")
+                    .wait_for_text("Transcript line 00", 5000)
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled(
@@ -976,6 +984,7 @@ async fn session_output_scrollbar_is_visible() -> E2eResult {
                         "Scrollbar thumb at the top of long session output",
                     )
                     .write_text("G")
+                    .wait_for_text("Transcript line 59", 5000)
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(1500)
                     .capture_labeled(

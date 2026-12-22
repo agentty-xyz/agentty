@@ -63,8 +63,7 @@ async fn session_fork_confirmation_creates_session_from_review_session() -> E2eR
                         "forked_session_chat_focus",
                         "Fork keeps chat navigation available",
                     )
-                    .press_key("q")
-                    .wait_for_stable_frame(300, 5000)
+                    .compose(&common::return_to_session_list())
                     .capture_labeled("session_list_after_fork", "Source and fork listed")
             },
             |frame, report| {
