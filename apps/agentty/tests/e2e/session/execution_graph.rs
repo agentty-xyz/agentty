@@ -1104,6 +1104,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","result":"{{\"answer\":\"Ba
                     .wait_for_text("saved-branches", 5000)
                     .press_key("e")
                     .write_text("Unsent graph guidance")
+                    .wait_for_text("Unsent graph guidance", 5000)
                     .compose(&turn.release())
                     .wait_for_stable_frame(500, 10000)
                     .capture_labeled("retained", "Background question preserves the graph draft")

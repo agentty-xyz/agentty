@@ -2472,7 +2472,7 @@ id = "skill-write-feature-tests"
 kind = "skill"
 source = "skills/write-feature-tests/SKILL.md"
 owner = "skills"
-sha256 = "f75ed86c7cf86817bca35c3d706cf146e9ca65ec52e8e326109cfe129c7ff375"
+sha256 = "38b3fa8e2f8230fb75a954fafa11a320c719b8a96bc6d4a3315cc32ef981436d"
 cases = [
     "skill-write-feature-tests-a-new-terminal-scenario-loads-it",
     "skill-write-feature-tests-a-scenario-waits-for-content-not-a-stable-frame",

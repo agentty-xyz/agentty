@@ -199,7 +199,7 @@ async fn test_trajectory_inspector() -> E2eResult {
                     .press_key("Esc")
                     .wait_for_text("h/l: fold", 3000)
                     .write_text("H")
-                    .wait_for_stable_frame(300, 3000)
+                    .step(common::wait_for_frame_text(&["Turn 2"], &["TOOL CALL"]))
                     .capture_labeled("collapsed_overview", "Every turn collapsed")
                     // Inspect the second turn, which reported zero reasoning.
                     .write_text("G")
