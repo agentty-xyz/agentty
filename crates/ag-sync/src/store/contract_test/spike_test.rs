@@ -15,6 +15,7 @@ use super::support_test::{
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
+use crate::domain::claim::Note;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Finished};
 use crate::domain::search::{Scope, SearchQuery};
@@ -312,7 +313,7 @@ async fn note(
             number,
             SecretHash::of(claim_id),
             account,
-            "Step".to_owned(),
+            Note::new("Step"),
             at_ms,
         )
         .await?;

@@ -6,16 +6,13 @@ use ag_sync_types::review::{Lens, Schedule};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 
-use super::database_test::database_test;
+use super::database_test::{CHECK_VIOLATION, database_test, sqlstate};
 use crate::domain::refusal::SyncError;
 use crate::service::test_support::octocat;
 use crate::store::Store;
 use crate::store::contract::support_test::{TestResult, key, new_task, seed};
 use crate::store::postgres::PostgresStore;
 use crate::store::postgres::store::MIGRATOR;
-
-/// The SQLSTATE of a check violation.
-const CHECK_VIOLATION: &str = "23514";
 
 /// The SQLSTATE of a foreign key violation.
 const FOREIGN_KEY_VIOLATION: &str = "23503";
@@ -32,19 +29,6 @@ fn insert(lens: &str) -> String {
          SELECT project_id, '{lens}', true, 14, false, 4, '', id, 'octocat', 5 FROM milestones \
          WHERE number = 1"
     )
-}
-
-/// Returns the SQLSTATE of `statement` run on `connection`, if it fails.
-async fn sqlstate(connection: &mut PgConnection, statement: &str) -> Option<String> {
-    sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
-        .execute(connection)
-        .await
-        .err()
-        .and_then(|error| {
-            error
-                .as_database_error()
-                .and_then(|database| database.code().map(|code| code.to_string()))
-        })
 }
 
 /// Creates the milestone 1 and task 1 of a project in a store of the database

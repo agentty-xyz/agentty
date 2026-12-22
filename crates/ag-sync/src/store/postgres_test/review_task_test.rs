@@ -3,16 +3,13 @@
 
 use ag_sync_types::model::TaskKind;
 use sqlx::postgres::PgConnectOptions;
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{Connection, PgConnection};
 
-use super::database_test::database_test;
+use super::database_test::{CHECK_VIOLATION, database_test, sqlstate};
 use crate::domain::refusal::SyncError;
 use crate::store::Store;
 use crate::store::contract::support_test::{TestResult, key, new_task, seed};
 use crate::store::postgres::PostgresStore;
-
-/// The SQLSTATE of a check violation.
-const CHECK_VIOLATION: &str = "23514";
 
 /// Creates task 1, a plain task, in a store of the database `options` names,
 /// and returns the store.
@@ -22,19 +19,6 @@ async fn filed(options: &PgConnectOptions) -> TestResult<PostgresStore> {
     store.create_task(&key()?, new_task("Plain")?).await?;
 
     Ok(store)
-}
-
-/// Returns the SQLSTATE of `statement` run on `connection`, if it fails.
-async fn sqlstate(connection: &mut PgConnection, statement: &str) -> Option<String> {
-    sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
-        .execute(connection)
-        .await
-        .err()
-        .and_then(|error| {
-            error
-                .as_database_error()
-                .and_then(|database| database.code().map(|code| code.to_string()))
-        })
 }
 
 database_test! {

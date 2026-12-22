@@ -19,7 +19,7 @@ use super::{
     TaskView,
 };
 use crate::domain::account::Account;
-use crate::domain::claim::ClaimRequest;
+use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -594,7 +594,7 @@ impl Store for FailingStore {
         _number: u64,
         _proof: SecretHash,
         _actor: &Account,
-        _note: String,
+        _note: Note,
         _at_ms: u64,
     ) -> Result<Noted, SyncError> {
         Err(unavailable())

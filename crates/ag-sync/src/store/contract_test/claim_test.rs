@@ -1,17 +1,19 @@
 //! Claims, takeovers, notes, finishing, and releasing.
 
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::model::{EventKind, TaskState};
+use ag_sync_types::model::{EventKind, RoadmapScope, TaskState};
+use ag_sync_types::roadmap::{OpenRead, RoadmapLimits};
 
 use super::support_test::{
     TestResult, admin, at, cancellation, claim, create_tasks, hold_first_task, key, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::{HeldChange, Note};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskStatus};
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
-use crate::store::{Releaser, Store};
+use crate::store::{Releaser, StatusLimits, Store};
 
 pub(crate) async fn a_fresh_claim_holds_the_task_and_replaces_nothing(
     store: &dyn Store,
@@ -66,7 +68,7 @@ pub(crate) async fn another_claim_is_refused_until_a_stale_takeover_with_a_decis
             1,
             SecretHash::of("clm_1"),
             &octocat(),
-            "Still here".to_owned(),
+            Note::new("Still here"),
             later.now_ms,
         )
         .await;
@@ -216,7 +218,7 @@ pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
             1,
             SecretHash::of("clm_1"),
             &hubot(),
-            "Halfway".to_owned(),
+            Note::new("Halfway"),
             noted_at,
         )
         .await?;
@@ -226,7 +228,7 @@ pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
             1,
             SecretHash::of("clm_x"),
             &octocat(),
-            "Nope".to_owned(),
+            Note::new("Nope"),
             noted_at,
         )
         .await;
@@ -236,7 +238,7 @@ pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
             2,
             SecretHash::of("clm_1"),
             &octocat(),
-            "Nope".to_owned(),
+            Note::new("Nope"),
             noted_at,
         )
         .await;
@@ -414,6 +416,149 @@ pub(crate) async fn an_administrator_releases_any_live_claim(store: &dyn Store) 
         ),
         (EventKind::ClaimReleased, "admin", None, None)
     );
+
+    Ok(())
+}
+
+/// Adds a note to task 1 with the claim `claim_id` that changes until when
+/// the claim is marked held as `held` says, `offset_ms` after
+/// [`TEST_NOW_MS`].
+async fn mark(
+    store: &dyn Store,
+    claim_id: &str,
+    held: HeldChange,
+    offset_ms: u64,
+) -> Result<(), SyncError> {
+    let note = Note {
+        held,
+        ..Note::new("Waits for the review")
+    };
+    store
+        .add_note(
+            &key()?,
+            1,
+            SecretHash::of(claim_id),
+            &octocat(),
+            note,
+            TEST_NOW_MS + offset_ms,
+        )
+        .await?;
+
+    Ok(())
+}
+
+/// Returns whether task 1 is held, and until when its claim is marked so.
+async fn held_until(store: &dyn Store) -> TestResult<Option<Option<u64>>> {
+    let entry = store.task(&key()?, 1, None).await?.entry;
+
+    Ok(entry.hold.map(|hold| hold.held_until_ms))
+}
+
+pub(crate) async fn a_note_marks_its_claim_held_and_a_later_one_keeps_moves_or_clears_the_mark(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let until_ms = TEST_NOW_MS + 5 * STALE_AFTER_MS;
+
+    // Act
+    let unmarked = held_until(store).await?;
+    mark(store, "clm_1", HeldChange::Until(until_ms), 1).await?;
+    let marked = held_until(store).await?;
+    let status = store.status(&key()?, StatusLimits::ANSWER, at(1)).await?;
+    let roadmap = store
+        .roadmap(
+            &key()?,
+            RoadmapScope::All,
+            None,
+            RoadmapLimits::ANSWER,
+            at(1),
+        )
+        .await?;
+    mark(store, "clm_1", HeldChange::Keep, 2).await?;
+    store
+        .report_activity(&key()?, 1, SecretHash::of("clm_1"), TEST_NOW_MS + 3)
+        .await?;
+    let kept = held_until(store).await?;
+    let refused = mark(store, "clm_x", HeldChange::Clear, 4).await;
+    let after_refusal = held_until(store).await?;
+    mark(store, "clm_1", HeldChange::Until(until_ms + 1), 5).await?;
+    let moved = held_until(store).await?;
+    mark(store, "clm_1", HeldChange::Clear, 6).await?;
+    let cleared = held_until(store).await?;
+
+    // Assert
+    assert_eq!(unmarked, Some(None));
+    assert_eq!(marked, Some(Some(until_ms)));
+    let listed: Vec<Option<u64>> = status
+        .active
+        .iter()
+        .filter_map(|entry| entry.hold.as_ref())
+        .map(|hold| hold.held_until_ms)
+        .collect();
+    assert_eq!(listed, [Some(until_ms)]);
+    let OpenRead::Tasks(open) = roadmap.open else {
+        return Err(SyncError::Internal("the open tasks were counted".into()));
+    };
+    let holders: Vec<Option<u64>> = open
+        .into_iter()
+        .filter_map(|task| task.holder)
+        .map(|holder| holder.held_until_ms)
+        .collect();
+    assert_eq!(holders, [Some(until_ms)]);
+    assert_eq!(kept, marked, "a note or a report without a mark keeps it");
+    assert!(matches!(
+        refused,
+        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+    ));
+    assert_eq!(after_refusal, marked);
+    assert_eq!(moved, Some(Some(until_ms + 1)));
+    assert_eq!(cleared, Some(None));
+
+    Ok(())
+}
+
+pub(crate) async fn a_release_and_a_takeover_drop_the_time_a_claim_was_held_until(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    hold_first_task(store).await?;
+    let until_ms = TEST_NOW_MS + 5 * STALE_AFTER_MS;
+
+    // Act
+    mark(store, "clm_1", HeldChange::Until(until_ms), 1).await?;
+    let taken = store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_2", at(2), true)?)
+        .await?;
+    let after_takeover = held_until(store).await?;
+    mark(store, "clm_2", HeldChange::Until(until_ms), 3).await?;
+    store
+        .release_task(
+            &key()?,
+            1,
+            Releaser::Holder {
+                note: None,
+                proof: SecretHash::of("clm_2"),
+            },
+            &octocat(),
+            TEST_NOW_MS + 4,
+        )
+        .await?;
+    let after_release = held_until(store).await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_3", at(5), false)?)
+        .await?;
+    let claimed_again = held_until(store).await?;
+
+    // Assert
+    assert_eq!(
+        taken.replaced.map(|hold| hold.held_until_ms),
+        Some(Some(until_ms)),
+        "the takeover answers the claim it ended as it was"
+    );
+    assert_eq!(after_takeover, Some(None));
+    assert_eq!(after_release, None);
+    assert_eq!(claimed_again, Some(None));
 
     Ok(())
 }

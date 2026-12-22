@@ -8,6 +8,7 @@ use super::support_test::{
     new_milestone, new_task, owned, project, seed, seed_project,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::milestone::MilestoneEdit;
 use crate::domain::onboarding;
 use crate::domain::project::{Project, ProjectKey};
@@ -291,7 +292,7 @@ pub(crate) async fn every_method_refuses_an_unknown_or_another_accounts_project(
                     1,
                     SecretHash::of("clm"),
                     &octocat(),
-                    "Note".to_owned(),
+                    Note::new("Note"),
                     TEST_NOW_MS,
                 )
                 .await

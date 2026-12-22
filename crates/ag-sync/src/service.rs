@@ -47,7 +47,7 @@ use crate::body::{
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
-use crate::domain::claim::{self, ClaimRequest};
+use crate::domain::claim::{self, ClaimRequest, Note};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
@@ -4069,7 +4069,7 @@ impl SyncService {
                 number,
                 claim_proof(claim_id),
                 caller,
-                note,
+                Note::new(note),
                 self.clock.now_ms(),
             )
             .await?;

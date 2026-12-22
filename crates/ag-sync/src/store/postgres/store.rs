@@ -29,7 +29,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::domain::account::Account;
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
+use crate::domain::claim::{self, ClaimDecision, ClaimRequest, Note};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::event::Subject;
 use crate::domain::funnel::Window;
@@ -2290,19 +2290,20 @@ impl Store for PostgresStore {
         number: u64,
         proof: SecretHash,
         actor: &Account,
-        note: String,
+        note: Note,
         at_ms: u64,
     ) -> Result<Noted, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let session = ledger.proven_session(number, &proof).await?;
         ledger.touch_claim(number, at_ms).await?;
+        ledger.mark_held(number, note.held).await?;
         let seq = ledger
             .append(
                 Subject::task(number),
                 EventKind::NoteAdded,
                 actor,
                 session,
-                Some(note),
+                Some(note.text),
                 at_ms,
             )
             .await?;

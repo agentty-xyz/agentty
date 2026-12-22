@@ -11,6 +11,7 @@ use super::support_test::{
     Joinable, STRANGER, TestResult, admin, at, claim, create_tasks, key, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Reviewed};
@@ -547,7 +548,7 @@ async fn note(store: &dyn Store, at_ms: u64) -> TestResult<Option<Passed>> {
             2,
             SecretHash::of("clm_2"),
             &hubot(),
-            "Step".to_owned(),
+            Note::new("Step"),
             at_ms,
         )
         .await?;

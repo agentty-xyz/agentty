@@ -3,7 +3,7 @@
 //! and the roadmap.
 
 use ag_sync_types::block::{Request, WaitInput};
-use ag_sync_types::model::{Blocked, EventKind, RoadmapScope, TaskLink, Wait};
+use ag_sync_types::model::{Actor, Blocked, EventKind, RoadmapScope, TaskLink, Wait};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits};
 
 use super::support_test::{TestResult, admin, at, cancellation, claim, create_tasks, key, seed};
@@ -275,6 +275,222 @@ pub(crate) async fn the_status_and_the_roadmap_answer_blocked_tasks(
             (4, None, None),
         ]
     );
+
+    Ok(())
+}
+
+/// A day, in milliseconds.
+const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+
+/// Blocks task `number` for `reason` as `admin` on the wait named
+/// `waits_on`, which for `person` is `octocat`, to be checked `check_in_ms`
+/// after [`TEST_NOW_MS`], and returns the block the store answered.
+async fn wait(
+    store: &dyn Store,
+    number: u64,
+    reason: &str,
+    waits_on: &str,
+    check_in_ms: Option<u64>,
+) -> TestResult<Option<Blocked>> {
+    let member = Actor {
+        github_id: octocat().github_id,
+        github_login: octocat().github_login,
+    };
+    let input = WaitInput {
+        check_at_ms: check_in_ms.map(|check_in_ms| TEST_NOW_MS + check_in_ms),
+        member: (waits_on == "person").then_some(&member),
+        waits_on: Some(waits_on),
+    };
+    let request =
+        Request::new(Some(reason), None, &input, TEST_NOW_MS).map_err(Refusal::Invalid)?;
+    let (entry, _) = store
+        .set_task_blocked(&key()?, number, request, &admin(), None, TEST_NOW_MS)
+        .await?;
+
+    Ok(entry.task.blocked)
+}
+
+/// Returns the wait on `octocat`.
+fn on_octocat() -> Wait {
+    Wait::Person {
+        github_id: octocat().github_id,
+        github_login: octocat().github_login,
+    }
+}
+
+pub(crate) async fn a_block_keeps_its_wait_and_check_date_and_every_read_answers_them(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["Review", "Embargo", "Vendor", "Answer"]).await?;
+    store
+        .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
+        .await?;
+    let expected = |reason: &str, waits_on: Wait, check_in_ms: Option<u64>| Blocked {
+        check_at_ms: check_in_ms.map(|check_in_ms| TEST_NOW_MS + check_in_ms),
+        waits_on,
+        ..blocked(reason, 0)
+    };
+    let blocks = [
+        expected("the review", on_octocat(), Some(DAY_MS)),
+        expected("the embargo", Wait::Date, Some(2 * DAY_MS)),
+        expected("the vendor", Wait::Outside, Some(3 * DAY_MS)),
+        expected("an answer", Wait::Outside, None),
+    ];
+
+    // Act
+    let answered = [
+        wait(store, 1, "the review", "person", Some(DAY_MS)).await?,
+        wait(store, 2, "the embargo", "date", Some(2 * DAY_MS)).await?,
+        wait(store, 3, "the vendor", "outside", Some(3 * DAY_MS)).await?,
+        wait(store, 4, "an answer", "outside", None).await?,
+    ];
+    let mut read = Vec::new();
+    for number in 1..=4 {
+        read.push(block_of(store, number).await?);
+    }
+    let status = store.status(&key()?, StatusLimits::ANSWER, at(0)).await?;
+    let roadmap = store
+        .roadmap(
+            &key()?,
+            RoadmapScope::All,
+            None,
+            RoadmapLimits::ANSWER,
+            at(0),
+        )
+        .await?;
+
+    // Assert
+    let blocks = blocks.map(Some);
+    assert_eq!(answered, blocks);
+    assert_eq!(read, blocks);
+    let listed: Vec<Option<Blocked>> = status
+        .blocked
+        .iter()
+        .map(|entry| entry.task.blocked.clone())
+        .collect();
+    assert_eq!(listed, blocks);
+    let held: Vec<Option<Blocked>> = status
+        .active
+        .iter()
+        .map(|entry| entry.task.blocked.clone())
+        .collect();
+    assert_eq!(held, blocks[..1]);
+    let OpenRead::Tasks(open) = roadmap.open else {
+        return Err(SyncError::Internal("the open tasks were counted".into()));
+    };
+    let open: Vec<Option<Blocked>> = open.into_iter().map(|task| task.blocked).collect();
+    assert_eq!(open, blocks);
+
+    Ok(())
+}
+
+pub(crate) async fn another_wait_replaces_the_one_before_and_unblocking_clears_it(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange
+    seed(store).await?;
+    create_tasks(store, &["Review"]).await?;
+
+    // Act
+    let mut read = Vec::new();
+    for (waits_on, check_in_ms) in [
+        ("person", Some(DAY_MS)),
+        ("person", Some(2 * DAY_MS)),
+        ("date", Some(2 * DAY_MS)),
+        ("person", Some(DAY_MS)),
+        ("outside", None),
+        ("date", Some(DAY_MS)),
+    ] {
+        wait(store, 1, "the review", waits_on, check_in_ms).await?;
+        read.push(
+            block_of(store, 1)
+                .await?
+                .map(|blocked| (blocked.waits_on, blocked.check_at_ms)),
+        );
+    }
+    let unblocked = set(store, 1, (None, None), 10).await?;
+    let cleared = block_of(store, 1).await?;
+    set(store, 1, (Some("the review"), None), 20).await?;
+    let again = block_of(store, 1).await?;
+
+    // Assert
+    let (day, two_days) = (Some(TEST_NOW_MS + DAY_MS), Some(TEST_NOW_MS + 2 * DAY_MS));
+    assert_eq!(
+        read,
+        [
+            Some((on_octocat(), day)),
+            Some((on_octocat(), two_days)),
+            Some((Wait::Date, two_days)),
+            Some((on_octocat(), day)),
+            Some((Wait::Outside, None)),
+            Some((Wait::Date, day)),
+        ]
+    );
+    assert!(unblocked);
+    assert_eq!(cleared, None);
+    assert_eq!(
+        again,
+        Some(blocked("the review", 20)),
+        "a later block keeps nothing of the wait before it"
+    );
+
+    Ok(())
+}
+
+pub(crate) async fn closing_a_task_clears_what_its_block_waits_on(store: &dyn Store) -> TestResult {
+    // Arrange: a task to finish and one to cancel for each wait.
+    seed(store).await?;
+    create_tasks(store, &["One", "Two", "Three", "Four", "Five", "Six"]).await?;
+    for (number, waits_on) in [
+        (1, "person"),
+        (2, "person"),
+        (3, "date"),
+        (4, "date"),
+        (5, "outside"),
+        (6, "outside"),
+    ] {
+        wait(store, number, "a wait", waits_on, Some(DAY_MS)).await?;
+    }
+
+    // Act
+    for number in [1, 3, 5] {
+        let claim_id = format!("clm_{number}");
+        store
+            .claim_task(&key()?, number, claim(octocat(), &claim_id, at(0), false)?)
+            .await?;
+        store
+            .finish_task(
+                &key()?,
+                number,
+                SecretHash::of(&claim_id),
+                &octocat(),
+                Finish::new("Done", None)?,
+                TEST_NOW_MS + 10,
+            )
+            .await?;
+        store
+            .cancel_task(
+                &key()?,
+                number + 1,
+                &cancellation(),
+                &admin(),
+                TEST_NOW_MS + 10,
+            )
+            .await?;
+    }
+
+    // Assert
+    for number in 1..=6 {
+        let task = store.task(&key()?, number, None).await?.entry.task;
+        let closed = if number % 2 == 1 {
+            TaskStatus::Done
+        } else {
+            TaskStatus::Canceled
+        };
+        assert_eq!((task.status, task.blocked), (closed, None), "#{number}");
+    }
 
     Ok(())
 }

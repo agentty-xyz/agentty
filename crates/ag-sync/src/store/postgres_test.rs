@@ -6,6 +6,8 @@
 mod adapter_test;
 #[path = "postgres_test/applied_test.rs"]
 mod applied_test;
+#[path = "postgres_test/block_wait_test.rs"]
+mod block_wait_test;
 #[path = "postgres_test/contract_test.rs"]
 mod contract_test;
 #[path = "postgres_test/database_test.rs"]

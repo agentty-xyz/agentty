@@ -3,7 +3,7 @@
 //! every row it had. The pins are the checksums that such databases hold in
 //! `_sqlx_migrations`, written here independently of the files.
 
-use ag_sync_types::model::TaskKind;
+use ag_sync_types::model::{Blocked, TaskKind, Wait};
 use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 
 use super::database_test::database_test;
@@ -19,7 +19,7 @@ use crate::store::postgres::store::MIGRATOR;
 /// byte in a migration, or a migration that replaces one, fails here before it
 /// can reach such a database. Add the line of a new migration; never change
 /// one.
-const PINNED: [(i64, &str); 10] = [
+const PINNED: [(i64, &str); 11] = [
     (1, "38b9afc7e2cc0330d6949088888de9f22343e40ee8fc37de4ba9c42842238ba26a5dec4e30c4a3406a8f20a6a9eb9907"),
     (2, "53eef0cb518c7c764cbec2ffb50af17bbe9fe553631e43e364cb0557fea15426945f70bc5b8765ba8e9dcc15abb0c4e6"),
     (3, "90ae0cac0fb4bc916416257e1e7d5a9299929c3458515da0f6084ebe65f5d332994ecbea557dd729387b97e0dadb233b"),
@@ -30,6 +30,7 @@ const PINNED: [(i64, &str); 10] = [
     (8, "0d89cebf85a09e55577eab1ae5e25e347842ea614f58730884b77a13cf7e2c139d9a1279c68ad9b0034c1297f0c5b6bd"),
     (9, "c31f62a65bf708c15a32b3caac2cb01f479f137a77e1465c7a1e16a7027e9d7515cd5469e9a14a9396ba9e687a1f805d"),
     (10, "a192675609d2ceba7a84f8baf9c6943eec7f7f710220dde1f1830cfcc20b31da1b41dd0f77f28c9485f7b65178754a80"),
+    (11, "3e72ce95212691f3fbb9b7de37719ab950e8adda1017776c713eda7cb31e1549995c55668185ba4679feacdba01fb3f1"),
 ];
 
 #[test]
@@ -280,6 +281,56 @@ async fn a_populated_database_applies_the_creator_migration_and_each_project_sta
     );
     assert_eq!(code(unset), Some("23502".to_owned()), "a project names its creator");
     assert_eq!(code(negative), Some("23514".to_owned()), "a creator is never negative");
+
+    Ok(())
+}
+}
+
+/// Blocks and holds the first task of [`BEFORE_SPIKES`], as the service that
+/// predates block waits did.
+const BEFORE_BLOCK_WAITS: &str = "\
+UPDATE tasks SET blocked_reason = 'the vendor', blocked_at_ms = 5 WHERE number = 1;
+INSERT INTO claims (project_id, task_number, id_hash, github_id, github_login, claimed_at_ms, \
+                                  last_activity_at_ms) SELECT id, 1, sha256('clm_1'), $1, \
+                                  'octocat', 6, 7 FROM projects;";
+
+database_test! {
+async fn a_block_and_a_claim_from_before_block_waits_read_as_an_outside_wait_and_no_mark(options) -> TestResult {
+    // Arrange: a database that a service before block waits, and before
+    // creators, which its project does not name, migrated and filled, with a
+    // task that is blocked and held.
+    let mut connection = PgConnection::connect_with(&options).await?;
+    migrated_through(&mut connection, 9).await?;
+    for rows in [BEFORE_SPIKES, BEFORE_BLOCK_WAITS] {
+        sqlx::raw_sql(AssertSqlSafe(rows.replace("$1", &OWNER.to_string())))
+            .execute(&mut connection)
+            .await?;
+    }
+
+    // Act
+    let store = PostgresStore::connect_with(options).await?;
+    let entry = store.task(&key()?, 1, None).await?.entry;
+    let unblocked = store.task(&key()?, 2, None).await?.entry;
+    let after = recorded(&mut connection).await?;
+    store.close().await;
+    connection.close().await?;
+
+    // Assert
+    assert_eq!(after.len(), PINNED.len());
+    assert_eq!(
+        entry.task.blocked,
+        Some(Blocked {
+            check_at_ms: None,
+            reason: "the vendor".to_owned(),
+            since_ms: 5,
+            waits_on: Wait::Outside,
+        })
+    );
+    assert_eq!(
+        entry.hold.map(|hold| (hold.last_activity_at_ms, hold.held_until_ms)),
+        Some((7, None))
+    );
+    assert_eq!(unblocked.task.blocked, None);
 
     Ok(())
 }

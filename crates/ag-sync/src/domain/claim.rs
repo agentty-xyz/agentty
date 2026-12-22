@@ -12,6 +12,38 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
 use crate::domain::text;
 
+/// A note a claim's holder adds to its task, and what it does to the time the
+/// claim is marked held until.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Note {
+    /// What the note does to the mark.
+    pub held: HeldChange,
+    /// The note's text, cleaned and in its limits.
+    pub text: String,
+}
+
+impl Note {
+    /// Returns a note of `text` that keeps the claim's mark as it is.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            held: HeldChange::Keep,
+            text: text.into(),
+        }
+    }
+}
+
+/// What a write does to the time a live claim is marked held on purpose
+/// until, its [`Hold::held_until_ms`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeldChange {
+    /// Leaves the mark as it is, set or not.
+    Keep,
+    /// Takes the mark away.
+    Clear,
+    /// Marks the claim held until this time, in Unix epoch milliseconds.
+    Until(u64),
+}
+
 /// A session's request to hold a task.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimRequest {
