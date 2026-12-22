@@ -386,3 +386,31 @@ pub const HEALTH_CHAIN_WATCH: u64 = PLANNING_HORIZON + 1;
 /// The longest chain of open tasks at which a project's board health reads
 /// `act`: twice the planning horizon.
 pub const HEALTH_CHAIN_ACT: u64 = 2 * PLANNING_HORIZON;
+
+/// Most days ahead a block's `check_at` may be: past it, a block would hide
+/// a decision for a season.
+pub const BLOCK_CHECK_AT_MAX_DAYS: u64 = 90;
+
+/// [`BLOCK_CHECK_AT_MAX_DAYS`], in milliseconds.
+pub const BLOCK_CHECK_AT_MAX_MS: u64 = BLOCK_CHECK_AT_MAX_DAYS * DAY_MS;
+
+/// Most days ahead a claim may be marked held on purpose: past it, a claim
+/// that is held reads as abandoned again.
+pub const HELD_UNTIL_MAX_DAYS: u64 = 30;
+
+/// [`HELD_UNTIL_MAX_DAYS`], in milliseconds.
+pub const HELD_UNTIL_MAX_MS: u64 = HELD_UNTIL_MAX_DAYS * DAY_MS;
+
+/// Fewest hours between two notices that one task's wait sends its member,
+/// when `check_at` moves.
+pub const WAIT_NOTICE_MIN_GAP_HOURS: u64 = 24;
+
+/// [`WAIT_NOTICE_MIN_GAP_HOURS`], in milliseconds.
+pub const WAIT_NOTICE_MIN_GAP_MS: u64 = WAIT_NOTICE_MIN_GAP_HOURS * 60 * 60 * 1_000;
+
+/// Most wait notices one member receives in a day, from every project.
+pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;
+
+/// Most open tasks one member may block on the same other member at once, so
+/// that no member is made the subject of a pile of waits.
+pub const PERSON_WAITS_PER_BLOCKER_RECIPIENT: u64 = 5;

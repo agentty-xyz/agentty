@@ -1,7 +1,7 @@
 //! A project's status: its counts, its held and done tasks, and its
 //! milestones, each store answering the same value.
 
-use ag_sync_types::block::Request;
+use ag_sync_types::block::{Request, WaitInput};
 use ag_sync_types::human_input::{Forecast, Level, When};
 use ag_sync_types::model::{ForecastLevel, MilestoneStatus, Spread};
 
@@ -351,7 +351,8 @@ pub(crate) async fn a_status_derives_the_times_of_done_tasks_from_the_log(
     seed(store).await?;
     create_tasks(store, &["One", "Two", "Three"]).await?;
     let block = |reason: Option<&str>, offset_ms: u64| {
-        let request = Request::new(reason, None).map_err(Refusal::Invalid)?;
+        let request = Request::new(reason, None, &WaitInput::default(), TEST_NOW_MS)
+            .map_err(Refusal::Invalid)?;
         Ok::<_, SyncError>((request, TEST_NOW_MS + offset_ms))
     };
     store
@@ -471,7 +472,13 @@ pub(crate) async fn a_status_compares_the_forecasts_of_closed_tasks_with_their_b
         hold(store, &key()?, octocat(), number, 500).await?;
     }
     let block_at = |offset_ms: u64| {
-        let request = Request::new(Some("the owner's decision"), None).map_err(Refusal::Invalid)?;
+        let request = Request::new(
+            Some("the owner's decision"),
+            None,
+            &WaitInput::default(),
+            TEST_NOW_MS,
+        )
+        .map_err(Refusal::Invalid)?;
         Ok::<_, SyncError>((request, TEST_NOW_MS + offset_ms))
     };
     for (number, offset_ms) in [(1, 2_000), (2, 3_000), (4, 9_000), (5, 9_500)] {

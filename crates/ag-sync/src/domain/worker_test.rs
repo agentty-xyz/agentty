@@ -410,6 +410,7 @@ fn claim(number: u64, worker: Option<&str>, active_at_ms: u64) -> WorkerClaim {
             last_activity_at_ms: active_at_ms,
             session: None,
             worker: worker.map(str::to_owned),
+            held_until_ms: None,
         },
         number,
         project: ProjectKey::parse("acme").expect("a key"),

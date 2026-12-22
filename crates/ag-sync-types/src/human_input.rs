@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::limit::{HUMAN_INPUT_TEXT_MAX_CHARS, HUMAN_INPUT_WHAT_MAX_CHARS};
-use crate::model::{Blocked, HumanInput, HumanInputRecorded, TaskKind};
+use crate::model::{Blocked, HumanInput, HumanInputRecorded, TaskKind, Wait};
 use crate::text;
 
 /// How likely a task is to need a person's input.
@@ -433,6 +433,8 @@ pub fn gate_block(
             forecast.what.as_deref().unwrap_or_default()
         ),
         since_ms: forecast.set_at_ms,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     })
 }
 

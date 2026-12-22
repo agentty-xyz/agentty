@@ -2,8 +2,8 @@
 //! out of a claim, cleared by closing the task, and answered by the status
 //! and the roadmap.
 
-use ag_sync_types::block::Request;
-use ag_sync_types::model::{Blocked, EventKind, RoadmapScope, TaskLink};
+use ag_sync_types::block::{Request, WaitInput};
+use ag_sync_types::model::{Blocked, EventKind, RoadmapScope, TaskLink, Wait};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits};
 
 use super::support_test::{TestResult, admin, at, cancellation, claim, create_tasks, key, seed};
@@ -24,7 +24,8 @@ async fn set(
     (reason, note): (Option<&str>, Option<&str>),
     offset_ms: u64,
 ) -> Result<bool, SyncError> {
-    let request = Request::new(reason, note).map_err(Refusal::Invalid)?;
+    let request =
+        Request::new(reason, note, &WaitInput::default(), TEST_NOW_MS).map_err(Refusal::Invalid)?;
     let (_, changed) = store
         .set_task_blocked(
             &key()?,
@@ -49,6 +50,8 @@ fn blocked(reason: &str, offset_ms: u64) -> Blocked {
     Blocked {
         reason: reason.to_owned(),
         since_ms: TEST_NOW_MS + offset_ms,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     }
 }
 

@@ -81,6 +81,7 @@ impl ClaimRequest {
             last_activity_at_ms: self.staleness.now_ms,
             session: self.session.clone(),
             worker: self.worker.clone(),
+            held_until_ms: None,
         }
     }
 }

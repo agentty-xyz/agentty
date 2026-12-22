@@ -9,6 +9,7 @@
 
 pub mod acceptance;
 pub mod block;
+pub mod calendar;
 pub mod calibration;
 pub mod checkpoint;
 pub mod decision;

@@ -12,7 +12,7 @@ use crate::model::{
     MilestoneTiming, OwnerQueueTask, Parallel, Project, ProjectStatus, Roadmap, RoadmapCounts,
     RoadmapLane, RoadmapScope, RoadmapTask, Spike, SpikeOutcome, Spread, StandingDecision,
     StatusForecast, StatusMilestone, StatusTiming, Surprise, Task, TaskCounts, TaskDetail,
-    TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, WaitedOn, WaveCounts,
+    TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, Wait, WaitedOn, WaveCounts,
     WaveWidth, WeekTiming,
 };
 use crate::review::{Lens, ReviewTask};
@@ -43,6 +43,7 @@ fn holder() -> Holder {
         last_activity_at_ms: 3_000,
         session: Some("api".to_owned()),
         worker: None,
+        held_until_ms: None,
     }
 }
 
@@ -50,6 +51,8 @@ fn block() -> Blocked {
     Blocked {
         reason: "the owner's decision".to_owned(),
         since_ms: 1_500,
+        waits_on: Wait::Outside,
+        check_at_ms: None,
     }
 }
 
@@ -1987,6 +1990,87 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
             r#"["all",{"milestone":4}]"#,
         ]
     );
+
+    Ok(())
+}
+
+#[test]
+fn a_holder_marked_held_names_the_time_and_one_without_a_mark_reads_as_before() -> TestResult {
+    // Arrange
+    let held = Holder {
+        held_until_ms: Some(9_000),
+        ..holder()
+    };
+
+    // Act
+    let held_json = serde_json::to_value(&held)?;
+    let plain_json = serde_json::to_value(holder())?;
+
+    // Assert
+    assert_eq!(held_json["held_until_ms"], json!(9_000));
+    assert_eq!(plain_json.get("held_until_ms"), None);
+    assert_eq!(serde_json::from_value::<Holder>(held_json)?, held);
+    assert_eq!(serde_json::from_value::<Holder>(plain_json)?, holder());
+
+    Ok(())
+}
+
+#[test]
+fn a_block_without_a_wait_or_date_reads_as_an_outside_wait_and_serializes_as_before() -> TestResult
+{
+    // Arrange
+    let old = r#"{"reason":"the owner's decision","since_ms":1500}"#;
+
+    // Act
+    let read: Blocked = serde_json::from_str(old)?;
+    let written = serde_json::to_string(&read)?;
+
+    // Assert
+    assert_eq!(read, block());
+    assert_eq!(read.waits_on, Wait::Outside);
+    assert_eq!(read.check_at_ms, None);
+    assert_eq!(written, old);
+
+    Ok(())
+}
+
+#[test]
+fn a_block_names_its_wait_and_recheck_date_and_each_kind_round_trips() -> TestResult {
+    // Arrange
+    let person = Wait::Person {
+        github_id: 7,
+        github_login: "hubot".to_owned(),
+    };
+    let cases = [
+        (
+            person,
+            json!({ "kind": "person", "github_id": 7, "github_login": "hubot" }),
+            "person",
+        ),
+        (Wait::Date, json!({ "kind": "date" }), "date"),
+        (Wait::Outside, json!({ "kind": "outside" }), "outside"),
+    ];
+
+    for (wait, expected, name) in cases {
+        let blocked = Blocked {
+            waits_on: wait.clone(),
+            check_at_ms: Some(9_000),
+            ..block()
+        };
+
+        // Act
+        let json = serde_json::to_value(&blocked)?;
+
+        // Assert
+        assert_eq!(json["check_at_ms"], json!(9_000), "{name}");
+        assert_eq!(json.get("waits_on").is_some(), !wait.is_outside(), "{name}");
+        if !wait.is_outside() {
+            assert_eq!(json["waits_on"], expected, "{name}");
+        }
+        assert_eq!(serde_json::from_value::<Blocked>(json)?, blocked, "{name}");
+        assert_eq!(wait.as_str(), name);
+        assert_eq!(serde_json::from_value::<Wait>(expected)?, wait, "{name}");
+    }
 
     Ok(())
 }
