@@ -37,7 +37,7 @@ use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::service::{
     Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
-    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
+    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -454,7 +454,7 @@ fn board_health_text(health: &BoardHealth) -> String {
                     if health.stale_claims == 1 { "" } else { "s" }
                 ),
                 Signal::Block => format!(
-                    "a task blocked for {}",
+                    "a block unchecked for {}",
                     age_text(health.oldest_block_age_ms.unwrap_or_default())
                 ),
                 Signal::Question => format!(
@@ -2328,6 +2328,14 @@ const ASK_NOW: &str = "Ask your user these questions first when they are present
                        final report. A required before_start forecast still refuses its own \
                        task's claim until it is answered.";
 
+/// What follows the blocks that wait on the asking account: its user does
+/// something for them, so an answer is not what ends one.
+const ACT_NOW: &str = "Each of these is no question to answer but something for your user to do: \
+                       tell them what it is when they are present, and call unblock_task once \
+                       they say it is done, never record_input. Never unblock one on your own \
+                       word. A block holds only its own task, so name each one still open in your \
+                       final report.";
+
 /// Which side of the owner queue a group lists.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Side {
@@ -2342,7 +2350,8 @@ enum Side {
 /// account `login` created and is followed by the line that asks its user
 /// now; "Waiting on others" holds the tasks other members created, each row
 /// naming its creator. Both keep the order the board answers them in, which
-/// their titles say.
+/// their titles say. The blocks that wait on a member of the side follow, so
+/// the side's heading is left out when it has only those.
 fn owner_queue_group(text: &mut String, context: &Context, login: &str, side: Side) {
     let board = &context.board;
     let derived = board.owner_queue.iter().any(|row| row.holds_up.is_some());
@@ -2362,7 +2371,17 @@ fn owner_queue_group(text: &mut String, context: &Context, login: &str, side: Si
         .iter()
         .filter(|row| creator(row).eq_ignore_ascii_case(login) == (side == Side::Own))
         .collect();
+    let waits = match side {
+        Side::Own => &context.waits_on_own,
+        Side::Others => &context.waits_on_others,
+    };
     let left_out = match side {
+        Side::Own => context.queue_more_own,
+        Side::Others => context.queue_more_others,
+    };
+    let only_waits = rows.is_empty() && left_out == 0 && !waits.rows.is_empty();
+    match side {
+        _ if only_waits => {}
         Side::Own => {
             queue_group(
                 text,
@@ -2373,7 +2392,6 @@ fn owner_queue_group(text: &mut String, context: &Context, login: &str, side: Si
                 &rows,
                 |_| String::new(),
             );
-            context.queue_more_own
         }
         Side::Others => {
             queue_group(
@@ -2386,9 +2404,8 @@ fn owner_queue_group(text: &mut String, context: &Context, login: &str, side: Si
                 &rows,
                 |row| format!("; created by {}", creator(row)),
             );
-            context.queue_more_others
         }
-    };
+    }
     if left_out > 0 {
         let who = if side == Side::Own { "you" } else { "others" };
         let _ = writeln!(
@@ -2399,6 +2416,62 @@ fn owner_queue_group(text: &mut String, context: &Context, login: &str, side: Si
     if side == Side::Own && !rows.is_empty() {
         let _ = writeln!(text, "{ASK_NOW}");
     }
+    waits_group(text, waits, side);
+}
+
+/// Appends the blocks that wait on the asking account, or those it set that
+/// wait on others, each with its reason, its check date, and who set it or on
+/// whom it waits; nothing when there is none.
+fn waits_group(text: &mut String, waits: &WaitRows, side: Side) {
+    if waits.rows.is_empty() {
+        return;
+    }
+    let title = match side {
+        Side::Own => "Waiting on you to act, the tasks blocked until you do what the reason says",
+        Side::Others => {
+            "Waiting on others to act, the tasks you blocked until another member does what the \
+             reason says"
+        }
+    };
+    let _ = write!(
+        text,
+        "\n{title}, the earliest check date first ({}):\n",
+        waits.rows.len() + waits.more
+    );
+    for row in &waits.rows {
+        let _ = writeln!(text, "{}", wait_line(row, side));
+    }
+    if waits.more > 0 {
+        let _ = writeln!(
+            text,
+            "...and {} more, listed here once these are unblocked.",
+            waits.more
+        );
+    }
+    if side == Side::Own {
+        let _ = writeln!(text, "{ACT_NOW}");
+    }
+}
+
+/// Returns the line of a block that waits on a member: the task, then why it
+/// is blocked, when to look again, and the other member of the wait.
+fn wait_line(row: &WaitRow, side: Side) -> String {
+    let blocked = &row.blocked;
+    let mut line = task_line(&row.task);
+    let _ = write!(line, " (blocked: {}", blocked.reason);
+    if let Some(check_at_ms) = blocked.check_at_ms {
+        let _ = write!(line, "; check at {}", calendar::date(check_at_ms));
+    }
+    match (side, &blocked.waits_on) {
+        (Side::Others, Wait::Person { github_login, .. }) => {
+            let _ = write!(line, "; waits on {github_login})");
+        }
+        _ => {
+            let _ = write!(line, "; set by {})", row.blocked_by);
+        }
+    }
+
+    line
 }
 
 /// The most characters of a decision's text a row of the standing decisions

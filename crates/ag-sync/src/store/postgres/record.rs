@@ -44,6 +44,7 @@ use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, Projec
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
+use crate::domain::wait::{AccountWaits, PersonWait};
 use crate::domain::{dependency, idea};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
@@ -804,6 +805,55 @@ pub(crate) async fn open_entries(
     .await?;
 
     rows.iter().map(entry_of).collect()
+}
+
+/// Returns the waits of the project whose row is `project` that concern the
+/// account `github_id` with the login `login`, as [`AccountWaits::of`] picks
+/// and orders them, at most `limit` of each kind.
+pub(crate) async fn account_waits(
+    connection: &mut PgConnection,
+    project: i64,
+    (github_id, login): (u64, &str),
+    limit: usize,
+) -> Result<AccountWaits, SyncError> {
+    let rows = sqlx::query(concat!(
+        "SELECT t.* FROM (SELECT t.number, ",
+        blocked!(),
+        ", w.blocked_by, w.on_account, count(*) OVER (PARTITION BY w.on_account) AS total, \
+         row_number() OVER (PARTITION BY w.on_account ORDER BY t.blocked_check_at_ms, t.number) \
+         AS place FROM tasks t CROSS JOIN LATERAL (SELECT t.blocked_waits_on_github_id = $2 AS \
+         on_account, COALESCE((SELECT e.actor FROM events e WHERE e.project_id = t.project_id AND \
+         e.task_number = t.number AND e.kind = 'task_blocked' ORDER BY e.seq DESC LIMIT 1), \
+         t.created_by) AS blocked_by) w WHERE t.project_id = $1 AND t.status = 'open' AND \
+         t.blocked_waits_on = 'person' AND (w.on_account OR lower(w.blocked_by COLLATE \"C\") = \
+         lower($3 COLLATE \"C\"))) t WHERE t.place <= $4 ORDER BY t.place"
+    ))
+    .bind(project)
+    .bind(bound(github_id))
+    .bind(login)
+    .bind(self::limit(limit))
+    .fetch_all(connection)
+    .await?;
+    let mut found = AccountWaits::default();
+    for row in &rows {
+        let number: i64 = column(row, "number")?;
+        let total: i64 = column(row, "total")?;
+        let side = if column(row, "on_account")? {
+            &mut found.on_account
+        } else {
+            &mut found.on_others
+        };
+        side.more = usize::try_from(total)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(limit);
+        side.waits.push(PersonWait {
+            blocked: blocked_of(row)?.ok_or_else(undecodable)?,
+            blocked_by: column(row, "blocked_by")?,
+            task: number.cast_unsigned(),
+        });
+    }
+
+    Ok(found)
 }
 
 /// Returns every task of the project whose row is `project` that a session

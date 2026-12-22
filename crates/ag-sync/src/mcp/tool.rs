@@ -1907,7 +1907,8 @@ fn correcting_tools() -> Vec<Tool> {
              which you create a task for first, depend on that instead, with \
              edit_task_dependencies. Keep the gate of an experiment or a change of direction \
              blocked while a person decides. A block lists the task, with its reason, under \
-             \"Blocked\" in project_context, which a note never does. A block changes no claim. \
+             \"Blocked\" in project_context, which a note never does, and one that waits on a \
+             member also under \"Waiting on you to act\" for them. A block changes no claim. \
              Works with or without a claim.",
             schema_for_type::<BlockArguments>(),
         ),

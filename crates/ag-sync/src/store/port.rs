@@ -47,7 +47,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
-use crate::domain::wait::{NextWait, SentWait};
+use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -2288,6 +2288,21 @@ pub trait Store: Send + Sync {
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;
+
+    /// Returns the open tasks of the project whose block waits on the asking
+    /// account, and those whose block that account, whose login is `login`,
+    /// set to wait on another member, at most `limit` of each with how many
+    /// more there are, as [`AccountWaits::of`] picks and orders them.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn account_waits(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        limit: usize,
+    ) -> Result<AccountWaits, SyncError>;
 
     /// Returns at most `limit` open tasks of every project whose block has a
     /// `check_at` that Sync has yet to act on, whether it passed or not, the

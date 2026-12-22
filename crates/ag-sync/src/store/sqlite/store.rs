@@ -46,7 +46,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
-use crate::domain::wait::{NextWait, SentWait};
+use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -1331,6 +1331,20 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             reschedule_stale_notice(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn account_waits(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        limit: usize,
+    ) -> Result<AccountWaits, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            account_waits(project, login, limit)
         )
     }
 

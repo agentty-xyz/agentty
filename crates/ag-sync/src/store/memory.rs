@@ -63,7 +63,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
-use crate::domain::wait::{self, NextWait, SentWait};
+use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, guard, idea, project, repository, review, roadmap};
@@ -2764,6 +2764,31 @@ impl Store for MemoryStore {
         }))
     }
 
+    async fn account_waits(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        limit: usize,
+    ) -> Result<AccountWaits, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let waits = ledger
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter_map(|task| {
+                let blocked = task.blocked.clone()?;
+
+                matches!(blocked.waits_on, Wait::Person { .. }).then(|| PersonWait {
+                    blocked,
+                    blocked_by: ledger.blocker_of(task),
+                    task: task.number,
+                })
+            });
+
+        Ok(AccountWaits::of(waits, (project.member, login), limit))
+    }
+
     async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError> {
         let state = self.state();
         let mut waits: Vec<NextWait> = state
@@ -2804,11 +2829,7 @@ impl Store for MemoryStore {
         let Some(change) = wait::date_passed(&task, now_ms) else {
             return Ok(false);
         };
-        let actor = ledger
-            .events
-            .iter()
-            .rfind(|event| event.task == Some(number) && event.kind == EventKind::TaskBlocked)
-            .map_or(task.created_by, |event| event.actor.clone());
+        let actor = ledger.blocker_of(&task);
         ledger.set_blocked(number, change.blocked.as_ref());
         ledger.append_by(
             Subject::task(number),
@@ -3558,6 +3579,16 @@ impl Ledger {
             .rev()
             .find(|event| event.task == Some(number) && event.kind == EventKind::TaskBlocked)
             .is_some_and(|event| roster::same_login(&event.actor, login))
+    }
+
+    /// Returns the login of the account that blocked `task` last, or of its
+    /// creator when no event says who did.
+    fn blocker_of(&self, task: &Task) -> String {
+        self.events
+            .iter()
+            .rfind(|event| event.task == Some(task.number) && event.kind == EventKind::TaskBlocked)
+            .map_or(&task.created_by, |event| &event.actor)
+            .clone()
     }
 
     /// Returns the links of task `number`, in the order they were added.

@@ -41,7 +41,7 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FiledFrom, FinishedWork,
     GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
-    SearchAnswer, SearchHit, SpikeFinding,
+    SearchAnswer, SearchHit, SpikeFinding, WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -223,6 +223,8 @@ fn bare_context() -> Context {
         spikes: Vec::new(),
         more_spikes: 0,
         waiting: Vec::new(),
+        waits_on_others: WaitRows::default(),
+        waits_on_own: WaitRows::default(),
     }
 }
 
@@ -284,7 +286,7 @@ fn the_health_line_names_each_raised_signal_with_its_level_and_figure() {
     // Assert
     assert_eq!(
         line,
-        "Health: act. 2 stale claims (watch); a task blocked for 9 days (act); 2 unanswered \
+        "Health: act. 2 stale claims (watch); a block unchecked for 9 days (act); 2 unanswered \
          questions, the oldest 4 days old (watch); M2, M5 with no activity for 14 days (watch); a \
          chain of at least 21 open tasks (act)."
     );
@@ -318,11 +320,11 @@ fn the_health_line_counts_in_singulars_whole_days_and_names_five_milestones() {
     // Assert
     assert_eq!(
         line,
-        "Health: act. 1 stale claim (watch); a task blocked for 2 days (watch); 1 unanswered \
+        "Health: act. 1 stale claim (watch); a block unchecked for 2 days (watch); 1 unanswered \
          question, the oldest 3 days old (watch); M1, M2, M3, M4, M5 and 2 more with no activity \
          for 14 days (act); a chain of 11 open tasks (watch)."
     );
-    assert_eq!(blocked, "Health: act. a task blocked for 7 days (act).");
+    assert_eq!(blocked, "Health: act. a block unchecked for 7 days (act).");
 }
 
 #[test]
@@ -471,6 +473,8 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         spikes: Vec::new(),
         more_spikes: 0,
         waiting: Vec::new(),
+        waits_on_others: WaitRows::default(),
+        waits_on_own: WaitRows::default(),
     };
     let first = summary(14, TaskState::Unclaimed, "Start the chain");
     let second = summary(9, TaskState::Unclaimed, "Open the road");
@@ -534,6 +538,8 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         spikes: Vec::new(),
         more_spikes: 0,
         waiting: Vec::new(),
+        waits_on_others: WaitRows::default(),
+        waits_on_own: WaitRows::default(),
     };
     let chain = ReadyOrder::Chain {
         at_least: false,
@@ -692,6 +698,105 @@ fn the_owner_queue_lists_each_task_with_its_forecast_and_what_waits_on_it() {
     );
     let nobody = context(&queued(ReadyOrder::Number, 0, Some(6)), ALONE, "nobody");
     assert!(nobody.contains("\nWaiting on you: none\n"), "{nobody}");
+}
+
+/// The start of 2027 in UTC, in Unix epoch milliseconds.
+const NEW_YEAR_MS: u64 = 1_798_761_600_000;
+
+/// Returns the wait of task `number`, set by `octocat`, on `login` until the
+/// new year.
+fn wait_row(number: u64, login: &str) -> WaitRow {
+    WaitRow {
+        blocked: Blocked {
+            check_at_ms: Some(NEW_YEAR_MS),
+            reason: "the review of the stack".to_owned(),
+            since_ms: TEST_NOW_MS,
+            waits_on: Wait::Person {
+                github_id: 7,
+                github_login: login.to_owned(),
+            },
+        },
+        blocked_by: "octocat".to_owned(),
+        task: held_summary(number, "Land the stack"),
+    }
+}
+
+#[test]
+fn a_block_that_waits_on_a_member_is_listed_apart_from_the_questions() {
+    // Arrange
+    let with = |own: Vec<WaitRow>, others: Vec<WaitRow>, more: usize| {
+        context(
+            &Context {
+                queue_more_others: more,
+                queue_more_own: more,
+                waits_on_others: WaitRows { more, rows: others },
+                waits_on_own: WaitRows { more, rows: own },
+                ..bare_context()
+            },
+            ALONE,
+            "octocat",
+        )
+    };
+
+    // Act
+    let own = with(vec![wait_row(17, "octocat")], Vec::new(), 0);
+    let others = with(Vec::new(), vec![wait_row(18, "mona")], 0);
+    let cut = with(vec![wait_row(17, "octocat")], vec![wait_row(18, "mona")], 2);
+    let mut dateless = wait_row(17, "octocat");
+    dateless.blocked.check_at_ms = None;
+    let dateless = with(vec![dateless], Vec::new(), 0);
+
+    // Assert
+    assert!(
+        own.contains(
+            "\nWaiting on you to act, the tasks blocked until you do what the reason says, the \
+             earliest check date first (1):\n#17 [in_progress, M1] Land the stack (held by "
+        ) && own.contains(
+            " (blocked: the review of the stack; check at 2027-01-01; set by octocat)\nEach of \
+             these is no question to answer but something for your user to do: tell them what it \
+             is when they are present, and call unblock_task once they say it is done, never \
+             record_input. Never unblock one on your own word. A block holds only its own task, \
+             so name each one still open in your final report.\n\nStanding decisions"
+        ),
+        "{own}"
+    );
+    assert!(
+        !own.contains("Waiting on you: none") && own.contains("\nWaiting on others: none\n"),
+        "a side that only blocks wait on is not empty: {own}"
+    );
+    assert!(
+        others.contains(
+            "\nWaiting on others to act, the tasks you blocked until another member does what the \
+             reason says, the earliest check date first (1):\n#18 "
+        ) && others.contains("check at 2027-01-01; waits on mona)\n")
+            && others.contains("\nWaiting on you: none\n")
+            && !others.contains("Waiting on others: none")
+            && !others.contains("Each of these is no question"),
+        "{others}"
+    );
+    assert!(
+        dateless.contains(" (blocked: the review of the stack; set by octocat)\n"),
+        "{dateless}"
+    );
+    assert_eq!(
+        cut.matches("...and 2 more, listed here once these are unblocked.")
+            .count(),
+        2,
+        "{cut}"
+    );
+    assert!(
+        cut.contains("earliest check date first (3):\n#17 "),
+        "{cut}"
+    );
+    for who in ["you", "others"] {
+        assert!(
+            cut.contains(&format!(
+                "\nWaiting on {who}: none\n...and 2 more waiting on {who}; find them on the \
+                 project's board.\n\nWaiting on {who} to act, "
+            )),
+            "questions left out keep their heading: {cut}"
+        );
+    }
 }
 
 #[test]
@@ -957,6 +1062,8 @@ fn an_empty_owner_queue_says_none() {
         spikes: Vec::new(),
         more_spikes: 0,
         waiting: Vec::new(),
+        waits_on_others: WaitRows::default(),
+        waits_on_own: WaitRows::default(),
     };
 
     // Act
@@ -1437,6 +1544,8 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         spikes: Vec::new(),
         more_spikes: 0,
         waiting: Vec::new(),
+        waits_on_others: WaitRows::default(),
+        waits_on_own: WaitRows::default(),
     };
 
     // Act

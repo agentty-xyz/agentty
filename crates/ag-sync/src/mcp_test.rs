@@ -249,6 +249,8 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
          question holds only its own task, and only at its stage: claim the other ready tasks \
          without waiting, and list each unanswered question in your final report. A required \
          before_start forecast still refuses its own task's claim until it is answered.",
+        "Tell your user what each task \"Waiting on you to act\" needs, and call unblock_task \
+         only once they say it is done.",
         "search_tasks with words of your goal",
         "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
          create_task with claim=true. Keep its claim_id.",
@@ -263,15 +265,13 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
         "human_input forecast above none of a task your user created, ask your user its question \
-         in this conversation, as item 1 says, and record the answer with record_input, in their \
-         words, never one of your own",
+         as item 1 says and record their answer, never one of your own",
         "Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
-         project_context of the project you work in. Leave the question of a task another account \
-         created, listed under \"Waiting on others\", alone unless your user says otherwise, even \
-         though your user is here.",
-        "Name each forecast's topic: a standing decision of that topic, listed in \
-         project_context, answers it, but data_deletion, spending, release, and public_api_break \
-         are asked of your user every time.",
+         the project you work in. Leave other accounts' questions, under \"Waiting on others\", \
+         alone unless your user says otherwise, even though they are here.",
+        "Name each forecast's topic: a standing decision of it, listed in project_context, \
+         answers it, but data_deletion, spending, release, and public_api_break are asked of your \
+         user every time.",
         "Read a task's recorded answer in get_task or claim_task before you start, and follow it",
         "plan_goal prompt",
         "work_tasks to work the ready tasks with one subagent each",
@@ -2149,6 +2149,8 @@ mod inventory;
 mod keyless;
 #[path = "mcp/projects_test.rs"]
 mod projects;
+#[path = "mcp/waits_test.rs"]
+mod waits;
 #[path = "mcp/worker_test.rs"]
 mod worker;
 

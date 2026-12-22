@@ -98,7 +98,8 @@ loop a session follows, which the tool descriptions refine:
    [Human Input](@/docs/sync/human-input.md#sync-human-input-record) describes, then
    `search_tasks` with words of the goal. A question holds only its own task, and only
    at its stage: claim the other ready tasks without waiting, and list each unanswered
-   question in the final report.
+   question in the final report. A task under "Waiting on you to act" is no question:
+   tell the user what it needs, and call `unblock_task` once they say it is done.
 1. Claim the top task under "Ready to take" with `claim_task`, or `create_task` with
    `claim=true`, and keep the `claim_id`.
 1. Depend on a task only when the work's idea needs or conflicts with what that task
@@ -193,14 +194,14 @@ repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, and the latest event `seq`.        |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                        |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events. |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                             |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                       |
+| Tool              | Reads                                                                                                                                                                                                                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                        |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                             |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                       |
 
 `project_context` opens with one `Health:` line, derived by Sync from the board alone
 with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
@@ -214,6 +215,21 @@ reviewed, the line continues with `Reviews:` and how each lens stands, as
 recheck date when the block names them, as in
 `the review (waits on person mona, check at 2026-12-24)`. `get_task` shows the same
 text.
+
+<a id="sync-mcp-waits"></a>
+
+A block that [waits on a member](@/docs/sync/model.md#sync-model-blocks) is listed for
+two accounts, apart from the questions and also when the "Blocked" list is cut:
+
+- the member finds it under "Waiting on you to act", with the reason, the check date,
+  and who set it;
+- the account that set it finds it under "Waiting on others to act", with the member it
+  waits on.
+
+Each group lists at most 50<!--=CONTEXT_GROUP_ROWS--> blocks, the earliest check date
+first. Nobody answers such a block with `record_input`: the session tells its user what
+to do, calls `unblock_task` once the user says it is done, and names each one still open
+in its final report.
 
 A stale task that the calling account holds is listed under "Yours to resume", before
 "Ready to take", and not under "In progress": each row gives the holder's session label,

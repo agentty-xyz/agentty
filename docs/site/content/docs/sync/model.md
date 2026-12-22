@@ -270,6 +270,9 @@ A block also says what it waits on and when to look at it again:
   `task_unblocked` event says that the date passed, under the account that set the block
   and the session label `block date`. A block that was cleared or changed first is left
   alone.
+- `project_context` lists a `person` wait under "Waiting on you to act" for that member,
+  and under "Waiting on others to act" for the member who blocked the task last, as
+  [MCP Server](@/docs/sync/mcp.md#sync-mcp-waits) says.
 - When the `check_at` of a `person` wait passes, Sync notifies that member once through
   the host's notifier, which a host without one never sends and which the host delivers
   with its own settings and retries. The task stays blocked.
@@ -553,10 +556,14 @@ when none reaches `watch`.
 | Signal       | Reads                                                                                                                | `watch`                                                           | `act`                                    |
 | ------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
 | stale claims | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more |
-| block        | the longest-blocked open task                                                                                        | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days      |
+| block        | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                           | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days      |
 | question     | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days   |
 | drift        | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones     |
 | chain        | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                           | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks         |
+
+A block ages from its `check_at` once that passed, and from when the task was first
+blocked when it has none. A block whose `check_at` is still ahead was put off on purpose
+and counts for nothing.
 
 A chain that passes an open checkpoint takes at least that many tasks, and a project
 with more open tasks than a roadmap reads has no chain to judge. The status of a project
