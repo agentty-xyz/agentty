@@ -4,10 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_router::{EmbeddingModel, FakeEmbeddingProvider};
+use ag_sync::domain::account::Account;
+use ag_sync::domain::milestone::MilestoneDraft;
+use ag_sync::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use ag_sync::domain::search::Semantic;
+use ag_sync::domain::task::{Draft, KindChange, Staleness};
 use ag_sync::embedding::query::{Queries, Unavailable};
-use ag_sync::store::Store;
 use ag_sync::store::memory::MemoryStore;
+use ag_sync::store::{NewMilestone, NewTask, Seed, Store};
+use ag_sync_types::block::Request;
+use ag_sync_types::model::Wait;
 use axum::Router;
 use axum::routing::get;
 use tempfile::TempDir;
@@ -16,7 +22,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, oneshot};
 
 use crate::serve::{
-    EmbeddingChoice, StoreChoice, load_then_embed, open, serve, start_embedding, stop_task, sweep,
+    EmbeddingChoice, StoreChoice, load_then_embed, open, serve, start_embedding, start_waits,
+    stop_task, sweep,
 };
 
 /// The model the fake provider serves.
@@ -278,4 +285,84 @@ async fn the_embedder_is_woken_on_a_schedule_for_tasks_other_processes_filed() {
     // Assert
     assert!(woken.is_ok());
     assert!(again.is_ok());
+}
+
+#[tokio::test]
+async fn the_server_ends_a_block_whose_date_passed() {
+    // Arrange: a task blocked until a date long past.
+    let store: Arc<dyn Store> = Arc::new(MemoryStore::default());
+    let owner = Account {
+        github_id: 1,
+        github_login: "mona".to_owned(),
+    };
+    let id = ProjectId {
+        key: ProjectKey::parse("acme").expect("a key"),
+        owner: owner.github_id,
+    };
+    let access = ProjectAccess {
+        member: owner.github_id,
+        project: id.clone(),
+    };
+    let project = Project {
+        created_at_ms: 1,
+        created_by: owner.github_id,
+        id,
+        name: "Acme".to_owned(),
+        repositories: Vec::new(),
+    };
+    let seed = Seed {
+        milestone: Some(NewMilestone {
+            at_ms: 1,
+            creator: owner.clone(),
+            depends_on: Vec::new(),
+            draft: MilestoneDraft::new("Ship", "Goal").expect("a draft"),
+            placement: None,
+        }),
+        tasks: vec![NewTask {
+            body: None,
+            claim: None,
+            creator: owner.clone(),
+            depends_on: Vec::new(),
+            draft: Draft::new("Publish", "Goal", 1).expect("a draft"),
+            follows_up: None,
+            guard: None,
+            kind: KindChange::default(),
+            links: Vec::new(),
+            repository: None,
+            session: None,
+            staleness: Staleness {
+                now_ms: 1,
+                stale_after_ms: 1,
+            },
+        }],
+    };
+    store
+        .create_project(project, seed)
+        .await
+        .expect("a project");
+    let request = Request::Block {
+        check_at_ms: Some(2),
+        reason: "the embargo".to_owned(),
+        wait: Wait::Date,
+    };
+    store
+        .set_task_blocked(&access, 1, request, &owner, None, 1)
+        .await
+        .expect("a block");
+
+    // Act
+    let waits = start_waits(Arc::clone(&store), Arc::new(Notify::new()));
+    let mut blocked = true;
+    for _ in 0..200 {
+        let view = store.task(&access, 1, None).await.expect("the task");
+        blocked = view.entry.task.blocked.is_some();
+        if !blocked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    stop_task(Some(waits)).await;
+
+    // Assert
+    assert!(!blocked);
 }

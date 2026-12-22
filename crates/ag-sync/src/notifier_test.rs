@@ -1,6 +1,34 @@
-use super::test_support::{RecordingNotifier, sample_closure, sample_notice, sample_stale_claim};
+use async_trait::async_trait;
+
+use super::test_support::{
+    RecordingNotifier, sample_closure, sample_notice, sample_stale_claim, sample_wait,
+};
 use super::{Notifier, NotifyFailure};
-use crate::notice::NoticeOutcome;
+use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice};
+
+/// A delivery written before wait notices existed.
+struct WithoutWaits;
+
+#[async_trait]
+impl Notifier for WithoutWaits {
+    async fn send(&self, _notice: &QuestionNotice) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Sent)
+    }
+
+    async fn send_milestone_closed(
+        &self,
+        _notice: &MilestoneClosedNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Sent)
+    }
+
+    async fn send_stale_claim(
+        &self,
+        _notice: &StaleClaimNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Sent)
+    }
+}
 
 #[test]
 fn a_failure_names_what_went_wrong_and_nothing_of_the_notice() {
@@ -87,4 +115,35 @@ async fn the_recording_notifier_keeps_each_stale_claim_notice_apart_from_the_oth
     assert_eq!(notifier.stale_claims(), vec![stale.clone(), stale]);
     assert_eq!(notifier.sent(), vec![]);
     assert_eq!(notifier.closures(), vec![]);
+}
+
+#[tokio::test]
+async fn a_delivery_that_knows_no_wait_notice_answers_unconfigured() {
+    // Act
+    let question = WithoutWaits.send(&sample_notice()).await;
+    let closure = WithoutWaits.send_milestone_closed(&sample_closure()).await;
+    let stale = WithoutWaits.send_stale_claim(&sample_stale_claim()).await;
+    let wait = WithoutWaits.send_wait(&sample_wait()).await;
+
+    // Assert
+    assert_eq!(question, Ok(NoticeOutcome::Sent));
+    assert_eq!(closure, Ok(NoticeOutcome::Sent));
+    assert_eq!(stale, Ok(NoticeOutcome::Sent));
+    assert_eq!(wait, Ok(NoticeOutcome::Unconfigured));
+}
+
+#[tokio::test]
+async fn the_recording_notifier_keeps_each_wait_notice_apart_and_follows_its_script() {
+    // Arrange
+    let notifier = RecordingNotifier::answering(vec![Err(NotifyFailure::TimedOut)]);
+
+    // Act
+    let first = notifier.send_wait(&sample_wait()).await;
+    let second = notifier.send_wait(&sample_wait()).await;
+
+    // Assert
+    assert_eq!(first, Err(NotifyFailure::TimedOut));
+    assert_eq!(second, Ok(NoticeOutcome::Sent));
+    assert_eq!(notifier.waits(), vec![sample_wait(), sample_wait()]);
+    assert_eq!(notifier.sent(), vec![]);
 }

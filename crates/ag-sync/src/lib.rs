@@ -5,8 +5,9 @@
 //! notices, planning of ideas, embedding of text, reading of a project's
 //! repositories, and verification of extra credentials. It serves the MCP tools
 //! an agent calls over Streamable HTTP, behind the tokens it stores and the
-//! signed tokens a host verifies. Three background workers fill the embeddings,
-//! plan submitted ideas, and send question notices.
+//! signed tokens a host verifies. Background workers fill the embeddings, plan
+//! submitted ideas, file due reviews, send question notices, and act on the
+//! blocks whose date passed.
 
 pub mod access;
 pub mod body;
@@ -26,6 +27,7 @@ pub mod roster;
 pub mod service;
 pub mod snapshot;
 pub mod store;
+pub mod wait_notices;
 
 /// The check of a model or embedding endpoint's base URL, shared with the
 /// other programs that call a model through `ag-harness`.

@@ -4,7 +4,7 @@ use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
 
 use super::{
     Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
-    stale_notices, status_name, task_row, tasks, token, worker,
+    stale_notices, status_name, task_row, tasks, token, wait_notices, worker,
 };
 use crate::domain::task::test_support::open_task;
 use crate::store::sqlite::SqliteError;
@@ -243,4 +243,32 @@ fn a_spike_and_its_outcome_are_stored_in_their_own_columns_and_read_back() -> Re
     assert_eq!(read, [spike, plain]);
 
     Ok(())
+}
+
+#[test]
+fn a_wait_notice_row_with_a_name_no_rule_spells_is_malformed() {
+    // Arrange
+    let wait_notice = |outcome: Option<&str>, status: &str| {
+        wait_notices(&[Row::new()
+            .text("acme")
+            .int(1)
+            .int(1)
+            .int(7)
+            .int(0)
+            .int(0)
+            .int(0)
+            .opt_text(outcome)
+            .text(status)
+            .int(0)])
+    };
+
+    // Act
+    let sound = wait_notice(Some("sent"), "sent");
+    let bad_outcome = wait_notice(Some("lost"), "sent");
+    let bad_status = wait_notice(None, "lost");
+
+    // Assert
+    assert!(sound.is_ok_and(|notices| notices.len() == 1));
+    assert!(is_malformed(&bad_outcome));
+    assert!(is_malformed(&bad_status));
 }

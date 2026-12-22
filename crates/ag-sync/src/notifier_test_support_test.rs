@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use super::{Notifier, NotifyFailure};
 use crate::notice::{
     MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
-    NoticeTask, QuestionNotice, StaleClaimNotice,
+    NoticeTask, QuestionNotice, StaleClaimNotice, WaitNotice,
 };
 
 /// Returns a notice about task 224 of the project `acme`.
@@ -80,6 +80,25 @@ pub(crate) fn sample_stale_claim() -> StaleClaimNotice {
     }
 }
 
+/// Returns a notice that the date of task 7's block, which waits on a member
+/// of the project `acme`, came.
+pub(crate) fn sample_wait() -> WaitNotice {
+    WaitNotice {
+        check_at_ms: 9_000,
+        notice_id: "9b2e7d50-3333-4444-a555-b66677778888".to_owned(),
+        project: NoticeProject {
+            key: "acme".to_owned(),
+            name: "Acme".to_owned(),
+        },
+        reason: "the review".to_owned(),
+        recipient_github_id: 480_938,
+        task: NoticeTask {
+            number: 7,
+            title: "Merge the stack".to_owned(),
+        },
+    }
+}
+
 /// A notifier that sends nothing. It records each notice and answers from a
 /// script, `sent` once the script is empty.
 #[derive(Default)]
@@ -88,6 +107,7 @@ pub(crate) struct RecordingNotifier {
     closures: Mutex<Vec<MilestoneClosedNotice>>,
     sent: Mutex<Vec<QuestionNotice>>,
     stale: Mutex<Vec<StaleClaimNotice>>,
+    waits: Mutex<Vec<WaitNotice>>,
 }
 
 impl RecordingNotifier {
@@ -98,7 +118,16 @@ impl RecordingNotifier {
             closures: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
             stale: Mutex::new(Vec::new()),
+            waits: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Returns every wait notice sent so far, in order.
+    pub(crate) fn waits(&self) -> Vec<WaitNotice> {
+        self.waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Returns every milestone-closed notice sent so far, in order.
@@ -162,6 +191,19 @@ impl Notifier for RecordingNotifier {
         notice: &StaleClaimNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
         self.stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(notice.clone());
+
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(Ok(NoticeOutcome::Sent))
+    }
+
+    async fn send_wait(&self, notice: &WaitNotice) -> Result<NoticeOutcome, NotifyFailure> {
+        self.waits
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(notice.clone());

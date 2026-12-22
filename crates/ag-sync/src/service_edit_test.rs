@@ -807,7 +807,8 @@ async fn the_onboarding_funnel_counts_the_projects_of_a_window() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_write_wakes_the_notifier_only_when_the_service_has_one() -> TestResult {
+async fn a_write_wakes_the_notifier_and_the_wait_worker_only_when_the_service_has_them()
+-> TestResult {
     // Arrange
     let wake = Arc::new(Notify::new());
     let service = SyncService::new(
@@ -818,14 +819,19 @@ async fn a_write_wakes_the_notifier_only_when_the_service_has_one() -> TestResul
         Arc::new(Notify::new()),
     );
     service.wake_notices();
-    let service = service.with_notice_wake(Some(Arc::clone(&wake)));
+    let wait_wake = Arc::new(Notify::new());
+    let service = service
+        .with_notice_wake(Some(Arc::clone(&wake)))
+        .with_wait_wake(Some(Arc::clone(&wait_wake)));
 
     // Act
     service.wake_notices();
     let woken = tokio::time::timeout(Duration::from_secs(5), wake.notified()).await;
+    let wait_woken = tokio::time::timeout(Duration::from_secs(5), wait_wake.notified()).await;
 
     // Assert
     assert!(woken.is_ok());
+    assert!(wait_woken.is_ok());
 
     Ok(())
 }

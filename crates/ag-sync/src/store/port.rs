@@ -31,7 +31,7 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
@@ -45,6 +45,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::{NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -2225,6 +2226,96 @@ pub trait Store: Send + Sync {
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` open tasks of every project whose block has a
+    /// `check_at` that Sync has yet to act on, whether it passed or not, the
+    /// earliest first, then by project key and task number: each block that
+    /// waits on a date, and each that waits on a member when the project has
+    /// no wait notice for the task and date. It is the wait worker's read,
+    /// which names no account: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError>;
+
+    /// Unblocks task `number` when its block waits on a date that passed at
+    /// `now_ms`, under the project's lock, as
+    /// [`crate::domain::wait::date_passed`] decides, and returns whether it
+    /// did: `false` changes nothing, for a block that was cleared or changed
+    /// first. It appends `task_unblocked` as the account that set the block,
+    /// or the task's creator when no event says who did, with the session
+    /// label [`crate::domain::wait::SESSION`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`.
+    async fn end_date_wait(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Records the wait notice `key` of the project as pending, inserted and
+    /// due at `now_ms`, and returns whether it did: `false` changes nothing,
+    /// for a block that no longer waits on that member until that date, as
+    /// [`crate::domain::wait::awaited_block`] decides under the project's
+    /// lock, and for a task and date the project already has a notice for,
+    /// whoever it tells. Appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `TaskNotFound` for a task the
+    /// project lacks.
+    async fn insert_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` pending wait notices of every project, due or
+    /// not, the earliest `due_at_ms` first, then by project key, task number,
+    /// and date, each with its project. Like [`Store::next_waits`], it is the
+    /// wait worker's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn next_wait_notices(&self, limit: usize) -> Result<Vec<DueNotice<WaitKey>>, SyncError>;
+
+    /// Ends, retries, or puts off the pending wait notice `key` of the project
+    /// at `now_ms`, as [`crate::domain::notice::Notice::changed`] decides for
+    /// `change`, and returns whether it did: `false` changes nothing, for a
+    /// notice that does not exist or is not pending. Runs under the project's
+    /// lock and appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn change_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns the wait notices of every project that the account
+    /// `recipient_github_id` was sent after `after_ms`, the latest first,
+    /// then by project key and task number: what
+    /// [`crate::domain::wait::allowed_at`] counts. Like
+    /// [`Store::next_waits`], it is the wait worker's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn sent_wait_notices(
+        &self,
+        recipient_github_id: u64,
+        after_ms: u64,
+    ) -> Result<Vec<SentWait>, SyncError>;
 
     /// Stores `token`.
     async fn create_token(&self, token: NewToken) -> Result<Token, SyncError>;

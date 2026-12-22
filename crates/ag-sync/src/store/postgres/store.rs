@@ -38,7 +38,8 @@ use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+    ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+    WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -51,6 +52,7 @@ use crate::domain::task::{
     self, Cancellation, Finish, KindChange, Staleness, TaskEntry, TaskStatus,
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::{self, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap};
@@ -3005,6 +3007,154 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(changed.is_some())
+    }
+
+    async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError> {
+        let rows = sqlx::query(
+            "SELECT p.key, p.owner_github_id, t.number, t.blocked_check_at_ms, \
+             t.blocked_waits_on_github_id FROM tasks t JOIN projects p ON p.id = t.project_id \
+             WHERE t.status = 'open' AND t.blocked_check_at_ms IS NOT NULL AND \
+             (t.blocked_waits_on = 'date' OR (t.blocked_waits_on = 'person' AND NOT EXISTS \
+             (SELECT 1 FROM wait_notices n WHERE n.project_id = t.project_id AND n.task_number = \
+             t.number AND n.check_at_ms = t.blocked_check_at_ms))) ORDER BY \
+             t.blocked_check_at_ms, p.key, t.number LIMIT $1",
+        )
+        .bind(record::limit(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let check_at_ms: i64 = record::column(row, "blocked_check_at_ms")?;
+                let recipient: Option<i64> = record::column(row, "blocked_waits_on_github_id")?;
+                let task: i64 = record::column(row, "number")?;
+
+                Ok(NextWait {
+                    check_at_ms: check_at_ms.cast_unsigned(),
+                    project: record::project_id_of(row)?,
+                    recipient_github_id: recipient.map(i64::cast_unsigned),
+                    task: task.cast_unsigned(),
+                })
+            })
+            .collect()
+    }
+
+    async fn end_date_wait(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let task = ledger.entry(number).await?.task;
+        let Some(change) = wait::date_passed(&task, now_ms) else {
+            return Ok(false);
+        };
+        let actor = ledger.blocked_by(number).await?.unwrap_or(task.created_by);
+        ledger.set_blocked(number, change.blocked.as_ref()).await?;
+        ledger
+            .append_by(
+                Subject::task(number),
+                change.kind,
+                (&actor, Some(wait::SESSION.to_owned())),
+                change.body,
+                now_ms,
+            )
+            .await?;
+        ledger.commit().await?;
+
+        Ok(true)
+    }
+
+    async fn insert_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let task = ledger.entry(key.task).await?.task;
+        if wait::awaited_block(&task, key).is_none() {
+            return Ok(false);
+        }
+        let inserted = ledger
+            .insert_wait_notice(&Notice::new(key, now_ms, now_ms))
+            .await?;
+        ledger.commit().await?;
+
+        Ok(inserted)
+    }
+
+    async fn next_wait_notices(&self, limit: usize) -> Result<Vec<DueNotice<WaitKey>>, SyncError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            record::wait_notice_columns!(),
+            ", p.key, p.owner_github_id FROM wait_notices n JOIN projects p ON p.id = \
+             n.project_id WHERE n.status = 'pending' ORDER BY n.due_at_ms, p.key, n.task_number, \
+             n.check_at_ms LIMIT $1"
+        ))
+        .bind(record::limit(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(DueNotice {
+                    notice: record::wait_notice_of(row)?,
+                    project: record::project_id_of(row)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn change_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let changed = ledger
+            .find_wait_notice(key)
+            .await?
+            .and_then(|notice| notice.changed(change, now_ms));
+        if let Some(changed) = &changed {
+            ledger.store_wait_notice(changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
+    }
+
+    async fn sent_wait_notices(
+        &self,
+        recipient_github_id: u64,
+        after_ms: u64,
+    ) -> Result<Vec<SentWait>, SyncError> {
+        let rows = sqlx::query(
+            "SELECT p.key, p.owner_github_id, n.task_number, n.updated_at_ms FROM wait_notices n \
+             JOIN projects p ON p.id = n.project_id WHERE n.status = 'sent' AND \
+             n.recipient_github_id = $1 AND n.updated_at_ms > $2 ORDER BY n.updated_at_ms DESC, \
+             p.key, n.task_number",
+        )
+        .bind(record::bound(recipient_github_id))
+        .bind(record::bound(after_ms))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let sent_at_ms: i64 = record::column(row, "updated_at_ms")?;
+                let task: i64 = record::column(row, "task_number")?;
+
+                Ok(SentWait {
+                    project: record::project_id_of(row)?.key,
+                    sent_at_ms: sent_at_ms.cast_unsigned(),
+                    task: task.cast_unsigned(),
+                })
+            })
+            .collect()
     }
 
     async fn create_token(&self, token: NewToken) -> Result<Token, SyncError> {

@@ -29,6 +29,7 @@ flowchart LR
     Service --> Store[("Store: memory, SQLite, or Postgres")]
     Embedding["Embedding worker"] --> Store
     Planner["Planner worker"] --> Service
+    Dates["Review and wait workers"] --> Store
     Planner -.->|"provider/model API"| Model["Planner model"]
 ```
 

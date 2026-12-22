@@ -86,6 +86,8 @@ pub(crate) mod support_test;
 pub(crate) mod task_test;
 #[path = "contract_test/token_test.rs"]
 pub(crate) mod token_test;
+#[path = "contract_test/wait_test.rs"]
+pub(crate) mod wait_test;
 #[path = "contract_test/work_test.rs"]
 pub(crate) mod work_test;
 #[path = "contract_test/work_time_test.rs"]
@@ -405,6 +407,14 @@ macro_rules! noticed_scenarios {
             closure_test::a_milestone_with_an_open_task_or_none_never_closes_by_itself_and_a_manual_close_works,
             closure_test::a_done_milestone_reads_its_criteria_confirmed_when_its_tasks_confirmed_theirs,
             closure_test::each_close_of_a_reopened_milestone_queues_a_notice_that_ends_once,
+            wait_test::the_next_waits_are_the_dates_and_the_members_not_yet_told_by_date_across_projects,
+            wait_test::a_block_whose_date_passed_ends_once_as_the_account_that_set_it,
+            wait_test::a_block_that_was_cleared_or_changed_or_waits_for_no_date_is_left_alone,
+            wait_test::a_wait_notice_is_recorded_once_per_task_and_date_whoever_it_tells,
+            wait_test::a_wait_notice_is_recorded_only_while_the_block_waits_on_the_member_until_the_date,
+            wait_test::a_wait_notice_is_put_off_retried_and_ended_as_the_worker_decides,
+            wait_test::the_sent_wait_notices_of_a_member_are_read_across_projects_latest_first,
+            wait_test::a_wait_needs_a_task_of_the_project_and_a_member_asking,
         }
     };
 }

@@ -42,7 +42,8 @@ use crate::domain::member::{
 };
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead, StaleKey,
+    ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus,
+    ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -58,6 +59,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::{self, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, guard, idea, project, repository, review, roadmap};
@@ -2620,6 +2622,146 @@ impl Store for MemoryStore {
         }))
     }
 
+    async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError> {
+        let state = self.state();
+        let mut waits: Vec<NextWait> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .tasks
+                    .iter()
+                    .filter_map(|task| NextWait::of(project, task))
+                    .filter(|wait| {
+                        wait.recipient_github_id.is_none()
+                            || !ledger.has_wait_notice(wait.task, wait.check_at_ms)
+                    })
+            })
+            .collect();
+        waits.sort_by(|left, right| {
+            (left.check_at_ms, &left.project.key, left.task).cmp(&(
+                right.check_at_ms,
+                &right.project.key,
+                right.task,
+            ))
+        });
+        waits.truncate(limit);
+
+        Ok(waits)
+    }
+
+    async fn end_date_wait(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(number)?.task;
+        let Some(change) = wait::date_passed(&task, now_ms) else {
+            return Ok(false);
+        };
+        let actor = ledger
+            .events
+            .iter()
+            .rfind(|event| event.task == Some(number) && event.kind == EventKind::TaskBlocked)
+            .map_or(task.created_by, |event| event.actor.clone());
+        for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.blocked.clone_from(&change.blocked);
+        }
+        ledger.append_by(
+            Subject::task(number),
+            change.kind,
+            (&actor, Some(wait::SESSION.to_owned())),
+            change.body,
+            now_ms,
+        );
+
+        Ok(true)
+    }
+
+    async fn insert_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let task = ledger.entry(key.task)?.task;
+        if wait::awaited_block(&task, key).is_none()
+            || ledger.has_wait_notice(key.task, key.check_at_ms)
+        {
+            return Ok(false);
+        }
+        ledger
+            .wait_notices
+            .insert(key, Notice::new(key, now_ms, now_ms));
+
+        Ok(true)
+    }
+
+    async fn next_wait_notices(&self, limit: usize) -> Result<Vec<DueNotice<WaitKey>>, SyncError> {
+        Ok(due_in(
+            &self.state(),
+            |ledger| &ledger.wait_notices,
+            u64::MAX,
+            limit,
+        ))
+    }
+
+    async fn change_wait_notice(
+        &self,
+        project: &ProjectAccess,
+        key: WaitKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(change_in(&mut ledger.wait_notices, key, |notice| {
+            notice.changed(change, now_ms)
+        }))
+    }
+
+    async fn sent_wait_notices(
+        &self,
+        recipient_github_id: u64,
+        after_ms: u64,
+    ) -> Result<Vec<SentWait>, SyncError> {
+        let state = self.state();
+        let mut sent: Vec<SentWait> = state
+            .projects
+            .iter()
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .wait_notices
+                    .values()
+                    .filter(|notice| {
+                        notice.status == NoticeStatus::Sent
+                            && notice.key.recipient_github_id == recipient_github_id
+                            && notice.updated_at_ms > after_ms
+                    })
+                    .map(|notice| SentWait {
+                        project: project.key.clone(),
+                        sent_at_ms: notice.updated_at_ms,
+                        task: notice.key.task,
+                    })
+            })
+            .collect();
+        sent.sort_by(|left, right| {
+            (right.sent_at_ms, &left.project, left.task).cmp(&(
+                left.sent_at_ms,
+                &right.project,
+                right.task,
+            ))
+        });
+
+        Ok(sent)
+    }
+
     async fn authenticate(
         &self,
         hash: SecretHash,
@@ -2853,6 +2995,7 @@ impl State {
             notices: BTreeMap::new(),
             closures: BTreeMap::new(),
             stale_notices: BTreeMap::new(),
+            wait_notices: BTreeMap::new(),
             project: project.clone(),
             tasks: Vec::new(),
         };
@@ -2988,6 +3131,8 @@ pub(super) struct Ledger {
     pub(super) closures: BTreeMap<ClosureKey, Notice<ClosureKey>>,
     /// Its stale-claim notices by key, in every status.
     pub(super) stale_notices: BTreeMap<StaleKey, Notice<StaleKey>>,
+    /// Its wait notices by key, in every status, one per task and date.
+    pub(super) wait_notices: BTreeMap<WaitKey, Notice<WaitKey>>,
     pub(super) project: Project,
     /// By number; a task's number is its position counted from 1.
     pub(super) tasks: Vec<Task>,
@@ -4003,6 +4148,14 @@ impl Ledger {
             body,
             at_ms,
         );
+    }
+
+    /// Returns whether the project has a wait notice for task `task` and the
+    /// date `check_at_ms`, whoever it tells.
+    fn has_wait_notice(&self, task: u64, check_at_ms: u64) -> bool {
+        self.wait_notices
+            .keys()
+            .any(|key| key.task == task && key.check_at_ms == check_at_ms)
     }
 
     /// Appends the event `kind` naming `subject` as `actor`, marks the task

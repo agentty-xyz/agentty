@@ -255,10 +255,19 @@ A block also says what it waits on and when to look at it again:
   blocked. The `task_blocked` event names the wait and the date.
 - One member blocks at most 5<!--=PERSON_WAITS_PER_BLOCKER_RECIPIENT--> open tasks on
   the same other member.
-- When the `check_at` of a `person` wait passes, Sync notifies that member once. A
-  `check_at` that moves sends another notice only after
-  24<!--=WAIT_NOTICE_MIN_GAP_HOURS--> hours, and a member receives at most
-  10<!--=WAIT_NOTICES_PER_RECIPIENT_DAY--> wait notices a day.
+- When the `check_at` of a `date` wait passes, Sync unblocks the task by itself. The
+  `task_unblocked` event says that the date passed, under the account that set the block
+  and the session label `block date`. A block that was cleared or changed first is left
+  alone.
+- When the `check_at` of a `person` wait passes, Sync notifies that member once through
+  the host's notifier, which a host without one never sends and which the host delivers
+  with its own settings and retries. The task stays blocked.
+- A `check_at` that moves sends another notice, but only
+  24<!--=WAIT_NOTICE_MIN_GAP_HOURS--> hours after the last one about the same task, and
+  a member receives at most 10<!--=WAIT_NOTICES_PER_RECIPIENT_DAY--> wait notices a day
+  from all projects together. A notice that comes sooner waits until then.
+- Each wait notice is checked again before it goes out. It ends without a call when the
+  task was unblocked or closed, its wait changed, or the member left the project.
 
 These are the shared rules for a wait. `block_task` takes a reason alone, so every block
 it sets is an `outside` wait without a `check_at`, and no wait notice is sent.

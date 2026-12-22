@@ -10,7 +10,9 @@ use futures_util::future::join_all;
 use tempfile::TempDir;
 
 use crate::domain::idea;
-use crate::domain::notice::{ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey};
+use crate::domain::notice::{
+    ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
+};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery, Semantic};
@@ -31,7 +33,8 @@ use crate::store::contract::{
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, quota_test, repository_test, review_due_test,
     review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, spike_test,
-    stale_notice_test, status_test, task_test, token_test, work_test, work_time_test, worker_test,
+    stale_notice_test, status_test, task_test, token_test, wait_test, work_test, work_time_test,
+    worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
@@ -141,6 +144,17 @@ impl Noticed for SqliteStore {
         let ledger = ledger::load(&mut connection, project.key.as_str()).await?;
 
         Ok(ledger.and_then(|ledger| ledger.stale_notices.get(&key).copied()))
+    }
+
+    async fn wait_notice(
+        &self,
+        project: &ProjectId,
+        key: WaitKey,
+    ) -> TestResult<Option<Notice<WaitKey>>> {
+        let mut connection = self.pool.acquire().await.map_err(SqliteError::from)?;
+        let ledger = ledger::load(&mut connection, project.key.as_str()).await?;
+
+        Ok(ledger.and_then(|ledger| ledger.wait_notices.get(&key).copied()))
     }
 }
 
