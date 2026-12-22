@@ -27,6 +27,7 @@ pub mod milestone;
 pub mod model;
 pub mod onboarding;
 pub mod owner_queue;
+pub mod person_input;
 pub mod proposal;
 pub mod repository;
 pub mod review;

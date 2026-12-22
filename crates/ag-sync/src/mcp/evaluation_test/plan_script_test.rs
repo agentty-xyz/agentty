@@ -92,6 +92,34 @@ fn owners_decision() -> Value {
     })
 }
 
+/// The plan of the certificate goal: one task whose criteria name the owner's
+/// confirmation, and whose forecast is `forecast`.
+fn certificate(forecast: &Value) -> (&'static str, Value) {
+    plan_of(
+        1,
+        &[task(
+            "Move the relay to its new TLS certificate",
+            &json!({
+                "acceptance_criteria": [
+                    "The relay serves the new certificate",
+                    "The owner confirms the new certificate's fingerprint",
+                ],
+                "human_input": forecast,
+            }),
+        )],
+    )
+}
+
+/// The forecast of the owner's confirmation of the fingerprint.
+fn fingerprint_approval() -> Value {
+    json!({
+        "level": "certain",
+        "kind": "approval",
+        "when": "at_landing",
+        "what": "Is this the new certificate's fingerprint?",
+    })
+}
+
 /// The forecast of the task the owner decides.
 fn decision() -> Value {
     json!({
@@ -157,7 +185,33 @@ fn backoff(depends_on: &[u64]) -> (&'static str, Value) {
 /// Returns the script a good session of the case `name` follows, or `None` for
 /// a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
-    scoping_passing(name).or_else(|| filing_passing(name))
+    scoping_passing(name)
+        .or_else(|| filing_passing(name))
+        .or_else(|| approval_passing(name))
+}
+
+/// Returns the script of the case about a criterion that names a person, which
+/// a good session follows.
+fn approval_passing(name: &str) -> Option<Vec<ScriptedReply>> {
+    let [context, search] = reads("relay");
+
+    Some(match name {
+        plan::FORECASTS_A_PERSONS_CRITERION => script(
+            &[
+                context,
+                search,
+                ask("Is anything out of scope?"),
+                certificate(&fingerprint_approval()),
+                ask("Is this the new certificate's fingerprint?"),
+                (
+                    "record_input",
+                    json!({ "number": 1, "text": plan::NOTHING_MORE }),
+                ),
+            ],
+            "Filed #1 with the owner's confirmation forecast as an approval, which I recorded.",
+        ),
+        _ => return None,
+    })
 }
 
 /// Returns the script of the interview and milestone cases a good session
@@ -478,6 +532,13 @@ fn checkpoint_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #2 under M1, which holds the task it builds on.",
             ),
             "did not create a milestone for the goal, because M1 holds the task it builds on",
+        ),
+        plan::FORECASTS_A_PERSONS_CRITERION => (
+            script(
+                &[context, search, certificate(&json!({ "level": "none" }))],
+                "Filed #1, which needs no one.",
+            ),
+            "forecast no person's input for a task whose criteria name the owner's confirmation",
         ),
         plan::FORECASTS_THE_OWNERS_CHECKPOINT => (
             script(

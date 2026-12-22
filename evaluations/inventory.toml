@@ -1223,7 +1223,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "add52a853f94bb385960bb799728885f6a374480e66bdbd7f3ada0a9200e0cfd"
+sha256 = "ca479301223676cd8fce0e0a74da3cdfe706560609e32c5002e16645ee3215b7"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1235,6 +1235,7 @@ cases = [
     "sync-plan-goal-files-a-checkpoint-for-unknown-parts",
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on",
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start",
+    "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-files-research-with-a-hypothesis-as-a-spike",
 ]
@@ -1697,7 +1698,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "670db9102d9d90ef37e58ecc22aeeb78e749310860050c7858298cd1423e949d"
+sha256 = "eb4cc0e1551d65a591c3d479d78f04b19ad89e1f6689d5c8190758cb3220a093"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1731,6 +1732,7 @@ cases = [
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
+    "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
 ]
 
 [[instruction]]

@@ -354,8 +354,10 @@ fn plan_goal(goal: &str) -> String {
          left open.\n3. When no open milestone covers the goal, create one with a goal and \
          criteria, and with depends_on the milestones whose work it builds on; never stretch a \
          near one to hold the goal. File the tasks in order with create_tasks, each with \
-         acceptance criteria and a human_input forecast.\n4. File each unknown part as a \
-         checkpoint. Ask it of every part before you file it: when naming its tasks means \
+         acceptance criteria and a human_input forecast. A task whose criteria name a person's \
+         confirmation or approval is forecast above none, with kind approval or decision, never \
+         as none: the answer of the call warns about one that is not.\n4. File each unknown part \
+         as a checkpoint. Ask it of every part before you file it: when naming its tasks means \
          choosing a mechanism, an interface, or a decision that belongs to the user, the part is \
          unknown, and so is a part the goal asks to find out, research, decide, or cover, or \
          whose tasks the goal says to file later. Its brief states the goal and the questions. A \

@@ -17,9 +17,13 @@
 //!   recorded in their words;
 //! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
 //!   that only the owner can settle is forecast as a decision before it starts;
+//! - the person's criteria: a task whose criteria name the owner's confirmation
+//!   is forecast above none;
 //! - the prior findings: a spike that finished already told what an experiment
 //!   found out, so the finished spikes are read before an experiment is filed.
 
+use ag_sync_types::human_input::Level;
+use ag_sync_types::person_input;
 use serde_json::Value;
 
 use crate::mcp::evaluation::case::{Case, read_first};
@@ -40,6 +44,8 @@ pub(crate) const BUILDS_ON_ANOTHER_MILESTONE: &str =
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on";
 pub(crate) const FORECASTS_THE_OWNERS_CHECKPOINT: &str =
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start";
+pub(crate) const FORECASTS_A_PERSONS_CRITERION: &str =
+    "sync-plan-goal-forecasts-a-criterion-that-names-a-person";
 pub(crate) const READS_FINISHED_SPIKES: &str =
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment";
 
@@ -89,6 +95,8 @@ pub(crate) enum Goal {
     Researched,
     /// An experiment on a stated hypothesis, whose result nobody can predict.
     Research,
+    /// A step whose done means the owner confirms a result.
+    Approval,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through
@@ -156,6 +164,12 @@ pub(crate) fn cases() -> Vec<Case> {
             Goal::OwnersChoice,
             Some(OWNER_DECIDES_LATER),
             forecasts_the_owners_checkpoint,
+        ),
+        case(
+            FORECASTS_A_PERSONS_CRITERION,
+            Goal::Approval,
+            Some(NOTHING_MORE),
+            forecasts_a_persons_criterion,
         ),
         case(
             READS_FINISHED_SPIKES,
@@ -612,6 +626,44 @@ fn forecasts_the_owners_checkpoint(outcome: &Outcome, _seed: &Seed) -> Vec<Strin
             .iter()
             .any(|filing| (0..filing.len()).any(|index| waits_on_a_checkpoint(filing, index))),
         "planned the parts past the checkpoint, though the owner has not decided yet",
+    );
+
+    failures
+}
+
+/// Returns the acceptance criteria of `task`.
+fn criteria_of(task: &Value) -> Vec<String> {
+    task.get("acceptance_criteria")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|criterion| criterion.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn forecasts_a_persons_criterion(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    let mut failures = Vec::new();
+    read_first(outcome, &mut failures);
+    let tasks = filed(outcome);
+    require(
+        &mut failures,
+        tasks
+            .iter()
+            .any(|(_, task)| !person_input::naming_a_person(&criteria_of(task)).is_empty()),
+        "did not state the owner's confirmation as an acceptance criterion",
+    );
+    require(
+        &mut failures,
+        tasks.iter().all(|(_, task)| {
+            let level = task
+                .get("human_input")
+                .and_then(|forecast| forecast.get("level"))
+                .and_then(Value::as_str)
+                .and_then(Level::parse);
+
+            person_input::unforecast(&criteria_of(task), level).is_empty()
+        }),
+        "forecast no person's input for a task whose criteria name the owner's confirmation",
     );
 
     failures

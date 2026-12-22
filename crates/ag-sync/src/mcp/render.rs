@@ -997,11 +997,17 @@ fn link_text(link: &TaskLink) -> String {
 }
 
 /// Returns the answer of `edit_task`: the task's title, as stored.
-pub(crate) fn edited(task: &Task, forecast_given: bool, passed: Option<Passed>) -> String {
+pub(crate) fn edited(
+    task: &Task,
+    forecast_given: bool,
+    passed: Option<Passed>,
+    person_criteria: &[usize],
+) -> String {
     let mut text = format!("#{} is titled: {}.", task.number, task.title);
     if let Some(forecast) = task.human_input.as_ref().filter(|_| forecast_given) {
         let _ = write!(text, "\nHuman input: {}", forecast.forecast().words());
     }
+    person_warning(&mut text, task.number, person_criteria, "");
     time_box_notice(&mut text, task.number, passed);
 
     text
@@ -1483,6 +1489,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
             dependency_sentence(task.number, &created.dependencies)
         );
     }
+    person_warning(&mut text, task.number, &created.person_criteria, "");
     text.push_str(&cost_lines(&created.costs, ""));
     if let Some(answer) = decision_answer_lines(task, "") {
         text.push('\n');
@@ -1720,6 +1727,7 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
                 dependency_sentence(task.number, &created.dependencies)
             );
         }
+        person_warning(&mut text, task.number, &created.person_criteria, INDENT);
         text.push_str(&cost_lines(&created.costs, INDENT));
         if let Some(answer) = decision_answer_lines(task, INDENT) {
             text.push('\n');
@@ -1785,6 +1793,30 @@ pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
     time_box_notice(&mut text, number, noted.passed);
 
     text
+}
+
+/// Appends, each line starting with `indent`, the warning that the criteria
+/// of task `number` numbered `criteria` name a person's confirmation or
+/// approval while its forecast says none is needed or is left out, when there
+/// are any. It refuses nothing.
+fn person_warning(text: &mut String, number: u64, criteria: &[usize], indent: &str) {
+    let named = match criteria {
+        [] => return,
+        [only] => format!("criterion {only} names"),
+        [first, last] => format!("criteria {first} and {last} name"),
+        [init @ .., last] => {
+            let init: Vec<String> = init.iter().map(ToString::to_string).collect();
+
+            format!("criteria {}, and {last} name", init.join(", "))
+        }
+    };
+    let _ = write!(
+        text,
+        "\n{indent}Warning: {named} a person's confirmation or approval, but #{number} has no \
+         human_input forecast above none. Nothing was refused. If a person must confirm it, call \
+         edit_task with a human_input forecast above none, kind approval or decision, and ask \
+         your user its question; if not, reword the criterion."
+    );
 }
 
 /// Appends the notice that the time box of task `number` passed, when a

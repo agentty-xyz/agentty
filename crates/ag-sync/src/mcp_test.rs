@@ -4367,3 +4367,96 @@ async fn a_review_is_finished_with_what_it_found_and_proposed_and_the_context_re
 
     Ok(())
 }
+
+#[tokio::test]
+async fn a_criterion_that_names_a_person_warns_when_filing_or_editing_and_refuses_nothing()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let named = "The owner confirms the pin move";
+    let task = |title: &str, criterion: &str, forecast: Value| json!({ "acceptance_criteria": [criterion, "Tests pass"], "human_input": forecast, "title": title, "brief": "Goal" });
+    let mut single = task("Rotate the signing keys", named, json!({ "level": "none" }));
+    single["milestone"] = json!(1);
+    single["claim"] = json!(false);
+
+    // Act
+    let filed = fixture.ok("create_task", single).await?;
+    let plan = fixture
+        .ok(
+            "create_tasks",
+            json!({ "milestone": 1, "tasks": [
+                task("Publish the release notes", "Tests confirm the owner field is set", json!({ "level": "none" })),
+                task("Archive stale sessions", "It is approved by the maintainer", json!({ "level": "none" })),
+            ] }),
+        )
+        .await?;
+    let forecast = json!({ "level": "likely", "kind": "approval", "when": "at_landing", "what": "Confirm the pin move?" });
+    let forecast_filed = fixture
+        .ok(
+            "create_tasks",
+            json!({ "milestone": 1, "tasks": [task("Rename the settings page", named, forecast.clone())] }),
+        )
+        .await?;
+    let retitled = fixture
+        .ok(
+            "edit_task",
+            json!({ "number": 1, "title": "Rotate keys again" }),
+        )
+        .await?;
+    let reworded = fixture
+        .ok(
+            "edit_task",
+            json!({ "number": 1, "acceptance_criteria": ["Tests pass", named, "The owner confirms the docs"] }),
+        )
+        .await?;
+    let forecast_cleared = fixture
+        .ok(
+            "edit_task",
+            json!({ "number": 1, "human_input": { "level": "none" } }),
+        )
+        .await?;
+    let forecasted = fixture
+        .ok("edit_task", json!({ "number": 1, "human_input": forecast }))
+        .await?;
+    let checkpoint = fixture
+        .ok(
+            "create_task",
+            json!({ "acceptance_criteria": [named], "title": "Plan the next pin", "brief": "Question: which pin?", "milestone": 1, "claim": false, "kind": "checkpoint" }),
+        )
+        .await?;
+
+    // Assert
+    let warning = |numbers: &str, number: u64| {
+        format!(
+            "Warning: {numbers} a person's confirmation or approval, but #{number} has no \
+             human_input forecast above none. Nothing was refused."
+        )
+    };
+    assert!(filed.contains(&warning("criterion 1 names", 1)), "{filed}");
+    assert!(
+        filed.contains("call edit_task with a human_input forecast above none"),
+        "{filed}"
+    );
+    assert_eq!(plan.matches("Warning").count(), 1, "{plan}");
+    assert!(
+        plan.contains(&format!("\n    {}", warning("criterion 1 names", 3))),
+        "{plan}"
+    );
+    assert!(!forecast_filed.contains("Warning"), "{forecast_filed}");
+    assert!(!retitled.contains("Warning"), "{retitled}");
+    assert!(
+        reworded.contains(&warning("criteria 2 and 3 name", 1)),
+        "{reworded}"
+    );
+    assert!(
+        forecast_cleared.contains(&warning("criteria 2 and 3 name", 1)),
+        "{forecast_cleared}"
+    );
+    assert!(!forecasted.contains("Warning"), "{forecasted}");
+    assert!(
+        checkpoint.contains(&warning("criterion 1 names", 5)),
+        "{checkpoint}"
+    );
+
+    Ok(())
+}
