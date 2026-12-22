@@ -10,12 +10,12 @@ use futures_util::future::join_all;
 use tempfile::TempDir;
 
 use crate::domain::notice::{ClosureKey, Notice, NoticeKey};
-use crate::domain::project::ProjectId;
+use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery, Semantic};
 use crate::domain::secret::SecretHash;
 use crate::domain::token::{NewToken, Token};
-use crate::service::test_support::octocat;
+use crate::service::test_support::{PROJECT_KEY, STRANGER, octocat};
 use crate::store::Store;
 use crate::store::contract::review_record_test::{finish_review, hold, seed_review};
 use crate::store::contract::support_test::{
@@ -215,7 +215,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 9);
+    assert_eq!(migrations, 10);
 
     Ok(())
 }
@@ -256,7 +256,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 9);
+    assert_eq!(migrations, 10);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -343,7 +343,7 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 9);
+    assert_eq!(migrations, 10);
     assert_eq!(after.entry.task.review, None);
 
     Ok(())
@@ -383,7 +383,7 @@ async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_recor
     // Assert
     assert_eq!(after, before);
     assert_eq!(records, Vec::new());
-    assert_eq!(migrations, 9);
+    assert_eq!(migrations, 10);
 
     Ok(())
 }
@@ -411,6 +411,49 @@ async fn the_records_of_finished_reviews_outlive_the_store_in_the_order_they_wer
     assert_eq!(before.len(), 1);
     assert_eq!(after, before);
     assert_eq!(again, standing);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_written_before_creators_is_migrated_and_each_project_starts_with_its_owner()
+-> TestResult {
+    // Arrange: a file as the version before creators left it, whose project
+    // was created by one account and is owned by another since.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    invitation_test::admit(&store, &[STRANGER], 1).await?;
+    store.transfer_ownership(&key()?, STRANGER).await?;
+    for statement in [
+        "DROP INDEX project_by_creator",
+        "ALTER TABLE project DROP COLUMN created_by",
+        "DELETE FROM _sqlx_migrations WHERE version = 10",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let project = reopened
+        .find_project(STRANGER, &ProjectKey::parse(PROJECT_KEY)?)
+        .await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Assert
+    assert_eq!(
+        project.map(|project| (project.id.owner, project.created_by)),
+        Some((STRANGER, STRANGER))
+    );
+    assert_eq!(migrations, 10);
 
     Ok(())
 }

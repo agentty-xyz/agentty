@@ -225,9 +225,9 @@ pub(crate) async fn received(
     let rows = sqlx::query(concat!(
         "SELECT ",
         invitation_columns!(),
-        ", p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id FROM \
-         project_invitations i JOIN projects p ON p.id = i.project_id WHERE i.github_id = $1 AND \
-         i.expires_at_ms > $2 ORDER BY i.invited_at_ms, i.id"
+        ", p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
+         p.created_by_github_id FROM project_invitations i JOIN projects p ON p.id = i.project_id \
+         WHERE i.github_id = $1 AND i.expires_at_ms > $2 ORDER BY i.invited_at_ms, i.id"
     ))
     .bind(record::bound(invitee))
     .bind(record::bound(now_ms))
@@ -266,8 +266,8 @@ pub(crate) async fn accept(
     .await?
     .ok_or(Refusal::InvitationNotFound)?;
     let row = sqlx::query(
-        "SELECT p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id FROM projects p \
-         WHERE p.id = $1 FOR UPDATE",
+        "SELECT p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
+         p.created_by_github_id FROM projects p WHERE p.id = $1 FOR UPDATE",
     )
     .bind(project)
     .fetch_one(&mut *transaction)

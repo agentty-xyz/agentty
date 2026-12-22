@@ -506,8 +506,8 @@ impl Ledger {
     /// Returns the project this change holds the lock of.
     pub(crate) async fn project(&mut self) -> Result<Project, SyncError> {
         let row = sqlx::query(
-            "SELECT key, name, repositories, created_at_ms, owner_github_id FROM projects WHERE \
-             id = $1",
+            "SELECT key, name, repositories, created_at_ms, owner_github_id, created_by_github_id \
+             FROM projects WHERE id = $1",
         )
         .bind(self.project)
         .fetch_one(&mut *self.transaction)

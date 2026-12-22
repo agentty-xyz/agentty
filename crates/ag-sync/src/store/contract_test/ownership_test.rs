@@ -5,13 +5,15 @@
 use ag_sync_types::model::MemberRole;
 
 use super::invitation_test::{admit, as_member, invitation, invitation_id};
-use super::support_test::{OWNER, STRANGER, TestResult, at, claim, create_tasks, key, owned, seed};
+use super::support_test::{
+    OWNER, STRANGER, TestResult, at, claim, create_tasks, key, owned, project, seed,
+};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::member::{Departure, Invitation};
-use crate::domain::project::{ProjectAccess, ProjectKey};
+use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::service::test_support::{PROJECT_KEY, hubot, octocat};
-use crate::store::Store;
+use crate::store::{Seed, Store};
 
 /// A third account, a member of the project besides the stranger.
 const THIRD: u64 = 777;
@@ -243,6 +245,80 @@ pub(crate) async fn only_the_owner_hands_ownership_and_only_to_another_member(
         ],
         "a refusal changes nothing"
     );
+
+    Ok(())
+}
+
+pub(crate) async fn a_project_keeps_the_account_that_created_it_when_ownership_moves(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: one project made by its owner, and one that the third account
+    // made for the stranger to own.
+    shared(store).await?;
+    let made_for = Project {
+        created_by: THIRD,
+        id: owned("made-for", STRANGER)?.project,
+        ..project("made-for")?
+    };
+    store.create_project(made_for, Seed::default()).await?;
+    let creators = |projects: Vec<Project>| -> Vec<(String, u64, u64)> {
+        projects
+            .into_iter()
+            .map(|project| {
+                (
+                    project.id.key.as_str().to_owned(),
+                    project.id.owner,
+                    project.created_by,
+                )
+            })
+            .collect()
+    };
+
+    // Act
+    let before = creators(store.member_projects(STRANGER).await?);
+    store.transfer_ownership(&key()?, STRANGER).await?;
+    let found = store
+        .find_project(OWNER, &ProjectKey::parse(PROJECT_KEY)?)
+        .await?;
+    let listed = creators(
+        store
+            .list_projects(STRANGER, at(0))
+            .await?
+            .into_iter()
+            .map(|listed| listed.project)
+            .collect(),
+    );
+    let members = creators(store.member_projects(OWNER).await?);
+    let invited = creators(
+        store
+            .invitations(INVITEE, TEST_NOW_MS)
+            .await?
+            .into_iter()
+            .map(|received| received.project)
+            .collect(),
+    );
+
+    // Assert: the owner changed, the creator did not, in every read.
+    assert_eq!(
+        before,
+        [
+            (PROJECT_KEY.to_owned(), OWNER, OWNER),
+            ("made-for".to_owned(), STRANGER, THIRD),
+        ]
+    );
+    assert_eq!(
+        found.map(|project| (project.id.owner, project.created_by)),
+        Some((STRANGER, OWNER))
+    );
+    assert_eq!(
+        listed,
+        [
+            (PROJECT_KEY.to_owned(), STRANGER, OWNER),
+            ("made-for".to_owned(), STRANGER, THIRD),
+        ]
+    );
+    assert_eq!(members, [(PROJECT_KEY.to_owned(), STRANGER, OWNER)]);
+    assert_eq!(invited, [(PROJECT_KEY.to_owned(), STRANGER, OWNER)]);
 
     Ok(())
 }

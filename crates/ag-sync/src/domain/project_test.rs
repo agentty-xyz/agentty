@@ -63,8 +63,8 @@ fn keys_refuse_everything_else() {
 }
 
 #[test]
-fn projects_belong_to_their_owner_clean_their_text_and_answer_their_api_form() -> Result<(), Refusal>
-{
+fn projects_belong_to_their_owner_keep_their_creator_clean_their_text_and_answer_their_api_form()
+-> Result<(), Refusal> {
     // Arrange
     let request = request("acme", " Acme\n", &[" acme/app", "Acme/App", "acme/web"]);
 
@@ -73,6 +73,8 @@ fn projects_belong_to_their_owner_clean_their_text_and_answer_their_api_form() -
 
     // Assert
     assert_eq!(project.id.owner, 7);
+    assert_eq!(project.created_by, actor().github_id);
+    assert_ne!(project.created_by, project.id.owner);
     assert_eq!(
         project.to_api(),
         model::Project {
