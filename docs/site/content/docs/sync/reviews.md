@@ -119,6 +119,9 @@ characters:
   counting at least the latest 50.
 - The spikes finished since and their outcomes.
 - The bugs opened since that are still open.
+- The earlier findings of this lens that are still open, up to eight with their titles,
+  and how many there are. The brief tells the reviewer to report a finding one of them
+  already holds as `still_open` with its number, and to file only what is new.
 - The standing decisions set or revoked, and the milestones created, moved, or canceled,
   listed while fewer than 500 events came since; beyond that the brief says so and
   leaves the rest to `list_changes`.
@@ -173,7 +176,15 @@ A finding's `severity` is `high`, `medium`, or `low`. Its `state` says what came
   review, while it held the review. Sync refuses a filed finding whose task does not
   follow the review up or is no longer open, naming the finding, and finishes nothing.
 - `still_open`: an earlier review found it, and its task is still an open task of the
-  project.
+  project. It files no task: only the task already there carries it, and it stays in the
+  lens's standing as open.
+
+A task that follows up a review and looks like an earlier finding gets that finding
+listed under `Prior findings` in the answer of `create_task` and `create_tasks`, with
+the lens, severity, and state of the earlier one; see
+[Prior findings](@/docs/sync/search.md#sync-search-guard). The list refuses nothing: the
+reviewer decides whether the new task repeats a finding, and reports it as `still_open`
+when it does.
 
 A refused finish changes nothing: the review stays held and open, and no record,
 decision, or event is made.

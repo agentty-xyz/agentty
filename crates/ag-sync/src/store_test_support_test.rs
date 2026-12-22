@@ -15,7 +15,8 @@ use async_trait::async_trait;
 use super::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
-    Releaser, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
+    Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea,
+    TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
@@ -95,6 +96,14 @@ impl Store for FailingStore {
         _event_limit: usize,
         _staleness: Staleness,
     ) -> Result<Overview, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn review_found(
+        &self,
+        _project: &ProjectAccess,
+        _model: Option<&str>,
+    ) -> Result<ReviewFound, SyncError> {
         Err(unavailable())
     }
 

@@ -21,7 +21,9 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskLink,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
-use ag_sync_types::review::{self as schedules, Lens, ReviewRecord, ReviewSchedule, Schedule};
+use ag_sync_types::review::{
+    self as schedules, Lens, ReviewRecord, ReviewSchedule, Schedule, Severity,
+};
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
 use ag_sync_types::worker::WorkerReport;
@@ -44,7 +46,7 @@ use crate::domain::notice::{
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::related::{Embedded, Finished};
+use crate::domain::related::{Basis, Embedded, Filed, Finished};
 use crate::domain::review::{
     Due, Facts, Outcome, Request, Requested, Requester, Reviewed, Standing,
 };
@@ -63,8 +65,8 @@ use crate::embedding::{Pending, Position, Source};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
     FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
-    Noted, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
-    StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
+    Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started,
+    Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -469,14 +471,56 @@ impl Store for MemoryStore {
                     .map(|(_, vector)| vector.clone());
 
                 Some(Finished {
-                    findings: task.summary.clone().unwrap_or_default(),
+                    basis: Basis::Spike {
+                        findings: task.summary.clone().unwrap_or_default(),
+                        outcome,
+                    },
                     number: task.number,
-                    outcome,
                     title: task.title.clone(),
                     vector,
                 })
             })
             .collect())
+    }
+
+    async fn review_found(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<ReviewFound, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let lenses: BTreeMap<u64, Lens> = ledger
+            .tasks
+            .iter()
+            .filter_map(|task| Some((task.number, task.review?.lens)))
+            .collect();
+
+        Ok(ReviewFound {
+            found: ledger
+                .tasks
+                .iter()
+                .filter_map(|task| {
+                    let lens = *lenses.get(&task.follows_up?)?;
+                    let vector = ledger
+                        .embeddings
+                        .get(&task.number)
+                        .filter(|(made_by, _)| Some(made_by.as_str()) == model)
+                        .map(|(_, vector)| vector.clone());
+
+                    Some(Filed {
+                        lens,
+                        number: task.number,
+                        severity: ledger.severity_of(task.number),
+                        status: task.status,
+                        summary: task.summary.clone().unwrap_or_default(),
+                        title: task.title.clone(),
+                        vector,
+                    })
+                })
+                .collect(),
+            reviews: lenses.into_keys().collect(),
+        })
     }
 
     async fn pending_embeddings(
@@ -3057,6 +3101,18 @@ impl Ledger {
                     && task.review.is_some_and(|review| review.lens == lens)
             })
             .map(|task| task.number)
+    }
+
+    /// Returns how serious the latest record that names task `number` as a
+    /// finding says it is.
+    fn severity_of(&self, number: u64) -> Option<Severity> {
+        self.review_records.iter().rev().find_map(|record| {
+            record
+                .findings
+                .iter()
+                .find(|finding| finding.outcome.task() == number)
+                .map(|finding| finding.severity)
+        })
     }
 
     /// Returns the project's review schedule of `lens`, if it keeps one.

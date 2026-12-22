@@ -4,10 +4,11 @@
 //! that its read lists as possibly conflicting.
 //!
 //! The same rule lists the prior findings of a new task: the finished spikes
-//! of the project, of any milestone, whose meaning is close to the new task's
-//! or whose titles share uncommon words with it. A finished spike is never a
-//! parallel neighbor and no dependency orders it, so only what the request
-//! settled is left out.
+//! of the project, of any milestone, and, for a task that follows up a
+//! review, the tasks earlier reviews filed, open or closed, whose meaning is
+//! close to the new task's or whose titles share uncommon words with it. A
+//! finished spike or an earlier finding is never a parallel neighbor and no
+//! dependency orders it, so only what the request settled is left out.
 //!
 //! A candidate is a parallel neighbor of the new task: an open task that no
 //! dependency orders with it in either direction, since a task ordered with
@@ -22,9 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::model::SpikeOutcome;
+use ag_sync_types::review::{Lens, Severity};
 
 use crate::domain::guard::{self, words_match};
 use crate::domain::search::cosine;
+use crate::domain::task::TaskStatus;
 use crate::domain::text::first_line;
 
 /// The most tasks a created task lists as possibly related.
@@ -38,7 +41,7 @@ pub const FLOOR: f64 = 0.65;
 /// be possibly related by its title.
 pub const SHARED_WORDS: usize = 2;
 
-/// The most finished spikes a created task lists as prior findings.
+/// The most earlier findings a created task lists as prior findings.
 pub const PRIOR_LIMIT: usize = 3;
 
 /// The most pairs of a milestone's open tasks that its read lists as
@@ -68,20 +71,105 @@ pub struct Open {
     pub vector: Option<Vec<f32>>,
 }
 
-/// A finished spike a new task is compared with.
+/// What an earlier finding is, which decides what a list says of it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Basis {
+    /// A finished spike.
+    Spike {
+        /// The spike's findings: the summary it finished with.
+        findings: String,
+        /// What the spike found out about its hypothesis.
+        outcome: SpikeOutcome,
+    },
+    /// A task that follows up a review: an earlier finding of a lens.
+    Review {
+        /// The lens the review looked through.
+        lens: Lens,
+        /// How serious the review recorded the finding; none until the
+        /// review finished, since its record holds the severities.
+        severity: Option<Severity>,
+        /// Where the task stands: open, done, or canceled.
+        status: TaskStatus,
+        /// What the task did, or why it was canceled, once it is closed.
+        summary: String,
+    },
+}
+
+/// A task that follows up a review, as a store reads it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Finished {
-    /// The spike's findings: the summary it finished with.
-    pub findings: String,
-    /// The spike's number.
+pub struct Filed {
+    /// The lens the review looked through.
+    pub lens: Lens,
+    /// The task's number.
     pub number: u64,
-    /// What the spike found out about its hypothesis.
-    pub outcome: SpikeOutcome,
-    /// The spike's title.
+    /// How serious the review recorded the finding; none until the review
+    /// finished, since its record holds the severities.
+    pub severity: Option<Severity>,
+    /// Where the task stands: open, done, or canceled.
+    pub status: TaskStatus,
+    /// What the task did, or why it was canceled, once it is closed.
+    pub summary: String,
+    /// The task's title.
     pub title: String,
-    /// The spike's vector of the model that embedded the new task, if it has
+    /// The task's vector of the model that embedded the new task, if it has
     /// one.
     pub vector: Option<Vec<f32>>,
+}
+
+impl Filed {
+    /// Returns the task as an earlier finding a new task is compared with.
+    pub fn finished(self) -> Finished {
+        Finished {
+            basis: Basis::Review {
+                lens: self.lens,
+                severity: self.severity,
+                status: self.status,
+                summary: self.summary,
+            },
+            number: self.number,
+            title: self.title,
+            vector: self.vector,
+        }
+    }
+}
+
+/// An earlier finding a new task is compared with: a finished spike, or a
+/// task an earlier review filed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    /// The finding's number.
+    pub number: u64,
+    /// What the finding is.
+    pub basis: Basis,
+    /// The finding's title.
+    pub title: String,
+    /// The finding's vector of the model that embedded the new task, if it
+    /// has one.
+    pub vector: Option<Vec<f32>>,
+}
+
+impl Basis {
+    /// Returns the basis with only the first line of its findings or
+    /// summary, as a list shows it.
+    fn first_line(&self) -> Self {
+        match self {
+            Self::Spike { findings, outcome } => Self::Spike {
+                findings: first_line(findings).to_owned(),
+                outcome: *outcome,
+            },
+            Self::Review {
+                lens,
+                severity,
+                status,
+                summary,
+            } => Self::Review {
+                lens: *lens,
+                severity: *severity,
+                status: *status,
+                summary: first_line(summary).to_owned(),
+            },
+        }
+    }
 }
 
 /// The new task a list is made for.
@@ -116,26 +204,24 @@ pub struct Related {
     pub title: String,
 }
 
-/// A finished spike listed as a prior finding of a new task.
+/// An earlier finding listed as a prior finding of a new task.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prior {
-    /// The first line of the spike's findings.
-    pub findings_line: String,
-    /// The spike's number.
+    /// The finding's number.
     pub number: u64,
-    /// What the spike found out about its hypothesis.
-    pub outcome: SpikeOutcome,
     /// Why it is listed.
     pub reason: Reason,
-    /// The spike's title.
+    /// What the finding is, with the first line of its findings or summary.
+    pub basis: Basis,
+    /// The finding's title.
     pub title: String,
 }
 
 /// The open tasks listed for a new task, how many candidates were compared
-/// by title alone, and the finished spikes listed as its prior findings.
+/// by title alone, and the earlier findings listed as its prior findings.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Listing {
-    /// The finished spikes listed by [`prior_findings`], at most
+    /// The earlier findings listed by [`prior_findings`], at most
     /// [`PRIOR_LIMIT`]; [`possibly_related`] leaves them empty.
     pub prior: Vec<Prior>,
     /// The tasks listed, at most [`LIMIT`].
@@ -248,9 +334,10 @@ pub fn possibly_related(
     }
 }
 
-/// Returns at most [`PRIOR_LIMIT`] of the finished spikes `finished` that
-/// bear on `subject`, leaving out the tasks `excluded` names, which the
-/// request already links or settled.
+/// Returns at most [`PRIOR_LIMIT`] of the earlier findings `finished`, the
+/// finished spikes and, for a task that follows up a review, the tasks earlier
+/// reviews filed, that bear on `subject`, leaving out the tasks `excluded`
+/// names, which the request already links or settled.
 ///
 /// A spike is listed by the rule of [`possibly_related`]: its cosine
 /// similarity to the new task is at least [`FLOOR`], or its title shares at
@@ -292,10 +379,9 @@ pub fn prior_findings(
     listed
         .into_iter()
         .map(|(spike, _, reason)| Prior {
-            findings_line: first_line(&spike.findings).to_owned(),
             number: spike.number,
-            outcome: spike.outcome,
             reason,
+            basis: spike.basis.first_line(),
             title: spike.title.clone(),
         })
         .collect()

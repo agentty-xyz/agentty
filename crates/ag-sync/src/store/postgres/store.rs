@@ -40,7 +40,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::related::{Embedded, Finished};
+use crate::domain::related::{Basis, Embedded, Filed, Finished};
 use crate::domain::review::{Due, Facts, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
@@ -60,8 +60,8 @@ use crate::store::postgres::{invitation, record, roster, worker};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
     FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
-    Noted, Overview, PlannedTask, Recovered, Releaser, Searched, Seed, Started, Status,
-    StatusLimits, StatusRead, Store, TakenIdea, TaskView,
+    Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started,
+    Status, StatusLimits, StatusRead, Store, TakenIdea, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -640,14 +640,71 @@ impl Store for PostgresStore {
         rows.into_iter()
             .map(|(number, title, outcome, summary, vector)| {
                 Ok(Finished {
-                    findings: summary.unwrap_or_default(),
+                    basis: Basis::Spike {
+                        findings: summary.unwrap_or_default(),
+                        outcome: SpikeOutcome::parse(&outcome).ok_or_else(failure::undecodable)?,
+                    },
                     number: number.cast_unsigned(),
-                    outcome: SpikeOutcome::parse(&outcome).ok_or_else(failure::undecodable)?,
                     title,
                     vector,
                 })
             })
             .collect()
+    }
+
+    async fn review_found(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<ReviewFound, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let rows: Vec<(
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<Vec<f32>>,
+        )> = sqlx::query_as(
+            "SELECT t.number, t.title, t.status, t.summary, r.review_lens, (SELECT f.severity \
+             FROM review_findings f WHERE f.project_id = t.project_id AND f.task_number = \
+             t.number ORDER BY f.record_id DESC LIMIT 1), CASE WHEN t.embedding_model = $2 THEN \
+             t.embedding::real[] END FROM tasks t JOIN tasks r ON r.project_id = t.project_id AND \
+             r.number = t.follows_up AND r.kind = 'review' WHERE t.project_id = $1 ORDER BY \
+             t.number",
+        )
+        .bind(stored.id)
+        .bind(model)
+        .fetch_all(&mut *read)
+        .await?;
+        let reviews: Vec<i64> = sqlx::query_scalar(
+            "SELECT number FROM tasks WHERE project_id = $1 AND kind = 'review'",
+        )
+        .bind(stored.id)
+        .fetch_all(&mut *read)
+        .await?;
+
+        Ok(ReviewFound {
+            found: rows
+                .into_iter()
+                .map(|(number, title, status, summary, lens, severity, vector)| {
+                    let severity = severity.as_deref().map(record::severity_of).transpose()?;
+
+                    Ok(Filed {
+                        lens: Lens::parse(&lens).ok_or_else(failure::undecodable)?,
+                        number: number.cast_unsigned(),
+                        severity,
+                        status: record::status_of(&status)?,
+                        summary: summary.unwrap_or_default(),
+                        title,
+                        vector,
+                    })
+                })
+                .collect::<Result<_, SyncError>>()?,
+            reviews: reviews.into_iter().map(i64::cast_unsigned).collect(),
+        })
     }
 
     async fn pending_embeddings(

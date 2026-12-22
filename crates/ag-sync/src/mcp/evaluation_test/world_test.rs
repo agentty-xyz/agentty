@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ag_sync_types::human_input::Topic as ForecastTopic;
-use ag_sync_types::review::{Lens, ScheduleEdit};
+use ag_sync_types::review::{Lens, Schedule, ScheduleEdit};
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
 
@@ -13,6 +13,7 @@ use crate::body::{CreateProject, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::review::{Outcome, Request};
 use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
@@ -127,6 +128,9 @@ pub(crate) enum Scene {
     WorkSpike,
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
+    /// A security review the agent's session holds, whose brief lists an
+    /// earlier finding that is still open.
+    Review,
     /// Two ready tasks that do not depend on one another and a third in a
     /// milestone that waits on the first's, which the work prompt starts a
     /// session on, on a machine of the given load.
@@ -454,6 +458,48 @@ impl World {
         self.work_prompt()
     }
 
+    /// Returns the prompt of `seed` and keeps its claim in `claim_id`.
+    fn taken(seed: Seed, claim_id: &mut Option<String>) -> String {
+        *claim_id = seed.claim_id;
+
+        seed.prompt
+    }
+
+    /// Keeps `schedule` as the owner and files the review of its lens as
+    /// Sync's worker would, with `brief`.
+    ///
+    /// # Errors
+    /// Returns what the store refused, or why no review was filed.
+    pub(crate) async fn file_review(&self, schedule: &Schedule, brief: &str) -> Result<(), String> {
+        let now_ms = self.harness.clock.now_ms();
+        self.harness
+            .store
+            .set_review_schedule(&self.harness.project, schedule, &octocat(), now_ms)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        let filed = self
+            .harness
+            .store
+            .file_due_review(
+                &self.harness.project,
+                schedule.lens,
+                &Request {
+                    board: None,
+                    brief: brief.to_owned(),
+                    since_ms: 0,
+                    since_seq: 0,
+                },
+                now_ms,
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+
+        match filed {
+            Outcome::Filed(_) => Ok(()),
+            other => Err(format!("the review was not filed: {other:?}")),
+        }
+    }
+
     /// Lets `hours` whole hours pass, which is less than a claim takes to go
     /// stale when it is under four.
     pub(crate) fn pass_hours(&self, hours: u64) {
@@ -721,6 +767,7 @@ impl World {
 
                 seed.prompt
             }
+            Scene::Review => Self::taken(self.seed_review().await?, &mut claim_id),
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,

@@ -49,8 +49,8 @@ use crate::embedding::query::{Queries, Unavailable};
 use crate::embedding::{EmbedError, Embedder};
 use crate::entropy::test_support::CountingEntropy;
 use crate::planner::EveryProject;
-use crate::store::Store;
 use crate::store::test_support::FailingStore;
+use crate::store::{ReviewFound, Store};
 
 /// Result type of the suite.
 type TestResult = Result<(), SyncError>;
@@ -2087,9 +2087,11 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
     assert_eq!(
         created.prior_findings,
         [related::Prior {
-            findings_line: "Per-address limits locked out whole offices.".to_owned(),
+            basis: related::Basis::Spike {
+                findings: "Per-address limits locked out whole offices.".to_owned(),
+                outcome: SpikeOutcome::Refuted,
+            },
             number: refuted,
-            outcome: SpikeOutcome::Refuted,
             reason: Reason::CloseInMeaning,
             title: "Throttle login attempts by address".to_owned(),
         }]
@@ -2104,9 +2106,15 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
         unrelated
             .prior_findings
             .iter()
-            .map(|spike| (spike.number, spike.outcome))
+            .map(|spike| (spike.number, spike.basis.clone()))
             .collect::<Vec<_>>(),
-        [(3, SpikeOutcome::Inconclusive)],
+        [(
+            3,
+            related::Basis::Spike {
+                findings: "The cache made no difference.".to_owned(),
+                outcome: SpikeOutcome::Inconclusive
+            }
+        )],
         "a task about something else lists the spike of its own topic"
     );
     assert!(
@@ -2310,6 +2318,8 @@ async fn without_the_open_dependencies_a_task_leaves_out_its_whole_call() -> Tes
             open(7, "Relay reconnect backoff"),
             open(8, "Relay reconnect jitter"),
         ],
+        reviews: BTreeSet::new(),
+        spikes: 0,
         vectors_read: true,
     };
     let settled = || super::Settled {
@@ -2370,7 +2380,7 @@ async fn without_the_open_dependencies_the_embedded_tasks_are_compared_by_meanin
             embedded(call[1].task.number, "Throttle sign-in", vec![0.0, 1.0]),
         ]),
         BTreeMap::from([(call[1].task.number, vec![1.0, 0.0])]),
-        Vec::new(),
+        (Vec::new(), ReviewFound::default()),
     );
     let settled = super::Settled {
         call: BTreeSet::from([call[1].task.number]),

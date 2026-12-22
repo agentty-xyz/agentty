@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_sync_types::model::{MilestoneStatus, TaskKind};
-use ag_sync_types::review::{Commit, Lens, Report, ReviewRecord, Schedule};
+use ag_sync_types::review::{
+    Commit, Finding, Lens, Outcome, Report, ReviewRecord, Schedule, Severity,
+};
 
 use super::{MAX_PAUSE, Round, Worker};
 use crate::clock::Clock;
@@ -13,7 +15,9 @@ use crate::domain::refusal::SyncError;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange};
 use crate::service::test_support::{Harness, hubot, octocat};
-use crate::store::contract::support_test::{at, claim, create_tasks, key, new_milestone, new_task};
+use crate::store::contract::support_test::{
+    at, claim, create_tasks, key, new_milestone, new_task, new_task_in,
+};
 use crate::store::test_support::FailingStore;
 use crate::store::{NewTask, Store, TaskView};
 
@@ -239,6 +243,103 @@ async fn the_next_review_counts_from_the_last_one_that_finished() -> TestResult 
         "{}",
         second.entry.task.brief
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_brief_lists_the_earlier_findings_of_the_lens_that_are_still_open() -> TestResult {
+    // Arrange: a review that filed eleven findings, one of them done since.
+    let harness = Harness::new().await?;
+    keep(&harness, Lens::Security).await?;
+    let worker = worker(&harness);
+    worker.round().await;
+    let first = read(&harness, 1).await?;
+    harness
+        .store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_1", at(0), false)?)
+        .await?;
+    let mut findings = Vec::new();
+    for position in 0..11 {
+        let created = harness
+            .store
+            .create_task(
+                &key()?,
+                NewTask {
+                    creator: hubot(),
+                    follows_up: Some(1),
+                    ..new_task_in(&format!("Patch parser {position}"), 1)?
+                },
+            )
+            .await?;
+        findings.push(Finding {
+            outcome: Outcome::Filed(created.value.task.number),
+            severity: Severity::High,
+            title: format!("Parser {position}"),
+        });
+    }
+    harness
+        .store
+        .finish_task(
+            &key()?,
+            1,
+            SecretHash::of("clm_1"),
+            &hubot(),
+            Finish::new("Reviewed", None)?.with_review(Some(Report {
+                findings,
+                ..Report::default()
+            })),
+            harness.clock.now_ms(),
+        )
+        .await?;
+    harness
+        .store
+        .claim_task(&key()?, 2, claim(hubot(), "clm_2", at(0), false)?)
+        .await?;
+    harness
+        .store
+        .finish_task(
+            &key()?,
+            2,
+            SecretHash::of("clm_2"),
+            &hubot(),
+            Finish::new("Patched", None)?,
+            harness.clock.now_ms(),
+        )
+        .await?;
+    harness.clock.advance(15 * DAY_MS);
+
+    // Act
+    worker.round().await;
+    let second = read(&harness, 13).await?;
+
+    // Assert
+    assert!(
+        first
+            .entry
+            .task
+            .brief
+            .contains("Earlier findings of this lens still open: none.\n"),
+        "{}",
+        first.entry.task.brief
+    );
+    let brief = &second.entry.task.brief;
+    assert!(
+        brief.contains(
+            "Earlier findings of this lens still open: 10.\n- #3 Patch parser 1\n- #4 Patch \
+             parser 2\n"
+        ),
+        "{brief}"
+    );
+    assert!(
+        brief.contains(
+            "- #10 Patch parser 8\n- and 2 more: `project_context` and `search_tasks` list \
+             them.\nA finding of yours that one of these already holds is not filed again: report \
+             it in `review.findings` as `still_open` with its number, and file only what is new.\n"
+        ),
+        "{brief}"
+    );
+    assert!(!brief.contains("#2 Patch"), "a done task is not still open");
 
     Ok(())
 }

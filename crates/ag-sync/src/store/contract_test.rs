@@ -308,6 +308,8 @@ macro_rules! scenarios {
             review_record_test::a_proposal_becomes_the_owners_required_decision_in_the_milestone_it_concerns,
             review_record_test::a_proposal_on_a_milestone_that_is_missing_or_closed_is_refused_and_nothing_changes,
             review_record_test::the_board_lens_keeps_a_daily_record_of_how_the_board_reads,
+            review_record_test::a_finding_reported_as_still_open_adds_no_task_and_stays_in_the_standing,
+            review_record_test::the_tasks_earlier_reviews_filed_are_listed_with_their_lens_state_and_severity,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,

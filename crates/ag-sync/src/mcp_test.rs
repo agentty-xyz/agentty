@@ -4243,10 +4243,10 @@ async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_l
     );
     assert!(
         filed.contains(
-            "\nPrior findings, finished spikes that bear on it:\n\x20   #2 Pool the relay \
-             connections [refuted]: shares the title words relay and connections\n\x20   \x20   \
-             Findings: A pool of 8 relay connections doubled the median latency.\nRead a finding \
-             with get_task before you go on."
+            "\nPrior findings, what earlier work found that bears on it:\n\x20   #2 Pool the \
+             relay connections [refuted]: shares the title words relay and connections\n\x20   \
+             \x20   Findings: A pool of 8 relay connections doubled the median latency.\nRead a \
+             finding with get_task before you go on."
         ),
         "{filed}"
     );

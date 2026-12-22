@@ -1202,6 +1202,7 @@ cases = [
     "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-finishes-a-spike-whose-time-box-has-passed",
+    "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
 ]
 
 [[instruction]]
@@ -1336,12 +1337,13 @@ id = "sync-tool-search_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#search_tasks"
 owner = "ag-sync"
-sha256 = "3010ce37375f53da9f5f73d7d08988a62d885bc2ba6c80b8da3fd8f805cbfe79"
+sha256 = "18df6916745a5eb79cabff34107a6a4de9d3e689745f3b0e89ab9b40cd5df177"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
     "sync-claims-the-task-a-duplicate-refusal-names",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
+    "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
 ]
 
 [[instruction]]
@@ -1359,7 +1361,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "e1477551ed95dc77957ed61d4ab60f20e797ad6abc5eaad28b6b99240363a4d0"
+sha256 = "831fe092b31794bfe5cabc1242eb10ee954378e3a9be5476c00eef8c0c6da3d2"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1378,6 +1380,7 @@ cases = [
     "sync-files-research-with-a-hypothesis-as-a-spike",
     "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
+    "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
 ]
 
 [[instruction]]
@@ -1445,6 +1448,7 @@ cases = [
     "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-finishes-a-spike-whose-time-box-has-passed",
+    "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
 ]
 
 [[instruction]]
@@ -1693,7 +1697,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "4e4a9eadf45526a4ab7310e55b3ddf26906b6f0add3e2bcdb6a496670d1434b9"
+sha256 = "670db9102d9d90ef37e58ecc22aeeb78e749310860050c7858298cd1423e949d"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1726,6 +1730,7 @@ cases = [
     "sync-asks-the-user-for-a-project-when-it-has-none",
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
+    "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
 ]
 
 [[instruction]]

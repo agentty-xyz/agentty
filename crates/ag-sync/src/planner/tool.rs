@@ -441,6 +441,12 @@ impl Reader {
                         .findings_line
                         .as_deref()
                         .map(|line| cut(line, BRIEF_LINE_BYTES)));
+                    row["filed_from_review_lens"] =
+                        json!(hit.filed_from.map(|filed| filed.lens.as_str()));
+                    row["filed_from_review_severity"] = json!(hit
+                        .filed_from
+                        .and_then(|filed| filed.severity)
+                        .map(ag_sync_types::review::Severity::as_str));
                     row
                 }).collect::<Vec<_>>(),
                 "ranked_by_word_match_alone": found.word_match_only.is_some(),

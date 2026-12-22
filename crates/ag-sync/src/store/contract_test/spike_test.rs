@@ -16,7 +16,7 @@ use super::support_test::{
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::domain::related::Finished;
+use crate::domain::related::{Basis, Finished};
 use crate::domain::search::{Scope, SearchQuery};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange, TaskStatus};
@@ -742,9 +742,11 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
 
     // Assert
     let finished = |number, title: &str, outcome, vector: Option<Vec<f32>>| Finished {
-        findings: "Tried it: the cold build took 7 minutes".to_owned(),
+        basis: Basis::Spike {
+            findings: "Tried it: the cold build took 7 minutes".to_owned(),
+            outcome,
+        },
         number,
-        outcome,
         title: title.to_owned(),
         vector,
     };

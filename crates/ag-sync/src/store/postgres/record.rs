@@ -335,7 +335,7 @@ fn finding_of(row: &PgRow) -> Result<Finding, SyncError> {
 
     Ok(Finding {
         outcome: finding_outcome_from(&outcome, task)?,
-        severity: Severity::parse(&severity).ok_or_else(undecodable)?,
+        severity: severity_of(&severity)?,
         title: column(row, "title")?,
     })
 }
@@ -1841,6 +1841,11 @@ pub(crate) fn status_text(status: TaskStatus) -> &'static str {
         TaskStatus::Done => "done",
         TaskStatus::Canceled => "canceled",
     }
+}
+
+/// Returns the severity of a finding stored as `text`.
+pub(crate) fn severity_of(text: &str) -> Result<Severity, SyncError> {
+    Severity::parse(text).ok_or_else(undecodable)
 }
 
 /// Returns the status stored as `text`.

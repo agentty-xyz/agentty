@@ -31,16 +31,16 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::Cost;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::{Pair, Pairs, Prior, Reason, Related};
+use crate::domain::related::{Basis, Pair, Pairs, Prior, Reason, Related};
 use crate::domain::review::Standing;
 use crate::domain::task::TaskStatus;
 use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::service::{
-    Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FinishedWork, GrantedClaim,
-    LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder, SearchAnswer,
-    SearchHit, SpikeFinding,
+    Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FiledFrom, FinishedWork,
+    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
+    SearchAnswer, SearchHit, SpikeFinding,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -1474,6 +1474,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
         SearchHit {
             brief_line: "Limit sign-in attempts".to_owned(),
             close: false,
+            filed_from: None,
             findings_line: None,
             in_title: 2,
             matched: 2,
@@ -1483,6 +1484,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
         SearchHit {
             brief_line: String::new(),
             close: false,
+            filed_from: None,
             findings_line: None,
             in_title: 0,
             matched: 1,
@@ -1493,6 +1495,7 @@ fn search_lists_matches_with_their_brief_or_says_none_matched() {
     let single = [SearchHit {
         brief_line: String::new(),
         close: false,
+        filed_from: None,
         findings_line: None,
         in_title: 1,
         matched: 1,
@@ -1535,6 +1538,7 @@ fn search_says_why_a_match_ranks_by_words_by_meaning_or_both() {
     let hit = |matched: usize, close: bool| SearchHit {
         brief_line: String::new(),
         close,
+        filed_from: None,
         findings_line: None,
         in_title: usize::from(matched > 0),
         matched,
@@ -1577,6 +1581,7 @@ fn search_says_in_one_line_when_the_embedding_model_did_not_rank() {
     let hit = SearchHit {
         brief_line: String::new(),
         close: false,
+        filed_from: None,
         findings_line: None,
         in_title: 1,
         matched: 1,
@@ -2273,6 +2278,7 @@ fn a_bug_says_so_on_its_line_and_where_it_was_found() {
         &answer_of(vec![SearchHit {
             brief_line: String::new(),
             close: false,
+            filed_from: None,
             findings_line: None,
             in_title: 1,
             matched: 1,
@@ -2342,6 +2348,7 @@ fn a_block_says_why_since_when_and_how_it_clears() {
         &answer_of(vec![SearchHit {
             brief_line: String::new(),
             close: false,
+            filed_from: None,
             findings_line: None,
             in_title: 1,
             matched: 1,
@@ -4348,9 +4355,11 @@ fn the_account_token_refusal_names_the_tool_and_the_fix() {
 /// the first findings line `findings`.
 fn prior(reason: Reason, findings: &str) -> Prior {
     Prior {
-        findings_line: findings.to_owned(),
+        basis: Basis::Spike {
+            findings: findings.to_owned(),
+            outcome: SpikeOutcome::Refuted,
+        },
         number: 8,
-        outcome: SpikeOutcome::Refuted,
         reason,
         title: "Pool the relay connections".to_owned(),
     }
@@ -4371,8 +4380,11 @@ fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing(
     let findings = vec![
         prior(Reason::CloseInMeaning, "A pool of 8 doubled the latency."),
         Prior {
+            basis: Basis::Spike {
+                findings: String::new(),
+                outcome: SpikeOutcome::Inconclusive,
+            },
             number: 9,
-            outcome: SpikeOutcome::Inconclusive,
             title: "Reuse sockets".to_owned(),
             ..prior(
                 Reason::SharesWords(vec!["relay".to_owned(), "sockets".to_owned()]),
@@ -4390,18 +4402,18 @@ fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing(
     assert_eq!(
         single,
         "Created #52 Share relay connections. It is unclaimed: call claim_task with number=52 \
-         before you work on it.\nPrior findings, finished spikes that bear on it:\n\x20   #8 Pool \
-         the relay connections [refuted]: close in meaning\n\x20   \x20   Findings: A pool of 8 \
-         doubled the latency.\n\x20   #9 Reuse sockets [inconclusive]: shares the title words \
-         relay and sockets\nRead a finding with get_task before you go on. Build on a confirmed \
-         one, do not repeat a refuted one, and name an inconclusive one in the brief. They refuse \
-         nothing."
+         before you work on it.\nPrior findings, what earlier work found that bears on it:\n\x20   \
+         #8 Pool the relay connections [refuted]: close in meaning\n\x20   \x20   Findings: A \
+         pool of 8 doubled the latency.\n\x20   #9 Reuse sockets [inconclusive]: shares the title \
+         words relay and sockets\nRead a finding with get_task before you go on. Build on a \
+         confirmed one, do not repeat a refuted one, and name an inconclusive one in the \
+         brief.\nThey refuse nothing."
     );
     assert!(!nothing.contains("Prior findings"), "{nothing}");
     assert!(
         call.contains(
-            "@1 is #52 Share relay connections\n\x20   Prior findings, finished spikes that bear \
-             on it:\n\x20   \x20   #8 Pool the relay connections [refuted]: close in \
+            "@1 is #52 Share relay connections\n\x20   Prior findings, what earlier work found \
+             that bears on it:\n\x20   \x20   #8 Pool the relay connections [refuted]: close in \
              meaning\n\x20   \x20   \x20   Findings: A pool of 8 doubled the latency.\n"
         ),
         "{call}"
@@ -4419,6 +4431,7 @@ fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_
     let hit = |task, findings_line| SearchHit {
         brief_line: "Does a pool help?".to_owned(),
         close: true,
+        filed_from: None,
         findings_line,
         in_title: 1,
         matched: 1,
@@ -4449,6 +4462,116 @@ fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_
         "{listed}"
     );
     assert_eq!(listed.matches("Findings:").count(), 1, "{listed}");
+}
+
+#[test]
+fn a_created_task_lists_the_earlier_review_findings_with_lens_severity_and_state() {
+    // Arrange
+    let review = |number: u64, severity, status, summary: &str| Prior {
+        basis: Basis::Review {
+            lens: Lens::Security,
+            severity,
+            status,
+            summary: summary.to_owned(),
+        },
+        number,
+        reason: Reason::CloseInMeaning,
+        title: format!("Finding {number}"),
+    };
+    let create = |prior_findings: Vec<Prior>| CreatedTask {
+        prior_findings,
+        claim_id: None,
+        costs: Vec::new(),
+        dependencies: Vec::new(),
+        related: Vec::new(),
+        task: summary(52, TaskState::Unclaimed, "Share relay connections"),
+        unchecked: 0,
+    };
+
+    // Act
+    let text = created(&create(vec![
+        review(7, Some(Severity::High), TaskStatus::Open, ""),
+        review(8, None, TaskStatus::Done, "Fixed in the parser."),
+        review(
+            9,
+            Some(Severity::Low),
+            TaskStatus::Canceled,
+            "Not worth it.",
+        ),
+    ]));
+    let mixed = created(&create(vec![
+        prior(Reason::CloseInMeaning, "A pool of 8 doubled the latency."),
+        review(7, Some(Severity::High), TaskStatus::Open, ""),
+    ]));
+
+    // Assert
+    assert!(
+        text.contains(
+            "Prior findings, what earlier work found that bears on it:\n\x20   #7 Finding 7 \
+             [security review, high, open]: close in meaning\n\x20   #8 Finding 8 [security \
+             review, done]: close in meaning\n\x20   \x20   Result: Fixed in the parser.\n\x20   \
+             #9 Finding 9 [security review, low, canceled]: close in meaning\n\x20   \x20   \
+             Canceled because: Not worth it.\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "An open review finding that is this one is still open: cancel this task and report \
+             it as still_open with that number in the review's findings, not as filed. One that \
+             is done and comes back is a regression: follow it up. Read why a canceled one was \
+             dropped before you keep this task.\nThey refuse nothing."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("get_task"), "{text}");
+    assert!(
+        mixed.contains("get_task") && mixed.contains("still_open"),
+        "{mixed}"
+    );
+}
+
+#[test]
+fn a_search_match_filed_from_a_review_shows_its_lens_and_severity_once_recorded() {
+    // Arrange
+    let hit = |number, filed_from| SearchHit {
+        brief_line: String::new(),
+        close: false,
+        filed_from,
+        findings_line: None,
+        in_title: 1,
+        matched: 1,
+        task: summary(number, TaskState::Unclaimed, "Patch the parser"),
+        words: 1,
+    };
+    let filed = |severity| {
+        Some(FiledFrom {
+            lens: Lens::Docs,
+            severity,
+        })
+    };
+
+    // Act
+    let listed = search(
+        "parser",
+        &answer_of(vec![
+            hit(7, filed(Some(Severity::High))),
+            hit(8, filed(None)),
+            hit(9, None),
+        ]),
+        READ_AT_MS,
+    );
+
+    // Assert
+    assert!(
+        listed.contains("Filed from a docs review, high severity.\n"),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("Filed from a docs review, not recorded yet.\n"),
+        "{listed}"
+    );
+    assert_eq!(listed.matches("Filed from").count(), 2, "{listed}");
 }
 
 /// Returns an open spike of a context, claimed at `claimed_ms` when it was,

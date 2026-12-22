@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::model::SpikeOutcome;
+use ag_sync_types::review::{Lens, Severity};
 
 use super::{
-    FLOOR, Finished, LIMIT, Listing, Open, PAIRS, PRIOR_LIMIT, Pair, Pairs, Prior, Reason, Related,
-    SHARED_WORDS, Strength, Subject, conflicting_pairs, ordered_with, possibly_related,
-    prior_findings,
+    Basis, FLOOR, Filed, Finished, LIMIT, Listing, Open, PAIRS, PRIOR_LIMIT, Pair, Pairs, Prior,
+    Reason, Related, SHARED_WORDS, Strength, Subject, conflicting_pairs, ordered_with,
+    possibly_related, prior_findings,
 };
+use crate::domain::task::TaskStatus;
 
 /// An open task whose vector points at `angle` radians in a plane.
 fn at(number: u64, angle: f32) -> Open {
@@ -472,9 +474,11 @@ fn a_pair_close_in_meaning_comes_before_one_sharing_words_below_the_floor() {
 /// `cosine` to [`NEW`], and whose findings are `findings`.
 fn spike(number: u64, title: &str, cosine: Option<f32>, findings: &str) -> Finished {
     Finished {
-        findings: findings.to_owned(),
+        basis: Basis::Spike {
+            findings: findings.to_owned(),
+            outcome: SpikeOutcome::Refuted,
+        },
         number,
-        outcome: SpikeOutcome::Refuted,
         title: title.to_owned(),
         vector: cosine.map(|cosine| vec![cosine, (1.0 - cosine * cosine).sqrt()]),
     }
@@ -508,9 +512,11 @@ fn a_finished_spike_close_in_meaning_is_listed_with_its_outcome_and_first_findin
     assert_eq!(
         listed,
         [Prior {
-            findings_line: "A pool of 8 doubled the latency.".to_owned(),
+            basis: Basis::Spike {
+                findings: "A pool of 8 doubled the latency.".to_owned(),
+                outcome: SpikeOutcome::Refuted,
+            },
             number: 4,
-            outcome: SpikeOutcome::Refuted,
             reason: Reason::CloseInMeaning,
             title: "Pool the connections".to_owned(),
         }]
@@ -604,4 +610,60 @@ fn the_words_common_to_the_project_never_make_a_finished_spike_a_prior_finding()
 
     // Assert
     assert_eq!(listed, []);
+}
+
+/// A task a security review filed, canceled for `reason`, whose vector has
+/// cosine similarity `cosine` to [`NEW`].
+fn filed(
+    number: u64,
+    title: &str,
+    cosine: Option<f32>,
+    status: TaskStatus,
+    reason: &str,
+) -> Finished {
+    Filed {
+        lens: Lens::Security,
+        number,
+        severity: Some(Severity::High),
+        status,
+        summary: reason.to_owned(),
+        title: title.to_owned(),
+        vector: cosine.map(|cosine| vec![cosine, (1.0 - cosine * cosine).sqrt()]),
+    }
+    .finished()
+}
+
+#[test]
+fn a_task_an_earlier_review_filed_is_listed_by_the_rule_of_the_spikes_with_its_lens_and_state() {
+    // Arrange
+    let finished = [
+        spike(1, "Pool the relay connections", None, "No gain."),
+        filed(
+            2,
+            "Patch the relay parser",
+            Some(0.9),
+            TaskStatus::Canceled,
+            "Superseded by a rewrite.\nThe second line is left out.",
+        ),
+        filed(3, "Rotate the keys", Some(0.3), TaskStatus::Open, ""),
+    ];
+
+    // Act
+    let listed = prior(embedded("Parse relay frames safely"), &finished);
+
+    // Assert
+    assert_eq!(
+        listed,
+        [Prior {
+            basis: Basis::Review {
+                lens: Lens::Security,
+                severity: Some(Severity::High),
+                status: TaskStatus::Canceled,
+                summary: "Superseded by a rewrite.".to_owned(),
+            },
+            number: 2,
+            reason: Reason::CloseInMeaning,
+            title: "Patch the relay parser".to_owned(),
+        }]
+    );
 }
