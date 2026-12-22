@@ -73,8 +73,8 @@ fn on_hubot() -> Wait {
     }
 }
 
-/// Has `octocat` block task `number` on `waits_on` for [`HOUR_MS`] from now,
-/// and returns the date.
+/// Has `hubot`, whose waits on itself have no limit, block task `number` on
+/// `waits_on` for [`HOUR_MS`] from now, and returns the date.
 async fn block(harness: &Harness, number: u64, waits_on: Wait) -> TestResult<u64> {
     let check_at_ms = harness.clock.now_ms() + HOUR_MS;
     let request = Request::Block {
@@ -87,7 +87,7 @@ async fn block(harness: &Harness, number: u64, waits_on: Wait) -> TestResult<u64
     Ok(check_at_ms)
 }
 
-/// Has `octocat` change the block of task `number` as `request` asks.
+/// Has `hubot` change the block of task `number` as `request` asks.
 async fn change(harness: &Harness, number: u64, request: Request) -> TestResult {
     harness
         .store
@@ -95,7 +95,7 @@ async fn change(harness: &Harness, number: u64, request: Request) -> TestResult 
             &harness.project,
             number,
             request,
-            &octocat(),
+            &hubot(),
             None,
             harness.clock.now_ms(),
         )

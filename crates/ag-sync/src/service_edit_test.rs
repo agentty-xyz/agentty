@@ -22,6 +22,7 @@ use crate::body::{
 };
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
+use crate::domain::block_wait::Named;
 use crate::domain::link::LinkChange;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::task::Staleness;
@@ -114,11 +115,19 @@ async fn a_task_changes_its_kind_blocks_and_unblocks_and_changes_its_links() -> 
             &octocat(),
             1,
             (Some("Waits for a key"), None),
+            Named::default(),
             None,
         )
         .await?;
     let (unblocked, unblocked_changed) = service
-        .set_task_blocked(project, &octocat(), 1, (None, Some("The key came")), None)
+        .set_task_blocked(
+            project,
+            &octocat(),
+            1,
+            (None, Some("The key came")),
+            Named::default(),
+            None,
+        )
         .await?;
     let linked = service
         .change_task_links(

@@ -10,7 +10,12 @@ use crate::domain::token::{
 use crate::service::test_support::{hubot, octocat};
 use crate::store::Store;
 
-fn new_token(account: Account, id: &str, secret: &str, created_at_ms: u64) -> TestResult<NewToken> {
+pub(crate) fn new_token(
+    account: Account,
+    id: &str,
+    secret: &str,
+    created_at_ms: u64,
+) -> TestResult<NewToken> {
     Ok(NewToken {
         hash: SecretHash::of(secret),
         token: Token::new(account, id.to_owned(), "laptop", created_at_ms)?,

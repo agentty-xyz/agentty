@@ -1,4 +1,4 @@
-use crate::block::{Change, Request, WaitInput};
+use crate::block::{Change, Request, WaitInput, depart};
 use crate::model::{Actor, Blocked, EventKind, Wait};
 
 /// The time the requests are made at: 2026-12-21 00:00 UTC.
@@ -175,7 +175,11 @@ fn a_date_or_person_wait_needs_a_check_at_in_the_future_and_within_the_limit() {
     // Arrange
     let hubot = member();
     let limit = NOW_MS + 90 * DAY_MS;
-    let past = Err("check_at must be in the future".to_owned());
+    let past = Err(
+        "check_at must be in the future: a date is the start of that day in UTC, so name a later \
+         one, or an RFC 3339 time"
+            .to_owned(),
+    );
     let far = Err("check_at must be at most 90 days ahead".to_owned());
     let cases = [
         (
@@ -360,4 +364,42 @@ fn a_changed_wait_or_date_is_a_change_that_keeps_the_first_time_and_names_both()
             "{request:?} on {current:?}"
         );
     }
+}
+
+#[test]
+fn a_departing_members_wait_becomes_an_outside_wait_and_no_other_block_changes() {
+    // Arrange
+    let on_member = Blocked {
+        waits_on: person(),
+        check_at_ms: Some(NEW_YEAR_MS),
+        ..blocked("review", 10)
+    };
+    let on_date = Blocked {
+        waits_on: Wait::Date,
+        ..on_member.clone()
+    };
+
+    // Act
+    let change = depart(&on_member, member().github_id);
+    let another = depart(&on_member, member().github_id + 1);
+    let date = depart(&on_date, member().github_id);
+
+    // Assert
+    assert_eq!(
+        change,
+        Some(Change {
+            blocked: Some(Blocked {
+                waits_on: Wait::Outside,
+                ..on_member
+            }),
+            body: Some(
+                "review (waits on outside, check at 2027-01-01): hubot is no longer a member"
+                    .to_owned()
+            ),
+            kind: EventKind::TaskBlocked,
+        }),
+        "it keeps its reason, its first time, and its date"
+    );
+    assert_eq!(another, None);
+    assert_eq!(date, None);
 }

@@ -83,7 +83,7 @@ last use is recorded at most once a minute.
 | `sync-server project repositories KEY`                     | Applies `--add` and `--remove`, each of which repeats, as the owner. Removals come first, and a repository an open task names is refused. |
 | `sync-server project member add KEY LOGIN`                 | Adds a roster member to the project at once; no invitation waits for it.                                                                  |
 | `sync-server project member list KEY`                      | Lists the members, the owner first.                                                                                                       |
-| `sync-server project member remove KEY LOGIN`              | Removes a member, which releases its claims. The owner cannot be removed.                                                                 |
+| `sync-server project member remove KEY LOGIN`              | Removes a member, which releases its claims and turns waits on it into `outside` waits. The owner cannot be removed.                      |
 
 The rules for keys, names, repositories, and the 20<!--=PROJECT_MEMBERS_MAX--> members a
 project takes are in [Projects, Milestones, and Tasks](@/docs/sync/model.md).

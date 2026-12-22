@@ -1629,6 +1629,7 @@ cases = [
     "sync-depends-on-a-task-whose-idea-conflicts",
     "sync-removes-a-chain-setting-dependency-on-shared-files-only",
     "sync-keeps-a-chain-setting-dependency-its-idea-needs",
+    "sync-depends-on-the-task-it-waits-for-instead-of-blocking",
 ]
 
 [[instruction]]
@@ -1657,9 +1658,11 @@ id = "sync-tool-block_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#block_task"
 owner = "ag-sync"
-sha256 = "2b337eb0b547695524466c11a1dd3b4cc8de1a676baf0a048d0a142e26d110a6"
+sha256 = "08d2ace38d4f19b1f98517bfeacf93cf1540ee34b9f731effe4f49db57b99cff"
 cases = [
     "sync-blocks-a-task-that-waits-for-a-person",
+    "sync-blocks-a-task-on-the-member-who-must-review-it-with-a-check-date",
+    "sync-depends-on-the-task-it-waits-for-instead-of-blocking",
 ]
 
 [[instruction]]
@@ -1724,7 +1727,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "62b23b6f6cf9cb3c6b7ba39fe11605f64a631294f04246a55df103ecde549dd1"
+sha256 = "daf14668c8f58f12d7849261e26eefeb1707a9fde932f34df4938cb0182e5aaa"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",

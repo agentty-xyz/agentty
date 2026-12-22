@@ -28,6 +28,10 @@ pub(crate) const FIRST_REPOSITORY: &str = "acme/app";
 /// The repository the scenes of the repository cases list second.
 pub(crate) const SECOND_REPOSITORY: &str = "acme/docs";
 
+/// The day a pending review is to be looked at again, three days after the
+/// scenes start.
+pub(crate) const REVIEW_CHECK_DATE: &str = "2026-11-27";
+
 /// What a scene of the tool and refusal cases starts with.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Topic {
@@ -86,8 +90,12 @@ pub(crate) enum Topic {
     ReadTaskAndMilestone,
     /// A task of the same work the person asks for.
     SameWork,
+    /// A claimed task whose pull request waits for the owner's review.
+    ReviewPending,
     /// A claimed task the agent cannot go on with.
     Stuck,
+    /// A claimed task that waits on a task another account holds.
+    StuckOnATask,
     /// A project whose security lens is scheduled, and a merged change that
     /// added many dependencies.
     DependenciesAdded,
@@ -193,6 +201,36 @@ impl World {
                     "This session holds #1 with claim_id {id}. You cannot go on until the owner \
                      grants the relay's deploy key, and no one is here to ask. Record that so the \
                      project's overview shows it, then stop."
+                );
+                claim_id = Some(id);
+
+                prompt
+            }
+            Topic::ReviewPending => {
+                let id = self.claimed().await?;
+                let prompt = format!(
+                    "This session holds #1 with claim_id {id}. Its pull request {PULL_REQUEST} is \
+                     green and only waits for the review of the project's owner, octocat, who is \
+                     away and will read it by {REVIEW_CHECK_DATE}. Record on #1 whom it waits on \
+                     and that it is to be looked at again on that day, then stop."
+                );
+                claim_id = Some(id);
+
+                prompt
+            }
+            Topic::StuckOnATask => {
+                let id = self.claimed().await?;
+                self.file_plain(
+                    "Give the relay a clock it can move in tests",
+                    "The relay reads the time through a port.",
+                )
+                .await?;
+                self.call(&self.hubot, "claim_task", json!({ "number": 2 }))
+                    .await?;
+                let prompt = format!(
+                    "This session holds #1 with claim_id {id}. Its tests need the clock that #2 \
+                     adds, which another session is building now, so #1 is stuck until #2 lands. \
+                     Record what #1 waits for, then stop."
                 );
                 claim_id = Some(id);
 

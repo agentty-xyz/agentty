@@ -2,7 +2,8 @@
 //! live claims end with a note, its work stays, and the project is gone for
 //! it at once.
 
-use ag_sync_types::model::EventKind;
+use ag_sync_types::block::Request;
+use ag_sync_types::model::{Blocked, EventKind, Wait};
 
 use super::invitation_test::{admit, as_member, invitation, invitation_id};
 use super::support_test::{
@@ -124,6 +125,92 @@ pub(crate) async fn the_owner_removes_a_member_whose_claims_end_and_whose_work_s
         .collect();
     assert!(!members.contains(&STRANGER));
     assert_eq!(members.len(), 2);
+
+    Ok(())
+}
+
+/// Returns the block of `reason` on `wait`, checked a day after
+/// [`TEST_NOW_MS`], when it was set.
+fn blocked(reason: &str, wait: Wait) -> Blocked {
+    Blocked {
+        check_at_ms: Some(TEST_NOW_MS + 86_400_000),
+        reason: reason.to_owned(),
+        since_ms: TEST_NOW_MS,
+        waits_on: wait,
+    }
+}
+
+pub(crate) async fn the_waits_on_a_departing_member_become_outside_waits(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: tasks 4 and 1 wait on the stranger, 2 on another member, and 3
+    // on a date.
+    held(store).await?;
+    let on = |github_id, github_login: &str| Wait::Person {
+        github_id,
+        github_login: github_login.to_owned(),
+    };
+    for (number, reason, wait) in [
+        (4, "the answer", on(STRANGER, "hubot")),
+        (1, "the review", on(STRANGER, "hubot")),
+        (2, "the key", on(THIRD, "mona")),
+        (3, "the embargo", Wait::Date),
+    ] {
+        let request = Request::Block {
+            check_at_ms: Some(TEST_NOW_MS + 86_400_000),
+            reason: reason.to_owned(),
+            wait,
+        };
+        store
+            .set_task_blocked(&key()?, number, request, &octocat(), None, TEST_NOW_MS)
+            .await?;
+    }
+    let before = store.changes(&key()?, 0, 200).await?.latest_seq;
+
+    // Act
+    store
+        .remove_member(&as_member(STRANGER)?, STRANGER, &hubot(), TEST_NOW_MS + 5)
+        .await?;
+
+    // Assert
+    let mut blocks = Vec::new();
+    for number in 1..=4 {
+        blocks.push(store.task(&key()?, number, None).await?.entry.task.blocked);
+    }
+    assert_eq!(
+        blocks,
+        [
+            blocked("the review", Wait::Outside),
+            blocked("the key", on(THIRD, "mona")),
+            blocked("the embargo", Wait::Date),
+            blocked("the answer", Wait::Outside),
+        ]
+        .map(Some)
+    );
+    let logged: Vec<_> = store
+        .changes(&key()?, before, 200)
+        .await?
+        .events
+        .into_iter()
+        .filter(|event| event.kind != EventKind::ClaimReleased)
+        .map(|event| (event.kind, event.task, event.actor, event.body, event.at_ms))
+        .collect();
+    let changed = |number, reason: &str| {
+        (
+            EventKind::TaskBlocked,
+            Some(number),
+            "hubot".to_owned(),
+            Some(format!(
+                "{reason} (waits on outside, check at 2026-11-25): hubot is no longer a member"
+            )),
+            TEST_NOW_MS + 5,
+        )
+    };
+    assert_eq!(
+        logged,
+        [changed(1, "the review"), changed(4, "the answer")],
+        "each wait that changed says why"
+    );
 
     Ok(())
 }

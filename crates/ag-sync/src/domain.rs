@@ -4,6 +4,7 @@
 
 pub mod account;
 pub mod activity;
+pub mod block_wait;
 pub mod checkpoint;
 pub mod claim;
 pub mod decision;

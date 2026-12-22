@@ -38,6 +38,7 @@ use crate::body::{
     ReportActivity, StartWork, SubmitIdea, TaskAction,
 };
 use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
+use crate::domain::block_wait::Named;
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectId;
@@ -1637,6 +1638,7 @@ async fn the_context_orders_by_number_when_no_task_waits_on_another() -> TestRes
             &octocat(),
             3,
             (Some("Waits on the vendor"), None),
+            Named::default(),
             None,
         )
         .await?;

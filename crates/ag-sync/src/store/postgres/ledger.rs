@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use ag_sync_types::block::{self, Change};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision as standing;
 use ag_sync_types::dependency::Edge;
@@ -24,6 +25,7 @@ use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
 
 use crate::domain::account::Account;
+use crate::domain::block_wait::{self, Standing};
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
 use crate::domain::dependency::Cost;
 use crate::domain::event::Subject;
@@ -151,6 +153,69 @@ impl Ledger {
             .into_iter()
             .map(|(number, login)| (number.cast_unsigned(), login))
             .collect())
+    }
+
+    /// Returns what the account `departing` leaving the project does to each
+    /// block that waits on it, as [`block::depart`] decides, with the task's
+    /// number, ascending.
+    pub(crate) async fn waits_ended_by(
+        &mut self,
+        departing: u64,
+    ) -> Result<Vec<(u64, Change)>, SyncError> {
+        let numbers: Vec<i64> = sqlx::query_scalar(
+            "SELECT number FROM tasks WHERE project_id = $1 AND status = 'open' AND \
+             blocked_waits_on_github_id = $2 ORDER BY number",
+        )
+        .bind(self.project)
+        .bind(bound(departing))
+        .fetch_all(&mut *self.transaction)
+        .await?;
+        let mut changes = Vec::new();
+        for number in numbers {
+            let number = number.cast_unsigned();
+            let blocked = self.entry(number).await?.task.blocked;
+            changes.extend(
+                blocked
+                    .and_then(|blocked| block::depart(&blocked, departing))
+                    .map(|change| (number, change)),
+            );
+        }
+
+        Ok(changes)
+    }
+
+    /// Decides whether `actor` may block task `number` on `wait`, as
+    /// [`block_wait::check`] does. The member's row is read without a lock: a
+    /// change that removes a member holds the project's lock, as this one
+    /// does.
+    pub(crate) async fn check_wait(
+        &mut self,
+        number: u64,
+        wait: &Wait,
+        actor: &Account,
+    ) -> Result<(), SyncError> {
+        let Wait::Person { github_id, .. } = wait else {
+            return Ok(());
+        };
+        let (is_member, others): (bool, i64) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM project_members WHERE project_id = $1 AND github_id = \
+             $2), (SELECT count(*) FROM tasks t WHERE t.project_id = $1 AND t.status = 'open' AND \
+             t.blocked_waits_on_github_id = $2 AND t.number <> $3 AND lower((SELECT e.actor FROM \
+             events e WHERE e.project_id = $1 AND e.task_number = t.number AND e.kind = \
+             'task_blocked' ORDER BY e.seq DESC LIMIT 1) COLLATE \"C\") = lower($4 COLLATE \"C\"))",
+        )
+        .bind(self.project)
+        .bind(bound(*github_id))
+        .bind(bound(number))
+        .bind(&actor.github_login)
+        .fetch_one(&mut *self.transaction)
+        .await?;
+        let standing = Standing {
+            is_member,
+            others: others.cast_unsigned(),
+        };
+
+        Ok(block_wait::check(wait, actor, standing)?)
     }
 
     /// Makes the owner `owner` a `member` and the member `heir` the project's

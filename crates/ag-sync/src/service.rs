@@ -47,6 +47,7 @@ use crate::body::{
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
+use crate::domain::block_wait::{self, KnownLogin, Named};
 use crate::domain::claim::{self, ClaimRequest, Note};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
@@ -1873,7 +1874,9 @@ impl SyncService {
     }
 
     /// Blocks or unblocks task `number` of the project `project`
-    /// names, as `request` names, with or without a claim.
+    /// names, as `request` names, with or without a claim. A request names no
+    /// wait, so its reason replaces any block with an outside wait without a
+    /// date.
     ///
     /// # Errors
     ///
@@ -1892,6 +1895,7 @@ impl SyncService {
                 &actor,
                 number,
                 (request.reason.as_deref(), request.note.as_deref()),
+                Named::default(),
                 request.session.as_deref(),
             )
             .await?;
@@ -2143,37 +2147,50 @@ impl SyncService {
         }
     }
 
-    /// Blocks task `number` of `project` for `reason`, or unblocks it with
-    /// `note` when there is no reason, as `actor`, whose session is labeled
-    /// `session`, with or without a claim. It returns the task with every
-    /// event, its block as the write left it, and whether the request changed
-    /// it.
+    /// Blocks task `number` of `project` for `reason` on what `named` says,
+    /// or unblocks it with `note` when there is no reason, as `actor`, whose
+    /// session is labeled `session`, with or without a claim. It returns the
+    /// task with every event, its block as the write left it, and whether the
+    /// request changed it.
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: a refusal by the rules or the store, such as a
+    /// login that names no current member, a wait on a task, or more waits on
+    /// one member than [`crate::domain::block_wait::check`] lets one account
+    /// set, or an internal failure of the store.
     pub async fn set_task_blocked(
         &self,
         project: &ProjectAccess,
         actor: &Account,
         number: u64,
         (reason, note): (Option<&str>, Option<&str>),
+        named: Named<'_>,
         session: Option<&str>,
     ) -> Result<(TaskDetail, bool), SyncError> {
-        let request =
-            task::block_request(reason, note, &WaitInput::default(), self.clock.now_ms())?;
+        let now_ms = self.clock.now_ms();
+        let member = match named.member {
+            Some(login) => {
+                let mut known = self.store.member_logins(project).await?;
+                known.push(KnownLogin {
+                    account: actor.clone(),
+                    seen_at_ms: now_ms,
+                });
+
+                Some(block_wait::member(login, &known)?)
+            }
+            None => None,
+        };
+        let input = WaitInput {
+            check_at_ms: named.check_at.map(block_wait::check_at).transpose()?,
+            member: member.as_ref(),
+            waits_on: named.waits_on,
+        };
+        let request = task::block_request(reason, note, &input, now_ms)?;
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
         let (written, changed) = self
             .store
-            .set_task_blocked(
-                project,
-                number,
-                request,
-                actor,
-                session,
-                self.clock.now_ms(),
-            )
+            .set_task_blocked(project, number, request, actor, session, now_ms)
             .await?;
         let mut detail = self.detail(project, number, None).await?;
         // The answer is the write's: a change made since, such as an unblock

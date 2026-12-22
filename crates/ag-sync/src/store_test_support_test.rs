@@ -19,6 +19,7 @@ use super::{
     TaskView,
 };
 use crate::domain::account::Account;
+use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
@@ -680,6 +681,10 @@ impl Store for FailingStore {
     }
 
     async fn members(&self, _project: &ProjectAccess, _now_ms: u64) -> Result<Members, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn member_logins(&self, _project: &ProjectAccess) -> Result<Vec<KnownLogin>, SyncError> {
         Err(unavailable())
     }
 
