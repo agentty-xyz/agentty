@@ -52,18 +52,21 @@ so a person must still be asked.
 
 A criterion is named when it has either of these:
 
-- A person word (`owner`, `maintainer`, `person`, or `human`), then a form of `confirm`
-  or `approve`, such as "the owner confirms" or "the maintainer's approval". Up to two
-  helper words, such as `has`, `must`, `will`, or `gives`, may stand between them. Any
-  other word may not, so "the owner can approve a request" does not warn.
-- A form of `confirm` or `approve`, then `by` or `from` and a person word, such as
-  "approved by the project owner".
+- A person word (`owner`, `maintainer`, `person`, or `human`), then a form of `confirm`,
+  `approve`, or `agree`, such as "the owner confirms" or "the maintainer's agreement".
+  Up to two helper words, such as `has`, `must`, `will`, or `gives`, may stand between
+  them. Any other word may not, so "the owner can approve a request" does not warn.
+- A form of `confirm`, `approve`, or `agree`, then `by` or `from` and a person word,
+  such as "approved by the project owner". `agreed` and `agreement` also take `with` or
+  `of`, such as "agreed with the maintainer", and `approval` and `confirmation` also
+  take `of`.
 
 A criterion that waives the person does not warn, such as "without the owner's approval"
-or "the owner's approval is not required". A negation of anything else still warns, such
-as "the owner confirms that no app is planned" or "does not land without the owner's
-approval". "Tests confirm the owner is set", whose subject is no person, and "the owner
-confirmation dialog", which names a part of a page, do not warn.
+or "the owner's approval is not required". A negation of anything else, or in another
+clause, still warns, such as "the owner confirms that no app is planned" or "does not
+land without the owner's approval". "Tests confirm the owner is set", whose subject is
+no person, and "the owner confirmation dialog", which names a part of a page, do not
+warn.
 
 `edit_task` warns only when it sets criteria or a forecast. `plan_goal` forecasts such a
 task above `none`.

@@ -25,13 +25,23 @@ fn a_person_who_confirms_or_approves_is_named() {
         "The owner has given approval",
         "The owner gives their approval",
         "The owner's written approval is recorded",
+        "The maintainer's agreement is recorded on the pull request",
+        "The owner's confirmation is recorded on the pull request",
+        "The maintainer has agreed to the wording",
+        "The owners agree on the name",
+        "Agreed with the maintainer",
+        "The plan lands with the agreement of the project owner",
+        "Agreement from a maintainer is attached",
+        "The plan lands with the approval of the project owner",
+        "The confirmation of the maintainer is recorded",
+        "The owner, who approves the plan, is named",
     ]);
 
     // Act
     let numbers = naming_a_person(&named);
 
     // Assert
-    assert_eq!(numbers, (1..=16).collect::<Vec<_>>());
+    assert_eq!(numbers, (1..=26).collect::<Vec<_>>());
 }
 
 #[test]
@@ -53,6 +63,12 @@ fn ordinary_text_that_only_shares_a_word_is_left_alone() {
         "The owner confirmation dialog shows the project name",
         "The owner's approval button is green",
         "The owner and confirmed members see the page",
+        "The memory store agrees with the owner field",
+        "The stores agree on the owner",
+        "The owner agreement page loads",
+        "Agreed with the design guide",
+        "The approval of the plan is recorded",
+        "Approved with the owner role",
         "Approved by the project",
         "Approved by",
         "The owner",
@@ -80,6 +96,9 @@ fn a_negation_waives_the_person() {
         "No approval by the project owner is needed",
         "There is no need to wait for the owner's approval",
         "It ships without needing a maintainer to confirm it",
+        "The maintainer's agreement is not required",
+        "The approval of the owner is not required",
+        "Tests pass, and it ships without the owner's approval.",
     ]);
 
     // Act
@@ -103,13 +122,17 @@ fn a_negation_of_anything_else_waives_nothing() {
         "No data is lost and the owner approves the plan",
         "The owner's approval is not a comment but a recorded answer",
         "The first page needs no owner approval; the maintainer approves the second",
+        "The page lists none. The owner confirms the wording",
+        "If not, the owner approves the exception",
+        "Nothing merges, not even a fix, without the owner's approval",
+        "The page has the owner's approval. No required field is empty",
     ]);
 
     // Act
     let numbers = naming_a_person(&gates);
 
     // Assert
-    assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
+    assert_eq!(numbers, (1..=14).collect::<Vec<_>>());
 }
 
 #[test]

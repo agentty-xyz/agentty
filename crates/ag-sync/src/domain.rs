@@ -18,6 +18,7 @@ pub mod milestone;
 pub mod notice;
 pub mod onboarding;
 pub mod project;
+pub mod pull_request;
 pub mod refusal;
 pub mod related;
 pub mod repository;

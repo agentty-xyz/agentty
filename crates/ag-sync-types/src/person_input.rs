@@ -1,22 +1,27 @@
 //! Which acceptance criteria name a person's confirmation or approval, so
 //! that a task whose forecast says no person's input is needed can be warned
-//! about.
+//! about, and so that Sync finishes no task by itself while one does. A
+//! person's agreement counts as an approval.
 //!
-//! The rule is lexical and small on purpose: it only advises, and a warning
-//! on ordinary text costs trust. A criterion names a person's input when it
-//! has a person word followed, within two filler words, by a form of
-//! "confirm" or "approve" (`the owner confirms`, `the maintainer's
-//! approval`), or such a form followed by `by` or `from` and a person word
-//! (`approved by the project owner`). A person word is `owner`,
-//! `maintainer`, `person`, or `human`; a criterion whose subject is no
-//! person, such as `tests confirm the owner is set`, is left alone, and so is
-//! one about a part of a page, such as `the owner confirmation dialog`.
+//! The rule is lexical and small on purpose: a warning on ordinary text costs
+//! trust. It can miss a criterion that words a person's input another way. A
+//! criterion names a person's input when it has a person word followed, within
+//! two filler words, by a form of "confirm", "approve", or "agree" (`the owner
+//! confirms`, `the maintainer's approval`), or such a form followed by `by` or
+//! `from` and a person word (`approved by the project owner`); `agreed` and
+//! `agreement` also take `with` and `of` (`agreed with the maintainer`), and
+//! `approval` and `confirmation` take `of`. A person word is `owner`,
+//! `maintainer`, `person`, or `human`; a criterion whose subject is no person,
+//! such as `tests confirm the owner is set`, is left alone, and so is one about
+//! a part of a page, such as `the owner confirmation dialog`.
 //!
 //! A negation waives the person only where it denies that very phrase:
 //! `without the owner's approval`, `does not need the owner to approve`, `the
 //! owner's approval is not required`. One elsewhere waives nothing: `the owner
 //! confirms that no app is planned` still needs the owner, and so does `does
-//! not land without the owner's approval`.
+//! not land without the owner's approval`. A negation in another clause, one
+//! that punctuation parts from the phrase, waives nothing either: `if not, the
+//! owner approves the exception`.
 
 use crate::human_input::Level;
 
@@ -81,8 +86,11 @@ const REQUESTS: [&str; 11] = [
 /// approval is not required`.
 const REQUIRED: [&str; 3] = ["needed", "required", "necessary"];
 
-/// The parts of a product that an approval or a confirmation names, as in
-/// `the owner confirmation dialog`.
+/// The punctuation that ends a clause, past which no negation reaches.
+const CLAUSE_ENDS: [char; 6] = ['.', '!', '?', ';', ':', ','];
+
+/// The parts of a product that an approval, a confirmation, or an agreement
+/// names, as in `the owner confirmation dialog`.
 const PRODUCT_PARTS: [&str; 10] = [
     "banner", "button", "dialog", "email", "field", "form", "message", "modal", "page", "prompt",
 ];
@@ -112,12 +120,20 @@ pub fn unforecast(criteria: &[String], level: Option<Level>) -> Vec<usize> {
 /// Returns whether `criterion` names a person's confirmation or approval that
 /// no negation waives.
 fn names_a_person(criterion: &str) -> bool {
-    let words = words(criterion);
+    let (words, clauses): (Vec<String>, Vec<usize>) = criterion
+        .split(CLAUSE_ENDS)
+        .zip(0..)
+        .flat_map(|(text, clause)| words(text).into_iter().map(move |word| (word, clause)))
+        .unzip();
 
     (0..words.len()).any(|start| {
-        let (before, phrase) = words.split_at(start);
+        after_phrase(&words[start..]).is_some_and(|after| {
+            let end = words.len() - after.len();
+            let clause_start = clauses.partition_point(|clause| *clause < clauses[start]);
+            let clause_end = clauses.partition_point(|clause| *clause <= clauses[end - 1]);
 
-        after_phrase(phrase).is_some_and(|after| !waived_before(before) && !waived_after(after))
+            !waived_before(&words[..start], clause_start) && !waived_after(&words[end..clause_end])
+        })
     })
 }
 
@@ -132,9 +148,11 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Returns whether `word` is a form of "confirm" or "approve".
+/// Returns whether `word` is a form of "confirm", "approve", or "agree".
 fn is_act(word: &str) -> bool {
-    word.starts_with("confirm") || word.starts_with("approv")
+    ["confirm", "approv", "agree"]
+        .iter()
+        .any(|act| word.starts_with(act))
 }
 
 /// Returns the words after the phrase that `words` starts with, when they
@@ -145,7 +163,7 @@ fn after_phrase(words: &[String]) -> Option<&[String]> {
         return after_act(rest);
     }
 
-    is_act(first).then(|| after_person(rest)).flatten()
+    is_act(first).then(|| after_person(first, rest)).flatten()
 }
 
 /// Returns the words after the act that the words after a person word reach
@@ -156,16 +174,25 @@ fn after_act(words: &[String]) -> Option<&[String]> {
         .take(3)
         .position(|word| !FILLERS.contains(&word.as_str()))?;
     let after = &words[act + 1..];
-    let names_a_part = matches!(words[act].as_str(), "approval" | "confirmation")
-        && starts_with(after, &PRODUCT_PARTS);
+    let names_a_part = matches!(
+        words[act].as_str(),
+        "approval" | "confirmation" | "agreement"
+    ) && starts_with(after, &PRODUCT_PARTS);
 
     (is_act(&words[act]) && !names_a_part).then_some(after)
 }
 
-/// Returns the words after the person word, when the words after an act are
-/// `by` or `from`, any determiners, and a person word.
-fn after_person(words: &[String]) -> Option<&[String]> {
-    if !starts_with(words, &["by", "from"]) {
+/// Returns the words after the person word, when `words`, those after `act`,
+/// are `by` or `from`, any determiners, and a person word. `agreed` and
+/// `agreement` also take `with` and `of`, and `approval` and `confirmation`
+/// take `of`.
+fn after_person<'words>(act: &str, words: &'words [String]) -> Option<&'words [String]> {
+    let links: &[&str] = match act {
+        "agreed" | "agreement" => &["by", "from", "with", "of"],
+        "approval" | "confirmation" => &["by", "from", "of"],
+        _ => &["by", "from"],
+    };
+    if !starts_with(words, links) {
         return None;
     }
     let person = 1 + words[1..]
@@ -177,22 +204,24 @@ fn after_person(words: &[String]) -> Option<&[String]> {
         .then(|| &words[person + 1..])
 }
 
-/// Returns whether the words before a phrase end in a negation of it. A
+/// Returns whether the words before a phrase end in a negation of it that
+/// stands in the phrase's own clause, whose first word is at `clause_start`. A
 /// `without` that another negation precedes is a gate, not a waiver: `does not
 /// land without the owner's approval`.
-fn waived_before(words: &[String]) -> bool {
+fn waived_before(words: &[String], clause_start: usize) -> bool {
     let negation = words.iter().rposition(|word| {
         !DETERMINERS.contains(&word.as_str()) && !REQUESTS.contains(&word.as_str())
     });
 
     negation.is_some_and(|index| {
-        is_negation(&words[index])
+        index >= clause_start
+            && is_negation(&words[index])
             && !(words[index] == "without" && words[..index].iter().any(|word| is_negation(word)))
     })
 }
 
-/// Returns whether the words after a phrase start by saying that it is not
-/// required.
+/// Returns whether the words after a phrase, up to the end of its clause,
+/// start by saying that it is not required.
 fn waived_after(words: &[String]) -> bool {
     let words = match words {
         [verb, rest @ ..] if verb == "is" || verb == "are" => rest,
