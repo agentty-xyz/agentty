@@ -204,10 +204,17 @@ pub(crate) async fn brief(
         .await?
         .pop()
         .map_or_else(Vec::new, |latest| latest.commits);
+    let earlier = store
+        .review_standing(access)
+        .await?
+        .into_iter()
+        .find(|standing| standing.lens == due.schedule.lens)
+        .map_or_else(Vec::new, |standing| standing.open);
     let brief = review_brief::brief(&Input {
         asked,
         closed: &overview.closed,
         commits: &commits,
+        earlier: &earlier,
         events: &changes.events,
         last: due.last,
         lens: due.schedule.lens,

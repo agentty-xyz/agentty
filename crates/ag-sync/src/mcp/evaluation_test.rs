@@ -63,6 +63,12 @@ pub(crate) mod plan_script;
 pub(crate) mod refusal_case;
 #[path = "evaluation_test/refusal_script_test.rs"]
 pub(crate) mod refusal_script;
+#[path = "evaluation_test/review_case_test.rs"]
+pub(crate) mod review_case;
+#[path = "evaluation_test/review_scene_test.rs"]
+mod review_scene;
+#[path = "evaluation_test/review_script_test.rs"]
+pub(crate) mod review_script;
 #[path = "evaluation_test/run_worker_case_test.rs"]
 pub(crate) mod run_worker_case;
 #[path = "evaluation_test/run_worker_script_test.rs"]

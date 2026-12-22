@@ -27,7 +27,7 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
-use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule};
+use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
@@ -74,7 +74,7 @@ use crate::entropy::Entropy;
 use crate::planner::{EveryProject, PlanningScope};
 use crate::store::{
     Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
-    Overview, PlannedTask, Releaser, StatusLimits, Store, TaskView,
+    Overview, PlannedTask, Releaser, ReviewFound, StatusLimits, Store, TaskView,
 };
 use crate::{body, health, review_schedule};
 
@@ -337,6 +337,16 @@ pub struct SearchAnswer {
     pub word_match_only: Option<Unavailable>,
 }
 
+/// The review a task was filed from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FiledFrom {
+    /// The lens the review looked through.
+    pub lens: Lens,
+    /// How serious the review recorded the finding; none until the review
+    /// finished.
+    pub severity: Option<Severity>,
+}
+
 /// A search match.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SearchHit {
@@ -344,6 +354,9 @@ pub struct SearchHit {
     pub brief_line: String,
     /// Whether its meaning is close to the query's.
     pub close: bool,
+    /// The review the task follows up, when it does: a task filed from a
+    /// review.
+    pub filed_from: Option<FiledFrom>,
     /// The first line of a finished spike's findings, its summary; none for
     /// any other task.
     pub findings_line: Option<String>,
@@ -493,9 +506,11 @@ pub struct CreatedTask {
     /// The open tasks that no task dependency orders with it and whose idea may
     /// conflict with its, as [`related::possibly_related`] picks them.
     pub related: Vec<Related>,
-    /// The finished spikes, of any milestone, that bear on it, as
-    /// [`related::prior_findings`] picks them: what earlier experiments
-    /// found out that its work may build on or must not repeat.
+    /// The earlier findings that bear on it, as [`related::prior_findings`]
+    /// picks them: the finished spikes of any milestone, what earlier
+    /// experiments found out that its work may build on or must not repeat,
+    /// and, for a task that follows up a review, the tasks earlier reviews
+    /// filed, whatever their state.
     pub prior_findings: Vec<related::Prior>,
     /// The created task.
     pub task: TaskSummary,
@@ -610,8 +625,14 @@ struct Neighbors {
     graph: Option<OpenGraph>,
     /// The open tasks, with the vector each has of the model, if any.
     open: Vec<related::Open>,
-    /// The finished spikes, with the vector each has of the model, if any.
+    /// The earlier findings, with the vector each has of the model, if any:
+    /// the finished spikes, then the tasks earlier reviews filed that are
+    /// no finished spike.
     finished: Vec<related::Finished>,
+    /// The review tasks of the project, whatever their state.
+    reviews: BTreeSet<u64>,
+    /// How many of [`Self::finished`], from its start, are finished spikes.
+    spikes: usize,
     /// Whether the open tasks' vectors were read, so meaning compares.
     vectors_read: bool,
 }
@@ -622,13 +643,23 @@ impl Neighbors {
     /// each `None` when the store did not answer, with `call`, the vectors
     /// the call's own tasks were embedded as. Without the overview, the open
     /// tasks are the embedded ones and the graph is unknown. `finished` are
-    /// the project's finished spikes, none when the store did not answer.
+    /// the project's finished spikes, none when the store did not answer, and
+    /// `found` what earlier reviews filed, none when it did not either.
     fn new(
         overview: Option<Overview>,
         embedded: Option<Vec<related::Embedded>>,
         call: BTreeMap<u64, Vec<f32>>,
-        finished: Vec<related::Finished>,
+        (mut finished, found): (Vec<related::Finished>, ReviewFound),
     ) -> Self {
+        let spike_count = finished.len();
+        let spike_numbers: BTreeSet<u64> = finished.iter().map(|spike| spike.number).collect();
+        finished.extend(
+            found
+                .found
+                .into_iter()
+                .filter(|task| !spike_numbers.contains(&task.number))
+                .map(related::Filed::finished),
+        );
         let vectors_read = embedded.is_some();
         let embedded = embedded.unwrap_or_default();
         let (titles, graph): (Vec<(u64, String)>, _) = match overview {
@@ -658,6 +689,8 @@ impl Neighbors {
             common: guard::common_words(titles.iter().map(|(_, title)| title.as_str())),
             finished,
             graph,
+            reviews: found.reviews,
+            spikes: spike_count,
             open: titles
                 .into_iter()
                 .map(|(number, title)| related::Open {
@@ -676,17 +709,28 @@ impl Neighbors {
     /// read. The list leaves out the task itself, what the request settled,
     /// and the open tasks ordered with it, or, when the dependencies could
     /// not be read, the rest of its call. It also lists the finished spikes
-    /// that bear on it, leaving out only what the request settled.
+    /// that bear on it, and, when it follows up a review, the tasks earlier
+    /// reviews filed, leaving out only what the request settled.
     fn list(&self, settled: Settled<'_>, vector: Option<&[f32]>) -> related::Listing {
         let number = settled.entry.task.number;
         let mut excluded = settled.excluded;
         excluded.insert(number);
+        let earlier = if settled
+            .entry
+            .task
+            .follows_up
+            .is_some_and(|followed| self.reviews.contains(&followed))
+        {
+            &self.finished[..]
+        } else {
+            &self.finished[..self.spikes]
+        };
         let prior = related::prior_findings(
             related::Subject {
                 title: &settled.entry.task.title,
                 vector,
             },
-            &self.finished,
+            earlier,
             &excluded,
             &self.common,
         );
@@ -3522,6 +3566,24 @@ impl SyncService {
         };
         let staleness = self.staleness();
         let searched = self.store.search(project, &search).await?;
+        // A store that cannot say which matches a review filed leaves the mark
+        // out.
+        let filed = if searched.found.is_empty() {
+            None
+        } else {
+            self.store.review_found(project, None).await.ok()
+        };
+        let filed_from = |number: u64| {
+            filed
+                .as_ref()?
+                .found
+                .iter()
+                .find(|task| task.number == number)
+                .map(|task| FiledFrom {
+                    lens: task.lens,
+                    severity: task.severity,
+                })
+        };
 
         Ok(Timed {
             read_at_ms: staleness.now_ms,
@@ -3532,6 +3594,7 @@ impl SyncService {
                     .map(|found| SearchHit {
                         brief_line: text::first_line(&found.entry.task.brief).to_owned(),
                         close: found.close,
+                        filed_from: filed_from(found.entry.task.number),
                         findings_line: found
                             .entry
                             .task
@@ -3865,8 +3928,17 @@ impl SyncService {
         if finished.is_none() {
             tracing::warn!("prior findings are left out: the store did not answer");
         }
+        let found = self.store.review_found(project, model).await.ok();
+        if found.is_none() {
+            tracing::warn!("earlier review findings are left out: the store did not answer");
+        }
 
-        Neighbors::new(overview, embedded, call, finished.unwrap_or_default())
+        Neighbors::new(
+            overview,
+            embedded,
+            call,
+            (finished.unwrap_or_default(), found.unwrap_or_default()),
+        )
     }
 
     /// Changes what task `number` depends on by `change` as `caller`,

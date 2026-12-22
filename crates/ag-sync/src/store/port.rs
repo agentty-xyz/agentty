@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::calibration::{Closed, status_forecast};
@@ -33,7 +33,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
-use crate::domain::related::{Embedded, Finished};
+use crate::domain::related::{Embedded, Filed, Finished};
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
@@ -235,6 +235,15 @@ pub struct FinishedSpike {
     pub entry: TaskEntry,
     /// How many tasks follow it up, whatever their state.
     pub follow_ups: u64,
+}
+
+/// The tasks that earlier reviews filed, and which tasks are reviews.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ReviewFound {
+    /// The tasks that follow up a review, of any state, oldest first.
+    pub found: Vec<Filed>,
+    /// The numbers of the project's review tasks, whatever their state.
+    pub reviews: BTreeSet<u64>,
 }
 
 /// A project's latest state, for its board and its context.
@@ -928,6 +937,23 @@ pub trait Store: Send + Sync {
         project: &ProjectAccess,
         model: Option<&str>,
     ) -> Result<Vec<Finished>, SyncError>;
+
+    /// Returns what earlier reviews found, in one read-only transaction:
+    /// every task that follows up a review, of any state and milestone,
+    /// with the review's lens and, once the review finished, the severity
+    /// its record gave the task, oldest first, and the numbers of the
+    /// project's review tasks. A task has the vector of `model`, when it has
+    /// one and `model` is given; one without is still returned, to be
+    /// compared by its title. Like [`Self::finished_spikes`] it is a scan.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn review_found(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<ReviewFound, SyncError>;
 
     /// Returns at most `limit` tasks of every project whose vector is
     /// missing or made by a model other than `model`, after `after` in the

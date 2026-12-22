@@ -53,6 +53,7 @@ fn input<'a>(
         asked: None,
         closed,
         commits: &[],
+        earlier: &[],
         events,
         last: Some(Reviewed {
             at_ms: 100,
@@ -113,6 +114,8 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
          `list_changes` after=40.\n\
          Sync's records of what changed follow; read git, CI, and dependency changes from the \
          repositories yourself.\n\
+         \n\
+         Earlier findings of this lens still open: none.\n\
          \n\
          Tasks done since: 2.\n\
          - #5 Rotate the key (https://example.test/pull/5)\n\
@@ -185,10 +188,10 @@ fn a_lens_never_reviewed_counts_the_whole_history_and_a_spike_without_an_outcome
         "Review the project through the security lens.\n\nNo review of this lens finished before: \
          `since_seq=0`, the whole history is in scope. Read it with `list_changes` \
          after=0.\nSync's records of what changed follow; read git, CI, and dependency changes \
-         from the repositories yourself.\n\nTasks done since: 1.\n- #1 Try it\n\nSpikes finished \
-         since:\n- #1 Try it: no outcome\n\nBugs opened since and still open: 0 of 0 \
-         open.\n\nStanding decisions set or revoked since: 0.\n\nMilestones created, moved, or \
-         canceled since: 0."
+         from the repositories yourself.\n\nEarlier findings of this lens still open: \
+         none.\n\nTasks done since: 1.\n- #1 Try it\n\nSpikes finished since:\n- #1 Try it: no \
+         outcome\n\nBugs opened since and still open: 0 of 0 open.\n\nStanding decisions set or \
+         revoked since: 0.\n\nMilestones created, moved, or canceled since: 0."
     );
 }
 
@@ -267,5 +270,28 @@ fn a_review_asked_for_early_names_who_asked_and_why() {
     assert!(
         triggered.starts_with(&format!("{asking}triggered: dependency change\n\n")),
         "{triggered}"
+    );
+}
+
+#[test]
+fn the_earlier_findings_still_open_are_named_by_the_titles_of_the_open_tasks() {
+    // Arrange
+    let open = [bug(7, "Crash on login", 10)];
+    let named = Input {
+        earlier: &[7, 9],
+        ..input(&[], &open, &[], &[])
+    };
+
+    // Act
+    let text = brief(&named);
+
+    // Assert
+    assert!(
+        text.contains(
+            "Earlier findings of this lens still open: 2.\n- #7 Crash on login\n- #9\nA finding \
+             of yours that one of these already holds is not filed again: report it in \
+             `review.findings` as `still_open` with its number, and file only what is new.\n"
+        ),
+        "{text}"
     );
 }

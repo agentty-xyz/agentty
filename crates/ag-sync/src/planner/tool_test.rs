@@ -5,14 +5,18 @@ use std::sync::Arc;
 
 use ag_sync_types::human_input::Forecast;
 use ag_sync_types::model::{SpikeOutcome, TaskKind};
+use ag_sync_types::review::{Finding, Lens, Outcome as Found, Report, Schedule, Severity};
 use ag_sync_types::spike::Draft;
 use serde_json::{Value, json};
 
 use super::{Kind, MAX_ANSWER_BYTES, Reader, answer, cut, definition};
 use crate::body::{CancelTask, CreateProject, CreateTask};
+use crate::clock::Clock;
 use crate::domain::project::ProjectAccess;
+use crate::domain::review::{Outcome, Request};
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, octocat, own};
 use crate::service::{SyncService, TaskRequest};
+use crate::store::Store;
 
 type TestResult<T = ()> = Result<T, crate::BoxError>;
 
@@ -568,6 +572,122 @@ async fn a_finished_spike_answers_its_outcome_and_the_first_line_of_its_findings
         plain["data"]["tasks"][0]["first_line_of_findings"],
         Value::Null
     );
+
+    Ok(())
+}
+
+/// Returns the schedule of the security lens that files in milestone 1.
+fn security_schedule() -> Schedule {
+    Schedule {
+        enabled: true,
+        every_days: 14,
+        lens: Lens::Security,
+        milestone: 1,
+        next_due_at_ms: None,
+        on_dependency_change: false,
+        scope: String::new(),
+        time_box_hours: 4,
+    }
+}
+
+#[tokio::test]
+async fn a_task_a_review_filed_answers_the_lens_and_severity_of_its_finding() -> TestResult {
+    // Arrange: a security review that filed one task and finished.
+    let fixture = Fixture::new().await?;
+    let harness = &fixture.harness;
+    let service = &harness.service;
+    let project = &harness.project;
+    harness
+        .store
+        .set_review_schedule(
+            project,
+            &security_schedule(),
+            &octocat(),
+            harness.clock.now_ms(),
+        )
+        .await
+        .map_err(debug)?;
+    let review = harness
+        .store
+        .file_due_review(
+            project,
+            Lens::Security,
+            &Request {
+                board: None,
+                brief: "Scope".to_owned(),
+                since_ms: 0,
+                since_seq: 0,
+            },
+            harness.clock.now_ms(),
+        )
+        .await
+        .map_err(debug)?;
+    let Outcome::Filed(review) = review else {
+        return Err(format!("expected a filed review, got {review:?}").into());
+    };
+    let review = review.task.number;
+    let claim = service
+        .claim_task(project, &octocat(), review, Some("api"), false, None)
+        .await
+        .map_err(debug)?
+        .claim_id;
+    let filed = service
+        .create_task(
+            project,
+            &octocat(),
+            &TaskRequest {
+                acceptance_criteria: vec!["It works".to_owned()],
+                brief: "Goal".to_owned(),
+                claim: false,
+                depends_on: Vec::new(),
+                follows_up: Some(review),
+                found_in: None,
+                human_input: Some(Forecast::none()),
+                kind: TaskKind::Task,
+                links: Vec::new(),
+                milestone: 1,
+                not_duplicates: Vec::new(),
+                repository: None,
+                session: Some("api".to_owned()),
+                spike: Draft::default(),
+                title: "Patch the parser".to_owned(),
+                worker: None,
+            },
+        )
+        .await
+        .map_err(debug)?;
+    service
+        .finish_reviewed(
+            project,
+            &octocat(),
+            review,
+            &claim,
+            ("Reviewed", None, false, None),
+            (
+                None,
+                Some(Report {
+                    findings: vec![Finding {
+                        outcome: Found::Filed(filed.task.number),
+                        severity: Severity::High,
+                        title: "Parser advisory".to_owned(),
+                    }],
+                    ..Report::default()
+                }),
+            ),
+        )
+        .await
+        .map_err(debug)?;
+
+    // Act
+    let found = fixture
+        .call("search_tasks", json!({ "query": "patch the parser" }))
+        .await
+        .map_err(debug)?;
+
+    // Assert
+    let row = &found["data"]["tasks"][0];
+    assert_eq!(row["filed_from_review_lens"], json!("security"));
+    assert_eq!(row["filed_from_review_severity"], json!("high"));
 
     Ok(())
 }

@@ -174,8 +174,11 @@ const CREATE_TASK_DESCRIPTION: &str =
      reconcile one whose idea this task's needs or conflicts with, and leave one that only \
      touches the same files parallel. The answer may also add `Prior findings`: at most 3 \
      finished spikes of any milestone, each with its outcome and the first line of its findings, \
-     close in meaning or sharing uncommon title words. It refuses nothing: build on a confirmed \
-     finding, and do not file again what a refuted spike found out.";
+     close in meaning or sharing uncommon title words; for a task that follows up a review, also \
+     the tasks earlier reviews filed, open, done, or canceled, each with its lens, severity, and \
+     state, and for a canceled one why. It refuses nothing: build on a confirmed finding, do not \
+     file again what a refuted spike found out, and when an open review finding is the same, \
+     cancel the task you filed and report that finding as still_open with its number.";
 
 /// What a task is for, as an argument names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
@@ -1510,12 +1513,13 @@ fn work_tools() -> Vec<Tool> {
              tasks closest in meaning, fused so that a task high in both comes first. Each match \
              says how many words it matched, how many of them in the title, and whether it is \
              close in meaning. A finished spike's match shows its outcome and the first line of \
-             its findings, which are its summary. Words in more than a fifth of the project's \
-             open titles, once it has ten, do not count, unless the query has no other word. When \
-             the embedding model is off, loading, or slow, the answer says it ranked by word \
-             match alone. Search with words of your goal before you create a task, and judge \
-             yourself whether a match is the same work. Give repository to search only the tasks \
-             done in it.",
+             its findings, which are its summary. A task filed from a review shows the review's \
+             lens and, once the review finished, its severity. Words in more than a fifth of the \
+             project's open titles, once it has ten, do not count, unless the query has no other \
+             word. When the embedding model is off, loading, or slow, the answer says it ranked \
+             by word match alone. Search with words of your goal before you create a task, and \
+             judge yourself whether a match is the same work. Give repository to search only the \
+             tasks done in it.",
             schema_for_type::<SearchArguments>(),
         ),
         reading(

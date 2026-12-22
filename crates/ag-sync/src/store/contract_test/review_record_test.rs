@@ -12,10 +12,12 @@ use ag_sync_types::review::{
 };
 
 use super::support_test::{
-    TestResult, at, claim, create_tasks, key, new_milestone, new_task_in, owned, seed,
+    TestResult, admin, at, cancellation, claim, create_tasks, key, new_milestone, new_task_in,
+    owned, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::related::Filed;
 use crate::domain::review::{Outcome, Request, Standing};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskStatus};
@@ -660,6 +662,160 @@ pub(crate) async fn the_board_lens_keeps_a_daily_record_of_how_the_board_reads(
         store.task(&key()?, 1, None).await,
         Err(SyncError::Refused(Refusal::TaskNotFound(1)))
     ));
+
+    Ok(())
+}
+
+pub(crate) async fn a_finding_reported_as_still_open_adds_no_task_and_stays_in_the_standing(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a review that filed one finding, and a second review of the
+    // lens that finds it again.
+    seed_review(store, Lens::Security, TEST_NOW_MS).await?;
+    hold(store, 1).await?;
+    let parser = follow_up(store, 1, "Patch the parser", 1).await?;
+    finish_review(
+        store,
+        1,
+        Report {
+            findings: vec![found(
+                Severity::High,
+                "Parser advisory",
+                Found::Filed(parser),
+            )],
+            ..Report::default()
+        },
+        TEST_NOW_MS + 1,
+    )
+    .await?;
+    file(store, Lens::Security, TEST_NOW_MS + 15 * DAY_MS).await?;
+    hold(store, 3).await?;
+    let before = store.overview(&key()?, 0, 0, at(0)).await?.open.len();
+
+    // Act
+    finish_review(
+        store,
+        3,
+        Report {
+            findings: vec![found(
+                Severity::High,
+                "Parser advisory",
+                Found::StillOpen(parser),
+            )],
+            ..Report::default()
+        },
+        TEST_NOW_MS + 16 * DAY_MS,
+    )
+    .await?;
+    let open = store.overview(&key()?, 0, 0, at(0)).await?.open.len();
+    let standing = store.review_standing(&key()?).await?;
+
+    // Assert: only the review itself left the open tasks, and the finding
+    // stays counted as open.
+    assert_eq!(open, before - 1);
+    assert_eq!(standing[0].open, [parser]);
+    assert_eq!(standing[0].latest.findings.len(), 1);
+    assert_eq!(standing[0].latest.still_open, Vec::<u64>::new());
+
+    Ok(())
+}
+
+pub(crate) async fn the_tasks_earlier_reviews_filed_are_listed_with_their_lens_state_and_severity(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a security review that filed a task, which a second finding
+    // canceled, a docs review still open whose task is filed but not recorded,
+    // and a plain task that follows up no review.
+    const MODEL: &str = "test-model@1";
+    seed_review(store, Lens::Security, TEST_NOW_MS).await?;
+    store
+        .set_review_schedule(&key()?, &schedule(Lens::Docs), &octocat(), TEST_NOW_MS)
+        .await?;
+    file(store, Lens::Docs, TEST_NOW_MS).await?;
+    hold(store, 1).await?;
+    let parser = follow_up(store, 1, "Patch the parser", 1).await?;
+    let keys = follow_up(store, 1, "Rotate the keys", 1).await?;
+    finish_review(
+        store,
+        1,
+        Report {
+            findings: vec![
+                found(Severity::High, "Parser advisory", Found::Filed(parser)),
+                found(Severity::Low, "Keys are old", Found::Filed(keys)),
+            ],
+            ..Report::default()
+        },
+        TEST_NOW_MS + 1,
+    )
+    .await?;
+    store
+        .cancel_task(&key()?, keys, &cancellation(), &admin(), TEST_NOW_MS + 2)
+        .await?;
+    hold(store, 2).await?;
+    let readme = follow_up(store, 2, "Fix the readme", 1).await?;
+    create_tasks(store, &["Plain task"]).await?;
+    let pending = store
+        .pending_embeddings(MODEL, None, 100)
+        .await?
+        .into_iter()
+        .find(|pending| pending.position.number == parser)
+        .ok_or_else(|| SyncError::Internal("the task is not waiting for a vector".into()))?;
+    assert!(store.store_embedding(&pending, MODEL, &[0.6, 0.8]).await?);
+
+    // Act
+    let of_model = store.review_found(&key()?, Some(MODEL)).await?;
+    let of_none = store.review_found(&key()?, None).await?;
+    let nowhere = store.review_found(&owned("nowhere", 7)?, Some(MODEL)).await;
+
+    // Assert
+    let filed = |number, lens, severity, status, summary: &str, title: &str, vector| Filed {
+        lens,
+        number,
+        severity,
+        status,
+        summary: summary.to_owned(),
+        title: title.to_owned(),
+        vector,
+    };
+    assert_eq!(
+        of_model.found,
+        [
+            filed(
+                parser,
+                Lens::Security,
+                Some(Severity::High),
+                TaskStatus::Open,
+                "",
+                "Patch the parser",
+                Some(vec![0.6, 0.8]),
+            ),
+            filed(
+                keys,
+                Lens::Security,
+                Some(Severity::Low),
+                TaskStatus::Canceled,
+                "Abandoned on purpose",
+                "Rotate the keys",
+                None,
+            ),
+            filed(
+                readme,
+                Lens::Docs,
+                None,
+                TaskStatus::Open,
+                "",
+                "Fix the readme",
+                None,
+            ),
+        ]
+    );
+    assert_eq!(of_model.reviews.iter().copied().collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(of_none.found[0].vector, None);
+    assert_eq!(of_none.found.len(), 3);
+    assert!(
+        matches!(nowhere, Err(SyncError::Refused(Refusal::ProjectNotFound))),
+        "{nowhere:?}"
+    );
 
     Ok(())
 }

@@ -49,7 +49,8 @@ use crate::store::memory::MemoryStore;
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
-    Releaser, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea, TaskView,
+    Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea,
+    TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -283,6 +284,19 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             finished_spikes(project, model)
+        )
+    }
+
+    async fn review_found(
+        &self,
+        project: &ProjectAccess,
+        model: Option<&str>,
+    ) -> Result<ReviewFound, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            review_found(project, model)
         )
     }
 

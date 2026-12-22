@@ -29,13 +29,13 @@ use crate::clock::rfc3339;
 use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
-use crate::domain::related::{Pairs, Reason, SHARED_WORDS};
+use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
 use crate::domain::review::Requested;
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::service::{
-    Context, CreatedTask, EditedDependencies, FinishedWork, GrantedClaim, LensHealth,
+    Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
     MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit,
 };
 
@@ -713,6 +713,22 @@ pub(crate) fn repositories(project: &Project) -> String {
     )
 }
 
+/// Returns the line that says which review a task was filed from: its lens,
+/// and how serious the review recorded it once the review finished.
+fn filed_from(filed: FiledFrom) -> String {
+    match filed.severity {
+        Some(severity) => format!(
+            "Filed from a {} review, {} severity.",
+            filed.lens.as_str(),
+            severity.as_str()
+        ),
+        None => format!(
+            "Filed from a {} review, not recorded yet.",
+            filed.lens.as_str()
+        ),
+    }
+}
+
 /// Returns the answer of `search_tasks` for `query`.
 pub(crate) fn search(query: &str, answer: &SearchAnswer, read_at_ms: u64) -> String {
     let query = one_line(query);
@@ -745,6 +761,9 @@ pub(crate) fn search(query: &str, answer: &SearchAnswer, read_at_ms: u64) -> Str
         let _ = writeln!(text, "{INDENT}{}", reason(hit));
         if !hit.brief_line.is_empty() {
             let _ = writeln!(text, "{INDENT}{}", hit.brief_line);
+        }
+        if let Some(filed) = hit.filed_from {
+            let _ = writeln!(text, "{INDENT}{}", filed_from(filed));
         }
         if let Some(findings) = hit.findings_line.as_deref().filter(|line| !line.is_empty()) {
             let _ = writeln!(text, "{INDENT}Findings: {findings}");
@@ -1559,40 +1578,75 @@ fn related_lines(created: &CreatedTask, indent: &str) -> Option<String> {
     Some(text)
 }
 
-/// Returns the lines that list the finished spikes that bear on a created
-/// task, one per spike with its outcome, why it is listed, and the first line
-/// of its findings, each line starting with `indent`, and what to do about
-/// them; or nothing when none is listed.
+/// Returns the lines that list the earlier findings that bear on a created
+/// task, one per finding with what it is, why it is listed, and the first line
+/// of its findings or of why it was canceled, each line starting with
+/// `indent`, and what to do about them; or nothing when none is listed.
 fn prior_lines(created: &CreatedTask, indent: &str) -> Option<String> {
     if created.prior_findings.is_empty() {
         return None;
     }
-    let mut text = format!("{indent}Prior findings, finished spikes that bear on it:");
-    for spike in &created.prior_findings {
-        let reason = match &spike.reason {
+    let mut text = format!("{indent}Prior findings, what earlier work found that bears on it:");
+    let mut spikes = false;
+    let mut reviews = false;
+    for prior in &created.prior_findings {
+        let reason = match &prior.reason {
             Reason::CloseInMeaning => "close in meaning".to_owned(),
             Reason::SharesWords(words) => format!("shares the title words {}", joined(words)),
         };
+        let (what, line) = match &prior.basis {
+            Basis::Spike { findings, outcome } => {
+                spikes = true;
+
+                (outcome.as_str().to_owned(), ("Findings", findings.as_str()))
+            }
+            Basis::Review {
+                lens,
+                severity,
+                status,
+                summary,
+            } => {
+                reviews = true;
+                let severity =
+                    severity.map_or(String::new(), |severity| format!(", {}", severity.as_str()));
+                let (state, label) = match status {
+                    TaskStatus::Open => ("open", "Summary"),
+                    TaskStatus::Done => ("done", "Result"),
+                    TaskStatus::Canceled => ("canceled", "Canceled because"),
+                };
+
+                (
+                    format!("{} review{severity}, {state}", lens.as_str()),
+                    (label, summary.as_str()),
+                )
+            }
+        };
         let _ = write!(
             text,
-            "\n{indent}{INDENT}#{} {} [{}]: {reason}",
-            spike.number,
-            spike.title,
-            spike.outcome.as_str()
+            "\n{indent}{INDENT}#{} {} [{what}]: {reason}",
+            prior.number, prior.title
         );
-        if !spike.findings_line.is_empty() {
-            let _ = write!(
-                text,
-                "\n{indent}{INDENT}{INDENT}Findings: {}",
-                spike.findings_line
-            );
+        if !line.1.is_empty() {
+            let _ = write!(text, "\n{indent}{INDENT}{INDENT}{}: {}", line.0, line.1);
         }
     }
-    let _ = write!(
-        text,
-        "\n{indent}Read a finding with get_task before you go on. Build on a confirmed one, do \
-         not repeat a refuted one, and name an inconclusive one in the brief. They refuse nothing."
-    );
+    if spikes {
+        let _ = write!(
+            text,
+            "\n{indent}Read a finding with get_task before you go on. Build on a confirmed one, \
+             do not repeat a refuted one, and name an inconclusive one in the brief."
+        );
+    }
+    if reviews {
+        let _ = write!(
+            text,
+            "\n{indent}An open review finding that is this one is still open: cancel this task \
+             and report it as still_open with that number in the review's findings, not as filed. \
+             One that is done and comes back is a regression: follow it up. Read why a canceled \
+             one was dropped before you keep this task."
+        );
+    }
+    let _ = write!(text, "\n{indent}They refuse nothing.");
 
     Some(text)
 }

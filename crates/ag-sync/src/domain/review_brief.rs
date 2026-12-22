@@ -39,6 +39,10 @@ pub struct Input<'a> {
     pub closed: &'a [TaskEntry],
     /// The commit of each repository that the lens's last review read.
     pub commits: &'a [Commit],
+    /// The tasks of the lens's earlier findings that are still open,
+    /// ascending: what a review that finds one again records as still open
+    /// instead of filing it twice.
+    pub earlier: &'a [u64],
     /// The events after the lens's last review, oldest first, at most
     /// [`EVENTS_READ`].
     pub events: &'a [Event],
@@ -105,6 +109,7 @@ pub fn brief(input: &Input<'_>) -> String {
         "Sync's records of what changed follow; read git, CI, and dependency changes from the \
          repositories yourself.\n",
     );
+    earlier(&mut text, input);
     closed(&mut text, input, since_ms);
     bugs(&mut text, input, since_ms);
     if input.events.len() < EVENTS_READ {
@@ -131,6 +136,40 @@ fn commits(text: &mut String, commits: &[Commit]) {
     for commit in commits {
         let _ = writeln!(text, "- {} at {}", commit.repository, commit.commit);
     }
+}
+
+/// Appends the tasks of the lens's earlier findings that are still open, and
+/// how to report one that is found again.
+fn earlier(text: &mut String, input: &Input<'_>) {
+    if input.earlier.is_empty() {
+        let _ = writeln!(text, "\nEarlier findings of this lens still open: none.");
+
+        return;
+    }
+    let _ = writeln!(
+        text,
+        "\nEarlier findings of this lens still open: {}.",
+        input.earlier.len()
+    );
+    for number in input.earlier.iter().take(LISTED) {
+        let name = input
+            .open
+            .iter()
+            .find(|entry| entry.task.number == *number)
+            .map_or_else(String::new, |entry| format!(" {}", title(entry)));
+        let _ = writeln!(text, "- #{number}{name}");
+    }
+    if input.earlier.len() > LISTED {
+        let _ = writeln!(
+            text,
+            "- and {} more: `project_context` and `search_tasks` list them.",
+            input.earlier.len() - LISTED
+        );
+    }
+    text.push_str(
+        "A finding of yours that one of these already holds is not filed again: report it in \
+         `review.findings` as `still_open` with its number, and file only what is new.\n",
+    );
 }
 
 /// Appends the tasks closed since `since_ms`, and the spikes among them.
