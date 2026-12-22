@@ -430,8 +430,10 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 
 Sync reads how a project's board stands each time it answers `project_context` or the
 project's status, from the board alone: no agent and no model runs for it, and nothing
-is stored. Each signal reads `watch` or `act` at its threshold, and the board's level is
-the highest of them, `ok` when none reaches `watch`.
+is stored for the answer itself; the `board` lens keeps
+[a record of it each day](@/docs/sync/reviews.md#sync-reviews-board). Each signal reads
+`watch` or `act` at its threshold, and the board's level is the highest of them, `ok`
+when none reaches `watch`.
 
 | Signal       | Reads                                                                                                                | `watch`                                                           | `act`                                    |
 | ------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |

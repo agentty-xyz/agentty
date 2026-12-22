@@ -64,6 +64,8 @@ pub(crate) mod project_test;
 pub(crate) mod repository_test;
 #[path = "contract_test/review_due_test.rs"]
 pub(crate) mod review_due_test;
+#[path = "contract_test/review_record_test.rs"]
+pub(crate) mod review_record_test;
 #[path = "contract_test/review_schedule_test.rs"]
 pub(crate) mod review_schedule_test;
 #[path = "contract_test/roadmap_test.rs"]
@@ -298,6 +300,13 @@ macro_rules! scenarios {
             review_due_test::a_review_whose_home_milestone_closed_files_no_task_and_moves_on,
             review_due_test::a_brief_outside_its_limits_is_refused_and_nothing_is_filed,
             review_due_test::a_review_keeps_its_kind_and_its_holder_hears_when_its_box_passed,
+            review_record_test::finishing_a_review_stores_its_findings_by_severity_with_follow_ups_and_still_open,
+            review_record_test::a_review_that_found_nothing_is_recorded_clean,
+            review_record_test::a_filed_finding_must_follow_up_the_review_and_be_open_or_nothing_is_finished,
+            review_record_test::a_still_open_finding_names_an_open_task_of_the_project,
+            review_record_test::a_proposal_becomes_the_owners_required_decision_in_the_milestone_it_concerns,
+            review_record_test::a_proposal_on_a_milestone_that_is_missing_or_closed_is_refused_and_nothing_changes,
+            review_record_test::the_board_lens_keeps_a_daily_record_of_how_the_board_reads,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,

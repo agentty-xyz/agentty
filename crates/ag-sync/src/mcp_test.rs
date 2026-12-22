@@ -1977,6 +1977,7 @@ async fn file_review(fixture: &Fixture) -> TestResult<u64> {
         (
             Arc::clone(&fixture.store) as Arc<dyn Store>,
             Arc::new(fixture.clock.clone()),
+            Arc::clone(&fixture.service),
         ),
         Duration::from_secs(1),
     )
@@ -4151,6 +4152,77 @@ async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_l
         "{filed}"
     );
     assert!(!unrelated.contains("Prior findings"), "{unrelated}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_is_finished_with_what_it_found_and_proposed_and_the_context_reads_its_lens()
+-> TestResult {
+    // Arrange: a security review held by `octocat`, and two follow-ups it
+    // files, over a plain task 1 that is still open.
+    let fixture = Fixture::new().await?;
+    file_review(&fixture).await?;
+    let claimed = fixture
+        .ok("claim_task", json!({ "number": 2, "session": "agent" }))
+        .await?;
+    let claim = claim_id_of(&claimed)?;
+    for title in ["Patch the parser", "Rotate the keys"] {
+        fixture
+            .ok(
+                "create_task",
+                json!({ "acceptance_criteria": ["It works"], "human_input": { "level": "none" }, "title": title, "brief": "Goal", "milestone": 1, "claim": false, "follows_up": 2 }),
+            )
+            .await?;
+    }
+    let finish = |review: Value| json!({ "number": 2, "claim_id": claim, "summary": "Reviewed", "review": review });
+    let proposal = |kind: &str, milestone: Value| json!({ "kind": kind, "milestone": milestone, "severity": "medium", "title": "Do it", "text": "Why" });
+
+    // Act
+    let without = fixture
+        .call(
+            &fixture.octocat,
+            "finish_task",
+            json!({ "number": 2, "claim_id": claim, "summary": "Reviewed" }),
+        )
+        .await?;
+    let finished = fixture
+        .ok(
+            "finish_task",
+            finish(json!({
+                "commits": [{ "commit": "4ba12ca42", "repository": "octocat/hello" }],
+                "findings": [
+                    { "severity": "high", "state": "filed", "task": 3, "title": "Advisory" },
+                    { "severity": "low", "state": "filed", "task": 4, "title": "Old keys" },
+                    { "severity": "medium", "state": "still_open", "task": 1, "title": "Flaky" }
+                ],
+                "proposals": [
+                    proposal("new_milestone", Value::Null),
+                    proposal("reorder", json!(1)),
+                    proposal("cancel", json!(1)),
+                    proposal("priority", json!(1))
+                ]
+            })),
+        )
+        .await?;
+    let context = fixture.ok("project_context", json!({})).await?;
+
+    // Assert
+    assert!(
+        without.0 && without.1.contains("review must be set"),
+        "{without:?}"
+    );
+    assert!(
+        finished.contains(
+            "\nReview recorded: security has 1 high, 5 medium, 1 low.\nDecisions for the owner, \
+             under Waiting on you: #5, #6, #7 and #8."
+        ),
+        "{finished}"
+    );
+    assert!(
+        context.contains("Reviews: security: 1 high, 5 medium, 1 low, 7 open, reviewed "),
+        "{context}"
+    );
 
     Ok(())
 }

@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use ag_sync_types::limit::BRIEF_MAX_CHARS;
 use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
-use ag_sync_types::review::Lens;
+use ag_sync_types::review::{Commit, Lens};
 use ag_sync_types::text as clean;
 
 use crate::domain::event::Event;
@@ -34,6 +34,8 @@ pub struct Input<'a> {
     /// The done and canceled tasks closed latest, newest first, at most
     /// [`CLOSED_READ`].
     pub closed: &'a [TaskEntry],
+    /// The commit of each repository that the lens's last review read.
+    pub commits: &'a [Commit],
     /// The events after the lens's last review, oldest first, at most
     /// [`EVENTS_READ`].
     pub events: &'a [Event],
@@ -71,6 +73,7 @@ pub fn brief(input: &Input<'_>) -> String {
                  with `list_changes` after={since_seq}.",
                 last.task
             );
+            commits(&mut text, input.commits);
         }
         None => {
             let _ = writeln!(
@@ -98,6 +101,18 @@ pub fn brief(input: &Input<'_>) -> String {
     }
 
     limited(&text)
+}
+
+/// Appends the commit of each repository that the last review read, from
+/// which the reviewer reads what changed; nothing when it named none.
+fn commits(text: &mut String, commits: &[Commit]) {
+    if commits.is_empty() {
+        return;
+    }
+    text.push_str("It read these commits; start each repository's changes from its own:\n");
+    for commit in commits {
+        let _ = writeln!(text, "- {} at {}", commit.repository, commit.commit);
+    }
 }
 
 /// Appends the tasks closed since `since_ms`, and the spikes among them.

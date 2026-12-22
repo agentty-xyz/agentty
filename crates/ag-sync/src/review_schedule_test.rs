@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_sync_types::model::{MilestoneStatus, TaskKind};
-use ag_sync_types::review::{Lens, Schedule};
+use ag_sync_types::review::{Commit, Lens, Report, ReviewRecord, Schedule};
 
 use super::{MAX_PAUSE, Round, Worker};
 use crate::clock::Clock;
@@ -44,6 +44,7 @@ fn worker(harness: &Harness) -> Worker {
         (
             Arc::clone(&harness.store) as Arc<dyn Store>,
             Arc::new(harness.clock.clone()),
+            Arc::clone(&harness.service),
         ),
         Duration::from_secs(7),
     )
@@ -68,6 +69,14 @@ async fn keep(harness: &Harness, lens: Lens) -> TestResult {
 /// returns the `seq` of its finish.
 async fn finish(harness: &Harness, number: u64, result_url: Option<&str>) -> TestResult<u64> {
     let proof = format!("clm_{number}");
+    let review =
+        (read(harness, number).await?.entry.task.kind == TaskKind::Review).then(|| Report {
+            commits: vec![Commit {
+                commit: "0a1b2c3".to_owned(),
+                repository: "octocat/app".to_owned(),
+            }],
+            ..Report::default()
+        });
     harness
         .store
         .claim_task(&key()?, number, claim(hubot(), &proof, at(0), false)?)
@@ -79,7 +88,7 @@ async fn finish(harness: &Harness, number: u64, result_url: Option<&str>) -> Tes
             number,
             SecretHash::of(&proof),
             &hubot(),
-            Finish::new("Done", result_url)?,
+            Finish::new("Done", result_url)?.with_review(review),
             harness.clock.now_ms(),
         )
         .await?;
@@ -217,6 +226,15 @@ async fn the_next_review_counts_from_the_last_one_that_finished() -> TestResult 
             .entry
             .task
             .brief
+            .contains("\n- octocat/app at 0a1b2c3\n"),
+        "{}",
+        second.entry.task.brief
+    );
+    assert!(
+        second
+            .entry
+            .task
+            .brief
             .contains("Tasks done since: 1.\n- #2 Fix the guide"),
         "{}",
         second.entry.task.brief
@@ -327,6 +345,11 @@ async fn the_board_lens_and_a_closed_home_file_no_task() -> TestResult {
     // Act
     let round = worker.round().await;
     let tasks = harness.store.overview(&key()?, 0, 0, at(0)).await?.open;
+    let board = harness
+        .store
+        .review_records(&key()?, Lens::Board, 5)
+        .await?;
+    let expected = harness.service.board_health(&harness.project).await?;
 
     // Assert
     assert_eq!(
@@ -338,6 +361,11 @@ async fn the_board_lens_and_a_closed_home_file_no_task() -> TestResult {
         }
     );
     assert_eq!(tasks, Vec::new());
+    assert_eq!(
+        board,
+        [ReviewRecord::of_board(expected, harness.clock.now_ms())],
+        "the board lens keeps how the board reads, once"
+    );
 
     Ok(())
 }
@@ -349,6 +377,7 @@ async fn a_store_that_fails_interrupts_the_round_and_the_task_pauses_for_the_ret
         (
             Arc::new(FailingStore::default()),
             Arc::new(crate::clock::test_support::ManualClock::new()),
+            crate::service::test_support::failing_service(None),
         ),
         Duration::from_secs(7),
     );

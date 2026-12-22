@@ -4,15 +4,22 @@
 //! the owner's, which milestone may be a schedule's home, and when a change
 //! is no change, and when a due schedule files a review task.
 
-use ag_sync_types::human_input::Forecast;
+use std::collections::{BTreeMap, BTreeSet};
+
+use ag_sync_types::health::BoardHealth;
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::limit::REVIEW_STILL_OPEN_MAX;
 use ag_sync_types::model::{MemberRole, TaskKind};
-use ag_sync_types::review::{self, Lens, ReviewSchedule, ReviewTask, Schedule};
+use ag_sync_types::review::{
+    self, Lens, Outcome as FindingOutcome, Report, ReviewRecord, ReviewSchedule, ReviewTask,
+    Schedule,
+};
 
 use crate::domain::account::Account;
 use crate::domain::milestone::{self, Milestone};
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
-use crate::domain::task::{Draft, KindChange, Staleness, TaskEntry};
+use crate::domain::task::{Draft, KindChange, Staleness, Task, TaskEntry, TaskStatus};
 use crate::store::NewTask;
 
 /// The label of the session a review task is filed as, which its events
@@ -46,6 +53,9 @@ pub struct Due {
 /// text it built from what the project did since the lens's last review.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Request {
+    /// How the board reads, which the board lens records; none for any other
+    /// lens.
+    pub board: Option<BoardHealth>,
     /// The task's brief, which [`Draft::new`] limits.
     pub brief: String,
     /// The `seq` after which changes belong to the review.
@@ -53,6 +63,19 @@ pub struct Request {
     /// The time after which changes belong to the review, in Unix epoch
     /// milliseconds.
     pub since_ms: u64,
+}
+
+/// Where a lens stands: its latest record, and which tasks of its findings
+/// are still open.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Standing {
+    /// The lens's latest record.
+    pub latest: ReviewRecord,
+    /// The lens.
+    pub lens: Lens,
+    /// The tasks that the findings of the lens's records name and that are
+    /// still open, ascending.
+    pub open: Vec<u64>,
 }
 
 /// What filing the review of a lens did.
@@ -296,6 +319,215 @@ fn capitalized(lens: Lens) -> String {
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// What a store reads of the project to check the report of a finished
+/// review against.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Facts {
+    /// The milestones the proposals concern, each as the project keeps it.
+    pub milestones: BTreeMap<u64, Milestone>,
+    /// The tasks that follow up the review, each with what it is stored as.
+    pub produced: Vec<(u64, TaskStatus)>,
+    /// What each task the report names as still open is stored as, when the
+    /// project has it.
+    pub statuses: BTreeMap<u64, TaskStatus>,
+}
+
+/// What a store reads of the project to check a report, as
+/// [`needs`] lists it.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Needs {
+    /// The milestones the proposals concern.
+    pub milestones: BTreeSet<u64>,
+    /// The tasks the report names as still open.
+    pub tasks: BTreeSet<u64>,
+}
+
+/// Returns what `report` names that [`Facts`] holds.
+pub fn needs(report: &Report) -> Needs {
+    Needs {
+        milestones: report
+            .proposals
+            .iter()
+            .filter_map(|proposal| proposal.milestone)
+            .collect(),
+        tasks: report
+            .findings
+            .iter()
+            .filter_map(|finding| match finding.outcome {
+                FindingOutcome::StillOpen(task) => Some(task),
+                FindingOutcome::Filed(_) | FindingOutcome::Proposed(_) => None,
+            })
+            .collect(),
+    }
+}
+
+/// What finishing a review does beyond closing its task: the lens it
+/// reviewed and the decisions it asks the owner for.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    /// The lens the review looked through.
+    pub lens: Lens,
+    /// The checkpoints to create, one for each proposal, in its order.
+    pub proposals: Vec<NewTask>,
+}
+
+/// Checks `report`, the cleaned report of `review`, against `facts` and
+/// plans what finishing the review does at `now_ms`.
+///
+/// # Errors
+///
+/// Returns the refusals of [`check_facts`], and [`Refusal::Invalid`] for a
+/// review that records no lens or no creator.
+pub fn plan(review: &Task, report: &Report, facts: &Facts, now_ms: u64) -> Result<Plan, Refusal> {
+    let lens = review
+        .review
+        .map(|kept| kept.lens)
+        .ok_or_else(|| Refusal::invalid("review must name a lens"))?;
+    check_facts(review.number, report, facts)?;
+
+    Ok(Plan {
+        lens,
+        proposals: proposal_tasks(review, lens, report, now_ms)?,
+    })
+}
+
+/// Checks the report of review `number` against `facts`: each finding it
+/// files names a task that follows up the review and is open, each it
+/// reports as still open names an open task, and each proposal concerns an
+/// open milestone.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `review.findings` for a task the
+/// finding names that is not as it needs, and the refusal of
+/// [`milestone::check_filing`] for a milestone a proposal concerns.
+fn check_facts(number: u64, report: &Report, facts: &Facts) -> Result<(), Refusal> {
+    for (finding, position) in report.findings.iter().zip(1..) {
+        match finding.outcome {
+            FindingOutcome::Filed(task) => {
+                let open = facts
+                    .produced
+                    .iter()
+                    .any(|(produced, status)| *produced == task && *status == TaskStatus::Open);
+                if !open {
+                    return Err(Refusal::invalid(format!(
+                        "review.findings: finding {position} is filed as #{task}, which must \
+                         follow up review #{number} and be open: file it with follows_up={number} \
+                         while you hold the review"
+                    )));
+                }
+            }
+            FindingOutcome::StillOpen(task) => {
+                if facts.statuses.get(&task) != Some(&TaskStatus::Open) {
+                    return Err(Refusal::invalid(format!(
+                        "review.findings: finding {position} is still open as #{task}, which must \
+                         be an open task of this project"
+                    )));
+                }
+            }
+            FindingOutcome::Proposed(_) => {}
+        }
+    }
+    for proposal in &report.proposals {
+        if let Some(concerned) = proposal.milestone {
+            milestone::check_filing(concerned, facts.milestones.get(&concerned))?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Returns the checkpoints that `report`, checked and cleaned, asks the
+/// owner to decide, in the order of its proposals: one for each, created at
+/// `now_ms` by `review`'s creator, the owner, following the review up, in the
+/// milestone it concerns, or for a new milestone in the review's own.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `review` for a review that records no
+/// creator, and for text outside the limits of a task.
+fn proposal_tasks(
+    review: &Task,
+    lens: Lens,
+    report: &Report,
+    now_ms: u64,
+) -> Result<Vec<NewTask>, Refusal> {
+    let creator = Account {
+        github_id: review
+            .created_by_github_id
+            .ok_or_else(|| Refusal::invalid("review has no creator to decide as"))?,
+        github_login: review.created_by.clone(),
+    };
+
+    report
+        .proposals
+        .iter()
+        .map(|proposal| {
+            let brief = format!(
+                "Proposed by review #{} of the {} lens: {}.\n\n{}",
+                review.number,
+                lens.as_str(),
+                proposal.kind.as_str().replace('_', " "),
+                proposal.text
+            );
+            let draft = Draft::new(
+                &proposal.title,
+                &brief,
+                proposal.milestone.unwrap_or(review.milestone),
+            )?
+            .with_human_input(Some(&Forecast {
+                kind: Some(Kind::Decision),
+                level: Level::Required,
+                what: Some(proposal.kind.question().to_owned()),
+                topic: None,
+                when: Some(When::BeforeStart),
+            }))?;
+
+            Ok(NewTask {
+                claim: None,
+                creator: creator.clone(),
+                depends_on: Vec::new(),
+                draft,
+                follows_up: Some(review.number),
+                guard: None,
+                kind: KindChange {
+                    found_in: None,
+                    kind: TaskKind::Checkpoint,
+                    review: None,
+                    spike: None,
+                },
+                links: Vec::new(),
+                repository: None,
+                session: Some(SESSION.to_owned()),
+                staleness: Staleness {
+                    now_ms,
+                    stale_after_ms: 0,
+                },
+            })
+        })
+        .collect()
+}
+
+/// Returns the tasks of `earlier` findings that this `report` leaves open:
+/// each one it did not report again, ascending, at most
+/// [`REVIEW_STILL_OPEN_MAX`].
+pub fn still_open(earlier: &BTreeSet<u64>, report: &Report) -> Vec<u64> {
+    let reported: BTreeSet<u64> = report
+        .findings
+        .iter()
+        .filter_map(|finding| match finding.outcome {
+            FindingOutcome::Filed(task) | FindingOutcome::StillOpen(task) => Some(task),
+            FindingOutcome::Proposed(_) => None,
+        })
+        .collect();
+
+    earlier
+        .difference(&reported)
+        .copied()
+        .take(REVIEW_STILL_OPEN_MAX)
+        .collect()
 }
 
 /// Returns whether `schedules` hold an enabled schedule whose home is

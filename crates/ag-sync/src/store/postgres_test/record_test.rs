@@ -1,9 +1,10 @@
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::model::{EventKind, HumanInput, MilestoneStatus, TaskKind};
+use ag_sync_types::review::Outcome;
 
 use super::super::record::{
-    bound, forecast_from, kind_from, kind_of, level_from, limit, milestone_status_of, outcome_from,
-    status_of, status_text, topic_of,
+    bound, finding_outcome_from, forecast_from, kind_from, kind_of, level_from, limit,
+    milestone_status_of, outcome_from, status_of, status_text, topic_of,
 };
 use crate::domain::refusal::SyncError;
 use crate::domain::task::TaskStatus;
@@ -229,5 +230,20 @@ fn topics_round_trip_and_an_unknown_one_is_undecodable() {
 
     // Assert
     assert_eq!(decoded, Topic::ALL.map(Some));
+    assert!(matches!(unknown, Err(SyncError::Internal(_))));
+}
+
+#[test]
+fn a_stored_finding_outcome_decodes_and_an_unknown_name_is_undecodable() {
+    // Act
+    let filed = finding_outcome_from("filed", 4);
+    let still_open = finding_outcome_from("still_open", 5);
+    let proposed = finding_outcome_from("proposed", 6);
+    let unknown = finding_outcome_from("dropped", 7);
+
+    // Assert
+    assert!(matches!(filed, Ok(Outcome::Filed(4))));
+    assert!(matches!(still_open, Ok(Outcome::StillOpen(5))));
+    assert!(matches!(proposed, Ok(Outcome::Proposed(6))));
     assert!(matches!(unknown, Err(SyncError::Internal(_))));
 }

@@ -295,6 +295,10 @@ pub struct FinishTask {
     /// takes; see [`ag_sync_types::model::Task::spike_outcome`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<ag_sync_types::model::SpikeOutcome>,
+    /// What a review found, which finishing one needs and no other kind takes;
+    /// see [`ag_sync_types::review::Report`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ag_sync_types::review::Report>,
     /// See [`ag_sync_types::model::Task::result_url`].
     #[serde(default)]
     pub result_url: Option<String>,

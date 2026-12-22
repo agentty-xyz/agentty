@@ -10,10 +10,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::health::BoardHealth;
 use crate::limit::{
     REPOSITORY_MAX_CHARS, REVIEW_COMMIT_MAX_CHARS, REVIEW_COMMITS_MAX, REVIEW_EVERY_DAYS_MAX,
-    REVIEW_EVERY_DAYS_MIN, REVIEW_FINDINGS_MAX, REVIEW_SCOPE_MAX_CHARS, REVIEW_STILL_OPEN_MAX,
-    TIME_BOX_MAX_HOURS, TIME_BOX_MIN_HOURS, TITLE_MAX_CHARS,
+    REVIEW_EVERY_DAYS_MIN, REVIEW_FINDINGS_MAX, REVIEW_PROPOSAL_TEXT_MAX_CHARS,
+    REVIEW_PROPOSALS_MAX, REVIEW_SCOPE_MAX_CHARS, TIME_BOX_MAX_HOURS, TIME_BOX_MIN_HOURS,
+    TITLE_MAX_CHARS,
 };
 use crate::link::is_pull_request;
 use crate::model::TaskKind;
@@ -372,6 +374,24 @@ pub enum Outcome {
     Proposed(u64),
 }
 
+impl Outcome {
+    /// Returns the outcome's name, as it is serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Filed(_) => "filed",
+            Self::StillOpen(_) => "still_open",
+            Self::Proposed(_) => "proposed",
+        }
+    }
+
+    /// Returns the number of the task that carries the finding.
+    pub fn task(self) -> u64 {
+        match self {
+            Self::Filed(task) | Self::StillOpen(task) | Self::Proposed(task) => task,
+        }
+    }
+}
+
 /// One thing a review found.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Finding {
@@ -399,6 +419,10 @@ pub struct Commit {
 pub struct ReviewRecord {
     /// When the review was recorded, in milliseconds since the Unix epoch.
     pub at_ms: u64,
+    /// How the board read when the record was made; only the daily record of
+    /// the board lens holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub board: Option<BoardHealth>,
     /// Whether the review found nothing: it holds no finding. A lens with
     /// nothing wrong is recorded too.
     pub clean: bool,
@@ -413,12 +437,162 @@ pub struct ReviewRecord {
     /// The lens it reviewed.
     pub lens: Lens,
     /// The tasks of earlier findings that are still open and that this
-    /// review did not report again, at most [`REVIEW_STILL_OPEN_MAX`]; left
-    /// out when there is none.
+    /// review did not report again, at most
+    /// [`crate::limit::REVIEW_STILL_OPEN_MAX`]; left out when there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub still_open: Vec<u64>,
-    /// The review task that made the record.
-    pub task: u64,
+    /// The review task that made the record; left out for the daily record
+    /// of the board lens, which no task carries out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<u64>,
+}
+
+impl ReviewRecord {
+    /// Returns the daily record of the board lens at `at_ms`: how the board
+    /// `board` reads. Sync makes it without an agent and without a task, and
+    /// it holds no finding.
+    pub fn of_board(board: BoardHealth, at_ms: u64) -> Self {
+        Self {
+            at_ms,
+            board: Some(board),
+            clean: true,
+            commits: Vec::new(),
+            findings: Vec::new(),
+            lens: Lens::Board,
+            still_open: Vec::new(),
+            task: None,
+        }
+    }
+
+    /// Returns how many of its findings have `severity`.
+    pub fn count(&self, severity: Severity) -> usize {
+        self.findings
+            .iter()
+            .filter(|finding| finding.severity == severity)
+            .count()
+    }
+}
+
+/// What kind of decision a proposal asks the owner for. Each concerns the
+/// roadmap as a whole, which no review changes by itself.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalKind {
+    /// A milestone the project does not have yet.
+    NewMilestone,
+    /// A different order of the milestones.
+    Reorder,
+    /// Canceling a milestone, or work in it.
+    Cancel,
+    /// A different priority for a milestone.
+    Priority,
+}
+
+impl ProposalKind {
+    /// Every kind, in the order this page lists them.
+    pub const ALL: [Self; 4] = [
+        Self::NewMilestone,
+        Self::Reorder,
+        Self::Cancel,
+        Self::Priority,
+    ];
+
+    /// Returns the kind's name, as it is serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NewMilestone => "new_milestone",
+            Self::Reorder => "reorder",
+            Self::Cancel => "cancel",
+            Self::Priority => "priority",
+        }
+    }
+
+    /// Returns what the owner is asked to decide, as one line.
+    pub fn question(self) -> &'static str {
+        match self {
+            Self::NewMilestone => "Decide whether to create the proposed milestone",
+            Self::Reorder => "Decide whether to reorder the milestones as proposed",
+            Self::Cancel => "Decide whether to cancel as proposed",
+            Self::Priority => "Decide whether to change the priority as proposed",
+        }
+    }
+}
+
+/// A change to the roadmap that a review proposes and the owner decides.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Proposal {
+    /// What kind of decision it asks for.
+    pub kind: ProposalKind,
+    /// The number of the milestone it concerns, which must be open; left
+    /// out for a new milestone, which goes in the review's home milestone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<u64>,
+    /// How serious the matter is.
+    pub severity: Severity,
+    /// What is proposed, in plain text of at most
+    /// [`REVIEW_PROPOSAL_TEXT_MAX_CHARS`] characters: the change and why.
+    pub text: String,
+    /// The proposal in one line of at most [`TITLE_MAX_CHARS`] characters.
+    pub title: String,
+}
+
+/// What an agent reports when it finishes a review.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Report {
+    /// The commits it read, at most [`REVIEW_COMMITS_MAX`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<Commit>,
+    /// What it found that it filed a task for, or that an earlier review
+    /// found and is still open: no finding is `proposed` here, since
+    /// [`Report::proposals`] holds those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub findings: Vec<Finding>,
+    /// The roadmap changes it proposes, at most [`REVIEW_PROPOSALS_MAX`].
+    /// Each becomes a decision for the owner, and a finding of the record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<Proposal>,
+}
+
+impl Report {
+    /// Returns the record of review `task` at `at_ms`, from this report as
+    /// [`check_finish`] cleaned it: `proposed` are the numbers of the tasks
+    /// that hold its proposals, in their order, and `still_open` the tasks
+    /// of earlier findings still open that it did not report again. It is
+    /// clean when it holds no finding and no proposal.
+    pub fn record(
+        self,
+        lens: Lens,
+        task: u64,
+        at_ms: u64,
+        still_open: Vec<u64>,
+        proposed: &[u64],
+    ) -> ReviewRecord {
+        let findings: Vec<Finding> = self
+            .findings
+            .into_iter()
+            .chain(
+                self.proposals
+                    .iter()
+                    .zip(proposed)
+                    .map(|(proposal, number)| Finding {
+                        outcome: Outcome::Proposed(*number),
+                        severity: proposal.severity,
+                        title: proposal.title.clone(),
+                    }),
+            )
+            .collect();
+
+        ReviewRecord {
+            at_ms,
+            board: None,
+            clean: findings.is_empty(),
+            commits: self.commits,
+            findings,
+            lens,
+            still_open,
+            task: Some(task),
+        }
+    }
 }
 
 /// What a review task keeps of the review it carries out, beside the task
@@ -438,39 +612,41 @@ pub struct ReviewTask {
     pub time_box_hours: u64,
 }
 
-/// Checks the finish of task `number` of kind `kind` with `record` and
-/// `result_url`, and returns the record to keep, cleaned: a review needs a
-/// record and leads to no pull request, and no other kind takes a record.
+/// Checks the finish of task `number` of kind `kind` with `report` and
+/// `result_url`, and returns the report to keep, cleaned: a review needs a
+/// report, which may list nothing for a clean lens, and leads to no pull
+/// request; no other kind takes a report.
 ///
 /// # Errors
 ///
 /// Returns the refusal's text, which names the field first, for a review
-/// without a `record` or with a `result_url` that names a pull request; a
-/// `record` made for another task, with more findings, commits, or open
-/// earlier findings than their limits, with a finding whose title is empty
-/// or longer than its limit, a commit or repository that is empty or too
-/// long, and a clean record that holds findings. For any other kind it
-/// refuses a record.
+/// without a `report` or with a `result_url` that names a pull request; a
+/// report with more findings and proposals, commits, or proposals than their
+/// limits, a finding that is `proposed`, a title that is empty or longer
+/// than its limit, a commit or repository that is empty or too long, a
+/// proposal without the text it needs, a new-milestone proposal that names a
+/// milestone and any other that does not. For any other kind it refuses a
+/// report.
 pub fn check_finish(
     number: u64,
     kind: TaskKind,
-    record: Option<&ReviewRecord>,
+    report: Option<&Report>,
     result_url: Option<&str>,
-) -> Result<Option<ReviewRecord>, String> {
+) -> Result<Option<Report>, String> {
     if kind != TaskKind::Review {
-        return if record.is_some() {
+        return if report.is_some() {
             Err(format!(
-                "record is for a review only, and #{number} is a {}: finish it without record",
+                "review is for a review only, and #{number} is a {}: finish it without review",
                 kind.as_str()
             ))
         } else {
             Ok(None)
         };
     }
-    let record = record.ok_or_else(|| {
+    let report = report.ok_or_else(|| {
         format!(
-            "record must be set to finish review #{number}: say what the review found, or that \
-             the lens is clean"
+            "review must be set to finish review #{number}: say what the review found, or give an \
+             empty review for a clean lens"
         )
     })?;
     if result_url.is_some_and(is_pull_request) {
@@ -480,55 +656,42 @@ pub fn check_finish(
         ));
     }
 
-    check_record(number, record).map(Some)
+    check_report(report).map(Some)
 }
 
-/// Checks `record` of review `number` and returns it cleaned.
+/// Checks `report` and returns it cleaned.
 ///
 /// # Errors
 ///
 /// Returns the refusal's text, which names the field first, as
 /// [`check_finish`] says.
-fn check_record(number: u64, record: &ReviewRecord) -> Result<ReviewRecord, String> {
-    if record.task != number {
-        return Err(format!(
-            "record.task must be {number}, the review that finishes, and it is {}",
-            record.task
-        ));
-    }
-    if record.clean && !record.findings.is_empty() {
-        return Err(
-            "record.clean must be false when the record lists findings: a clean review finds \
-             nothing"
-                .to_owned(),
-        );
-    }
-    if !record.clean && record.findings.is_empty() {
-        return Err(
-            "record.clean must be true when the record lists no findings: record a clean lens as \
-             clean"
-                .to_owned(),
-        );
-    }
+fn check_report(report: &Report) -> Result<Report, String> {
     check_count(
-        "record.findings",
-        record.findings.len(),
+        "review.findings",
+        report.findings.len() + report.proposals.len(),
         REVIEW_FINDINGS_MAX,
     )?;
     check_count(
-        "record.still_open",
-        record.still_open.len(),
-        REVIEW_STILL_OPEN_MAX,
+        "review.proposals",
+        report.proposals.len(),
+        REVIEW_PROPOSALS_MAX,
     )?;
-    check_count("record.commits", record.commits.len(), REVIEW_COMMITS_MAX)?;
-    let findings = record
+    check_count("review.commits", report.commits.len(), REVIEW_COMMITS_MAX)?;
+    let findings = report
         .findings
         .iter()
         .zip(1..)
         .map(|(finding, position): (&Finding, u64)| {
+            if matches!(finding.outcome, Outcome::Proposed(_)) {
+                return Err(format!(
+                    "review.findings: finding {position} is proposed, which only a proposal is: \
+                     list it in review.proposals"
+                ));
+            }
+
             Ok(Finding {
                 title: text::bounded(
-                    &format!("record.findings: title of finding {position}"),
+                    &format!("review.findings: title of finding {position}"),
                     text::line(&finding.title),
                     1,
                     TITLE_MAX_CHARS,
@@ -537,20 +700,26 @@ fn check_record(number: u64, record: &ReviewRecord) -> Result<ReviewRecord, Stri
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let commits = record
+    let proposals = report
+        .proposals
+        .iter()
+        .zip(1..)
+        .map(|(proposal, position): (&Proposal, u64)| check_proposal(proposal, position))
+        .collect::<Result<Vec<_>, String>>()?;
+    let commits = report
         .commits
         .iter()
         .zip(1..)
         .map(|(commit, position): (&Commit, u64)| {
             Ok(Commit {
                 commit: text::bounded(
-                    &format!("record.commits: commit {position}"),
+                    &format!("review.commits: commit {position}"),
                     text::line(&commit.commit),
                     1,
                     REVIEW_COMMIT_MAX_CHARS,
                 )?,
                 repository: text::bounded(
-                    &format!("record.commits: repository of commit {position}"),
+                    &format!("review.commits: repository of commit {position}"),
                     text::line(&commit.repository),
                     1,
                     REPOSITORY_MAX_CHARS,
@@ -559,10 +728,50 @@ fn check_record(number: u64, record: &ReviewRecord) -> Result<ReviewRecord, Stri
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    Ok(ReviewRecord {
+    Ok(Report {
         commits,
         findings,
-        ..record.clone()
+        proposals,
+    })
+}
+
+/// Checks proposal number `position` and returns it cleaned.
+///
+/// # Errors
+///
+/// Returns the refusal's text, which names the field first.
+fn check_proposal(proposal: &Proposal, position: u64) -> Result<Proposal, String> {
+    match (proposal.kind, proposal.milestone) {
+        (ProposalKind::NewMilestone, Some(_)) => {
+            return Err(format!(
+                "review.proposals: milestone of proposal {position} must be left out: a new \
+                 milestone goes in the review's home milestone"
+            ));
+        }
+        (ProposalKind::NewMilestone, None) => {}
+        (_, None | Some(0)) => {
+            return Err(format!(
+                "review.proposals: milestone of proposal {position} must name the milestone it \
+                 concerns: its number, from 1"
+            ));
+        }
+        (_, Some(_)) => {}
+    }
+
+    Ok(Proposal {
+        text: text::bounded(
+            &format!("review.proposals: text of proposal {position}"),
+            text::text(&proposal.text),
+            1,
+            REVIEW_PROPOSAL_TEXT_MAX_CHARS,
+        )?,
+        title: text::bounded(
+            &format!("review.proposals: title of proposal {position}"),
+            text::line(&proposal.title),
+            1,
+            TITLE_MAX_CHARS,
+        )?,
+        ..proposal.clone()
     })
 }
 

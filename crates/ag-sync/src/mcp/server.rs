@@ -23,7 +23,7 @@ use super::tool::{
     EditMilestoneDependenciesArguments, EditRepositoriesArguments, FinishArguments,
     GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
     MoveMilestoneArguments, NoteArguments, OutcomeArgument, RecordInputArguments, ReleaseArguments,
-    ReportWorkerArguments, SearchArguments, SearchState, SetMilestoneArguments,
+    ReportWorkerArguments, ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments,
     SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
     UnblockArguments,
 };
@@ -724,7 +724,7 @@ impl SyncMcp {
     async fn finish_task(&self, caller: &On, arguments: FinishArguments) -> Reply {
         let finished = self
             .service
-            .finish_task(
+            .finish_reviewed(
                 &caller.project,
                 &caller.account,
                 arguments.number,
@@ -735,7 +735,10 @@ impl SyncMcp {
                     arguments.nothing_needed,
                     arguments.outcome.map(OutcomeArgument::outcome),
                 ),
-                Some(&arguments.criteria_met),
+                (
+                    Some(&arguments.criteria_met),
+                    arguments.review.map(ReviewArgument::report),
+                ),
             )
             .await;
 

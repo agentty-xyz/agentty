@@ -1,13 +1,22 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::limit::REVIEW_STILL_OPEN_MAX;
 use ag_sync_types::model::{MemberRole, MilestoneStatus, TaskKind};
-use ag_sync_types::review::{Lens, ReviewSchedule, ReviewTask, Schedule};
+use ag_sync_types::review::{
+    Finding, Lens, Outcome as FindingOutcome, Proposal, ProposalKind, Report, ReviewSchedule,
+    ReviewTask, Schedule, Severity,
+};
 
 use crate::domain::account::Account;
 use crate::domain::milestone::Milestone;
 use crate::domain::refusal::Refusal;
 use crate::domain::review::{
-    Outcome, Removal, Request, SESSION, advance, apply_preset, is_home, lens, new_task, remove,
-    set, skip,
+    Facts, Outcome, Removal, Request, SESSION, advance, apply_preset, is_home, lens, needs,
+    new_task, plan, remove, set, skip, still_open,
 };
+use crate::domain::task::test_support::open_task;
+use crate::domain::task::{Finish, Task, TaskStatus};
 
 fn octocat() -> Account {
     Account {
@@ -338,6 +347,7 @@ fn the_next_review_counts_from_now_and_keeps_the_rest_of_the_schedule() {
 fn a_review_is_filed_by_the_owner_in_the_home_milestone_with_its_point_and_box() {
     // Arrange
     let request = Request {
+        board: None,
         brief: "Scope  and delta".to_owned(),
         since_ms: 5,
         since_seq: 9,
@@ -348,6 +358,7 @@ fn a_review_is_filed_by_the_owner_in_the_home_milestone_with_its_point_and_box()
     let too_long = new_task(
         (&kept(Lens::Structure), 7),
         &Request {
+            board: None,
             brief: "x".repeat(4_001),
             ..request
         },
@@ -389,6 +400,7 @@ fn each_lens_titles_its_review_with_its_name_in_capitals() {
             new_task(
                 (&kept(lens), 1),
                 &Request {
+                    board: None,
                     brief: String::new(),
                     since_ms: 0,
                     since_seq: 0,
@@ -411,4 +423,293 @@ fn each_lens_titles_its_review_with_its_name_in_capitals() {
             "Delivery review"
         ]
     );
+}
+
+/// Returns the open review `number` of the security lens that `octocat`
+/// created in milestone 3.
+fn review_task(number: u64) -> Task {
+    Task {
+        kind: TaskKind::Review,
+        milestone: 3,
+        review: Some(ReviewTask {
+            lens: Lens::Security,
+            since_ms: 0,
+            since_seq: 0,
+            time_box_hours: 4,
+        }),
+        ..open_task(number, "Security review")
+    }
+}
+
+fn finding(outcome: FindingOutcome) -> Finding {
+    Finding {
+        outcome,
+        severity: Severity::Medium,
+        title: "A finding".to_owned(),
+    }
+}
+
+fn proposal(kind: ProposalKind, milestone: Option<u64>) -> Proposal {
+    Proposal {
+        kind,
+        milestone,
+        severity: Severity::High,
+        text: "Do it\nand say why".to_owned(),
+        title: "Do it".to_owned(),
+    }
+}
+
+/// Returns facts in which tasks 8 and 9 follow the review up, 9 done, task 5
+/// is open, task 6 done, and milestone 4 is open and 2 is canceled.
+fn facts() -> Facts {
+    Facts {
+        milestones: BTreeMap::from([
+            (
+                4,
+                Milestone {
+                    number: 4,
+                    ..milestone(MilestoneStatus::Open)
+                },
+            ),
+            (
+                2,
+                Milestone {
+                    number: 2,
+                    ..milestone(MilestoneStatus::Canceled)
+                },
+            ),
+        ]),
+        produced: vec![(8, TaskStatus::Open), (9, TaskStatus::Done)],
+        statuses: BTreeMap::from([(5, TaskStatus::Open), (6, TaskStatus::Done)]),
+    }
+}
+
+#[test]
+fn a_report_needs_the_tasks_and_milestones_it_names() {
+    // Arrange
+    let report = Report {
+        findings: vec![
+            finding(FindingOutcome::Filed(8)),
+            finding(FindingOutcome::StillOpen(5)),
+            finding(FindingOutcome::StillOpen(6)),
+            finding(FindingOutcome::StillOpen(5)),
+        ],
+        proposals: vec![
+            proposal(ProposalKind::NewMilestone, None),
+            proposal(ProposalKind::Cancel, Some(4)),
+            proposal(ProposalKind::Reorder, Some(4)),
+        ],
+        ..Report::default()
+    };
+
+    // Act
+    let needs = needs(&report);
+
+    // Assert
+    assert_eq!(needs.tasks, BTreeSet::from([5, 6]));
+    assert_eq!(needs.milestones, BTreeSet::from([4]));
+}
+
+#[test]
+fn finishing_a_review_plans_one_decision_for_each_proposal_made_by_its_creator() {
+    // Arrange
+    let report = Report {
+        findings: vec![
+            finding(FindingOutcome::Filed(8)),
+            finding(FindingOutcome::StillOpen(5)),
+            finding(FindingOutcome::Proposed(1)),
+        ],
+        proposals: vec![
+            proposal(ProposalKind::NewMilestone, None),
+            proposal(ProposalKind::Cancel, Some(4)),
+        ],
+        ..Report::default()
+    };
+
+    // Act
+    let plan = plan(&review_task(7), &report, &facts(), 1_234).expect("a plan");
+
+    // Assert
+    assert_eq!(plan.lens, Lens::Security);
+    assert_eq!(plan.proposals.len(), 2, "{:?}", plan.proposals);
+    let (home, concerned) = (&plan.proposals[0], &plan.proposals[1]);
+    assert_eq!(
+        home.draft.milestone, 3,
+        "a new milestone goes in the review's own"
+    );
+    assert_eq!(concerned.draft.milestone, 4);
+    assert_eq!(home.draft.title, "Do it");
+    assert_eq!(
+        home.draft.brief,
+        "Proposed by review #7 of the security lens: new milestone.\n\nDo it\nand say why"
+    );
+    assert_eq!(
+        concerned.draft.brief,
+        "Proposed by review #7 of the security lens: cancel.\n\nDo it\nand say why"
+    );
+    for decision in &plan.proposals {
+        assert_eq!(decision.kind.kind, TaskKind::Checkpoint);
+        assert_eq!(decision.follows_up, Some(7));
+        assert_eq!(decision.creator, octocat());
+        assert_eq!(decision.session.as_deref(), Some(SESSION));
+        assert_eq!(decision.claim, None);
+        assert_eq!(decision.depends_on, Vec::<u64>::new());
+        assert_eq!(decision.staleness.now_ms, 1_234);
+        assert_eq!(
+            decision.draft.human_input,
+            Some(Forecast {
+                kind: Some(Kind::Decision),
+                level: Level::Required,
+                what: Some(
+                    if decision.draft.milestone == 3 {
+                        "Decide whether to create the proposed milestone"
+                    } else {
+                        "Decide whether to cancel as proposed"
+                    }
+                    .to_owned()
+                ),
+                topic: None,
+                when: Some(When::BeforeStart),
+            })
+        );
+    }
+}
+
+#[test]
+fn a_report_is_checked_against_the_tasks_and_milestones_of_the_project() {
+    // Arrange
+    let finding_of = |outcome| Report {
+        findings: vec![finding(outcome)],
+        ..Report::default()
+    };
+    let proposing = |milestone| Report {
+        proposals: vec![proposal(ProposalKind::Priority, Some(milestone))],
+        ..Report::default()
+    };
+    let text = |report: &Report| match plan(&review_task(7), report, &facts(), 1) {
+        Err(Refusal::Invalid(text)) => text,
+        other => format!("{other:?}"),
+    };
+
+    // Act
+    let unrelated = text(&finding_of(FindingOutcome::Filed(5)));
+    let done = text(&finding_of(FindingOutcome::Filed(9)));
+    let closed = text(&finding_of(FindingOutcome::StillOpen(6)));
+    let missing = text(&finding_of(FindingOutcome::StillOpen(99)));
+    let canceled_milestone = plan(&review_task(7), &proposing(2), &facts(), 1);
+    let missing_milestone = plan(&review_task(7), &proposing(77), &facts(), 1);
+
+    // Assert
+    assert_eq!(
+        unrelated,
+        "review.findings: finding 1 is filed as #5, which must follow up review #7 and be open: \
+         file it with follows_up=7 while you hold the review"
+    );
+    assert!(done.contains("filed as #9"), "{done}");
+    assert_eq!(
+        closed,
+        "review.findings: finding 1 is still open as #6, which must be an open task of this \
+         project"
+    );
+    assert!(missing.contains("still open as #99"), "{missing}");
+    assert!(
+        matches!(canceled_milestone, Err(Refusal::Invalid(_))),
+        "{canceled_milestone:?}"
+    );
+    assert!(
+        matches!(missing_milestone, Err(Refusal::Invalid(_))),
+        "{missing_milestone:?}"
+    );
+}
+
+#[test]
+fn a_review_without_a_lens_or_a_creator_plans_nothing() {
+    // Arrange
+    let no_lens = Task {
+        review: None,
+        ..review_task(7)
+    };
+    let no_creator = Task {
+        created_by_github_id: None,
+        ..review_task(7)
+    };
+    let proposing = Report {
+        proposals: vec![proposal(ProposalKind::NewMilestone, None)],
+        ..Report::default()
+    };
+
+    // Act
+    let lensless = plan(&no_lens, &Report::default(), &facts(), 1);
+    let anonymous = plan(&no_creator, &proposing, &facts(), 1);
+    let text_too_long = plan(
+        &review_task(7),
+        &Report {
+            proposals: vec![Proposal {
+                text: "x".repeat(4_001),
+                ..proposal(ProposalKind::NewMilestone, None)
+            }],
+            ..Report::default()
+        },
+        &facts(),
+        1,
+    );
+
+    // Assert
+    assert!(
+        matches!(&lensless, Err(Refusal::Invalid(text)) if text == "review must name a lens"),
+        "{lensless:?}"
+    );
+    assert!(
+        matches!(&anonymous, Err(Refusal::Invalid(text)) if text.contains("no creator")),
+        "{anonymous:?}"
+    );
+    assert!(
+        matches!(text_too_long, Err(Refusal::Invalid(_))),
+        "{text_too_long:?}"
+    );
+}
+
+#[test]
+fn what_stays_open_is_what_earlier_findings_left_and_this_review_did_not_report() {
+    // Arrange
+    let earlier = BTreeSet::from([3, 5, 8]);
+    let report = Report {
+        findings: vec![
+            finding(FindingOutcome::StillOpen(5)),
+            finding(FindingOutcome::Filed(8)),
+            finding(FindingOutcome::Proposed(3)),
+        ],
+        ..Report::default()
+    };
+    let many: BTreeSet<u64> = (1..=150).collect();
+
+    // Act
+    let left = still_open(&earlier, &report);
+    let all = still_open(&earlier, &Report::default());
+    let capped = still_open(&many, &Report::default());
+
+    // Assert
+    assert_eq!(left, [3]);
+    assert_eq!(all, [3, 5, 8]);
+    assert_eq!(capped.len(), REVIEW_STILL_OPEN_MAX);
+    assert_eq!(capped.first(), Some(&1));
+}
+
+#[test]
+fn only_a_review_takes_a_report_when_it_finishes() {
+    // Arrange
+    let finish = Finish::new("Reviewed", None).expect("a finish");
+    let with = finish.clone().with_review(Some(Report::default()));
+
+    // Act
+    let review_without = finish.check_review(&review_task(7));
+    let review_with = with.check_review(&review_task(7));
+    let plain_with = with.check_review(&open_task(1, "Plain"));
+    let plain_without = finish.check_review(&open_task(1, "Plain"));
+
+    // Assert
+    assert!(matches!(review_without, Err(Refusal::Invalid(_))));
+    assert_eq!(review_with, Ok(Some(Report::default())));
+    assert!(matches!(plain_with, Err(Refusal::Invalid(_))));
+    assert_eq!(plain_without, Ok(None));
 }

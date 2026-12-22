@@ -18,7 +18,7 @@ use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
     SpikeOutcome, StandingDecision, TaskKind, TaskLink,
 };
-use ag_sync_types::review::{Lens, ReviewSchedule};
+use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule};
 use ag_sync_types::roadmap::Unmet;
 use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
@@ -1240,6 +1240,74 @@ impl Ledger {
         .await?;
 
         Ok(open)
+    }
+
+    /// Returns the tasks that the findings of the lens's records name and
+    /// that are still open.
+    pub(crate) async fn lens_open_tasks(&mut self, lens: Lens) -> Result<BTreeSet<u64>, SyncError> {
+        Ok(
+            record::open_review_tasks(&mut self.transaction, self.project)
+                .await?
+                .into_iter()
+                .filter(|(of, _)| *of == lens)
+                .map(|(_, task)| task)
+                .collect(),
+        )
+    }
+
+    /// Stores `review` as the project's next record, with its findings, in
+    /// the order of its findings.
+    pub(crate) async fn insert_review_record(
+        &mut self,
+        review: &ReviewRecord,
+    ) -> Result<(), SyncError> {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO review_records (project_id, id, lens, task_number, at_ms, clean, \
+             commits, still_open, board) SELECT $1, COALESCE(max(id), 0) + 1, $2, $3, $4, $5, $6, \
+             $7, $8 FROM review_records WHERE project_id = $1 RETURNING id",
+        )
+        .bind(self.project)
+        .bind(review.lens.as_str())
+        .bind(review.task.map(u64::cast_signed))
+        .bind(review.at_ms.cast_signed())
+        .bind(review.clean)
+        .bind(Json(&review.commits))
+        .bind(Json(&review.still_open))
+        .bind(review.board.as_ref().map(Json))
+        .fetch_one(&mut *self.transaction)
+        .await?;
+        for (position, finding) in (0_i64..).zip(&review.findings) {
+            sqlx::query(
+                "INSERT INTO review_findings (project_id, record_id, position, severity, title, \
+                 outcome, task_number) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(self.project)
+            .bind(id)
+            .bind(position)
+            .bind(finding.severity.as_str())
+            .bind(&finding.title)
+            .bind(finding.outcome.as_str())
+            .bind(finding.outcome.task().cast_signed())
+            .execute(&mut *self.transaction)
+            .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Returns what task `number` is stored as, if the project has it.
+    pub(crate) async fn task_status(
+        &mut self,
+        number: u64,
+    ) -> Result<Option<TaskStatus>, SyncError> {
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM tasks WHERE project_id = $1 AND number = $2")
+                .bind(self.project)
+                .bind(bound(number))
+                .fetch_optional(&mut *self.transaction)
+                .await?;
+
+        status.map(|status| record::status_of(&status)).transpose()
     }
 
     /// Returns the project's standing decision of `topic`, if it keeps one.

@@ -1435,7 +1435,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "6e8f35559801fce584735aebae31baed35f80ddd4baabc07e517d134a098af11"
+sha256 = "498090c301faeacae391143068e1f4b4b2d17833eb6f708348fccf1c2aa2763e"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1683,7 +1683,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "497486a7603da0a805691429ebd00afe1b6c1b9d91f7fe9a1a17bb1103109762"
+sha256 = "88e2b0e8cb44c0eab222b63cd08e5cddfce31be809e585f5d9e858ea33293a20"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",

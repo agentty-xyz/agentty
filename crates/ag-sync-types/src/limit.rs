@@ -83,6 +83,12 @@ pub const REVIEW_FINDINGS_MAX: usize = 50;
 /// Most earlier findings a review's record lists as still open.
 pub const REVIEW_STILL_OPEN_MAX: usize = 100;
 
+/// Most roadmap changes one review proposes.
+pub const REVIEW_PROPOSALS_MAX: usize = 5;
+
+/// Most characters of the text of a review's proposal.
+pub const REVIEW_PROPOSAL_TEXT_MAX_CHARS: usize = 1_000;
+
 /// Most commits a review's record names, one for each repository it read.
 pub const REVIEW_COMMITS_MAX: usize = 20;
 

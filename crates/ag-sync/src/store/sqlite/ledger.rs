@@ -10,7 +10,7 @@ use Kind::{Blob, Int, Text};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{StandingDecision, TaskLink};
-use ag_sync_types::review::ReviewSchedule;
+use ag_sync_types::review::{ReviewRecord, ReviewSchedule};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::SqliteConnection;
 
@@ -227,6 +227,19 @@ static REVIEW_SCHEDULE: Table = Table {
     order: "position",
 };
 
+/// A project's review records, in the order they were made.
+static REVIEW_RECORD: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("position", Int),
+        ("lens", Text),
+        ("record", Text),
+    ],
+    key: 2,
+    name: "review_record",
+    order: "position",
+};
+
 /// A project's ideas, in the order they were submitted.
 static IDEA: Table = Table {
     columns: &[
@@ -427,10 +440,42 @@ pub(super) async fn load(
         milestones: milestones(&MILESTONE.select(connection, own).await?)?,
         notices: notices(&NOTICE.select(connection, own).await?)?,
         project,
+        review_records: review_records(&REVIEW_RECORD.select(connection, own).await?)?,
         review_schedules: review_schedules(&REVIEW_SCHEDULE.select(connection, own).await?)?,
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
     }))
+}
+
+/// Adds the review records and schedules of `ledger` to `snapshot`.
+///
+/// # Errors
+///
+/// Returns an error when a value has no JSON form.
+fn dump_reviews(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), SqliteError> {
+    let project = ledger.project.id.key.as_str();
+    for (position, record) in (0..).zip(&ledger.review_records) {
+        snapshot.insert(
+            &REVIEW_RECORD,
+            Row::new()
+                .text(project)
+                .int(position)
+                .json(&record.lens)?
+                .json(record)?,
+        );
+    }
+    for (position, kept) in (0..).zip(&ledger.review_schedules) {
+        snapshot.insert(
+            &REVIEW_SCHEDULE,
+            Row::new()
+                .text(project)
+                .json(&kept.schedule.lens)?
+                .int(position)
+                .json(kept)?,
+        );
+    }
+
+    Ok(())
 }
 
 /// Adds every row of `ledger` to `snapshot`.
@@ -497,16 +542,7 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
                 .json(decision)?,
         );
     }
-    for (position, kept) in (0..).zip(&ledger.review_schedules) {
-        snapshot.insert(
-            &REVIEW_SCHEDULE,
-            Row::new()
-                .text(project)
-                .json(&kept.schedule.lens)?
-                .int(position)
-                .json(kept)?,
-        );
-    }
+    dump_reviews(ledger, snapshot)?;
     for (position, idea) in (0..).zip(&ledger.ideas) {
         snapshot.insert(
             &IDEA,
@@ -1071,6 +1107,19 @@ fn decisions(rows: &[Row]) -> Result<Vec<StandingDecision>, SqliteError> {
             let mut cells = after_project(row)?;
             cells.text()?;
             cells.int()?;
+
+            cells.json()
+        })
+        .collect()
+}
+
+/// Reads the review records of a project in the order they were made.
+fn review_records(rows: &[Row]) -> Result<Vec<ReviewRecord>, SqliteError> {
+    rows.iter()
+        .map(|row| {
+            let mut cells = after_project(row)?;
+            cells.int()?;
+            cells.text()?;
 
             cells.json()
         })

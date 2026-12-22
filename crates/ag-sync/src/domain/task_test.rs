@@ -224,6 +224,7 @@ fn cancellations_take_a_reason_and_keep_it_as_the_outcome() {
             criteria_met: None,
             nothing_needed: false,
             outcome: None,
+            review: None,
             result_url: None,
             summary: "Superseded\nby #12".to_owned(),
         }
@@ -291,6 +292,7 @@ fn finishes_take_a_summary_and_an_optional_web_url() {
             criteria_met: None,
             nothing_needed: false,
             outcome: None,
+            review: None,
             result_url: Some(url.to_owned()),
             summary: "Added search".to_owned(),
         })
@@ -301,6 +303,7 @@ fn finishes_take_a_summary_and_an_optional_web_url() {
             criteria_met: None,
             nothing_needed: false,
             outcome: None,
+            review: None,
             result_url: None,
             summary: "Added search".to_owned(),
         })

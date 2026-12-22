@@ -20,7 +20,7 @@ use ag_sync_types::model::{
     StandingDecision, TaskKind, TaskState,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
-use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
+use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
@@ -41,7 +41,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeK
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request};
+use crate::domain::review::{Due, Facts, Outcome, Request, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -1354,6 +1354,38 @@ impl Store for PostgresStore {
         Ok(kept)
     }
 
+    async fn review_records(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        limit: usize,
+    ) -> Result<Vec<ReviewRecord>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        record::review_records(&mut read, stored.id, lens, record::limit(limit)).await
+    }
+
+    async fn review_standing(&self, project: &ProjectAccess) -> Result<Vec<Standing>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let open = record::open_review_tasks(&mut read, stored.id).await?;
+
+        Ok(record::latest_review_records(&mut read, stored.id)
+            .await?
+            .into_iter()
+            .map(|latest| Standing {
+                lens: latest.lens,
+                open: open
+                    .iter()
+                    .filter(|(lens, _)| *lens == latest.lens)
+                    .map(|(_, task)| *task)
+                    .collect(),
+                latest,
+            })
+            .collect())
+    }
+
     async fn due_reviews(&self, now_ms: u64, limit: usize) -> Result<Vec<Due>, SyncError> {
         let mut read = self.read().await?;
         let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
@@ -1405,6 +1437,11 @@ impl Store for PostgresStore {
             if skipped != Outcome::NotDue
                 && let Some(kept) = &current
             {
+                if let (Outcome::Computed, Some(board)) = (&skipped, &request.board) {
+                    ledger
+                        .insert_review_record(&ReviewRecord::of_board(board.clone(), now_ms))
+                        .await?;
+                }
                 ledger
                     .store_review_schedule(&review::advance(kept, now_ms))
                     .await?;
@@ -2178,6 +2215,29 @@ impl Store for PostgresStore {
         let produced = ledger.produced(number).await?;
         checkpoint::check_finish(&task, &produced, &finish)?;
         finish.check_spike(&task)?;
+        let review = finish.check_review(&task)?;
+        let planned = match &review {
+            Some(report) => {
+                let needs = review::needs(report);
+                let mut facts = Facts {
+                    produced: produced.clone(),
+                    ..Facts::default()
+                };
+                for other in needs.tasks {
+                    if let Some(status) = ledger.task_status(other).await? {
+                        facts.statuses.insert(other, status);
+                    }
+                }
+                for concerned in needs.milestones {
+                    if let Some(found) = ledger.find_milestone(concerned).await? {
+                        facts.milestones.insert(concerned, found);
+                    }
+                }
+
+                Some(review::plan(&task, report, &facts, at_ms)?)
+            }
+            None => None,
+        };
         let confirmed = finish.confirms(&task)?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             let links = ledger.links(number).await?;
@@ -2190,6 +2250,29 @@ impl Store for PostgresStore {
             checkpoint::rewire(number, &checkpoint::open_numbers(&produced), &graph.edges)?
         };
         task.check_gate(&project.project.key, When::AtLanding)?;
+        if let (Some(report), Some(plan)) = (review, planned) {
+            let earlier = ledger.lens_open_tasks(plan.lens).await?;
+            let mut proposed = Vec::with_capacity(plan.proposals.len());
+            for proposal in &plan.proposals {
+                proposed.push(ledger.insert_task(proposal).await?);
+            }
+            let still_open = review::still_open(&earlier, &report);
+            ledger
+                .insert_review_record(
+                    &report.record(plan.lens, number, at_ms, still_open, &proposed),
+                )
+                .await?;
+            ledger
+                .append(
+                    Subject::task(number),
+                    EventKind::ReviewRecorded,
+                    actor,
+                    session.clone(),
+                    Some(plan.lens.as_str().to_owned()),
+                    at_ms,
+                )
+                .await?;
+        }
         let summary = finish.summary.clone();
         ledger
             .close(number, TaskStatus::Done, finish, confirmed, at_ms)

@@ -197,7 +197,11 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     let sweeper = tokio::spawn(sweep(Arc::clone(&wake), EMBEDDING_SWEEP_EVERY));
     let reviews = tokio::spawn(
         ReviewWorker::new(
-            (Arc::clone(&opened.store), Arc::new(SystemClock)),
+            (
+                Arc::clone(&opened.store),
+                Arc::new(SystemClock),
+                Arc::clone(&service),
+            ),
             REVIEW_RETRY_AFTER,
         )
         .run(),

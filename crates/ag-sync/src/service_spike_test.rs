@@ -407,6 +407,7 @@ async fn a_claimed_spike_is_finished_over_the_internal_api_and_may_produce_nothi
         claim_id: claim.clone(),
         criteria_met: None,
         outcome,
+        review: None,
         result_url: None,
         summary: "Tried it: no change".to_owned(),
     };

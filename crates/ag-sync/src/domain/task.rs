@@ -14,7 +14,7 @@ use ag_sync_types::model::{
     self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, SpikeOutcome,
     TaskKind, TaskLink, TaskState, TaskSummary,
 };
-use ag_sync_types::review::ReviewTask;
+use ag_sync_types::review::{self, Report, ReviewTask};
 use ag_sync_types::roadmap::Unmet;
 use ag_sync_types::spike::{self, Draft as SpikeDraft};
 use ag_sync_types::{text as clean, time_box};
@@ -446,6 +446,8 @@ pub struct Finish {
     /// What a finished spike found out about its hypothesis; `None` for
     /// every other kind.
     pub outcome: Option<SpikeOutcome>,
+    /// What a finished review found; `None` for every other kind.
+    pub review: Option<Report>,
     /// What the work produced, as a URL.
     pub result_url: Option<String>,
     /// What the work did, or for a spike, what it found.
@@ -464,6 +466,7 @@ impl Finish {
             nothing_needed: false,
             criteria_met: None,
             outcome: None,
+            review: None,
             result_url: result_url
                 .map(str::trim)
                 .filter(|url| !url.is_empty())
@@ -492,6 +495,31 @@ impl Finish {
             task.number,
             task.kind,
             self.outcome,
+            self.result_url.as_deref(),
+        )
+        .map_err(Refusal::Invalid)
+    }
+
+    /// Returns the finish with `review`, which a review's finish needs and
+    /// no other kind takes.
+    #[must_use]
+    pub fn with_review(self, review: Option<Report>) -> Self {
+        Self { review, ..self }
+    }
+
+    /// Checks this finish of `task` by [`review::check_finish`]: a review
+    /// needs a report and leads to no pull request, and no other kind takes
+    /// a report. Returns the report cleaned, if the task is a review.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming the field of `review` or
+    /// `result_url` that the rules refuse.
+    pub fn check_review(&self, task: &Task) -> Result<Option<Report>, Refusal> {
+        review::check_finish(
+            task.number,
+            task.kind,
+            self.review.as_ref(),
             self.result_url.as_deref(),
         )
         .map_err(Refusal::Invalid)
@@ -568,6 +596,7 @@ impl Cancellation {
             nothing_needed: false,
             criteria_met: None,
             outcome: None,
+            review: None,
             result_url: None,
             summary: self.reason.clone(),
         }
