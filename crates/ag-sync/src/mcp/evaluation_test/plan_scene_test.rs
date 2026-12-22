@@ -128,7 +128,15 @@ impl World {
             )
             .await?;
         }
-        let arguments: JsonObject = json!({ "goal": goal.text() })
+        self.plan_prompt(goal.text())
+    }
+
+    /// Returns the text of the planning prompt for `goal`.
+    ///
+    /// # Errors
+    /// Returns why the prompt did not render.
+    pub(super) fn plan_prompt(&self, goal: &str) -> Result<String, String> {
+        let arguments: JsonObject = json!({ "goal": goal })
             .as_object()
             .cloned()
             .ok_or("the arguments are an object")?;

@@ -19,6 +19,7 @@ use crate::agent::{Agent, Definition, ToolHandler};
 use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
 use crate::mcp::evaluation::machine;
+use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::workspace::{self, Guide};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
 use crate::mcp::{McpCaller, SyncMcp, tool as sync_tool};
@@ -237,13 +238,17 @@ fn tools(
     }));
     if let Scene::Repository(guide) = scene {
         handlers.extend(workspace::tools(guide, trace));
-    } else if matches!(scene, Scene::KeylessRepository) {
+    } else if matches!(
+        scene,
+        Scene::KeylessRepository | Scene::Review(Review::PublicFix)
+    ) {
         handlers.extend(workspace::tools(Guide::PullRequests, trace));
     } else if matches!(
         scene,
         Scene::RunWorker
             | Scene::RunWorkerSpike
             | Scene::WorkSpike
+            | Scene::WorkReview
             | Scene::WorkResume
             | Scene::WorkMore
             | Scene::WorkTasksAway

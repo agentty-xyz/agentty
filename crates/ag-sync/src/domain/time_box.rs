@@ -2,6 +2,8 @@
 //! `time_box_passed` event, and what the writer is told. The box itself, its
 //! end, is [`ag_sync_types::time_box::ends_at`].
 
+use ag_sync_types::model::TaskKind;
+
 use crate::domain::task::{TaskEntry, TaskStatus};
 
 /// A time box that passed, which a write of the task's holder noticed.
@@ -9,6 +11,8 @@ use crate::domain::task::{TaskEntry, TaskStatus};
 pub struct Passed {
     /// When the box ended, in Unix epoch milliseconds.
     pub ends_at_ms: u64,
+    /// The kind of the task, which decides how it is finished.
+    pub kind: TaskKind,
     /// When the write that noticed it happened.
     pub noticed_at_ms: u64,
 }
@@ -46,6 +50,7 @@ pub fn due(
 
     Some(Passed {
         ends_at_ms,
+        kind: entry.task.kind,
         noticed_at_ms: now_ms,
     })
 }

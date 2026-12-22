@@ -89,6 +89,10 @@ pub const REVIEW_SCOPE_MAX_CHARS: usize = 1_000;
 /// before it is due.
 pub const REVIEW_REASON_MAX_CHARS: usize = 300;
 
+/// The packages a change adds to a lockfile past which Sync's texts tell an
+/// agent to ask for the review of the security lens.
+pub const SECURITY_REVIEW_LOCKFILE_PACKAGES: u64 = 20;
+
 /// Most findings a review's record lists.
 pub const REVIEW_FINDINGS_MAX: usize = 50;
 

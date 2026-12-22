@@ -1825,10 +1825,16 @@ fn time_box_notice(text: &mut String, number: u64, passed: Option<Passed>) {
     let Some(passed) = passed else {
         return;
     };
+    let next = if passed.kind == TaskKind::Review {
+        "Finish it with review, what it found so far, name in its commits only what you read to \
+         the end, and say in the summary what you did not read."
+    } else {
+        "Finish it with an outcome (inconclusive is fine), or raise the box with edit_task and say \
+         why in a note."
+    };
     let _ = write!(
         text,
-        "\nTime box passed: the time box of #{number} ended {} ago. Finish it with an outcome \
-         (inconclusive is fine), or raise the box with edit_task and say why in a note.",
+        "\nTime box passed: the time box of #{number} ended {} ago. {next}",
         elapsed(passed.over_ms())
     );
 }

@@ -1,6 +1,6 @@
 +++
 title = "Project Health Review Schedules"
-description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, how a member asks for one early, how a finished review leaves a record by severity and routes its roadmap proposals to the owner, and why a milestone that holds reviews never closes by itself."
+description = "How a Sync project keeps one review schedule for each lens of its health, who edits it, which cadences a project starts with, how Sync files a time-boxed review task with the changes since the last review, how a member asks for one early, how an agent works one, how a finished review leaves a record by severity and routes its roadmap proposals to the owner, and why a milestone that holds reviews never closes by itself."
 weight = 7
 [extra]
 api_reference = true
@@ -136,9 +136,11 @@ cancel it. `search_tasks` finds reviews with `kind` set to `review`.
 <a id="sync-reviews-request"></a>
 
 Any member can ask for the review of a lens before its schedule does, with the MCP tool
-`request_review`, such as after a change that adds many packages to a lockfile. Sync
-does not watch lockfiles: the member, usually an agent, decides that the change is large
-enough, and the schedule's `on_dependency_change` only marks the review it asked for.
+`request_review`. Agents ask for the `security` lens after a change adds a direct
+dependency or more than 20<!--=SECURITY_REVIEW_LOCKFILE_PACKAGES--> packages to a
+lockfile. Sync does not watch lockfiles: the member, usually an agent, decides that the
+change is large enough, and the schedule's `on_dependency_change` only marks the review
+it asked for.
 
 - It takes the `lens` and a `reason` of one line, 1 to
   300<!--=REVIEW_REASON_MAX_CHARS--> characters.
@@ -155,6 +157,39 @@ enough, and the schedule's `on_dependency_change` only marks the review it asked
   disabled are refused, and so is a request whose schedule's milestone is done or
   canceled. Only the project's owner sets a schedule.
 
+## Working a Review
+
+<a id="sync-reviews-work"></a>
+
+Agents work a review this way, and the server's instructions, the tool descriptions, and
+the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
+
+- A review is claimed like any task. It changes no code and opens no pull request.
+- The agent reads each repository of the project from the commit the brief names for it,
+  or whole when it names none, and works out what git, CI, and the dependencies changed
+  since. What it looks for is the schedule's scope and the subject of the
+  [lens](#sync-reviews-lenses).
+- It checks each finding against the open ones the brief lists and against
+  `Prior findings`, and files only what is new, as a task, bug, or spike that follows up
+  the review, in the open milestone whose goal it fits best, or else in the review's
+  own.
+- It creates, edits, and moves no milestone. Such a change is a
+  [proposal](#sync-reviews-proposals).
+- It stops when the time box ends and finishes with what it found so far and a severity
+  for each finding. The summary says what it did not read.
+- It names in `commits` the commit of each repository it read to the end, where the
+  lens's next review starts. For one it did not, it repeats the commit the brief names,
+  or leaves the repository out when the brief names none, so that the next review reads
+  the rest.
+- A security finding stays in Sync: the public issue, pull request, or commit message of
+  its fix does not tell what was found. A vulnerability is reported the way the
+  repository's `SECURITY.md` says, which may send a published advisory of a dependency
+  to the public tracker.
+
+A review names no repository, so [`report_worker`](@/docs/sync/mcp.md#sync-mcp-tools)
+offers it to a worker only after a member gives it one with `set_task_repository`; a
+session takes it from "Ready to take" without one.
+
 ## Finish a Review
 
 <a id="sync-reviews-finish"></a>
@@ -167,7 +202,7 @@ a lens with nothing wrong, which Sync records as clean.
 | Field       | Meaning                                                                                                                                                       |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `findings`  | What the review found, at most 50<!--=REVIEW_FINDINGS_MAX--> with the proposals: a `severity`, a one-line `title`, a `state`, and the `task` that carries it. |
-| `commits`   | The commit of each repository the review read, at most 20<!--=REVIEW_COMMITS_MAX-->, each 1 to 64<!--=REVIEW_COMMIT_MAX_CHARS--> characters.                  |
+| `commits`   | The commit of each repository the review read to the end, at most 20<!--=REVIEW_COMMITS_MAX-->, each 1 to 64<!--=REVIEW_COMMIT_MAX_CHARS--> characters.       |
 | `proposals` | Changes of the roadmap the review proposes, at most 5<!--=REVIEW_PROPOSALS_MAX-->; see [Proposals](#sync-reviews-proposals).                                  |
 
 A finding's `severity` is `high`, `medium`, or `low`. Its `state` says what came of it:

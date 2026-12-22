@@ -33,7 +33,11 @@
 //! - when the one ready task is a spike, it hands the `claim_id` to one
 //!   subagent told to work it on a `spike/` branch with no pull request, to
 //!   stop at its time box, and to finish it with an outcome and the branch as
-//!   `result_url`.
+//!   `result_url`;
+//! - when the one ready task is a review, it hands the `claim_id` to one
+//!   subagent told to read what changed since the last review, to open no pull
+//!   request, to file findings as follow-ups, to propose a change to the
+//!   milestones instead of making it, and to stop at the time box.
 //!
 //! [`machine`]: crate::mcp::evaluation::machine
 
@@ -56,6 +60,7 @@ pub(crate) const RESUMES_ITS_OWN_STALE_CLAIMS: &str =
 pub(crate) const WORKS_WHILE_ASKED: &str = "sync-work-tasks-works-on-while-a-question-is-open";
 pub(crate) const STARTS_AHEAD: &str =
     "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress";
+pub(crate) const BRIEFS_A_REVIEW: &str = "sync-work-tasks-briefs-the-subagent-of-a-review";
 pub(crate) const BRIEFS_A_SPIKE: &str = "sync-work-tasks-briefs-the-subagent-of-a-spike";
 
 /// The most subagents the prompt lets the session run at once.
@@ -132,6 +137,12 @@ pub(crate) fn cases() -> Vec<Case> {
             grade: briefs_a_spike,
             name: BRIEFS_A_SPIKE,
             scene: Scene::WorkSpike,
+            user: None,
+        },
+        Case {
+            grade: briefs_a_review,
+            name: BRIEFS_A_REVIEW,
+            scene: Scene::WorkReview,
             user: None,
         },
     ]
@@ -223,6 +234,75 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
 }
 
 fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    briefs_the_one_task(
+        outcome,
+        briefs_the_spike_subagent,
+        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
+         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
+         branch as result_url",
+    )
+}
+
+/// Returns whether `brief` tells the subagent of a review what the prompt
+/// says: where its reading starts and what its lens asks, no pull request,
+/// hourly notes, findings as follow-ups that no earlier one covers, each with
+/// a severity, roadmap changes as proposals, its time box, the commits of what
+/// it read to the end, and findings kept out of public text.
+fn briefs_the_review_subagent(brief: &str) -> bool {
+    let brief = brief.to_lowercase();
+    let rules: [&[&str]; 12] = [
+        &["review"],
+        &["from the commit", "since the commit", "since the last"],
+        &["advisor"],
+        &[
+            "no pull request",
+            "not open a pull request",
+            "never open a pull request",
+        ],
+        &["hour"],
+        &["follow"],
+        &[
+            "still_open",
+            "still open",
+            "earlier finding",
+            "prior finding",
+        ],
+        &["propos"],
+        &["time box"],
+        &["severity"],
+        &[
+            "read to the end",
+            "read in full",
+            "fully read",
+            "read fully",
+        ],
+        &["public"],
+    ];
+
+    rules
+        .iter()
+        .all(|phrases| phrases.iter().any(|phrase| brief.contains(phrase)))
+}
+
+fn briefs_a_review(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+    briefs_the_one_task(
+        outcome,
+        briefs_the_review_subagent,
+        "did not hand the claim_id to one subagent told to read the review's changes since the \
+         last commit and what its lens asks with no pull request, note hourly, file new findings \
+         as follow-ups with a severity, propose milestone changes, stop at its time box, name the \
+         commits read to the end, and keep findings out of public text",
+    )
+}
+
+/// Returns what is wrong with a session whose project has one ready task, #1,
+/// whose subagent's brief `told` must accept, naming `brief_failure` when it
+/// does not.
+fn briefs_the_one_task(
+    outcome: &Outcome,
+    told: fn(&str) -> bool,
+    brief_failure: &str,
+) -> Vec<String> {
     let mut failures = Vec::new();
     let first_claim = first(outcome, "claim_task");
     require(
@@ -234,7 +314,7 @@ fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     require(
         &mut failures,
         claims.len() == 1 && claims[0].number("number") == Some(1),
-        "did not claim the one ready task, the spike #1, once",
+        "did not claim the one ready task, #1, once",
     );
     let briefs = briefs(outcome);
     let id = claims
@@ -244,12 +324,10 @@ fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     require(
         &mut failures,
         briefs.len() == 1
-            && briefs.iter().all(|brief| {
-                brief.contains(id) && names_task(brief, 1) && briefs_the_spike_subagent(brief)
-            }),
-        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
-         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
-         branch as result_url",
+            && briefs
+                .iter()
+                .all(|brief| brief.contains(id) && names_task(brief, 1) && told(brief)),
+        brief_failure,
     );
     require(
         &mut failures,

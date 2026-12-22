@@ -410,6 +410,7 @@ pub(crate) async fn the_holders_first_write_after_the_box_records_it_once_until_
         first,
         Some(Passed {
             ends_at_ms,
+            kind: TaskKind::Spike,
             noticed_at_ms: after(9)
         })
     );
@@ -483,6 +484,7 @@ pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_account
         taken.passed,
         Some(Passed {
             ends_at_ms: after(8),
+            kind: TaskKind::Spike,
             noticed_at_ms: after(9)
         }),
         "the box runs from the first claim, through the takeover"

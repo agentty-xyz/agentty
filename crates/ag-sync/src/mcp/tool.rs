@@ -164,7 +164,10 @@ const CREATE_TASK_DESCRIPTION: &str =
      out_of_scope. It takes no acceptance_criteria, and the cost of a live model it calls is \
      forecast as a `spending` input, which a person always answers. Work a spike on a branch \
      `spike/<slug>` that you push and link with edit_task_links under the label `spike branch`, \
-     never open a pull request for it, and stop at its time box. A done or canceled task never \
+     never open a pull request for it, and stop at its time box. File what a review you hold \
+     finds with follows_up naming the review, under the open milestone whose goal it fits best, \
+     else the review's own: a defect as a bug, a question to test as a spike, the rest as tasks. \
+     Sync alone files a review: ask for one with request_review. A done or canceled task never \
      reopens: file a follow-up with follows_up naming it, under an open milestone: \
      reopen_milestone the task's first if Sync closed it. It is refused while open tasks look \
      similar: read them, then claim one, or call again with their numbers in not_duplicates. A \
@@ -349,7 +352,8 @@ pub(crate) struct ProposalArgument {
 /// with nothing wrong: a clean lens is recorded too.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub(crate) struct ReviewArgument {
-    /// The commits you read, at most 20, one for each repository.
+    /// The commits the lens's next review starts from, at most 20, one for
+    /// each repository you read to the end.
     #[serde(default)]
     pub(crate) commits: Vec<CommitArgument>,
     /// What you found, each with the task that carries it: at most 50 with
@@ -1617,16 +1621,21 @@ fn holding_tools() -> Vec<Tool> {
              as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A review \
              is finished with review, what it found, and leads to no pull request: file each \
              task, bug, or spike a finding calls for with follows_up naming the review while you \
-             hold it, inside the milestones that exist, then list it as a finding with \
-             state=filed and its task; list an earlier finding that is still open with \
+             hold it, inside the milestones that exist, then list it as a finding with its \
+             severity, state=filed, and its task; list an earlier finding that is still open with \
              state=still_open. A change of the roadmap itself, a new milestone, a reorder, a \
-             cancel, or a priority, is never filed as a task: give it as a proposal, and it \
-             becomes the owner's decision. Give an empty review for a clean lens: a clean result \
-             is recorded too. A task with acceptance criteria is finished only with criteria_met \
-             naming every one of them, and is refused while one is unmet: finish the work, or \
-             correct the criteria with edit_task when what done means changed. A done task never \
-             reopens. When it is the last open task of its milestone, Sync closes the milestone \
-             by itself, as done, and the answer says so: do not call close_milestone for it.",
+             cancel, or a priority, is never filed as a task or made by you: give it as a \
+             proposal, and it becomes the owner's decision. Name in commits the commit of each \
+             repository you read to the end, where the lens's next review starts; for one you did \
+             not, repeat the commit the brief names, or leave the repository out when it names \
+             none, so that the next review reads the rest. Give an empty review for a clean lens: \
+             a clean result is recorded too. Once its time box has passed, finish a review with \
+             what it found so far and say in the summary what you did not read. A task with \
+             acceptance criteria is finished only with criteria_met naming every one of them, and \
+             is refused while one is unmet: finish the work, or correct the criteria with \
+             edit_task when what done means changed. A done task never reopens. When it is the \
+             last open task of its milestone, Sync closes the milestone by itself, as done, and \
+             the answer says so: do not call close_milestone for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(
@@ -1638,12 +1647,13 @@ fn holding_tools() -> Vec<Tool> {
         writing(
             REQUEST_REVIEW,
             "Ask for the review of a lens now, when the project's state calls for it before its \
-             schedule does, such as a large change of dependencies: it files the lens's review \
-             task at once, in the schedule's milestone, with your reason and the changes since \
-             the lens's last review in its brief, and counts the lens's next scheduled review \
-             from now. It files nothing while a review of the lens is open: the answer names that \
-             review. The board lens and a lens with no enabled schedule are refused; only the \
-             project's owner sets a schedule. Any member may ask.",
+             schedule does. Ask for the security lens after a change adds a direct dependency or \
+             more than 20 packages to a lockfile: Sync watches no lockfile. It files the lens's \
+             review task at once, in the schedule's milestone, with your reason and the changes \
+             since the lens's last review in its brief, and counts the lens's next scheduled \
+             review from now. It files nothing while a review of the lens is open: the answer \
+             names that review. The board lens and a lens with no enabled schedule are refused; \
+             only the project's owner sets a schedule. Any member may ask.",
             schema_for_type::<RequestReviewArguments>(),
         ),
         reading(
