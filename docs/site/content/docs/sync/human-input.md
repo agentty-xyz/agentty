@@ -43,6 +43,31 @@ A forecast of any other level never refuses anything: it tells the next session 
 expect. `edit_task` corrects a forecast on an open task, but a session cannot change or
 clear a `required` forecast, so raising a forecast to `required` is one-way for it.
 
+<a id="sync-human-input-warning"></a>
+
+`create_task`, `create_tasks`, and `edit_task` warn, and never refuse, when a task's
+acceptance criteria name a person's confirmation or approval while its forecast is
+`none` or left out: the answer names the criteria by number. The warning is not a gate,
+so a person must still be asked.
+
+A criterion is named when it has either of these:
+
+- A person word (`owner`, `maintainer`, `person`, or `human`), then a form of `confirm`
+  or `approve`, such as "the owner confirms" or "the maintainer's approval". Up to two
+  helper words, such as `has`, `must`, `will`, or `gives`, may stand between them. Any
+  other word may not, so "the owner can approve a request" does not warn.
+- A form of `confirm` or `approve`, then `by` or `from` and a person word, such as
+  "approved by the project owner".
+
+A criterion that waives the person does not warn, such as "without the owner's approval"
+or "the owner's approval is not required". A negation of anything else still warns, such
+as "the owner confirms that no app is planned" or "does not land without the owner's
+approval". "Tests confirm the owner is set", whose subject is no person, and "the owner
+confirmation dialog", which names a part of a page, do not warn.
+
+`edit_task` warns only when it sets criteria or a forecast. `plan_goal` forecasts such a
+task above `none`.
+
 ## Recording an Answer
 
 <a id="sync-human-input-record"></a>

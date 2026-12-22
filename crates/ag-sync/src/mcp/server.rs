@@ -982,9 +982,14 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(
-            edited.map(|edited| render::edited(&edited.detail.task, forecast_given, edited.passed)),
-        )
+        self.reply(edited.map(|edited| {
+            render::edited(
+                &edited.detail.task,
+                forecast_given,
+                edited.passed,
+                &edited.person_criteria,
+            )
+        }))
     }
 
     async fn edit_task_kind(&self, caller: &On, arguments: EditKindArguments) -> Reply {

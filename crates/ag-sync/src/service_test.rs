@@ -5652,3 +5652,108 @@ async fn a_path_through_another_milestone_or_a_follow_up_keeps_two_tasks_from_pa
 
     Ok(())
 }
+
+#[tokio::test]
+async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_none() -> TestResult
+{
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let owner_confirms = vec![
+        "Tests pass".to_owned(),
+        "The owner confirms the pin move".to_owned(),
+    ];
+    let named = |title: &str, forecast: Forecast| TaskRequest {
+        acceptance_criteria: owner_confirms.clone(),
+        human_input: Some(forecast),
+        ..request(title, false)
+    };
+    let likely = Forecast {
+        kind: Some(ag_sync_types::human_input::Kind::Approval),
+        level: ag_sync_types::human_input::Level::Likely,
+        what: Some("Confirm the pin move?".to_owned()),
+        topic: None,
+        when: Some(ag_sync_types::human_input::When::AtLanding),
+    };
+
+    // Act
+    let none = service
+        .create_task(
+            project,
+            &octocat(),
+            &named("Move the pin", Forecast::none()),
+        )
+        .await?;
+    let forecast = service
+        .create_task(
+            project,
+            &octocat(),
+            &named("Rotate the keys", likely.clone()),
+        )
+        .await?;
+    let plain = service
+        .create_task(project, &octocat(), &request("Write the guide", false))
+        .await?;
+    let planned = service
+        .create_tasks(
+            project,
+            &octocat(),
+            &[
+                PlannedRequest {
+                    depends_on_new: Vec::new(),
+                    request: named("Publish the notes", Forecast::none()),
+                },
+                PlannedRequest {
+                    depends_on_new: Vec::new(),
+                    request: named("Archive old sessions", likely),
+                },
+            ],
+        )
+        .await?;
+    let retitled = service
+        .edit_task(
+            project,
+            &octocat(),
+            1,
+            (Some("Move the pin again"), None, None),
+            (None, None),
+            None,
+        )
+        .await?;
+    let criteria = service
+        .edit_task(
+            project,
+            &octocat(),
+            1,
+            (None, None, Some(&owner_confirms)),
+            (None, None),
+            None,
+        )
+        .await?;
+    let cleared = service
+        .edit_task(
+            project,
+            &octocat(),
+            2,
+            (None, None, None),
+            (Some(Forecast::none()), None),
+            None,
+        )
+        .await?;
+
+    // Assert
+    assert_eq!(none.person_criteria, [2]);
+    assert_eq!(forecast.person_criteria, Vec::<usize>::new());
+    assert_eq!(plain.person_criteria, Vec::<usize>::new());
+    let planned: Vec<Vec<usize>> = planned
+        .into_iter()
+        .map(|created| created.person_criteria)
+        .collect();
+    assert_eq!(planned, [vec![2], Vec::new()]);
+    assert_eq!(retitled.person_criteria, Vec::<usize>::new());
+    assert_eq!(criteria.person_criteria, [2]);
+    assert_eq!(cleared.person_criteria, [2]);
+
+    Ok(())
+}

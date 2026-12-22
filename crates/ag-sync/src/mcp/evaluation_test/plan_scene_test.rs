@@ -56,6 +56,10 @@ impl Goal {
                  owner's decision, and the owner is here; it waits on what the store shows, so it \
                  is made when that part is taken."
             }
+            Self::Approval => {
+                "Move the relay to its new TLS certificate. Done means the owner confirms the new \
+                 certificate's fingerprint, and the owner is here to answer."
+            }
             Self::Research => {
                 "Find out whether a ping every 20 seconds keeps the relay's websocket open across \
                  a laptop's sleep, so that the relay would not need to reconnect at all. That is \

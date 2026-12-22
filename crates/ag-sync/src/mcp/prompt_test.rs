@@ -126,6 +126,9 @@ fn the_planning_prompt_chooses_the_milestone_by_goal_and_the_checkpoint_by_the_g
          belongs to the user, the part is unknown",
         "is forecast as their decision before it starts, with human_input kind decision and when \
          before_start, never as none.",
+        "A task whose criteria name a person's confirmation or approval is forecast above none, \
+         with kind approval or decision, never as none: the answer of the call warns about one \
+         that is not.",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }

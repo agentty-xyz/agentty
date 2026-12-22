@@ -1,0 +1,147 @@
+use crate::human_input::Level;
+use crate::person_input::{naming_a_person, unforecast};
+
+fn criteria(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+#[test]
+fn a_person_who_confirms_or_approves_is_named() {
+    // Arrange
+    let named = criteria(&[
+        "The owner confirms the pin move",
+        "The owner's confirmation is recorded",
+        "A maintainer has approved the plan",
+        "The owner must first approve the wording",
+        "Owners will explicitly confirm the key",
+        "A person gives approval",
+        "Each human who approves the change is listed",
+        "The plan is approved by the owner",
+        "Approval from a maintainer is attached",
+        "It is confirmed by your owner",
+        "The plan gets approval by owners",
+        "THE OWNER’S APPROVAL IS ON FILE",
+        "Approved by the project owner",
+        "The owner has given approval",
+        "The owner gives their approval",
+        "The owner's written approval is recorded",
+    ]);
+
+    // Act
+    let numbers = naming_a_person(&named);
+
+    // Assert
+    assert_eq!(numbers, (1..=16).collect::<Vec<_>>());
+}
+
+#[test]
+fn ordinary_text_that_only_shares_a_word_is_left_alone() {
+    // Arrange
+    let ordinary = criteria(&[
+        "Tests confirm the owner field is set",
+        "The owner field is confirmed by tests",
+        "The confirmation email goes to the owner",
+        "The owner can approve a membership request in settings",
+        "The owner button is hidden from other accounts",
+        "The relay confirms the connection to the person",
+        "CI approves the build for the owner",
+        "Approval from the review check is required",
+        "Approved pull requests merge",
+        "The user confirms the dialog",
+        "The owner sees a banner and the dialog asks to confirm",
+        "Confirmation by the check run",
+        "The owner confirmation dialog shows the project name",
+        "The owner's approval button is green",
+        "The owner and confirmed members see the page",
+        "Approved by the project",
+        "Approved by",
+        "The owner",
+        "",
+    ]);
+
+    // Act
+    let numbers = naming_a_person(&ordinary);
+
+    // Assert
+    assert_eq!(numbers, Vec::<usize>::new());
+}
+
+#[test]
+fn a_negation_waives_the_person() {
+    // Arrange
+    let waived = criteria(&[
+        "No owner confirmation is needed",
+        "The task is finished without the owner's approval",
+        "The owner never has to confirm it",
+        "It doesn't need the maintainer to approve it",
+        "Approval from the owner is not required",
+        "The maintainer cannot approve it",
+        "The owner's approval isn't needed",
+        "No approval by the project owner is needed",
+        "There is no need to wait for the owner's approval",
+        "It ships without needing a maintainer to confirm it",
+    ]);
+
+    // Act
+    let numbers = naming_a_person(&waived);
+
+    // Assert
+    assert_eq!(numbers, Vec::<usize>::new());
+}
+
+#[test]
+fn a_negation_of_anything_else_waives_nothing() {
+    // Arrange
+    let gates = criteria(&[
+        "The owner confirms that no native app is planned",
+        "The owner confirms the page is not broken",
+        "The owner confirms the old page is not needed",
+        "The change does not land without the owner's approval",
+        "Nothing merges without the project owner's approval",
+        "Not merged until the owner approves",
+        "It is not finished until approved by the owner",
+        "No data is lost and the owner approves the plan",
+        "The owner's approval is not a comment but a recorded answer",
+        "The first page needs no owner approval; the maintainer approves the second",
+    ]);
+
+    // Act
+    let numbers = naming_a_person(&gates);
+
+    // Assert
+    assert_eq!(numbers, (1..=10).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_numbers_count_from_one_and_skip_the_criteria_that_name_nobody() {
+    // Arrange
+    let mixed = criteria(&[
+        "The work is merged",
+        "The owner confirms the pin move",
+        "Docs match",
+        "Approved by the maintainer",
+    ]);
+
+    // Act
+    let numbers = naming_a_person(&mixed);
+
+    // Assert
+    assert_eq!(numbers, vec![2, 4]);
+}
+
+#[test]
+fn only_a_forecast_of_none_or_no_forecast_is_unforecast() {
+    // Arrange
+    let named = criteria(&["The owner confirms the pin move"]);
+
+    // Act
+    let none = unforecast(&named, Some(Level::None));
+    let unset = unforecast(&named, None);
+    let others = [Level::Likely, Level::Certain, Level::Required]
+        .map(|level| unforecast(&named, Some(level)));
+
+    // Assert
+    assert_eq!(none, vec![1]);
+    assert_eq!(unset, vec![1]);
+    assert_eq!(others, [Vec::<usize>::new(), Vec::new(), Vec::new()]);
+}
