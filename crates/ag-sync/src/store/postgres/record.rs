@@ -85,6 +85,28 @@ macro_rules! spike {
 
 pub(crate) use spike;
 
+/// The columns of `tasks t` that hold a task's block and what it waits on.
+macro_rules! blocked {
+    () => {
+        "t.blocked_reason, t.blocked_at_ms, t.blocked_waits_on, t.blocked_waits_on_github_id, \
+         t.blocked_waits_on_github_login, t.blocked_check_at_ms"
+    };
+}
+
+pub(crate) use blocked;
+
+/// The columns of `claims c` that [`hold_of`] reads.
+macro_rules! holder {
+    () => {
+        "c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session AS \
+         holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
+         holder_last_activity_at_ms, c.worker AS holder_worker, c.held_until_ms AS \
+         holder_held_until_ms"
+    };
+}
+
+pub(crate) use holder;
+
 /// Returns a statement that reads task entries, each task with its live
 /// claim, followed by `$rest`: its filter and order.
 macro_rules! entries {
@@ -94,18 +116,18 @@ macro_rules! entries {
              t.milestone_id) AS milestone_number, t.title, t.brief, t.acceptance_criteria, \
              t.criteria_confirmed, t.status, t.summary, t.result_url, t.created_by, \
              t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
-             t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
-             t.blocked_at_ms, t.repository, ",
+             t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
+            $crate::store::postgres::record::blocked!(),
+            ", ",
             $crate::store::postgres::record::spike!(),
             ", ",
             $crate::store::postgres::record::human_input!(),
             ", ",
             $crate::store::postgres::record::first_claimed!(),
-            ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session \
-             AS holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-             holder_last_activity_at_ms, c.worker AS holder_worker FROM tasks t LEFT JOIN claims \
-             c ON c.project_id = t.project_id AND c.task_number = t.number AND c.ended_at_ms IS \
-             NULL ",
+            ", ",
+            $crate::store::postgres::record::holder!(),
+            " FROM tasks t LEFT JOIN claims c ON c.project_id = t.project_id AND c.task_number = \
+             t.number AND c.ended_at_ms IS NULL ",
             $rest
         )
     };
@@ -743,18 +765,18 @@ pub(crate) async fn held_entries(
          milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
          t.criteria_confirmed, t.status, NULL::text AS summary, NULL::text AS result_url, \
          t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
-         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
-         t.blocked_at_ms, t.repository, ",
+         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
+        blocked!(),
+        ", ",
         spike!(),
         ", ",
         human_input!(),
         ", ",
         first_claimed!(),
-        ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session AS \
-         holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-         holder_last_activity_at_ms, c.worker AS holder_worker FROM claims c JOIN tasks t ON \
-         t.project_id = c.project_id AND t.number = c.task_number WHERE c.project_id = $1 AND \
-         c.ended_at_ms IS NULL AND t.status = 'open' ORDER BY t.number",
+        ", ",
+        holder!(),
+        " FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = c.task_number \
+         WHERE c.project_id = $1 AND c.ended_at_ms IS NULL AND t.status = 'open' ORDER BY t.number",
     ))
     .bind(project)
     .fetch_all(connection)
@@ -790,18 +812,19 @@ pub(crate) async fn open_lines(
          milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
          t.criteria_confirmed, t.status, NULL::text AS summary, NULL::text AS result_url, \
          t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
-         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.blocked_reason, \
-         t.blocked_at_ms, t.repository, ",
+         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
+        blocked!(),
+        ", ",
         spike!(),
         ", ",
         human_input!(),
         ", ",
         first_claimed!(),
-        ", c.github_id AS holder_github_id, c.github_login AS holder_github_login, c.session AS \
-         holder_session, c.claimed_at_ms AS holder_claimed_at_ms, c.last_activity_at_ms AS \
-         holder_last_activity_at_ms, c.worker AS holder_worker FROM tasks t LEFT JOIN claims c ON \
-         c.project_id = t.project_id AND c.task_number = t.number AND c.ended_at_ms IS NULL WHERE \
-         t.project_id = $1 AND t.status = 'open' ORDER BY t.number",
+        ", ",
+        holder!(),
+        " FROM tasks t LEFT JOIN claims c ON c.project_id = t.project_id AND c.task_number = \
+         t.number AND c.ended_at_ms IS NULL WHERE t.project_id = $1 AND t.status = 'open' ORDER \
+         BY t.number",
     ))
     .bind(project)
     .fetch_all(connection)
@@ -944,8 +967,9 @@ pub(crate) async fn finished_in(
          milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
          t.criteria_confirmed, t.status, NULL::text AS summary, t.result_url, t.created_by, \
          t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, t.follows_up, \
-         t.kind, t.found_in_target, t.found_in_label, NULL::text AS blocked_reason, NULL::bigint \
-         AS blocked_at_ms, t.repository, ",
+         t.kind, t.found_in_target, t.found_in_label, t.repository, ",
+        blocked!(),
+        ", ",
         spike!(),
         ", ",
         human_input!(),
@@ -1512,6 +1536,7 @@ pub(crate) fn hold_of(row: &PgRow) -> Result<Option<Hold>, SyncError> {
         return Ok(None);
     };
     let claimed_at_ms: i64 = column(row, "holder_claimed_at_ms")?;
+    let held_until_ms: Option<i64> = column(row, "holder_held_until_ms")?;
     let last_activity_at_ms: i64 = column(row, "holder_last_activity_at_ms")?;
 
     Ok(Some(Hold {
@@ -1523,7 +1548,7 @@ pub(crate) fn hold_of(row: &PgRow) -> Result<Option<Hold>, SyncError> {
         last_activity_at_ms: last_activity_at_ms.cast_unsigned(),
         session: column(row, "holder_session")?,
         worker: column(row, "holder_worker")?,
-        held_until_ms: None,
+        held_until_ms: held_until_ms.map(i64::cast_unsigned),
     }))
 }
 
@@ -1539,8 +1564,6 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     let kind: String = column(row, "kind")?;
     let found_in_target: Option<String> = column(row, "found_in_target")?;
     let found_in_label: Option<String> = column(row, "found_in_label")?;
-    let blocked_reason: Option<String> = column(row, "blocked_reason")?;
-    let blocked_at_ms: Option<i64> = column(row, "blocked_at_ms")?;
     let first_claimed_at_ms: Option<i64> = column(row, "first_claimed_at_ms")?;
     let created_by_github_id: Option<i64> = column(row, "created_by_github_id")?;
     let human_input = human_input_of(row)?;
@@ -1550,15 +1573,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     Ok(Task {
         acceptance_criteria: column(row, "acceptance_criteria")?,
         criteria_confirmed: column(row, "criteria_confirmed")?,
-        // `tasks_blocked_both` stores the two together or not at all.
-        blocked: blocked_reason
-            .zip(blocked_at_ms)
-            .map(|(reason, since_ms)| Blocked {
-                reason,
-                since_ms: since_ms.cast_unsigned(),
-                waits_on: Wait::Outside,
-                check_at_ms: None,
-            }),
+        blocked: blocked_of(row)?,
         brief: column(row, "brief")?,
         closed_at_ms: closed_at_ms.map(i64::cast_unsigned),
         created_at_ms: created_at_ms.cast_unsigned(),
@@ -1585,6 +1600,44 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         title: column(row, "title")?,
         updated_at_ms: updated_at_ms.cast_unsigned(),
     })
+}
+
+/// Returns the block a row of an [`entries`] statement holds:
+/// `tasks_blocked_both` stores its reason and time together or not at all.
+fn blocked_of(row: &PgRow) -> Result<Option<Blocked>, SyncError> {
+    let reason: Option<String> = column(row, "blocked_reason")?;
+    let since_ms: Option<i64> = column(row, "blocked_at_ms")?;
+    let waits_on: Option<String> = column(row, "blocked_waits_on")?;
+    let github_id: Option<i64> = column(row, "blocked_waits_on_github_id")?;
+    let github_login: Option<String> = column(row, "blocked_waits_on_github_login")?;
+    let check_at_ms: Option<i64> = column(row, "blocked_check_at_ms")?;
+    let waits_on = wait_from(waits_on.as_deref(), github_id.zip(github_login))?;
+
+    Ok(reason.zip(since_ms).map(|(reason, since_ms)| Blocked {
+        check_at_ms: check_at_ms.map(i64::cast_unsigned),
+        reason,
+        since_ms: since_ms.cast_unsigned(),
+        waits_on,
+    }))
+}
+
+/// Returns the wait stored as `name` with the account and login of the
+/// `member` it names. A block stored before waits existed has no name and
+/// waits outside; `tasks_blocked_wait_person` stores a member with every
+/// `person` wait and with no other.
+pub(crate) fn wait_from(
+    name: Option<&str>,
+    member: Option<(i64, String)>,
+) -> Result<Wait, SyncError> {
+    match (name, member) {
+        (None | Some("outside"), None) => Ok(Wait::Outside),
+        (Some("date"), None) => Ok(Wait::Date),
+        (Some("person"), Some((github_id, github_login))) => Ok(Wait::Person {
+            github_id: github_id.cast_unsigned(),
+            github_login,
+        }),
+        _ => Err(undecodable()),
+    }
 }
 
 /// Returns the review a row of an [`entries`] statement holds:

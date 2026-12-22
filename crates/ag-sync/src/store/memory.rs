@@ -31,7 +31,7 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
+use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange, Note};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
@@ -1864,19 +1864,20 @@ impl Store for MemoryStore {
         number: u64,
         proof: SecretHash,
         actor: &Account,
-        note: String,
+        note: Note,
         at_ms: u64,
     ) -> Result<Noted, SyncError> {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let session = ledger.proven_session(number, &proof)?;
         ledger.touch(number, at_ms);
+        ledger.mark_held(number, note.held);
         let seq = ledger.append(
             Subject::task(number),
             EventKind::NoteAdded,
             actor,
             session,
-            Some(note),
+            Some(note.text),
             at_ms,
         );
         let passed = ledger.note_time_box(number, actor, at_ms)?;
@@ -3836,6 +3837,19 @@ impl Ledger {
         self.claims
             .entry(number)
             .and_modify(|live| live.hold.last_activity_at_ms = at_ms);
+    }
+
+    /// Changes until when task `number`'s live claim is marked held, as `held`
+    /// says.
+    fn mark_held(&mut self, number: u64, held: HeldChange) {
+        let until_ms = match held {
+            HeldChange::Keep => return,
+            HeldChange::Clear => None,
+            HeldChange::Until(until_ms) => Some(until_ms),
+        };
+        self.claims
+            .entry(number)
+            .and_modify(|live| live.hold.held_until_ms = until_ms);
     }
 
     /// Closes task `number` as `status` at `at_ms`, with the outcome of

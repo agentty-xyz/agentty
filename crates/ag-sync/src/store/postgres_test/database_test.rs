@@ -13,6 +13,9 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection};
 /// The address `container/test-db.sh` publishes.
 const DEFAULT_DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:54330/postgres";
 
+/// The SQLSTATE of a check violation.
+pub(crate) const CHECK_VIOLATION: &str = "23514";
+
 /// How many databases this process created, which keeps their names apart.
 static CREATED: AtomicU32 = AtomicU32::new(0);
 
@@ -81,6 +84,19 @@ async fn administrator(url: &str) -> PgConnection {
     PgConnection::connect(url)
         .await
         .expect("connect to the test Postgres; start it with `container/test-db.sh start`")
+}
+
+/// Returns the SQLSTATE of `statement` run on `connection`, if it fails.
+pub(crate) async fn sqlstate(connection: &mut PgConnection, statement: &str) -> Option<String> {
+    sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
+        .execute(connection)
+        .await
+        .err()
+        .and_then(|error| {
+            error
+                .as_database_error()
+                .and_then(|database| database.code().map(|code| code.to_string()))
+        })
 }
 
 /// Declares tests that each run in a database of their own, which they drop

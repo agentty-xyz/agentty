@@ -16,7 +16,7 @@ use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
-    SpikeOutcome, StandingDecision, TaskKind, TaskLink,
+    SpikeOutcome, StandingDecision, TaskKind, TaskLink, Wait,
 };
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule};
 use ag_sync_types::roadmap::Unmet;
@@ -24,7 +24,7 @@ use sqlx::types::Json;
 use sqlx::{Postgres, Transaction};
 
 use crate::domain::account::Account;
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest};
+use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
 use crate::domain::dependency::Cost;
 use crate::domain::event::Subject;
 use crate::domain::idea::IdeaId;
@@ -1367,14 +1367,30 @@ impl Ledger {
         number: u64,
         blocked: Option<&Blocked>,
     ) -> Result<(), SyncError> {
+        let member = blocked.and_then(|blocked| match &blocked.waits_on {
+            Wait::Person {
+                github_id,
+                github_login,
+            } => Some((*github_id, github_login.as_str())),
+            Wait::Outside | Wait::Date => None,
+        });
         sqlx::query(
-            "UPDATE tasks SET blocked_reason = $3, blocked_at_ms = $4 WHERE project_id = $1 AND \
-             number = $2",
+            "UPDATE tasks SET blocked_reason = $3, blocked_at_ms = $4, blocked_waits_on = $5, \
+             blocked_waits_on_github_id = $6, blocked_waits_on_github_login = $7, \
+             blocked_check_at_ms = $8 WHERE project_id = $1 AND number = $2",
         )
         .bind(self.project)
         .bind(bound(number))
         .bind(blocked.map(|blocked| blocked.reason.as_str()))
         .bind(blocked.map(|blocked| blocked.since_ms.cast_signed()))
+        .bind(blocked.map(|blocked| blocked.waits_on.as_str()))
+        .bind(member.map(|(github_id, _)| github_id.cast_signed()))
+        .bind(member.map(|(_, github_login)| github_login))
+        .bind(
+            blocked
+                .and_then(|blocked| blocked.check_at_ms)
+                .map(u64::cast_signed),
+        )
         .execute(&mut *self.transaction)
         .await?;
 
@@ -1977,6 +1993,31 @@ impl Ledger {
         Ok(())
     }
 
+    /// Changes until when task `number`'s live claim is marked held, as `held`
+    /// says.
+    pub(crate) async fn mark_held(
+        &mut self,
+        number: u64,
+        held: HeldChange,
+    ) -> Result<(), SyncError> {
+        let until_ms = match held {
+            HeldChange::Keep => return Ok(()),
+            HeldChange::Clear => None,
+            HeldChange::Until(until_ms) => Some(until_ms),
+        };
+        sqlx::query(
+            "UPDATE claims SET held_until_ms = $3 WHERE project_id = $1 AND task_number = $2 AND \
+             ended_at_ms IS NULL",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .bind(until_ms.map(u64::cast_signed))
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
     /// Appends `time_box_passed` for task `number` as `actor` at `at_ms`
     /// when [`time_box::due`] says its write found the box passed, and
     /// returns what it found.
@@ -2013,11 +2054,12 @@ impl Ledger {
         Ok(Some(passed))
     }
 
-    /// Ends task `number`'s live claim at `at_ms`, if it has one.
+    /// Ends task `number`'s live claim at `at_ms`, if it has one, and drops
+    /// the time it was marked held until.
     pub(crate) async fn end_claim(&mut self, number: u64, at_ms: u64) -> Result<(), SyncError> {
         sqlx::query(
-            "UPDATE claims SET ended_at_ms = $3 WHERE project_id = $1 AND task_number = $2 AND \
-             ended_at_ms IS NULL",
+            "UPDATE claims SET ended_at_ms = $3, held_until_ms = NULL WHERE project_id = $1 AND \
+             task_number = $2 AND ended_at_ms IS NULL",
         )
         .bind(self.project)
         .bind(bound(number))
@@ -2031,7 +2073,7 @@ impl Ledger {
     /// Closes task `number` as `status` at `at_ms`, with the outcome of
     /// finished work or the reason of a cancellation, which drops its vector,
     /// ends its live claim, and clears its block in the same statement, as
-    /// `tasks_blocked_open` requires.
+    /// `tasks_blocked_open` and `tasks_blocked_wait_blocked` require.
     pub(crate) async fn close(
         &mut self,
         number: u64,
@@ -2044,7 +2086,9 @@ impl Ledger {
         sqlx::query(
             "UPDATE tasks SET status = $3, closed_at_ms = $4, summary = $5, result_url = $6, \
              criteria_confirmed = $7, spike_outcome = $8, blocked_reason = NULL, blocked_at_ms = \
-             NULL, embedding = NULL, embedding_model = NULL WHERE project_id = $1 AND number = $2",
+             NULL, blocked_waits_on = NULL, blocked_waits_on_github_id = NULL, \
+             blocked_waits_on_github_login = NULL, blocked_check_at_ms = NULL, embedding = NULL, \
+             embedding_model = NULL WHERE project_id = $1 AND number = $2",
         )
         .bind(self.project)
         .bind(bound(number))

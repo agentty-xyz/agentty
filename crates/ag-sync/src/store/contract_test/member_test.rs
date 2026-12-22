@@ -12,6 +12,7 @@ use super::support_test::{
     key, new_milestone, new_task, owned, project, seed, seed_repository, start,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::link::LinkChange;
 use crate::domain::milestone::MilestoneEdit;
@@ -173,7 +174,7 @@ async fn claim_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult
         not_found(&store.claim_task(project, 1, takeover).await),
         not_found(
             &store
-                .add_note(project, 1, proof, actor, "Note".to_owned(), at_ms)
+                .add_note(project, 1, proof, actor, Note::new("Note"), at_ms)
                 .await,
         ),
         not_found(&store.report_activity(project, 1, proof, at_ms).await),

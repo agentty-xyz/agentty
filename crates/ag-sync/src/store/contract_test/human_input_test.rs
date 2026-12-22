@@ -15,6 +15,7 @@ use super::support_test::{
     TestResult, admin, at, cancellation, claim, create_tasks, key, new_task, seed, start, starting,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskEntry, TaskStatus};
@@ -717,7 +718,7 @@ pub(crate) async fn a_claim_held_when_the_forecast_became_required_stays_and_an_
             2,
             SecretHash::of("clm_2"),
             &octocat(),
-            "still mine".to_owned(),
+            Note::new("still mine"),
             TEST_NOW_MS + 30,
         )
         .await?;
@@ -848,7 +849,7 @@ pub(crate) async fn an_input_due_at_landing_gates_no_other_move_and_an_answer_li
             1,
             SecretHash::of("clm_1"),
             &octocat(),
-            "waiting".to_owned(),
+            Note::new("waiting"),
             TEST_NOW_MS + 11,
         )
         .await?;

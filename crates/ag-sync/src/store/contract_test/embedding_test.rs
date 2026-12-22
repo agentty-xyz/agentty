@@ -9,6 +9,7 @@ use super::support_test::{
     new_task, owned, project, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::Embedded;
@@ -229,7 +230,7 @@ pub(crate) async fn every_change_of_a_tasks_text_drops_its_vector_and_nothing_el
             1,
             SecretHash::of("clm_1"),
             &octocat(),
-            "Halfway".to_owned(),
+            Note::new("Halfway"),
             TEST_NOW_MS,
         )
         .await?;

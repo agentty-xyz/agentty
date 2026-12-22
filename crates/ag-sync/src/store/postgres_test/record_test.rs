@@ -1,10 +1,10 @@
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
-use ag_sync_types::model::{EventKind, HumanInput, MilestoneStatus, TaskKind};
+use ag_sync_types::model::{EventKind, HumanInput, MilestoneStatus, TaskKind, Wait};
 use ag_sync_types::review::Outcome;
 
 use super::super::record::{
     bound, finding_outcome_from, forecast_from, kind_from, kind_of, level_from, limit,
-    milestone_status_of, outcome_from, status_of, status_text, topic_of,
+    milestone_status_of, outcome_from, status_of, status_text, topic_of, wait_from,
 };
 use crate::domain::refusal::SyncError;
 use crate::domain::task::TaskStatus;
@@ -246,4 +246,34 @@ fn a_stored_finding_outcome_decodes_and_an_unknown_name_is_undecodable() {
     assert!(matches!(still_open, Ok(Outcome::StillOpen(5))));
     assert!(matches!(proposed, Ok(Outcome::Proposed(6))));
     assert!(matches!(unknown, Err(SyncError::Internal(_))));
+}
+
+#[test]
+fn a_stored_wait_decodes_and_one_that_disagrees_with_its_member_is_undecodable() {
+    // Arrange
+    let mona = || Some((7, "mona".to_owned()));
+
+    // Act
+    let unnamed = wait_from(None, None);
+    let outside = wait_from(Some("outside"), None);
+    let date = wait_from(Some("date"), None);
+    let person = wait_from(Some("person"), mona());
+    let undecodable = [
+        wait_from(Some("task"), None),
+        wait_from(Some("person"), None),
+        wait_from(Some("date"), mona()),
+        wait_from(None, mona()),
+    ];
+
+    // Assert
+    assert!(matches!(unnamed, Ok(Wait::Outside)));
+    assert!(matches!(outside, Ok(Wait::Outside)));
+    assert!(matches!(date, Ok(Wait::Date)));
+    assert!(matches!(
+        person,
+        Ok(Wait::Person { github_id: 7, github_login }) if github_login == "mona"
+    ));
+    for wait in undecodable {
+        assert!(matches!(wait, Err(SyncError::Internal(_))));
+    }
 }

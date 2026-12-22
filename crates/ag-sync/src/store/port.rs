@@ -21,7 +21,7 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
-use crate::domain::claim::ClaimRequest;
+use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
@@ -1787,7 +1787,10 @@ pub trait Store: Send + Sync {
 
     /// Appends `note_added` with `note` as `actor`, when `proof` is the
     /// hash of the task's live claim by [`crate::domain::claim::check_proof`],
-    /// and counts it as the claim's activity at `at_ms`. When the task's
+    /// and counts it as the claim's activity at `at_ms`. In the same step it
+    /// changes until when the claim is marked held, as the note's
+    /// [`crate::domain::claim::HeldChange`] says; a claim that ends, by a
+    /// release or a takeover too, takes its mark with it. When the task's
     /// time box has passed, by [`crate::domain::time_box::due`], it then
     /// appends `time_box_passed` in the same step. Returns the note's `seq`
     /// and what it found passed.
@@ -1802,7 +1805,7 @@ pub trait Store: Send + Sync {
         number: u64,
         proof: SecretHash,
         actor: &Account,
-        note: String,
+        note: Note,
         at_ms: u64,
     ) -> Result<Noted, SyncError>;
 

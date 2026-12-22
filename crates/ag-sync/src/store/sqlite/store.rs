@@ -25,7 +25,7 @@ use super::row::Snapshot;
 use super::scope::Scope;
 use super::session::{Mode, Session, snapshot};
 use crate::domain::account::Account;
-use crate::domain::claim::ClaimRequest;
+use crate::domain::claim::{ClaimRequest, Note};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -941,7 +941,7 @@ impl Store for SqliteStore {
         number: u64,
         proof: SecretHash,
         actor: &Account,
-        note: String,
+        note: Note,
         at_ms: u64,
     ) -> Result<Noted, SyncError> {
         delegate!(

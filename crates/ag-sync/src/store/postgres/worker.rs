@@ -18,15 +18,14 @@ use crate::store::postgres::record::{self, column};
 /// is a member of, by project key and task number, through the index
 /// `claims_live_by_worker`.
 pub(super) async fn claims(pool: &PgPool, github_id: u64) -> Result<Vec<WorkerClaim>, SyncError> {
-    let rows = sqlx::query(
-        "SELECT p.key, c.task_number, t.title, c.github_id AS holder_github_id, c.github_login AS \
-         holder_github_login, c.session AS holder_session, c.claimed_at_ms AS \
-         holder_claimed_at_ms, c.last_activity_at_ms AS holder_last_activity_at_ms, c.worker AS \
-         holder_worker FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = \
-         c.task_number JOIN projects p ON p.id = c.project_id JOIN project_members m ON \
-         m.project_id = c.project_id AND m.github_id = c.github_id WHERE c.github_id = $1 AND \
-         c.worker IS NOT NULL AND c.ended_at_ms IS NULL ORDER BY p.key, c.task_number",
-    )
+    let rows = sqlx::query(concat!(
+        "SELECT p.key, c.task_number, t.title, ",
+        record::holder!(),
+        " FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = c.task_number \
+         JOIN projects p ON p.id = c.project_id JOIN project_members m ON m.project_id = \
+         c.project_id AND m.github_id = c.github_id WHERE c.github_id = $1 AND c.worker IS NOT \
+         NULL AND c.ended_at_ms IS NULL ORDER BY p.key, c.task_number",
+    ))
     .bind(record::bound(github_id))
     .fetch_all(pool)
     .await?;

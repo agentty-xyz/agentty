@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use ag_sync_types::model::MemberRole;
+use ag_sync_types::model::{Blocked, MemberRole, Wait};
 use ag_sync_types::review::{Lens, Report, Schedule};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
@@ -19,7 +19,7 @@ use crate::service::test_support::{PROJECT_KEY, STRANGER, octocat};
 use crate::store::Store;
 use crate::store::contract::review_record_test::{finish_review, hold, seed_review};
 use crate::store::contract::support_test::{
-    Joinable, Noticed, TestResult, at, claim, create_tasks, key, new_task, seed,
+    Joinable, Noticed, TestResult, at, claim, create_tasks, hold_first_task, key, new_task, seed,
 };
 use crate::store::contract::{
     acceptance_test, block_test, call_test, checkpoint_test, claim_test, claim_worker_test,
@@ -215,7 +215,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 10);
+    assert_eq!(migrations, 11);
 
     Ok(())
 }
@@ -256,7 +256,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 10);
+    assert_eq!(migrations, 11);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -343,7 +343,7 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 10);
+    assert_eq!(migrations, 11);
     assert_eq!(after.entry.task.review, None);
 
     Ok(())
@@ -383,7 +383,53 @@ async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_recor
     // Assert
     assert_eq!(after, before);
     assert_eq!(records, Vec::new());
-    assert_eq!(migrations, 10);
+    assert_eq!(migrations, 11);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_written_before_block_waits_reads_its_blocks_as_outside_waits_and_its_claims_unmarked()
+-> TestResult {
+    // Arrange: a file as the version before block waits left it, whose task is
+    // blocked and held.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    hold_first_task(&store).await?;
+    for statement in [
+        "UPDATE task SET blocked = '{\"reason\":\"the vendor\",\"since_ms\":5}' WHERE number = 1",
+        "ALTER TABLE claim DROP COLUMN held_until_ms",
+        "DROP TABLE wait_notice",
+        "DELETE FROM _sqlx_migrations WHERE description = 'block wait'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+
+    // Act
+    let reopened = SqliteStore::open(&path).await?;
+    let entry = reopened.task(&key()?, 1, None).await?.entry;
+    let notices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM wait_notice")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Assert
+    assert_eq!(
+        entry.task.blocked,
+        Some(Blocked {
+            check_at_ms: None,
+            reason: "the vendor".to_owned(),
+            since_ms: 5,
+            waits_on: Wait::Outside,
+        })
+    );
+    assert_eq!(entry.hold.map(|hold| hold.held_until_ms), Some(None));
+    assert_eq!(notices, 0);
 
     Ok(())
 }
@@ -453,7 +499,7 @@ async fn a_file_written_before_creators_is_migrated_and_each_project_starts_with
         project.map(|project| (project.id.owner, project.created_by)),
         Some((STRANGER, STRANGER))
     );
-    assert_eq!(migrations, 10);
+    assert_eq!(migrations, 11);
 
     Ok(())
 }

@@ -9,6 +9,7 @@ use super::support_test::{
     OWNER, STRANGER, TestResult, at, claim, create_tasks, key, owned, project, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::Note;
 use crate::domain::member::Departure;
 use crate::domain::project::{Project, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -179,7 +180,7 @@ pub(crate) async fn a_removed_member_reaches_the_project_no_more(store: &dyn Sto
                     3,
                     SecretHash::of("clm_3"),
                     &hubot(),
-                    "Still here".to_owned(),
+                    Note::new("Still here"),
                     TEST_NOW_MS,
                 )
                 .await,
