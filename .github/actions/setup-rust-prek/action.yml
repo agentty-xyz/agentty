@@ -66,7 +66,7 @@ runs:
     # version. Only `main` saves the tool cache, as it does for the
     # Rust cache below, so no pull request run restores tools that another run saved.
     - name: Install tools with `mise`
-      uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       env:
         # With `sccache` configured, mise requires it installed before it builds
         # a Cargo tool and would put it on `PATH`, where `.cargo/rustc-wrapper.sh`
