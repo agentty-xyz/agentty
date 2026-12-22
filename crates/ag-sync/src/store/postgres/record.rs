@@ -135,6 +135,32 @@ macro_rules! entries {
 
 pub(crate) use entries;
 
+/// Returns a statement that reads tasks with their live claims but without
+/// their briefs, criteria, summaries, and results, followed by `$rest`: its
+/// tables, filter, and order.
+macro_rules! lines {
+    ($rest:literal) => {
+        concat!(
+            "SELECT t.number, (SELECT m.number FROM milestones m WHERE m.id = t.milestone_id) AS \
+             milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
+             t.criteria_confirmed, t.status, NULL::text AS summary, NULL::text AS result_url, \
+             t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, \
+             t.closed_at_ms, t.follows_up, t.kind, t.found_in_target, t.found_in_label, \
+             t.repository, ",
+            blocked!(),
+            ", ",
+            spike!(),
+            ", ",
+            human_input!(),
+            ", ",
+            first_claimed!(),
+            ", ",
+            holder!(),
+            $rest
+        )
+    };
+}
+
 /// Returns a statement that reads events, followed by `$rest`: its filter
 /// and order.
 macro_rules! events {
@@ -760,23 +786,9 @@ pub(crate) async fn held_entries(
     connection: &mut PgConnection,
     project: i64,
 ) -> Result<Vec<TaskEntry>, SyncError> {
-    let rows = sqlx::query(concat!(
-        "SELECT t.number, (SELECT m.number FROM milestones m WHERE m.id = t.milestone_id) AS \
-         milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
-         t.criteria_confirmed, t.status, NULL::text AS summary, NULL::text AS result_url, \
-         t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
-         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
-        blocked!(),
-        ", ",
-        spike!(),
-        ", ",
-        human_input!(),
-        ", ",
-        first_claimed!(),
-        ", ",
-        holder!(),
+    let rows = sqlx::query(lines!(
         " FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = c.task_number \
-         WHERE c.project_id = $1 AND c.ended_at_ms IS NULL AND t.status = 'open' ORDER BY t.number",
+         WHERE c.project_id = $1 AND c.ended_at_ms IS NULL AND t.status = 'open' ORDER BY t.number"
     ))
     .bind(project)
     .fetch_all(connection)
@@ -807,24 +819,10 @@ pub(crate) async fn open_lines(
     connection: &mut PgConnection,
     project: i64,
 ) -> Result<Vec<TaskEntry>, SyncError> {
-    let rows = sqlx::query(concat!(
-        "SELECT t.number, (SELECT m.number FROM milestones m WHERE m.id = t.milestone_id) AS \
-         milestone_number, t.title, '' AS brief, '{}'::text[] AS acceptance_criteria, \
-         t.criteria_confirmed, t.status, NULL::text AS summary, NULL::text AS result_url, \
-         t.created_by, t.created_by_github_id, t.created_at_ms, t.updated_at_ms, t.closed_at_ms, \
-         t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
-        blocked!(),
-        ", ",
-        spike!(),
-        ", ",
-        human_input!(),
-        ", ",
-        first_claimed!(),
-        ", ",
-        holder!(),
+    let rows = sqlx::query(lines!(
         " FROM tasks t LEFT JOIN claims c ON c.project_id = t.project_id AND c.task_number = \
          t.number AND c.ended_at_ms IS NULL WHERE t.project_id = $1 AND t.status = 'open' ORDER \
-         BY t.number",
+         BY t.number"
     ))
     .bind(project)
     .fetch_all(connection)
