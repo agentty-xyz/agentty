@@ -32,7 +32,9 @@ fn strings(value: &Value) -> Vec<String> {
 /// and returns the run with the requests the model received.
 async fn served(name: &str, calls: &[(&str, Value)], text: &str) -> (Run, Vec<Value>) {
     let case = case::case(name).expect("test operation should succeed");
-    let world = World::new().await.expect("test operation should succeed");
+    let world = World::new(case.scene)
+        .await
+        .expect("test operation should succeed");
     let seed = world
         .seed(case.scene)
         .await
@@ -79,6 +81,7 @@ async fn the_model_reads_the_instructions_the_reach_lines_and_every_tool_a_clien
         .collect();
     let mut expected: Vec<String> = sync_tools(DEFAULT_PLANNER_MODEL)
         .iter()
+        .filter(|tool| tool.name != "create_project")
         .map(|tool| tool.name.to_string())
         .collect();
     expected.push(ASK_USER.to_owned());

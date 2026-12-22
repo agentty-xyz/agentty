@@ -20,11 +20,11 @@ use ag_sync_types::review::{
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
-    INTERNAL_FAILURE, NO_SUCH_PROJECT, WORKER_NEEDS_ACCOUNT_TOKEN, blocked, canceled, changes,
-    claimed, context, created, created_call, dependencies_edited, edited, finished, idea,
-    idea_submitted, kind, links, milestone, milestone_closed, milestone_created, milestone_edited,
-    milestone_moved, milestone_reopened, noted, reach, refusal, released, search, task,
-    task_milestone, unblocked, worker_reported,
+    INTERNAL_FAILURE, NO_SUCH_PROJECT, PROJECT_EXISTS, WORKER_NEEDS_ACCOUNT_TOKEN, blocked,
+    canceled, changes, claimed, context, created, created_call, dependencies_edited, edited,
+    finished, idea, idea_submitted, kind, links, milestone, milestone_closed, milestone_created,
+    milestone_edited, milestone_moved, milestone_reopened, noted, reach, refusal, released, search,
+    task, task_milestone, unblocked, worker_reported,
 };
 use crate::body::{WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
@@ -2631,7 +2631,7 @@ fn refusals_say_what_happened_and_what_to_do_next() {
             "There is no task #99 in this project. Find the task's number with project_context or \
              search_tasks.",
         ),
-        (Refusal::ProjectExists, "A project with this key exists."),
+        (Refusal::ProjectExists, PROJECT_EXISTS),
         (
             Refusal::AlwaysAsks("No standing decision answers spending.".to_owned()),
             "No standing decision answers spending.",

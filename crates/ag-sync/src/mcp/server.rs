@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use ag_sync_types::model::MilestoneStatus;
+use ag_sync_types::model::{Actor, MilestoneStatus};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Extensions,
     GetPromptRequestParams, GetPromptResponse, Implementation, InitializeRequestParams,
@@ -18,16 +18,17 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use super::render::Unresolved;
 use super::tool::{
     BlockArguments, CancelArguments, ChangesArguments, ClaimArguments, CloseMilestoneArguments,
-    Closure, CreateArguments, CreateMilestoneArguments, CreateTasksArguments, EditArguments,
-    EditDependenciesArguments, EditKindArguments, EditLinksArguments, EditMilestoneArguments,
-    EditMilestoneDependenciesArguments, EditRepositoriesArguments, FinishArguments,
-    GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
-    MoveMilestoneArguments, NoteArguments, OutcomeArgument, RecordInputArguments, ReleaseArguments,
-    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
-    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument,
-    SubmitIdeaArguments, TaskArguments, UnblockArguments,
+    Closure, CreateArguments, CreateMilestoneArguments, CreateProjectArguments,
+    CreateTasksArguments, EditArguments, EditDependenciesArguments, EditKindArguments,
+    EditLinksArguments, EditMilestoneArguments, EditMilestoneDependenciesArguments,
+    EditRepositoriesArguments, FinishArguments, GetIdeaArguments, HumanInputArgument, KindArgument,
+    LinkArgument, MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument,
+    RecordInputArguments, ReleaseArguments, ReportWorkerArguments, RequestReviewArguments,
+    ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments, SetRepositoryArguments,
+    SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments, UnblockArguments,
 };
 use super::{prompt, render, tool};
+use crate::body::CreateProject;
 use crate::domain::account::Account;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::link::LinkChange;
@@ -221,6 +222,9 @@ impl SyncMcp {
                 .await
             }
             tool::REPORT_WORKER => self.report_worker(caller, arguments).await,
+            tool::CREATE_PROJECT if self.service.agents_create_projects() => {
+                self.create_project(caller, arguments).await
+            }
             _ => return self.milestone_reply_to(caller, name, arguments).await,
         })
     }
@@ -330,17 +334,23 @@ impl SyncMcp {
 
     /// Returns the tools the address of `caller` lists: the idea tools only
     /// where ideas have a planner, that is where its project plans, or on the
-    /// address that names no project where a planner runs; and
-    /// `report_worker` only to a caller that acts for its whole account.
+    /// address that names no project where a planner runs; `report_worker`
+    /// only to a caller that acts for its whole account; and
+    /// `create_project` only to such a caller where the server lets agents
+    /// create projects.
     pub(crate) fn listed_tools(&self, caller: &McpCaller) -> Vec<Tool> {
         let plans = caller.project.as_ref().map_or_else(
             || self.service.planner_runs(),
             |project| self.service.plans(project),
         );
         let mut listed = tool::listed(self.service.planner_model(), plans);
-        if caller.project_scope.is_some() {
-            listed.retain(|listed| listed.name != tool::REPORT_WORKER);
-        }
+        let for_account = caller.project_scope.is_none();
+        let creates = for_account && self.service.agents_create_projects();
+        listed.retain(|listed| match listed.name.as_ref() {
+            tool::REPORT_WORKER => for_account,
+            tool::CREATE_PROJECT => creates,
+            _ => true,
+        });
 
         listed
     }
@@ -403,20 +413,42 @@ impl SyncMcp {
             return Err(render::WORKER_NEEDS_ACCOUNT_TOKEN.to_owned());
         }
         let arguments: ReportWorkerArguments =
-            serde_json::from_value(serde_json::Value::Object(arguments.unwrap_or_default()))
-                .map_err(|error| {
-                    format!(
-                        "The arguments of {name} are not valid: {error}. Fix them and call {name} \
-                         again.",
-                        name = tool::REPORT_WORKER
-                    )
-                })?;
+            parsed(tool::REPORT_WORKER, arguments.unwrap_or_default())?;
         let reported = self
             .service
             .report_worker(caller.account.github_id, arguments.report())
             .await;
 
         self.reply(reported.map(|reported| render::worker_reported(&reported)))
+    }
+
+    /// Answers `create_project` for `caller`'s account, which comes to own
+    /// the project. The call works on no project, whichever its address
+    /// names, and a token limited to one project is refused: it acts for that
+    /// project alone.
+    async fn create_project(&self, caller: &McpCaller, arguments: Option<JsonObject>) -> Reply {
+        if caller.project_scope.is_some() {
+            return Err(render::PROJECT_NEEDS_ACCOUNT_TOKEN.to_owned());
+        }
+        let CreateProjectArguments {
+            key,
+            name,
+            repositories,
+        } = parsed(tool::CREATE_PROJECT, arguments.unwrap_or_default())?;
+        let created = self
+            .service
+            .create_project_for_agent(&CreateProject {
+                actor: Actor {
+                    github_id: caller.account.github_id,
+                    github_login: caller.account.github_login.clone(),
+                },
+                key,
+                name,
+                repositories,
+            })
+            .await;
+
+        self.reply(created.map(|created| render::project_created(&created)))
     }
 
     /// Answers `project_context` on the project `on` names, for `caller`,
@@ -493,13 +525,7 @@ impl SyncMcp {
             }
         };
         let repository = arguments.remove(tool::WORKING_REPOSITORY);
-        let arguments: T =
-            serde_json::from_value(serde_json::Value::Object(arguments)).map_err(|error| {
-                format!(
-                    "The arguments of {name} are not valid: {error}. Fix them and call {name} \
-                     again."
-                )
-            })?;
+        let arguments: T = parsed(name, arguments)?;
         let (on, named) = self.resolve(caller, name, (key, repository)).await?;
         if !named {
             return tool(on, arguments).await;
@@ -1232,6 +1258,17 @@ impl ServerHandler for SyncMcp {
 
         Ok(result.into())
     }
+}
+
+/// Returns `arguments`, those of a call of the tool `name`, as `T`.
+///
+/// # Errors
+///
+/// Returns the text of the tool error that says what is wrong with them.
+fn parsed<T: DeserializeOwned>(name: &str, arguments: JsonObject) -> Result<T, String> {
+    serde_json::from_value(serde_json::Value::Object(arguments)).map_err(|error| {
+        format!("The arguments of {name} are not valid: {error}. Fix them and call {name} again.")
+    })
 }
 
 /// Returns the caller the endpoint inserted into the request that

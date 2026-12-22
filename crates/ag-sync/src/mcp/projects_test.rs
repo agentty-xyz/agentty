@@ -395,7 +395,7 @@ async fn every_tool_works_on_another_project_the_account_is_a_member_of() -> Tes
     // Assert
     let tools: Vec<String> = super::super::tool::tools(crate::service::DEFAULT_PLANNER_MODEL)
         .iter()
-        .filter(|tool| tool.name != "report_worker")
+        .filter(|tool| !["create_project", "report_worker"].contains(&tool.name.as_ref()))
         .map(|tool| tool.name.to_string())
         .collect();
     let mut tried: Vec<String> = answers
@@ -476,7 +476,7 @@ async fn every_tool_refuses_a_key_of_no_project_of_the_account_alike_and_changes
     // Assert
     let tools: Vec<String> = super::super::tool::tools(crate::service::DEFAULT_PLANNER_MODEL)
         .iter()
-        .filter(|tool| tool.name != "report_worker")
+        .filter(|tool| !["create_project", "report_worker"].contains(&tool.name.as_ref()))
         .map(|tool| tool.name.to_string())
         .collect();
     let tried: Vec<String> = every_tool()

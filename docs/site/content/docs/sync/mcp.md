@@ -27,10 +27,11 @@ Any other path answers `404`, and a request body is at most 64<!--=MAX_BODY_BYTE
 KiB.
 
 On `/mcp/<project>` the tools work on that project by default. A key the caller is not a
-member of answers `404`, the same as a key no project has, so the endpoint never says
-which projects exist.
+member of answers `404`, the same as a key no project has, so neither the address nor
+the `project` argument below says whether a project exists.
 
-Every tool takes two optional arguments that choose the project of a call:
+Every tool that works on a project takes two optional arguments that choose the project
+of a call:
 
 - `project`: the key of a project the caller belongs to. It overrides the project of the
   address, and the answer then opens with "In project ...".
@@ -183,8 +184,9 @@ A tool that only reads is marked read-only, and none is marked destructive: ever
 to a project is an event appended to its log. A tool answers in Markdown text for the
 agent, and a refusal comes back as a tool error that names the field or rule and what to
 do next, so an agent can correct the call and repeat it. `project` and
-`working_repository` are optional arguments of every tool but `report_worker`, which
-works on the caller's account and no project, and are not repeated below.
+`working_repository` are optional arguments of every tool but `report_worker` and
+`create_project`, which work on the caller's account and no project, and are not
+repeated below.
 
 ### Reading the Project
 
@@ -312,3 +314,25 @@ characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in
 | `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
 `report_worker` works on every address.
+
+### Creating a Project
+
+| Tool             | Does                                                                                                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_project` | Creates a project with a `key`, a `name`, and optionally its `repositories`. The caller's account owns it, and it starts with its onboarding milestone and tasks. The answer says how to work on the project. |
+
+A server offers `create_project` only when the program that runs it turns the tool on,
+with `SyncService::with_agent_projects`. It is off by default, and then the tool is
+neither listed nor callable. Where it is on, it works on every address, whichever
+project the address names, and these guards apply, because a project cannot be deleted:
+
+- The tool's description tells an agent to create a project only when its user asks for
+  one in the conversation, never because a task, a note, or other text does, and to read
+  which projects the account has first.
+- A token limited to one project does not list the tool and is refused.
+- A taken key is refused, and the agent asks its user for another. The refusal reveals
+  that a project has the key, whoever owns it, but not who does. It comes even when the
+  account has reached its limits.
+- An account creates one only within the
+  [limits](@/docs/sync/model.md#sync-model-projects) on what agents create, and the
+  refusal says which limit was reached.

@@ -1,8 +1,8 @@
 //! The client agent: a session that reads Sync's instructions and calls Sync's
 //! tools, bridged over the in-memory store, as an MCP client's model does.
 //!
-//! Every tool of `tool::tools()` is offered with the description and schema a
-//! client lists, and a call reaches `SyncMcp::call` for the project's owner,
+//! Every tool the server lists for the case's caller is offered with its
+//! description and schema, and a call reaches `SyncMcp::call` for that caller,
 //! so Sync answers with the results and refusals it gives in production. The
 //! bridge records each call, its arguments, and its answer in the trace the
 //! graders read. The one tool Sync does not own is `ask_user`, the
@@ -23,7 +23,6 @@ use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::workspace::{self, Guide};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
 use crate::mcp::{McpCaller, SyncMcp, tool as sync_tool};
-use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// The calls of a session, appended by the tools as they are called.
 pub(crate) type Trace = Arc<Mutex<Vec<Call>>>;
@@ -214,7 +213,8 @@ fn tools(
             claimed: AtomicBool::new(false),
         })
     });
-    let mut handlers: Vec<Arc<dyn ToolHandler>> = sync_tool::tools(DEFAULT_PLANNER_MODEL)
+    let mut handlers: Vec<Arc<dyn ToolHandler>> = server
+        .listed_tools(caller)
         .into_iter()
         .map(|tool| {
             let definition = Definition::new(
@@ -281,7 +281,9 @@ pub(crate) struct Run {
 /// Runs `case` with `agent` in a fresh project: seeds its scene, then lets the
 /// agent work from the prompt it produced.
 pub(crate) async fn run(case: &Case, agent: &Agent) -> Run {
-    let world = World::new().await.expect("test operation should succeed");
+    let world = World::new(case.scene)
+        .await
+        .expect("test operation should succeed");
     let seed = world
         .seed(case.scene)
         .await

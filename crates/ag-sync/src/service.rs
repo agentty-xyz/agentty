@@ -762,6 +762,9 @@ impl Neighbors {
 
 /// The use cases of Sync over a store, a clock, and a random source.
 pub struct SyncService {
+    /// Whether agents create projects over MCP; off until
+    /// [`Self::with_agent_projects`].
+    agent_projects: bool,
     clock: Arc<dyn Clock>,
     /// Wakes the embedder after a write that may change a task's text.
     embedding_wake: Arc<Notify>,
@@ -800,6 +803,7 @@ impl SyncService {
         embedding_wake: Arc<Notify>,
     ) -> Self {
         Self {
+            agent_projects: false,
             clock,
             embedding_wake,
             entropy,
@@ -812,6 +816,23 @@ impl SyncService {
             store,
             wait_wake: None,
         }
+    }
+
+    /// Returns the service whose MCP server offers `create_project` when
+    /// `enabled`, so that an agent creates projects for its account within
+    /// the limits of [`Self::create_project_for_agent`]. It is off by
+    /// default, because a project cannot be deleted.
+    #[must_use]
+    pub fn with_agent_projects(self, enabled: bool) -> Self {
+        Self {
+            agent_projects: enabled,
+            ..self
+        }
+    }
+
+    /// Returns whether agents create projects over MCP.
+    pub fn agents_create_projects(&self) -> bool {
+        self.agent_projects
     }
 
     /// Returns the service waking the question notifier through
