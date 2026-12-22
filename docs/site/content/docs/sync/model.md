@@ -132,7 +132,8 @@ project and named `#12`.
 - Up to 5<!--=LINKS_MAX--> links, each a `target` of up to
   500<!--=LINK_TARGET_MAX_CHARS--> characters (a pull request, a branch, a plan entry)
   with an optional label. A task links at most one pull request, whose address Sync
-  recognizes as GitHub, GitLab, or Bitbucket spells it.
+  recognizes as GitHub, GitLab, or Bitbucket spells it. A host can have Sync finish the
+  task when that pull request [merges](#sync-model-pull-requests).
 - A `human_input` forecast, described in [Human Input](@/docs/sync/human-input.md).
 
 A task is created behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard),
@@ -381,7 +382,7 @@ A claim says one session holds one task.
   such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
   characters, when it was taken, and its last activity. Taking the claim and every note
-  count as activity.
+  added with `add_note` count as activity.
 - `claim_task` and `create_task` with `claim=true` take an optional `worker`: the name
   of one of the caller's [workers](#sync-model-workers), in any letter case, which the
   claim records as the worker spells it. Any other name is refused naming `worker`, and
@@ -401,11 +402,11 @@ A claim says one session holds one task.
   the host's notifier, which a host without one never sends and which the host delivers
   with its own settings and retries. If the claim is still held and still stale
   24<!--=STALE_CLAIM_REMINDER_HOURS--> hours after Sync found it stale, one reminder
-  follows, and no more. Taking the claim over, a note, finishing, canceling, or
-  releasing the task, or a held-until date in the future ends a notice that has not gone
-  out without a call, and a claim that goes stale again after activity or after such a
-  date sends its own notices. The notice goes to the holder alone: no other account is
-  told, and nothing is reassigned.
+  follows, and no more. Taking the claim over, a note added with `add_note`, finishing,
+  canceling, or releasing the task, or a held-until date in the future ends a notice
+  that has not gone out without a call, and a claim that goes stale again after activity
+  or after such a date sends its own notices. The notice goes to the holder alone: no
+  other account is told, and nothing is reassigned.
 - A takeover ends the live claim and gives the caller a new one. It is always explicit
   and recorded, and it is allowed in two cases:
   - The caller's own account holds the claim, stale or not, which is how a session that
@@ -423,11 +424,49 @@ A claim says one session holds one task.
 
 A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
 optionally the `result_url` of its pull request, which a task that links a pull request
-must give as that pull request. A task with acceptance criteria is finished only with
-`criteria_met` naming every one of them, so a criterion that is not met refuses the
-finish until the work is done, or `edit_task` corrects the criteria. Canceling takes a
-reason, needs no claim, ends any claim, and leaves the tasks that depend on the task
-with a broken dependency.
+must give as that pull request. `finish_task` finishes a task with acceptance criteria
+only with `criteria_met` naming every one of them, so a criterion that is not met
+refuses the finish until the work is done, or `edit_task` corrects the criteria.
+Canceling takes a reason, needs no claim, ends any claim, and leaves the tasks that
+depend on the task with a broken dependency.
+
+### Closed Pull Requests
+
+<a id="sync-model-pull-requests"></a>
+
+Sync finishes a task by itself when the GitHub pull request it links merges, on a host
+that tells Sync of closed pull requests. `sync-server` has no route that takes these
+events, so there an agent finishes its own task after the merge.
+
+The host names the accounts an event speaks for. The event reaches the open tasks that
+link the pull request, in the projects that one of those accounts owns and that list its
+repository. No other project is read or changed. A repository is compared by name only,
+so a task that keeps the old name of a renamed one is not reached.
+
+A merge finishes the task, held or not, when all of these hold:
+
+- The pull request merged into the repository's default branch, and the task names that
+  repository.
+- The task is a `task` or a `bug`, and it is not blocked.
+- None of its acceptance criteria names a person's confirmation or approval.
+- Its [human input](@/docs/sync/human-input.md) forecast is unset or `none`, or is a
+  `decision` or an `approval` that has an answer to its current question.
+
+The finished task keeps the pull request as its result and a summary that starts with
+`Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and its
+milestone closes when no open task is left, as after `finish_task`. A finished task is
+final, so work that remains after the merge needs a new task.
+
+In any other case Sync leaves one note, which starts with `Automatically noted:`, and
+the task stays open. The note of a merge says why Sync did not finish the task. The note
+of a pull request that closed without merging says so. A note does not count as activity
+of the claim, which goes stale as before, and the holder or another agent finishes the
+task.
+
+The event names the account that holds the task, or the project's owner when nobody
+holds it, and no session. The owner appears by the login of the latest task it created
+in the project that keeps its GitHub ID, or as `account` and that ID when there is none.
+An event that arrives twice changes nothing the second time.
 
 ## Workers and Pools
 

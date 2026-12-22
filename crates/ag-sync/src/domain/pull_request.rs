@@ -10,8 +10,10 @@ use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskKind, 
 use ag_sync_types::{link, person_input, repository};
 
 use crate::clock::rfc3339;
+use crate::domain::account::Account;
 use crate::domain::event::Event;
-use crate::domain::task::{Finish, Task, TaskStatus};
+use crate::domain::project::ProjectId;
+use crate::domain::task::{Finish, Hold, Task, TaskStatus};
 
 /// A GitHub pull request that closed, merged or not, as its host reports it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +42,50 @@ pub enum Outcome {
     Note(String),
     /// Change nothing.
     Nothing,
+}
+
+/// An open task that links a closed pull request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LinkedTask {
+    /// The task's number.
+    pub number: u64,
+    /// The project the task belongs to.
+    pub project: ProjectId,
+}
+
+/// What a store did to a task that links a closed pull request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Applied {
+    /// It finished the task.
+    Finished,
+    /// It left a note on the task.
+    Noted,
+    /// It changed nothing.
+    Unchanged,
+}
+
+/// How many tasks a closed pull request finished, left a note on, and left
+/// alone, of those that link it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AppliedCounts {
+    /// Tasks it finished.
+    pub finished: u64,
+    /// Tasks it left a note on.
+    pub noted: u64,
+    /// Tasks it changed nothing of.
+    pub unchanged: u64,
+}
+
+impl AppliedCounts {
+    /// Counts one task that `applied` tells of.
+    pub fn count(&mut self, applied: Applied) {
+        let counted = match applied {
+            Applied::Finished => &mut self.finished,
+            Applied::Noted => &mut self.noted,
+            Applied::Unchanged => &mut self.unchanged,
+        };
+        *counted += 1;
+    }
 }
 
 impl ClosedPullRequest {
@@ -85,8 +131,14 @@ impl ClosedPullRequest {
         })
     }
 
+    /// Returns whether a project that lists `repositories` lists the pull
+    /// request's: no other project's tasks are reached.
+    pub fn is_of(&self, repositories: &[String]) -> bool {
+        repository::find(repositories, &self.repository).is_some()
+    }
+
     /// Returns whether `target` is the pull request's address.
-    fn is_at(&self, target: &str) -> bool {
+    pub fn is_at(&self, target: &str) -> bool {
         link::github_pull_request(target)
             .is_some_and(|pull_request| pull_request.is(&self.repository, self.number))
     }
@@ -156,6 +208,22 @@ impl ClosedPullRequest {
 
         format!("{finished} No one confirmed the acceptance criteria.")
     }
+}
+
+/// Returns the account that a change by a closed pull request is recorded as:
+/// the one that holds the task by `hold`, else the project's `owner`. A
+/// project keeps only the identifier of its owner, so the owner is named by
+/// `login`, that of the latest task there stored with its identifier as the
+/// creator's, and by its identifier when there is none; the space in that name
+/// keeps it from being read as a login.
+pub fn actor(hold: Option<Hold>, owner: u64, login: Option<String>) -> Account {
+    hold.map_or_else(
+        || Account {
+            github_id: owner,
+            github_login: login.unwrap_or_else(|| format!("account {owner}")),
+        },
+        |hold| hold.account,
+    )
 }
 
 /// Returns why `criteria` keep a merge from finishing their task: the first

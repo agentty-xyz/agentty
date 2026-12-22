@@ -35,6 +35,7 @@ use crate::domain::notice::{
     ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Filed, Finished};
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
@@ -1864,6 +1865,45 @@ pub trait Store: Send + Sync {
         finish: Finish,
         at_ms: u64,
     ) -> Result<ClosedTask, SyncError>;
+
+    /// Returns the open tasks that link `pull_request`, in the projects that
+    /// list its repository and whose owner is one of the accounts `owners`,
+    /// by project key and then number. It is the read of a host that
+    /// receives the events of its accounts' pull requests, and names no
+    /// member: no tool or route reaches it.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn linked_tasks(
+        &self,
+        pull_request: &ClosedPullRequest,
+        owners: &[u64],
+    ) -> Result<Vec<LinkedTask>, SyncError>;
+
+    /// Does to task `number` what `pull_request` does to it by
+    /// [`ClosedPullRequest::decide`], under the project's lock, and returns
+    /// what it did. A project that does not list the pull request's
+    /// repository is left alone.
+    ///
+    /// A finish closes the task as [`Store::finish_task`] does, its criteria
+    /// unconfirmed: it ends the claim, appends `task_finished` with the
+    /// summary, and closes a milestone it leaves no open task. A note appends
+    /// `note_added` and changes neither the claim nor its last activity.
+    /// Both act as [`crate::domain::pull_request::actor`] names, without a
+    /// session label.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, also for a project whose owner
+    /// changed since [`Store::linked_tasks`] named it, or `TaskNotFound`.
+    async fn apply_pull_request(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        pull_request: &ClosedPullRequest,
+        at_ms: u64,
+    ) -> Result<Applied, SyncError>;
 
     /// Counts `at_ms` as the activity of task `number`'s live claim, when
     /// `proof` is the hash of that claim by

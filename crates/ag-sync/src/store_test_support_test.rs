@@ -31,6 +31,7 @@ use crate::domain::notice::{
     ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
@@ -621,6 +622,24 @@ impl Store for FailingStore {
         _finish: Finish,
         _at_ms: u64,
     ) -> Result<ClosedTask, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn linked_tasks(
+        &self,
+        _pull_request: &ClosedPullRequest,
+        _owners: &[u64],
+    ) -> Result<Vec<LinkedTask>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn apply_pull_request(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _pull_request: &ClosedPullRequest,
+        _at_ms: u64,
+    ) -> Result<Applied, SyncError> {
         Err(unavailable())
     }
 
