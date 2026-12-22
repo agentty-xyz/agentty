@@ -19,7 +19,7 @@ use crate::domain::account::Account;
 use crate::domain::milestone::{self, Milestone};
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
-use crate::domain::task::{Draft, KindChange, Staleness, Task, TaskEntry, TaskStatus};
+use crate::domain::task::{self, Draft, KindChange, Staleness, Task, TaskEntry, TaskStatus};
 use crate::store::NewTask;
 
 /// The label of the session a review task is filed as, which its events
@@ -92,6 +92,25 @@ pub enum Outcome {
     NotDue,
     /// A review of the lens is open, so it filed no second one.
     OpenReview,
+}
+
+/// What a member's request for an early review did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Requested {
+    /// It filed this review task.
+    Filed(Box<TaskEntry>),
+    /// A review of the lens is open, so it filed no second one: this task is
+    /// the open review.
+    Open(u64),
+}
+
+/// The member who asks for a review before its time.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Requester {
+    /// The account that asks, which the task's event names.
+    pub account: Account,
+    /// Why the review is asked for now, cleaned and within its limit.
+    pub reason: String,
 }
 
 /// What setting a schedule stores, and the body of its `review_schedule_set`.
@@ -250,6 +269,55 @@ pub fn skip(
         .then_some(Outcome::HomeClosed)
 }
 
+/// Checks that a member may ask for the review of `lens` while the project
+/// keeps the schedule `current` of it, and returns that schedule.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `lens` for the board lens, which Sync
+/// computes itself, and for a lens without an enabled schedule.
+pub fn check_lens(lens: Lens, current: Option<&Schedule>) -> Result<&Schedule, Refusal> {
+    if lens == Lens::Board {
+        return Err(Refusal::invalid(
+            "lens board is computed by Sync and takes no review to ask for",
+        ));
+    }
+
+    current.filter(|schedule| schedule.enabled).ok_or_else(|| {
+        Refusal::invalid(format!(
+            "lens {} has no enabled review schedule, so no review is asked for; the project's \
+             owner sets one",
+            lens.as_str()
+        ))
+    })
+}
+
+/// Decides whether a member may ask now for the review of `lens`, when the
+/// project keeps the schedule `current` of it, a review of it is open as
+/// task `open_review`, and its `home` milestone is the one the schedule
+/// names. Returns the open review when one stands in the way, or `None` when
+/// a review is to be filed.
+///
+/// # Errors
+///
+/// Refuses as [`check_lens`] does, with [`Refusal::MilestoneNotFound`] when
+/// `home` is none and with [`Refusal::MilestoneClosed`] when it is done or
+/// canceled.
+pub fn check_request(
+    lens: Lens,
+    current: Option<&Schedule>,
+    open_review: Option<u64>,
+    home: Option<&Milestone>,
+) -> Result<Option<Requested>, Refusal> {
+    let schedule = check_lens(lens, current)?;
+    if let Some(number) = open_review {
+        return Ok(Some(Requested::Open(number)));
+    }
+    check_home(schedule.milestone, home)?;
+
+    Ok(None)
+}
+
 /// Returns `kept` with its next review due `every_days` after `now_ms`: the
 /// review is counted from now, never from when it was due, so one review is
 /// filed however long the project stood still.
@@ -275,12 +343,45 @@ pub fn new_task(
     request: &Request,
     now_ms: u64,
 ) -> Result<NewTask, Refusal> {
+    build((kept, owner), None, request, now_ms)
+}
+
+/// Returns the review task that `kept` files at `now_ms` for the member
+/// `requester`, who asked for it before its time. The owner creates it as
+/// for a due schedule, so what the review proposes reaches the owner; its
+/// `task_created` names the member and the reason.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming the field for a brief outside its
+/// limits.
+pub fn new_requested_task(
+    (kept, owner): (&ReviewSchedule, u64),
+    requester: &Requester,
+    request: &Request,
+    now_ms: u64,
+) -> Result<NewTask, Refusal> {
+    let body = task::requested_body(&requester.account.github_login, &requester.reason);
+
+    build((kept, owner), Some(body), request, now_ms)
+}
+
+/// Returns the review task `kept` files at `now_ms` as the project's owner,
+/// `owner`, with the text of `request` and `body` as the body of its
+/// `task_created`.
+fn build(
+    (kept, owner): (&ReviewSchedule, u64),
+    body: Option<String>,
+    request: &Request,
+    now_ms: u64,
+) -> Result<NewTask, Refusal> {
     let schedule = &kept.schedule;
     let title = format!("{} review", capitalized(schedule.lens));
     let draft = Draft::new(&title, &request.brief, schedule.milestone)?
         .with_human_input(Some(&Forecast::none()))?;
 
     Ok(NewTask {
+        body,
         claim: None,
         creator: Account {
             github_id: owner,
@@ -486,6 +587,7 @@ fn proposal_tasks(
             }))?;
 
             Ok(NewTask {
+                body: None,
                 claim: None,
                 creator: creator.clone(),
                 depends_on: Vec::new(),

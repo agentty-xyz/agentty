@@ -77,6 +77,10 @@ pub const REVIEW_EVERY_DAYS_MAX: u64 = 180;
 /// Most characters of a review schedule's `scope` template.
 pub const REVIEW_SCOPE_MAX_CHARS: usize = 1_000;
 
+/// Most characters of the reason a member gives for asking for a review
+/// before it is due.
+pub const REVIEW_REASON_MAX_CHARS: usize = 300;
+
 /// Most findings a review's record lists.
 pub const REVIEW_FINDINGS_MAX: usize = 50;
 

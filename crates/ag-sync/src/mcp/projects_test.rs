@@ -3,12 +3,13 @@
 //! member of, claims bound to their project, and what the session is told
 //! it can reach.
 
+use ag_sync_types::review::ScheduleEdit;
 use serde_json::{Value, json};
 
 use super::super::render::{INTERNAL_FAILURE, NO_SUCH_PROJECT};
 use super::super::{INSTRUCTIONS, McpCaller, SyncMcp};
 use super::{CLIENT_SHOWS, TestResult, answer, claim_id_of, idea_id_of};
-use crate::body::{CreateProject, InviteMember};
+use crate::body::{CreateProject, InviteMember, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::project::Project;
 use crate::domain::refusal::SyncError;
@@ -163,6 +164,10 @@ fn every_tool() -> Vec<(&'static str, Value)> {
             json!({ "number": 1, "claim_id": "clm_x", "summary": "Done" }),
         ),
         ("release_task", json!({ "number": 1, "claim_id": "clm_x" })),
+        (
+            "request_review",
+            json!({ "lens": "security", "reason": "A new crate" }),
+        ),
         ("list_changes", json!({})),
         ("create_milestone", json!({ "title": "Next" })),
         ("edit_milestone", json!({ "number": 1, "title": "Renamed" })),
@@ -270,6 +275,11 @@ fn task_steps() -> Vec<(&'static str, Value, &'static str)> {
             json!({ "number": 2, "claim_id": "CLAIM_2" }),
             "#2",
         ),
+        (
+            "request_review",
+            json!({ "lens": "security", "reason": "A new crate" }),
+            "Filed #3 Security review in M1",
+        ),
         ("list_changes", json!({}), "task_created"),
         (
             "set_task_milestone",
@@ -340,6 +350,22 @@ async fn every_tool_works_on_another_project_the_account_is_a_member_of() -> Tes
     let fixture = Fixture::new().await?;
     let default_before = fixture.latest(&fixture.octocat).await?;
     let mut claims: Vec<String> = Vec::new();
+    fixture
+        .harness
+        .service
+        .set_review_schedule(
+            &access(OWNER, OWNER, "other").map_err(debug)?,
+            "security",
+            &SetReviewSchedule {
+                actor: actor(),
+                edit: ScheduleEdit {
+                    milestone: Some(1),
+                    ..ScheduleEdit::default()
+                },
+            },
+        )
+        .await
+        .map_err(debug)?;
 
     // Act
     let mut answers = Vec::new();

@@ -1952,11 +1952,9 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
 /// One minute, in milliseconds.
 const MINUTE_MS: u64 = 60_000;
 
-/// Schedules the security lens in milestone 1 with a two-hour box, lets the
-/// scheduler file its review as task 2 after a plain task 1, and returns how
-/// many reviews it filed.
-async fn file_review(fixture: &Fixture) -> TestResult<u64> {
-    fixture.claimed("Plain task").await?;
+/// Has the owner schedule the security lens in milestone 1 with a two-hour
+/// box, reviewing on a dependency change when `on_dependency_change` says so.
+async fn schedule_security(fixture: &Fixture, on_dependency_change: bool) -> TestResult {
     fixture
         .service
         .set_review_schedule(
@@ -1966,6 +1964,7 @@ async fn file_review(fixture: &Fixture) -> TestResult<u64> {
                 actor: actor(),
                 edit: ScheduleEdit {
                     milestone: Some(1),
+                    on_dependency_change: Some(on_dependency_change),
                     time_box_hours: Some(2),
                     ..ScheduleEdit::default()
                 },
@@ -1973,6 +1972,16 @@ async fn file_review(fixture: &Fixture) -> TestResult<u64> {
         )
         .await
         .map_err(|error| format!("{error:?}"))?;
+
+    Ok(())
+}
+
+/// Schedules the security lens in milestone 1 with a two-hour box, lets the
+/// scheduler file its review as task 2 after a plain task 1, and returns how
+/// many reviews it filed.
+async fn file_review(fixture: &Fixture) -> TestResult<u64> {
+    fixture.claimed("Plain task").await?;
+    schedule_security(fixture, false).await?;
     let round = ReviewWorker::new(
         (
             Arc::clone(&fixture.store) as Arc<dyn Store>,
@@ -2050,6 +2059,96 @@ async fn a_review_is_filed_by_sync_read_searched_and_kept_to_its_kind() -> TestR
     assert!(
         created.0 && created.1.contains("kind cannot be review"),
         "{created:?}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_asks_for_a_review_early_and_a_second_ask_names_the_open_one() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    schedule_security(&fixture, false).await?;
+    let ask = |lens: &'static str, reason: &'static str| {
+        let fixture = &fixture;
+
+        async move {
+            fixture
+                .call(
+                    &fixture.hubot,
+                    "request_review",
+                    json!({ "lens": lens, "reason": reason }),
+                )
+                .await
+        }
+    };
+
+    // Act
+    let filed = ask("security", "A new crate").await?;
+    let task = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    let changes = fixture.ok("list_changes", json!({})).await?;
+    let second = ask("security", "Another").await?;
+    let board = ask("board", "Why").await?;
+    let unscheduled = ask("docs", "Why").await?;
+    let unknown = ask("luck", "Why").await?;
+    let blank = ask("security", "  ").await?;
+    let tools = fixture.server.listed_tools(&fixture.hubot);
+
+    // Assert
+    assert!(
+        !filed.0
+            && filed
+                .1
+                .starts_with("Filed #1 Security review in M1 at once"),
+        "{filed:?}"
+    );
+    assert!(
+        task.contains("Asked for early by hubot: A new crate") && !task.contains("triggered"),
+        "{task}"
+    );
+    assert!(
+        changes.contains("requested early by hubot: A new crate"),
+        "{changes}"
+    );
+    assert!(
+        !second.0 && second.1.contains("already open as #1"),
+        "{second:?}"
+    );
+    for (refused, said) in [
+        (&board, "lens board is computed by Sync"),
+        (&unscheduled, "lens docs has no enabled review schedule"),
+        (&unknown, "lens must be one of"),
+        (&blank, "reason"),
+    ] {
+        assert!(refused.0 && refused.1.contains(said), "{refused:?}");
+    }
+    assert!(tools.iter().any(|tool| tool.name == "request_review"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_asked_for_under_a_schedule_that_reviews_on_dependency_changes_says_so()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    schedule_security(&fixture, true).await?;
+
+    // Act
+    let filed = fixture
+        .ok(
+            "request_review",
+            json!({ "lens": "security", "reason": "Forty new packages" }),
+        )
+        .await?;
+    let task = fixture.ok("get_task", json!({ "number": 1 })).await?;
+
+    // Assert
+    assert!(filed.starts_with("Filed #1"), "{filed}");
+    assert!(
+        task.contains("Asked for early by octocat: Forty new packages")
+            && task.contains("triggered: dependency change"),
+        "{task}"
     );
 
     Ok(())
@@ -4152,6 +4251,48 @@ async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_l
         "{filed}"
     );
     assert!(!unrelated.contains("Prior findings"), "{unrelated}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_asked_for_after_one_was_finished_starts_from_the_commits_that_one_read()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    file_review(&fixture).await?;
+    let claimed = fixture
+        .ok("claim_task", json!({ "number": 2, "session": "agent" }))
+        .await?;
+    let claim = claim_id_of(&claimed)?;
+    fixture
+        .ok(
+            "finish_task",
+            json!({
+                "number": 2,
+                "claim_id": claim,
+                "summary": "Reviewed",
+                "review": { "commits": [{ "commit": "4ba12ca42", "repository": "octocat/hello" }] },
+            }),
+        )
+        .await?;
+
+    // Act
+    let filed = fixture
+        .ok(
+            "request_review",
+            json!({ "lens": "security", "reason": "A new crate" }),
+        )
+        .await?;
+    let task = fixture.ok("get_task", json!({ "number": 3 })).await?;
+
+    // Assert
+    assert!(filed.starts_with("Filed #3 Security review"), "{filed}");
+    assert!(
+        task.contains("Asked for early by octocat: A new crate")
+            && task.contains("- octocat/hello at 4ba12ca42"),
+        "{task}"
+    );
 
     Ok(())
 }

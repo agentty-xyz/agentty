@@ -12,8 +12,9 @@ use crate::domain::account::Account;
 use crate::domain::milestone::Milestone;
 use crate::domain::refusal::Refusal;
 use crate::domain::review::{
-    Facts, Outcome, Removal, Request, SESSION, advance, apply_preset, is_home, lens, needs,
-    new_task, plan, remove, set, skip, still_open,
+    Facts, Outcome, Removal, Request, Requested, Requester, SESSION, advance, apply_preset,
+    check_lens, check_request, is_home, lens, needs, new_requested_task, new_task, plan, remove,
+    set, skip, still_open,
 };
 use crate::domain::task::test_support::open_task;
 use crate::domain::task::{Finish, Task, TaskStatus};
@@ -712,4 +713,95 @@ fn only_a_review_takes_a_report_when_it_finishes() {
     assert_eq!(review_with, Ok(Some(Report::default())));
     assert!(matches!(plain_with, Err(Refusal::Invalid(_))));
     assert_eq!(plain_without, Ok(None));
+}
+
+#[test]
+fn only_a_lens_with_an_enabled_schedule_is_asked_for() {
+    // Arrange
+    let mut disabled = kept(Lens::Docs);
+    disabled.schedule.enabled = false;
+    let docs = kept(Lens::Docs);
+    let board_schedule = kept(Lens::Board);
+
+    // Act
+    let board = check_lens(Lens::Board, Some(&board_schedule.schedule));
+    let none = check_lens(Lens::Docs, None);
+    let off = check_lens(Lens::Docs, Some(&disabled.schedule));
+    let on = check_lens(Lens::Docs, Some(&docs.schedule));
+
+    // Assert
+    assert_eq!(
+        board,
+        Err(Refusal::invalid(
+            "lens board is computed by Sync and takes no review to ask for"
+        ))
+    );
+    let unscheduled = Err(Refusal::invalid(
+        "lens docs has no enabled review schedule, so no review is asked for; the project's owner \
+         sets one",
+    ));
+    assert_eq!(none, unscheduled);
+    assert_eq!(off, unscheduled);
+    assert_eq!(on, Ok(&docs.schedule));
+}
+
+#[test]
+fn a_request_names_the_open_review_or_needs_an_open_home() {
+    // Arrange
+    let home = milestone(MilestoneStatus::Open);
+    let closed = milestone(MilestoneStatus::Canceled);
+    let current = kept(Lens::Security).schedule;
+
+    // Act
+    let files = check_request(Lens::Security, Some(&current), None, Some(&home));
+    let open = check_request(Lens::Security, Some(&current), Some(14), Some(&closed));
+    let done = check_request(Lens::Security, Some(&current), None, Some(&closed));
+    let missing = check_request(Lens::Security, Some(&current), None, None);
+    let board = check_request(Lens::Board, None, None, Some(&home));
+
+    // Assert
+    assert_eq!(files, Ok(None));
+    assert_eq!(open, Ok(Some(Requested::Open(14))));
+    assert_eq!(
+        done,
+        Err(Refusal::MilestoneClosed {
+            number: 3,
+            status: MilestoneStatus::Canceled,
+        })
+    );
+    assert_eq!(missing, Err(Refusal::MilestoneNotFound(3)));
+    assert!(matches!(board, Err(Refusal::Invalid(_))), "{board:?}");
+}
+
+#[test]
+fn a_review_asked_for_is_filed_by_the_owner_and_its_event_names_who_asked_and_why() {
+    // Arrange
+    let requester = Requester {
+        account: Account {
+            github_id: 9,
+            github_login: "mona".to_owned(),
+        },
+        reason: "A new crate".to_owned(),
+    };
+    let request = Request {
+        board: None,
+        brief: "Scope".to_owned(),
+        since_ms: 5,
+        since_seq: 9,
+    };
+
+    // Act
+    let asked = new_requested_task((&kept(Lens::Security), 7), &requester, &request, 1_000);
+    let due = new_task((&kept(Lens::Security), 7), &request, 1_000);
+
+    // Assert
+    let asked = asked.expect("a task");
+    assert_eq!(asked.creator.github_id, 7);
+    assert_eq!(asked.session.as_deref(), Some(SESSION));
+    assert_eq!(asked.kind.kind, TaskKind::Review);
+    assert_eq!(
+        asked.event_body().as_deref(),
+        Some("requested early by mona: A new crate")
+    );
+    assert_eq!(due.expect("a task").event_body(), None);
 }

@@ -4,7 +4,8 @@
 //! files the task in one atomic store call, which also moves the schedule's
 //! next review on. It runs at start and whenever the next review is due, and
 //! sleeps until then; it never runs on a write's path, and a restart after a
-//! long stop files one review, never a backlog.
+//! long stop files one review, never a backlog. A member's request for an
+//! early review reads the same delta through [`brief`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use ag_sync_types::review::Lens;
 use crate::clock::Clock;
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::SyncError;
-use crate::domain::review::{Due, Outcome, Request};
+use crate::domain::review::{Due, Outcome, Request, Requester};
 use crate::domain::review_brief::{self, CLOSED_READ, EVENTS_READ, Input};
 use crate::domain::task::Staleness;
 use crate::service::SyncService;
@@ -159,55 +160,69 @@ impl Worker {
     ///
     /// Returns the store's failure.
     async fn request(&self, access: &ProjectAccess, due: &Due) -> Result<Request, SyncError> {
-        let since_seq = due.last.map_or(0, |last| last.seq);
-        let since_ms = due.last.map_or(0, |last| last.at_ms);
-        let lens = due.schedule.lens;
-        if lens == Lens::Board {
+        if due.schedule.lens == Lens::Board {
             return Ok(Request {
                 board: Some(self.service.board_health(access).await?),
                 brief: String::new(),
-                since_ms,
-                since_seq,
+                since_ms: 0,
+                since_seq: 0,
             });
         }
-        let staleness = Staleness {
-            now_ms: self.clock.now_ms(),
-            stale_after_ms: 0,
-        };
-        let changes = self.store.changes(access, since_seq, EVENTS_READ).await?;
-        let overview = self
-            .store
-            .overview(access, CLOSED_READ, 0, staleness)
-            .await?;
-        let milestones: Vec<(u64, String)> = overview
-            .milestones
-            .iter()
-            .map(|entry| (entry.milestone.number, entry.milestone.title.clone()))
-            .collect();
-        let commits = self
-            .store
-            .review_records(access, lens, 1)
-            .await?
-            .pop()
-            .map_or_else(Vec::new, |latest| latest.commits);
-        let brief = review_brief::brief(&Input {
-            closed: &overview.closed,
-            commits: &commits,
-            events: &changes.events,
-            last: due.last,
-            lens,
-            milestones: &milestones,
-            open: &overview.open,
-            scope: &due.schedule.scope,
-        });
-
-        Ok(Request {
-            board: None,
-            brief,
-            since_seq,
-            since_ms,
-        })
+        brief(&*self.store, self.clock.now_ms(), access, (due, None)).await
     }
+}
+
+/// Returns what filing a review of `due`'s lens carries: the delta since the
+/// lens's last review, read from the project `access` names at `now_ms`, and
+/// the point it counts from. `asked` names the member who asked for the
+/// review before its time, if one did.
+///
+/// # Errors
+///
+/// Returns the store's failure.
+pub(crate) async fn brief(
+    store: &dyn Store,
+    now_ms: u64,
+    access: &ProjectAccess,
+    (due, asked): (&Due, Option<&Requester>),
+) -> Result<Request, SyncError> {
+    let since_seq = due.last.map_or(0, |last| last.seq);
+    let since_ms = due.last.map_or(0, |last| last.at_ms);
+    let staleness = Staleness {
+        now_ms,
+        stale_after_ms: 0,
+    };
+    let changes = store.changes(access, since_seq, EVENTS_READ).await?;
+    let overview = store.overview(access, CLOSED_READ, 0, staleness).await?;
+    let milestones: Vec<(u64, String)> = overview
+        .milestones
+        .iter()
+        .map(|entry| (entry.milestone.number, entry.milestone.title.clone()))
+        .collect();
+    let commits = store
+        .review_records(access, due.schedule.lens, 1)
+        .await?
+        .pop()
+        .map_or_else(Vec::new, |latest| latest.commits);
+    let brief = review_brief::brief(&Input {
+        asked,
+        closed: &overview.closed,
+        commits: &commits,
+        events: &changes.events,
+        last: due.last,
+        lens: due.schedule.lens,
+        milestones: &milestones,
+        on_dependency_change: due.schedule.on_dependency_change,
+        open: &overview.open,
+        scope: &due.schedule.scope,
+    });
+
+    Ok(Request {
+        board: None,
+        brief,
+        since_seq,
+        since_ms,
+    })
 }
 
 #[cfg(test)]

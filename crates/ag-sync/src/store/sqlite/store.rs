@@ -36,7 +36,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request, Standing};
+use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
@@ -606,6 +606,35 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             file_due_review(project, lens, request, now_ms)
+        )
+    }
+
+    async fn lens_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+    ) -> Result<Option<Due>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            lens_review(project, lens)
+        )
+    }
+
+    async fn file_requested_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        requester: &Requester,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Requested, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            file_requested_review(project, lens, requester, request, now_ms)
         )
     }
 

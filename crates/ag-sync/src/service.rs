@@ -16,8 +16,8 @@ use ag_sync_types::human_input::Forecast;
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
-    OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, SESSION_MAX_CHARS,
-    WORKER_PROJECTS_READ_MAX,
+    OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, REVIEW_REASON_MAX_CHARS,
+    SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::model::{
     self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
@@ -55,7 +55,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
-use crate::domain::review::Standing;
+use crate::domain::review::{Requested, Requester, Standing};
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
 use crate::domain::task::{
@@ -75,7 +75,7 @@ use crate::store::{
     Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
     Overview, PlannedTask, Releaser, StatusLimits, Store, TaskView,
 };
-use crate::{body, health};
+use crate::{body, health, review_schedule};
 
 /// What idea answers call the model ideas go to, until a host names it.
 pub const DEFAULT_PLANNER_MODEL: &str = "the planner's model";
@@ -1691,6 +1691,45 @@ impl SyncService {
         })
     }
 
+    /// Asks, as `caller`, for the review of the lens `lens` names in the
+    /// project `project` names before it is due, for `reason`: it files the
+    /// lens's review at once, its brief carrying the reason and the changes
+    /// since the lens's last review, and moves the lens's schedule on. A
+    /// review of the lens that is open files nothing and is named instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn request_review(
+        &self,
+        project: &ProjectAccess,
+        lens: &str,
+        reason: &str,
+        caller: &Account,
+    ) -> Result<Requested, SyncError> {
+        let lens = review::lens(lens)?;
+        let requester = Requester {
+            account: caller.clone(),
+            reason: text::line("reason", reason, REVIEW_REASON_MAX_CHARS)?,
+        };
+        let due = self.store.lens_review(project, lens).await?;
+        review::check_lens(lens, due.as_ref().map(|due| &due.schedule))?;
+        let due = due.ok_or(Refusal::ProjectNotFound)?;
+        let now_ms = self.clock.now_ms();
+        let request =
+            review_schedule::brief(&*self.store, now_ms, project, (&due, Some(&requester))).await?;
+        let outcome = self
+            .store
+            .file_requested_review(project, lens, &requester, &request, now_ms)
+            .await?;
+        if matches!(outcome, Requested::Filed(_)) {
+            self.embedding_wake.notify_one();
+        }
+
+        Ok(outcome)
+    }
+
     /// Blocks or unblocks task `number` of the project `project`
     /// names, as `request` names, with or without a claim.
     ///
@@ -2042,6 +2081,7 @@ impl SyncService {
             .with_criteria(&request.acceptance_criteria)?
             .with_human_input(request.human_input.as_ref())?;
         let task = NewTask {
+            body: None,
             claim: None,
             creator,
             depends_on: request.depends_on.clone(),
@@ -3557,6 +3597,7 @@ impl SyncService {
             (None, None)
         };
         let task = NewTask {
+            body: None,
             claim,
             creator: caller.clone(),
             depends_on: request.depends_on.clone(),
@@ -3700,6 +3741,7 @@ impl SyncService {
             tasks.push(PlannedTask {
                 depends_on_new: item.depends_on_new.clone(),
                 task: NewTask {
+                    body: None,
                     claim: None,
                     creator: caller.clone(),
                     depends_on: request.depends_on.clone(),

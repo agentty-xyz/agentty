@@ -29,7 +29,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, Proj
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Outcome, Request, Standing};
+use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
@@ -360,6 +360,25 @@ impl Store for FailingStore {
         _request: &Request,
         _now_ms: u64,
     ) -> Result<Outcome, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn lens_review(
+        &self,
+        _project: &ProjectAccess,
+        _lens: Lens,
+    ) -> Result<Option<Due>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn file_requested_review(
+        &self,
+        _project: &ProjectAccess,
+        _lens: Lens,
+        _requester: &Requester,
+        _request: &Request,
+        _now_ms: u64,
+    ) -> Result<Requested, SyncError> {
         Err(unavailable())
     }
 

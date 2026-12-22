@@ -30,6 +30,7 @@ fn the_tools_follow_the_workflow_order() {
             "add_note",
             "finish_task",
             "release_task",
+            "request_review",
             "list_changes",
             "create_milestone",
             "edit_milestone",
@@ -322,6 +323,7 @@ fn schemas_require_what_each_tool_needs() {
             ("add_note", json!(["claim_id", "note", "number"])),
             ("finish_task", json!(["claim_id", "number", "summary"])),
             ("release_task", json!(["claim_id", "number"])),
+            ("request_review", json!(["lens", "reason"])),
             ("list_changes", json!([])),
             ("create_milestone", json!(["title"])),
             ("edit_milestone", json!(["number"])),
@@ -359,7 +361,7 @@ fn schemas_require_what_each_tool_needs() {
             ),
         ]
     );
-    let close = Value::Object((*tools[15].input_schema).clone());
+    let close = Value::Object((*tools[16].input_schema).clone());
     assert!(
         close.to_string().contains("\"done\"") && close.to_string().contains("\"canceled\""),
         "{close}"
@@ -494,7 +496,7 @@ fn every_tool_takes_another_project_by_its_key() {
         .collect();
 
     // Assert
-    assert_eq!(projects.len(), 30);
+    assert_eq!(projects.len(), 31);
     for (tool, project) in tools.iter().zip(projects) {
         let project = project.cloned().unwrap_or_default();
         assert_eq!(project["type"], json!("string"), "{}", tool.name);
@@ -541,7 +543,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
         .collect();
 
     // Assert
-    assert_eq!(working.len(), 30);
+    assert_eq!(working.len(), 31);
     for (tool, argument) in working {
         let argument = argument.unwrap_or_default();
         assert_eq!(argument["type"], json!("string"), "{tool}");

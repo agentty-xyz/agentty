@@ -2,8 +2,9 @@ use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
 use ag_sync_types::review::{Commit, Lens};
 
 use super::{CLOSED_READ, EVENTS_READ, Input, brief};
+use crate::domain::account::Account;
 use crate::domain::event::Event;
-use crate::domain::review::Reviewed;
+use crate::domain::review::{Requester, Reviewed};
 use crate::domain::task::test_support::{open_task, unheld};
 use crate::domain::task::{TaskEntry, TaskStatus};
 
@@ -49,6 +50,7 @@ fn input<'a>(
     milestones: &'a [(u64, String)],
 ) -> Input<'a> {
     Input {
+        asked: None,
         closed,
         commits: &[],
         events,
@@ -59,6 +61,7 @@ fn input<'a>(
         }),
         lens: Lens::Security,
         milestones,
+        on_dependency_change: false,
         open,
         scope: "Advisories and secrets.",
     }
@@ -236,4 +239,33 @@ fn a_brief_never_exceeds_the_limit_of_a_task() {
     // Assert
     assert_eq!(text.chars().count(), 4_000);
     assert!(text.ends_with('…'));
+}
+
+#[test]
+fn a_review_asked_for_early_names_who_asked_and_why() {
+    // Arrange
+    let asked = Requester {
+        account: Account {
+            github_id: 7,
+            github_login: "hubot".to_owned(),
+        },
+        reason: "Added a TLS crate".to_owned(),
+    };
+    let mut review = input(&[], &[], &[], &[]);
+    review.asked = Some(&asked);
+
+    // Act
+    let plain = brief(&review);
+    review.on_dependency_change = true;
+    let triggered = brief(&review);
+
+    // Assert
+    let asking = "Review the project through the security lens. Advisories and secrets.\n\nAsked \
+                  for early by hubot: Added a TLS crate\n";
+    assert!(plain.starts_with(asking), "{plain}");
+    assert!(!plain.contains("triggered"), "{plain}");
+    assert!(
+        triggered.starts_with(&format!("{asking}triggered: dependency change\n\n")),
+        "{triggered}"
+    );
 }

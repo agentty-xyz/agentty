@@ -45,7 +45,9 @@ use crate::domain::notice::{
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Facts, Outcome, Request, Reviewed, Standing};
+use crate::domain::review::{
+    Due, Facts, Outcome, Request, Requested, Requester, Reviewed, Standing,
+};
 use crate::domain::roster::{self, RosterMember};
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -1206,7 +1208,7 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let current = ledger.review_schedule_of(lens).cloned();
-        let open_review = ledger.has_open_review(lens);
+        let open_review = ledger.open_review(lens).is_some();
         let home = current
             .as_ref()
             .and_then(|kept| ledger.milestone(kept.schedule.milestone));
@@ -1230,6 +1232,52 @@ impl Store for MemoryStore {
         ledger.keep_review_schedule(review::advance(&kept, now_ms));
 
         Ok(Outcome::Filed(Box::new(ledger.entry(number)?)))
+    }
+
+    async fn lens_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+    ) -> Result<Option<Due>, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+
+        Ok(ledger.review_schedule_of(lens).map(|kept| Due {
+            last: ledger.last_review(lens),
+            project: project.project.clone(),
+            schedule: kept.schedule.clone(),
+        }))
+    }
+
+    async fn file_requested_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        requester: &Requester,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Requested, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let current = ledger.review_schedule_of(lens).cloned();
+        let home = current
+            .as_ref()
+            .and_then(|kept| ledger.milestone(kept.schedule.milestone));
+        if let Some(open) = review::check_request(
+            lens,
+            current.as_ref().map(|kept| &kept.schedule),
+            ledger.open_review(lens),
+            home,
+        )? {
+            return Ok(open);
+        }
+        let kept = current.ok_or(Refusal::ProjectNotFound)?;
+        let task =
+            review::new_requested_task((&kept, project.project.owner), requester, request, now_ms)?;
+        let number = ledger.insert(task);
+        ledger.keep_review_schedule(review::advance(&kept, now_ms));
+
+        Ok(Requested::Filed(Box::new(ledger.entry(number)?)))
     }
 
     async fn submit_idea(
@@ -2005,6 +2053,7 @@ impl Store for MemoryStore {
                 }
                 Start::Create { milestone, wording } => {
                     let number = ledger.insert(NewTask {
+                        body: None,
                         follows_up: None,
                         kind: KindChange::default(),
                         links: Vec::new(),
@@ -2999,11 +3048,15 @@ impl Ledger {
             .collect()
     }
 
-    /// Returns whether a review of `lens` is open.
-    fn has_open_review(&self, lens: Lens) -> bool {
-        self.tasks.iter().any(|task| {
-            task.status == TaskStatus::Open && task.review.is_some_and(|review| review.lens == lens)
-        })
+    /// Returns the number of the open review of `lens`, if one is open.
+    fn open_review(&self, lens: Lens) -> Option<u64> {
+        self.tasks
+            .iter()
+            .find(|task| {
+                task.status == TaskStatus::Open
+                    && task.review.is_some_and(|review| review.lens == lens)
+            })
+            .map(|task| task.number)
     }
 
     /// Returns the project's review schedule of `lens`, if it keeps one.
@@ -3606,6 +3659,7 @@ impl Ledger {
     fn insert(&mut self, task: NewTask) -> u64 {
         let now_ms = task.staleness.now_ms;
         let session = task.event_session();
+        let body = task.event_body();
         let number = self.next_number();
         let forecast = task.draft.human_input.map(|forecast| forecast.at(now_ms));
         self.tasks.push(Task {
@@ -3640,7 +3694,7 @@ impl Ledger {
             EventKind::TaskCreated,
             &task.creator,
             session,
-            task.follows_up.map(task::follow_up_body),
+            body,
             now_ms,
         );
         if !task.links.is_empty() {

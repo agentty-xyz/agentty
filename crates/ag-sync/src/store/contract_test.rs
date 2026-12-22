@@ -299,6 +299,7 @@ macro_rules! scenarios {
             review_due_test::the_board_lens_files_no_task_and_a_disabled_schedule_is_never_due,
             review_due_test::a_review_whose_home_milestone_closed_files_no_task_and_moves_on,
             review_due_test::a_brief_outside_its_limits_is_refused_and_nothing_is_filed,
+            review_due_test::a_request_for_the_board_an_unscheduled_lens_or_a_closed_home_is_refused,
             review_due_test::a_review_keeps_its_kind_and_its_holder_hears_when_its_box_passed,
             review_record_test::finishing_a_review_stores_its_findings_by_severity_with_follow_ups_and_still_open,
             review_record_test::a_review_that_found_nothing_is_recorded_clean,
@@ -352,6 +353,8 @@ macro_rules! joinable_scenarios {
             repository_test::only_the_owner_changes_the_repositories,
             decision_test::only_the_owner_changes_the_decisions_and_every_member_lists_them,
             review_schedule_test::only_the_owner_changes_the_review_schedules_and_every_member_lists_them,
+            review_due_test::a_member_asks_for_a_review_and_it_is_filed_at_once_with_the_reason_in_its_event,
+            review_due_test::a_second_ask_names_the_open_review_and_a_stranger_finds_no_project,
             idea_decision_test::only_the_owner_decides_and_a_member_is_refused_before_anything_else,
         }
     };

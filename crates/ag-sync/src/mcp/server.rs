@@ -23,9 +23,9 @@ use super::tool::{
     EditMilestoneDependenciesArguments, EditRepositoriesArguments, FinishArguments,
     GetIdeaArguments, HumanInputArgument, KindArgument, LinkArgument, MilestoneArguments,
     MoveMilestoneArguments, NoteArguments, OutcomeArgument, RecordInputArguments, ReleaseArguments,
-    ReportWorkerArguments, ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments,
-    SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
-    UnblockArguments,
+    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
+    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument,
+    SubmitIdeaArguments, TaskArguments, UnblockArguments,
 };
 use super::{prompt, render, tool};
 use crate::domain::account::Account;
@@ -337,9 +337,9 @@ impl SyncMcp {
         listed
     }
 
-    /// Returns the reply of the repository tool `name`, or of `record_input`
-    /// or an idea tool, to `arguments` for `caller`, or `None` for an unknown
-    /// tool.
+    /// Returns the reply of the repository tool `name`, or of `record_input`,
+    /// `request_review`, or an idea tool, to `arguments` for `caller`, or
+    /// `None` for an unknown tool.
     async fn repository_reply_to(
         &self,
         caller: &McpCaller,
@@ -350,6 +350,12 @@ impl SyncMcp {
             tool::RECORD_INPUT => {
                 self.with(caller, name, arguments, |on, arguments| async move {
                     self.record_input(&on, arguments).await
+                })
+                .await
+            }
+            tool::REQUEST_REVIEW => {
+                self.with(caller, name, arguments, |on, arguments| async move {
+                    self.request_review(&on, arguments).await
                 })
                 .await
             }
@@ -1027,6 +1033,20 @@ impl SyncMcp {
         self.reply(
             unblocked.map(|(detail, changed)| render::unblocked(detail.task.number, changed)),
         )
+    }
+
+    async fn request_review(&self, caller: &On, arguments: RequestReviewArguments) -> Reply {
+        let requested = self
+            .service
+            .request_review(
+                &caller.project,
+                &arguments.lens,
+                &arguments.reason,
+                &caller.account,
+            )
+            .await;
+
+        self.reply(requested.map(|requested| render::review_requested(&requested)))
     }
 
     async fn record_input(&self, caller: &On, arguments: RecordInputArguments) -> Reply {

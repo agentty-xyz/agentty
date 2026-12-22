@@ -41,7 +41,7 @@ use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeK
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Embedded, Finished};
-use crate::domain::review::{Due, Facts, Outcome, Request, Standing};
+use crate::domain::review::{Due, Facts, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
 use crate::domain::secret::SecretHash;
@@ -1428,7 +1428,7 @@ impl Store for PostgresStore {
     ) -> Result<Outcome, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let current = ledger.review_schedule(lens).await?;
-        let open_review = ledger.has_open_review(lens).await?;
+        let open_review = ledger.open_review(lens).await?.is_some();
         let home = match &current {
             Some(kept) => ledger.find_milestone(kept.schedule.milestone).await?,
             None => None,
@@ -1460,6 +1460,60 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(Outcome::Filed(Box::new(entry)))
+    }
+
+    async fn lens_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+    ) -> Result<Option<Due>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let Some(kept) = record::review_schedule(&mut read, stored.id, lens).await? else {
+            return Ok(None);
+        };
+
+        Ok(Some(Due {
+            last: record::last_review(&mut read, stored.id, lens).await?,
+            project: project.project.clone(),
+            schedule: kept.schedule,
+        }))
+    }
+
+    async fn file_requested_review(
+        &self,
+        project: &ProjectAccess,
+        lens: Lens,
+        requester: &Requester,
+        request: &Request,
+        now_ms: u64,
+    ) -> Result<Requested, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let current = ledger.review_schedule(lens).await?;
+        let open_review = ledger.open_review(lens).await?;
+        let home = match &current {
+            Some(kept) => ledger.find_milestone(kept.schedule.milestone).await?,
+            None => None,
+        };
+        if let Some(open) = review::check_request(
+            lens,
+            current.as_ref().map(|kept| &kept.schedule),
+            open_review,
+            home.as_ref(),
+        )? {
+            return Ok(open);
+        }
+        let kept = current.ok_or(Refusal::ProjectNotFound)?;
+        let task =
+            review::new_requested_task((&kept, project.project.owner), requester, request, now_ms)?;
+        let number = ledger.insert_task(&task).await?;
+        ledger
+            .store_review_schedule(&review::advance(&kept, now_ms))
+            .await?;
+        let entry = ledger.entry(number).await?;
+        ledger.commit().await?;
+
+        Ok(Requested::Filed(Box::new(entry)))
     }
 
     async fn submit_idea(
@@ -2433,6 +2487,7 @@ impl Store for PostgresStore {
             }
             Start::Create { milestone, wording } => {
                 let task = NewTask {
+                    body: None,
                     follows_up: None,
                     kind: KindChange::default(),
                     links: Vec::new(),

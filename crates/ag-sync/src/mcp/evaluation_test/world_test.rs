@@ -5,10 +5,11 @@
 use std::sync::Arc;
 
 use ag_sync_types::human_input::Topic as ForecastTopic;
+use ag_sync_types::review::{Lens, ScheduleEdit};
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
 
-use crate::body::CreateProject;
+use crate::body::{CreateProject, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
@@ -602,6 +603,29 @@ impl World {
                 (topic, text),
                 &octocat(),
                 harness.clock.now_ms(),
+            )
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+
+        Ok(())
+    }
+
+    /// Schedules the review of `lens` in milestone 1, as the project's owner
+    /// does in its settings.
+    pub(super) async fn schedule_review(&self, lens: Lens) -> Result<(), String> {
+        let harness = &self.harness;
+        harness
+            .service
+            .set_review_schedule(
+                &harness.project,
+                lens.as_str(),
+                &SetReviewSchedule {
+                    actor: actor(),
+                    edit: ScheduleEdit {
+                        milestone: Some(1),
+                        ..ScheduleEdit::default()
+                    },
+                },
             )
             .await
             .map_err(|error| format!("{error:?}"))?;

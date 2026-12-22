@@ -33,6 +33,7 @@ pub fn seed(project: &Project, creator: &Account, staleness: Staleness) -> Resul
             .with_criteria(&planned.acceptance_criteria)?
             .with_human_input(Some(&Forecast::none()))?;
         seeded_tasks.push(NewTask {
+            body: None,
             claim: None,
             creator: creator.clone(),
             depends_on: Vec::new(),

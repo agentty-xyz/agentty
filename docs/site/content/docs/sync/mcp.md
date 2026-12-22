@@ -229,10 +229,11 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Filing Tasks
 
-| Tool           | Does                                                                                                                                                                                                                                                            |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_task`  | Files one task, bug, checkpoint, or [spike](@/docs/sync/model.md#sync-model-spikes) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
-| `create_tasks` | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                             |
+| Tool             | Does                                                                                                                                                                                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_task`    | Files one task, bug, checkpoint, or [spike](@/docs/sync/model.md#sync-model-spikes) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
+| `create_tasks`   | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                             |
+| `request_review` | Asks for the [review](@/docs/sync/reviews.md#sync-reviews-request) of a lens before its schedule files it, with a `reason`. It files nothing while a review of the lens is open, and names that review.                                                         |
 
 ### Holding and Finishing a Task
 
