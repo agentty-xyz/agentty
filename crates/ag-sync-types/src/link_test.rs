@@ -1,6 +1,6 @@
 use crate::link::{
-    Change, Invalid, Refused, check_result, clean, found_in, is_pull_request, new_links, plan,
-    pull_request,
+    Change, GitHubPullRequest, Invalid, Refused, check_result, clean, found_in,
+    github_pull_request, is_pull_request, new_links, plan, pull_request,
 };
 use crate::model::{TaskKind, TaskLink};
 
@@ -253,6 +253,96 @@ fn pull_requests_are_told_by_their_address() {
         // Assert
         assert_eq!(found, expected, "{target}");
     }
+}
+
+#[test]
+fn a_github_pull_request_is_read_from_every_form_of_its_address() {
+    // Arrange
+    let targets = [
+        PULL,
+        "http://github.com/acme/app/pull/12",
+        "https://GitHub.COM/acme/app/pull/12",
+        "https://github.com/acme/app/pull/12/",
+        "https://github.com/acme/app/pull/12/files",
+        "https://github.com/acme/app/pull/12/commits/0a1b2c",
+        "https://github.com/acme/app/pull/12?tab=files",
+        "https://github.com/acme/app/pull/12#discussion_r1",
+        "https://github.com/acme/app/pull/12/files?w=1#diff",
+    ];
+
+    for target in targets {
+        // Act
+        let read = github_pull_request(target);
+
+        // Assert
+        assert_eq!(
+            read,
+            Some(GitHubPullRequest {
+                number: 12,
+                repository: "acme/app".to_owned(),
+            }),
+            "{target}"
+        );
+        assert!(is_pull_request(target), "{target}");
+    }
+}
+
+#[test]
+fn an_address_that_is_no_github_pull_request_gives_none() {
+    // Arrange
+    let targets = [
+        "https://gitlab.com/group/sub/repo/-/merge_requests/42",
+        "https://gitlab.com/acme/app/pull/12",
+        "https://bitbucket.org/acme/app/pull-requests/3",
+        "https://github.example.com/acme/app/pull/12",
+        "https://github.com.example.com/acme/app/pull/12",
+        "https://www.github.com/acme/app/pull/12",
+        "https://github.com@example.com/acme/app/pull/12",
+        "https://github.com:8443/acme/app/pull/12",
+        "https://example.com/?u=github.com/acme/app/pull/12",
+        "ssh://github.com/acme/app/pull/12",
+        "github.com/acme/app/pull/12",
+        "https://github.com",
+        "https://github.com/acme",
+        "https://github.com/acme/app",
+        "https://github.com/acme/app/pull",
+        "https://github.com/acme/app/pull/",
+        "https://github.com/acme/app/pull/?12",
+        "https://github.com/acme/app/pull/+12",
+        "https://github.com/acme/app/pull/12a",
+        "https://github.com/acme/app/pull/99999999999999999999",
+        "https://github.com/acme/app/pulls/12",
+        "https://github.com/acme/app/issues/12",
+        "https://github.com/acme/pull/12",
+        "https://github.com/ac me/app/pull/12",
+        "https://github.com//app/pull/12",
+        "sync-links",
+        "",
+    ];
+
+    for target in targets {
+        // Act
+        let read = github_pull_request(target);
+
+        // Assert
+        assert_eq!(read, None, "{target}");
+    }
+}
+
+#[test]
+fn a_github_pull_request_is_compared_by_number_and_repository_in_any_case() {
+    // Arrange
+    let read = github_pull_request("https://github.com/Acme/App/pull/12").expect("a pull request");
+
+    // Act
+    let same = read.is("acme/app", 12);
+    let other_number = read.is("acme/app", 13);
+    let other_repository = read.is("acme/web", 12);
+
+    // Assert
+    assert!(same);
+    assert!(!other_number);
+    assert!(!other_repository);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! The rules of a task's links, which Sync's stores and its readers both decide
 //! by: whether a change of a task's links is allowed and what it changes, which
-//! link is a pull request, and whether a finish's result agrees with it.
+//! link is a pull request, which GitHub pull request an address names, and
+//! whether a finish's result agrees with it.
 //!
 //! A task keeps its links in order: by the change that added each, and
 //! inside one change by its place in the call. Adding a target the task has
@@ -8,7 +9,7 @@
 
 use crate::limit::{LINK_LABEL_MAX_CHARS, LINK_TARGET_MAX_CHARS, LINKS_MAX};
 use crate::model::{TaskKind, TaskLink};
-use crate::text;
+use crate::{repository, text};
 
 /// What an allowed change does to a task's links. Each list is in the
 /// order of the call and names a target once.
@@ -295,6 +296,50 @@ pub fn is_pull_request(target: &str) -> bool {
         };
 
         named && numbered(index + 1)
+    })
+}
+
+/// A pull request on GitHub, as [`github_pull_request`] reads it from an
+/// address.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitHubPullRequest {
+    /// Its number within the repository.
+    pub number: u64,
+    /// Its repository as `owner/name`, spelled as the address spells it.
+    pub repository: String,
+}
+
+impl GitHubPullRequest {
+    /// Returns whether this is pull request `number` of `repository`, whose
+    /// name is compared by [`repository::same`].
+    pub fn is(&self, repository: &str, number: u64) -> bool {
+        self.number == number && repository::same(&self.repository, repository)
+    }
+}
+
+/// Returns the GitHub pull request whose address `target` is: an `http://` or
+/// `https://` URL on `github.com`, in any case, whose path starts with
+/// `/owner/name/pull/12`. The rest of the path, a query, and a fragment are
+/// ignored, and any other target gives none.
+pub fn github_pull_request(target: &str) -> Option<GitHubPullRequest> {
+    let rest = target
+        .strip_prefix("https://")
+        .or_else(|| target.strip_prefix("http://"))?;
+    let mut segments = rest.split(['?', '#']).next()?.split('/');
+    let host = segments.next()?;
+    let repository = format!("{}/{}", segments.next()?, segments.next()?);
+    let (marker, number) = (segments.next()?, segments.next()?);
+    let named = host.eq_ignore_ascii_case(repository::GITHUB_HOST)
+        && repository::is_name(&repository)
+        && marker == "pull"
+        && number.bytes().all(|byte| byte.is_ascii_digit());
+    if !named {
+        return None;
+    }
+
+    Some(GitHubPullRequest {
+        number: number.parse().ok()?,
+        repository,
     })
 }
 

@@ -1,0 +1,229 @@
+//! What a closed pull request does to a task that links it: whether Sync
+//! finishes the task by itself, leaves a note on it, or does nothing.
+//!
+//! A finished task never reopens and nobody has checked its criteria then, so
+//! Sync finishes one only when nothing about it still asks for a person, and
+//! leaves a note in every other case.
+
+use ag_sync_types::human_input::{Kind, Level};
+use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskKind, TaskLink};
+use ag_sync_types::{link, person_input, repository};
+
+use crate::clock::rfc3339;
+use crate::domain::event::Event;
+use crate::domain::task::{Finish, Task, TaskStatus};
+
+/// A GitHub pull request that closed, merged or not, as its host reports it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClosedPullRequest {
+    /// When GitHub closed it, in Unix epoch milliseconds.
+    pub closed_at_ms: u64,
+    /// Whether its base is the repository's default branch.
+    pub into_default_branch: bool,
+    /// Whether it merged, rather than closed without merging.
+    pub merged: bool,
+    /// Its number within the repository.
+    pub number: u64,
+    /// The repository it was opened in, as `owner/name`. Only names are
+    /// compared, so an event that spells a renamed repository's new name does
+    /// not reach a task whose link or repository keeps the old one.
+    pub repository: String,
+}
+
+/// What a closed pull request does to a task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    /// Finish the task with its linked pull request as the result, its
+    /// criteria unconfirmed.
+    Finish(Finish),
+    /// Leave this note on the task, which changes nothing else.
+    Note(String),
+    /// Change nothing.
+    Nothing,
+}
+
+impl ClosedPullRequest {
+    /// Decides what the pull request does to `task`, whose links are `links`
+    /// and whose events so far are `events`.
+    ///
+    /// A closed task, one that does not link the pull request, and one that
+    /// already carries the same note or a note of this merge are left alone.
+    /// A merge finishes the task unless a rule stops it, and then the note
+    /// names the first one that does. A close without merging only notes.
+    pub fn decide(&self, task: &Task, links: &[TaskLink], events: &[Event]) -> Outcome {
+        let Some(linked) = links.iter().find(|link| self.is_at(&link.target)) else {
+            return Outcome::Nothing;
+        };
+        if task.status != TaskStatus::Open || self.noted_merge(events) {
+            return Outcome::Nothing;
+        }
+        if !self.merged {
+            return note_once(
+                format!(
+                    "Automatically noted: {} closed at {} without merging. The task stays open.",
+                    self.url(),
+                    rfc3339(self.closed_at_ms)
+                ),
+                events,
+            );
+        }
+        if let Some(reason) = self.obstacle(task) {
+            return Outcome::Note(format!(
+                "{}{}. The task stays open: {reason}.",
+                self.merged_note_start(),
+                rfc3339(self.closed_at_ms)
+            ));
+        }
+
+        Outcome::Finish(Finish {
+            nothing_needed: false,
+            criteria_met: None,
+            outcome: None,
+            review: None,
+            result_url: Some(linked.target.clone()),
+            summary: self.summary(task),
+        })
+    }
+
+    /// Returns whether `target` is the pull request's address.
+    fn is_at(&self, target: &str) -> bool {
+        link::github_pull_request(target)
+            .is_some_and(|pull_request| pull_request.is(&self.repository, self.number))
+    }
+
+    /// Returns the pull request's own address, which every body names, so
+    /// that a repeated event gives the same text however the task links it.
+    fn url(&self) -> String {
+        format!(
+            "https://github.com/{}/pull/{}",
+            self.repository, self.number
+        )
+    }
+
+    /// Returns how every note of this merge starts, up to its time.
+    fn merged_note_start(&self) -> String {
+        format!("Automatically noted: {} merged at ", self.url())
+    }
+
+    /// Returns whether `events` hold a note of this merge, whatever its
+    /// reason.
+    fn noted_merge(&self, events: &[Event]) -> bool {
+        let start = self.merged_note_start();
+
+        notes(events).any(|note| {
+            note.get(..start.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(&start))
+        })
+    }
+
+    /// Returns the first reason why the merge may not finish `task`, if any.
+    /// A task waiting on another one is no reason, as finishing one by hand
+    /// is not refused for it either.
+    fn obstacle(&self, task: &Task) -> Option<String> {
+        if !self.into_default_branch {
+            return Some("the pull request merged into a branch other than the default one".into());
+        }
+        if !task
+            .repository
+            .as_deref()
+            .is_some_and(|named| repository::same(named, &self.repository))
+        {
+            return Some("it does not name the pull request's repository as its own".into());
+        }
+        if task.blocked.is_some() {
+            return Some("it is blocked".into());
+        }
+        if !matches!(task.kind, TaskKind::Task | TaskKind::Bug) {
+            return Some(format!(
+                "a merge alone does not finish a {}",
+                task.kind.as_str()
+            ));
+        }
+
+        criteria_obstacle(&task.acceptance_criteria).or_else(|| forecast_obstacle(task))
+    }
+
+    /// Returns the summary the finished `task` keeps.
+    fn summary(&self, task: &Task) -> String {
+        let finished = format!(
+            "Automatically finished: {} merged at {}.",
+            self.url(),
+            rfc3339(self.closed_at_ms)
+        );
+        if task.acceptance_criteria.is_empty() {
+            return finished;
+        }
+
+        format!("{finished} No one confirmed the acceptance criteria.")
+    }
+}
+
+/// Returns why `criteria` keep a merge from finishing their task: the first
+/// one that names a person's confirmation or approval. Any other criterion
+/// allows it, and stays unconfirmed.
+fn criteria_obstacle(criteria: &[String]) -> Option<String> {
+    person_input::naming_a_person(criteria)
+        .first()
+        .map(|number| format!("acceptance criterion {number} needs a person"))
+}
+
+/// Returns why the forecast of a person's input keeps a merge from finishing
+/// `task`. Access and a manual action do so even when answered, since an
+/// answer does not prove that they happened.
+fn forecast_obstacle(task: &Task) -> Option<String> {
+    let forecast = task
+        .human_input
+        .as_ref()
+        .filter(|forecast| forecast.level != Level::None)?;
+    match forecast.kind {
+        Some(Kind::Decision | Kind::Approval)
+            if task
+                .human_input_recorded
+                .as_ref()
+                .is_some_and(|recorded| answers_forecast(recorded, forecast)) =>
+        {
+            None
+        }
+        Some(Kind::Access) => {
+            Some("it needs access from a person, which an answer does not prove was given".into())
+        }
+        Some(Kind::ManualAction) => {
+            Some("it needs a person's action, which an answer does not prove was done".into())
+        }
+        _ => Some("the input it needs from a person is not recorded".into()),
+    }
+}
+
+/// Returns whether `recorded` answers the question `forecast` asks now. A
+/// task keeps its answer when its forecast changes, so a person's answer
+/// counts only when it is no older than the forecast. A standing decision's
+/// carries the time the decision was set, and counts for every question of its
+/// topic and no other.
+fn answers_forecast(recorded: &HumanInputRecorded, forecast: &HumanInput) -> bool {
+    match recorded.topic {
+        Some(topic) => forecast.topic == Some(topic),
+        None => recorded.at_ms >= forecast.set_at_ms,
+    }
+}
+
+/// Returns the outcome that leaves `body`, or nothing when `events` hold that
+/// note, however it spells the repository's case.
+fn note_once(body: String, events: &[Event]) -> Outcome {
+    if notes(events).any(|note| note.eq_ignore_ascii_case(&body)) {
+        return Outcome::Nothing;
+    }
+
+    Outcome::Note(body)
+}
+
+/// Returns the text of each note among `events`.
+fn notes(events: &[Event]) -> impl Iterator<Item = &str> {
+    events
+        .iter()
+        .filter(|event| event.kind == EventKind::NoteAdded)
+        .filter_map(|event| event.body.as_deref())
+}
+
+#[cfg(test)]
+#[path = "pull_request_test.rs"]
+mod tests;

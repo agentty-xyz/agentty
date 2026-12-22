@@ -13,8 +13,9 @@ use crate::limit::{
     REPOSITORY_OWNER_MAX_CHARS,
 };
 
-/// The host whose remotes a start of work maps to a repository.
-const GITHUB_HOST: &str = "github.com";
+/// The host whose remotes a start of work maps to a repository, and whose pull
+/// requests [`crate::link::github_pull_request`] reads.
+pub(crate) const GITHUB_HOST: &str = "github.com";
 
 /// Returns `value`, trimmed, when it names a repository: an owner of 1 to
 /// [`REPOSITORY_OWNER_MAX_CHARS`] ASCII letters, digits, and `-`, not
@@ -38,7 +39,7 @@ pub fn check(field: &str, value: &str) -> Result<String, String> {
 }
 
 /// Returns whether `value` names a repository, as [`check`] describes.
-fn is_name(value: &str) -> bool {
+pub(crate) fn is_name(value: &str) -> bool {
     let Some((owner, name)) = value.split_once('/') else {
         return false;
     };
