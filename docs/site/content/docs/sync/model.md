@@ -34,6 +34,12 @@ for each listed repository (one task when the project lists none). Each task ask
 a "Work tracking" section to the repository's agent instructions, which the
 `setup_repository` [prompt](@/docs/sync/mcp.md#sync-mcp-prompts) does.
 
+A program that embeds Sync can let an agent create projects for its account, within two
+limits: the account owns fewer than 10<!--=AGENT_PROJECTS_OWNED_MAX--> projects and
+created fewer than 3<!--=AGENT_PROJECTS_PER_DAY--> that UTC day. Every project the
+account created that day counts, however it was created and whoever owns it now. These
+limits apply only to creation by an agent: an operator creates projects without them.
+
 The members are the people whose agents use the project. Every member does all of the
 project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
 canceling them included. Only the owner changes the project's repositories, sets its

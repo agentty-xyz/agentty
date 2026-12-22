@@ -75,7 +75,7 @@ use crate::entropy::Entropy;
 use crate::planner::{EveryProject, PlanningScope};
 use crate::store::{
     Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
-    Overview, PlannedTask, Releaser, ReviewFound, StatusLimits, Store, TaskView,
+    Overview, PlannedTask, Releaser, ReviewFound, Seed, StatusLimits, Store, TaskView,
 };
 use crate::{body, health, review_schedule};
 
@@ -958,14 +958,51 @@ impl SyncService {
         owner: u64,
         request: &CreateProject,
     ) -> Result<model::Project, SyncError> {
-        let creator = Account::from_actor(&request.actor)?;
-        let staleness = self.staleness();
-        let project = Project::new(owner, request, staleness.now_ms)?;
-        let seed = onboarding::seed(&project, &creator, staleness)?;
+        let (project, seed) = self.onboarded(owner, request)?;
         let created = self.store.create_project(project, seed).await?.to_api();
         self.embedding_wake.notify_one();
 
         Ok(created)
+    }
+
+    /// Creates the project `request` describes for the account of its
+    /// actor, which an agent acts for, as
+    /// [`create_project`](Self::create_project) does but within the limits
+    /// of what an agent creates: the account owns fewer than
+    /// [`AGENT_PROJECTS_OWNED_MAX`](ag_sync_types::limit::AGENT_PROJECTS_OWNED_MAX)
+    /// projects and created fewer than
+    /// [`AGENT_PROJECTS_PER_DAY`](ag_sync_types::limit::AGENT_PROJECTS_PER_DAY)
+    /// this UTC day, in any way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store,
+    /// `LimitReached` past a limit among them, or an internal failure of
+    /// the store.
+    pub async fn create_project_for_agent(
+        &self,
+        request: &CreateProject,
+    ) -> Result<model::Project, SyncError> {
+        let (project, seed) = self.onboarded(request.actor.github_id, request)?;
+        let created = self
+            .store
+            .create_project_in_quota(project, seed)
+            .await?
+            .to_api();
+        self.embedding_wake.notify_one();
+
+        Ok(created)
+    }
+
+    /// Returns the project `request` describes for the account `owner`,
+    /// created now, with its onboarding milestone and tasks.
+    fn onboarded(&self, owner: u64, request: &CreateProject) -> Result<(Project, Seed), SyncError> {
+        let creator = Account::from_actor(&request.actor)?;
+        let staleness = self.staleness();
+        let project = Project::new(owner, request, staleness.now_ms)?;
+        let seed = onboarding::seed(&project, &creator, staleness)?;
+
+        Ok((project, seed))
     }
 
     /// Returns the board of the project `project` names.

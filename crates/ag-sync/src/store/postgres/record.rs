@@ -37,14 +37,14 @@ use sqlx::{Decode, PgConnection, Postgres, Row, Type};
 
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
-use crate::domain::dependency;
 use crate::domain::event::Event;
 use crate::domain::milestone::Milestone;
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
-use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
+use crate::domain::{dependency, idea};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
 use crate::store::{Counts, DoneLife, FinishedSpike, MilestoneEntry, TIMING_EVENT_KINDS};
@@ -619,6 +619,34 @@ pub(crate) async fn insert_project(
     .await?;
 
     Ok(inserted.rows_affected() == 1)
+}
+
+/// Returns what the account `github_id` has when an agent creates a project
+/// for it at `at_ms`. The caller holds the account's lock, so no other
+/// creation by an agent for the account changes it before this one ends.
+pub(crate) async fn holdings(
+    connection: &mut PgConnection,
+    github_id: u64,
+    at_ms: u64,
+) -> Result<Holdings, SyncError> {
+    let (from_ms, to_ms) = idea::day_of(at_ms);
+    let row = sqlx::query(
+        "SELECT (SELECT count(*) FROM projects WHERE owner_github_id = $1) AS owned, (SELECT \
+         count(*) FROM projects WHERE created_by_github_id = $1 AND created_at_ms >= $2 AND \
+         created_at_ms < $3) AS created_that_day",
+    )
+    .bind(bound(github_id))
+    .bind(bound(from_ms))
+    .bind(bound(to_ms))
+    .fetch_one(connection)
+    .await?;
+    let created_that_day: i64 = column(&row, "created_that_day")?;
+    let owned: i64 = column(&row, "owned")?;
+
+    Ok(Holdings {
+        created_that_day: usize::try_from(created_that_day).unwrap_or(usize::MAX),
+        owned: usize::try_from(owned).unwrap_or(usize::MAX),
+    })
 }
 
 /// Returns task `number` of the project whose row is `project` with its

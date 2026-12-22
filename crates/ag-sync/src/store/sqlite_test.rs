@@ -9,18 +9,19 @@ use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
 
+use crate::domain::idea;
 use crate::domain::notice::{ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey};
-use crate::domain::project::{ProjectId, ProjectKey};
+use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery, Semantic};
 use crate::domain::secret::SecretHash;
 use crate::domain::token::{NewToken, Token};
 use crate::notice::NoticeOutcome;
 use crate::service::test_support::{PROJECT_KEY, STRANGER, octocat};
-use crate::store::Store;
 use crate::store::contract::review_record_test::{finish_review, hold, seed_review};
 use crate::store::contract::support_test::{
-    Joinable, Noticed, TestResult, at, claim, create_tasks, hold_first_task, key, new_task, seed,
+    Joinable, Noticed, OWNER, TestResult, at, claim, create_tasks, hold_first_task, key, new_task,
+    owned, project, seed,
 };
 use crate::store::contract::{
     acceptance_test, block_test, call_test, checkpoint_test, claim_test, claim_worker_test,
@@ -28,11 +29,12 @@ use crate::store::contract::{
     edit_test, embedding_test, follow_up_test, funnel_test, human_input_test, idea_decision_test,
     idea_planning_test, idea_test, invitation_test, joinable_scenarios, kind_test, leave_test,
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
-    noticed_scenarios, ownership_test, project_test, repository_test, review_due_test,
+    noticed_scenarios, ownership_test, project_test, quota_test, repository_test, review_due_test,
     review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, spike_test,
     stale_notice_test, status_test, task_test, token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
+use crate::store::{Seed, Store};
 
 /// A store over a file in a directory of its own, which lives as long as the
 /// fixture does.
@@ -166,6 +168,44 @@ async fn embed(store: &SqliteStore, number: u64, vector: &[f32]) -> TestResult {
         .find(|pending| pending.position.number == number)
         .ok_or_else(|| SyncError::Internal("the task is not waiting for a vector".into()))?;
     assert!(store.store_embedding(&pending, MODEL, vector).await?);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_quota_reads_the_projects_owned_and_those_created_that_day_alone() -> TestResult {
+    // Arrange: projects made for another owner around the edges of a day,
+    // and an old one the creator still owns.
+    let fixture = Fixture::open().await?;
+    let (from_ms, to_ms) = idea::day_of(at(0).now_ms);
+    for (name, owner, created_at_ms) in [
+        ("before", STRANGER, from_ms - 1),
+        ("first", STRANGER, from_ms),
+        ("last", STRANGER, to_ms - 1),
+        ("after", STRANGER, to_ms),
+        ("owned", OWNER, 0),
+        ("both", OWNER, from_ms),
+    ] {
+        let made = Project {
+            created_at_ms,
+            id: owned(name, owner)?.project,
+            ..project(name)?
+        };
+        fixture.store.create_project(made, Seed::default()).await?;
+    }
+    let mut connection = fixture
+        .store
+        .pool
+        .acquire()
+        .await
+        .map_err(SqliteError::from)?;
+
+    // Act
+    let mut keys = ledger::creator_keys(&mut connection, OWNER, (from_ms, to_ms)).await?;
+    keys.sort_unstable();
+
+    // Assert
+    assert_eq!(keys, ["both", "first", "last", "owned"]);
 
     Ok(())
 }

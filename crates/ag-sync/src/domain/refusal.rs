@@ -104,8 +104,9 @@ pub enum Refusal {
     AlwaysAsks(String),
     /// The account to invite is a member of the project already.
     AlreadyMember,
-    /// The project has as many members or pending invitations as it may;
-    /// the message says which.
+    /// The project or the account has as many of something as it may, such
+    /// as members, invitations, workers, or projects an agent creates; the
+    /// message says which.
     LimitReached(String),
     /// No pending invitation of the account has the identifier.
     InvitationNotFound,

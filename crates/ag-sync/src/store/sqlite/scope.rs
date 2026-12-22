@@ -7,7 +7,8 @@ use sqlx::{Sqlite, Transaction};
 
 use super::row::Cell;
 use super::{SqliteError, ledger};
-use crate::domain::project::ProjectAccess;
+use crate::domain::idea;
+use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::secret::SecretHash;
 use crate::store::memory::State;
 
@@ -27,6 +28,9 @@ pub(super) struct Scope {
 enum Projects {
     /// Every project.
     All,
+    /// The projects the account owns or created on the UTC day of the time,
+    /// and the one with the key.
+    Creation(u64, u64, String),
     /// The projects with an invitation of the account, and one more.
     Invited(u64, Option<String>),
     /// The project with the key.
@@ -51,6 +55,17 @@ impl Scope {
     /// Returns the scope of every project.
     pub(super) fn all() -> Self {
         Self::of(Projects::All)
+    }
+
+    /// Returns the scope of creating `project` within the quota of its
+    /// creator: the projects that account owns or created on the same UTC
+    /// day, and the project with the same key.
+    pub(super) fn creation(project: &Project) -> Self {
+        Self::of(Projects::Creation(
+            project.created_by,
+            project.created_at_ms,
+            project.id.key.as_str().to_owned(),
+        ))
     }
 
     /// Returns the scope of the projects with an invitation of `invitee`,
@@ -164,12 +179,15 @@ impl Scope {
         let connection = &mut **transaction;
         let mut keys = match &self.projects {
             Projects::All => ledger::all_keys(connection).await?,
+            Projects::Creation(creator, at_ms, _) => {
+                ledger::creator_keys(connection, *creator, idea::day_of(*at_ms)).await?
+            }
             Projects::Invited(invitee, _) => ledger::invitation_keys(connection, *invitee).await?,
             Projects::Key(key) => vec![key.clone()],
             Projects::Member(member) => ledger::member_keys(connection, *member).await?,
             Projects::None => Vec::new(),
         };
-        if let Projects::Invited(_, Some(key)) = &self.projects {
+        if let Projects::Creation(_, _, key) | Projects::Invited(_, Some(key)) = &self.projects {
             keys.push(key.clone());
         }
         keys.sort_unstable();

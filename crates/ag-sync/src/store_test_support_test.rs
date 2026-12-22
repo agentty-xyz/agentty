@@ -71,6 +71,14 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
+    async fn create_project_in_quota(
+        &self,
+        _project: Project,
+        _seed: Seed,
+    ) -> Result<Project, SyncError> {
+        Err(unavailable())
+    }
+
     async fn list_projects(
         &self,
         _owner: u64,
