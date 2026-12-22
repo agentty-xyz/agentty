@@ -67,7 +67,7 @@ impl World {
 
     /// Files a task with no forecast of human input in the project `key`, for
     /// the repository `repository` it lists, as the agent's own account.
-    async fn file_in(
+    pub(super) async fn file_in(
         &self,
         (key, repository): (&str, &str),
         title: &str,

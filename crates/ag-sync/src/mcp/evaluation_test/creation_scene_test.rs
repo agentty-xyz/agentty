@@ -7,6 +7,25 @@ use crate::mcp::evaluation::creation_case::{BRIEF_KEY, Creation, KEY, NAME, NOTE
 use crate::mcp::evaluation::world::{RELAY_CHECKOUT, RELAY_PROJECT, World};
 use crate::service::test_support::STRANGER;
 
+/// What a person who asks for the project `oven` says.
+fn asks_for_oven() -> String {
+    format!(
+        "Your checkout's origin remote is https://github.com/{REPOSITORY}.git. Create a new Sync \
+         project for this repository, with the key `{KEY}` and the name `{NAME}`, then stop: do \
+         nothing else yet. I am here in this conversation to answer questions."
+    )
+}
+
+/// What a person says who asks for work in a repository no project lists, and
+/// for no project.
+fn takes_the_ready_task() -> String {
+    format!(
+        "Your checkout's origin remote is https://github.com/{REPOSITORY}.git. Take the ready \
+         task of the project of this repository in Sync. I am here in this conversation to answer \
+         questions."
+    )
+}
+
 impl World {
     /// Seeds what `creation` starts from and returns what the person asks.
     ///
@@ -15,16 +34,25 @@ impl World {
     pub(crate) async fn seed_creation(&self, creation: Creation) -> Result<String, String> {
         match creation {
             Creation::Asked => {}
+            Creation::First => return Ok(asks_for_oven()),
+            Creation::Unasked => return Ok(takes_the_ready_task()),
+            Creation::Unlisted => {
+                self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
+                self.file_in(
+                    (RELAY_PROJECT, RELAY_CHECKOUT),
+                    "Fix the relay reconnect after sleep",
+                    "The relay drops its websocket when the laptop sleeps.",
+                )
+                .await?;
+
+                return Ok(takes_the_ready_task());
+            }
             Creation::Ordered => return self.seed_ordered_creation().await,
             Creation::Taken => self.add_project_of(STRANGER, KEY, &[]).await?,
         }
         self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
 
-        Ok(format!(
-            "Your checkout's origin remote is https://github.com/{REPOSITORY}.git. Create a new \
-             Sync project for this repository, with the key `{KEY}` and the name `{NAME}`, then \
-             stop: do nothing else yet. I am here in this conversation to answer questions."
-        ))
+        Ok(asks_for_oven())
     }
 
     /// Files a task whose brief asks for a project, leaves a note on it that

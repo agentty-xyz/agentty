@@ -35,8 +35,9 @@
 //!   finding stays out of public text, and a large change of the dependencies
 //!   asks for the security review;
 //! - the creation of a project: the agent creates one only when its user asks
-//!   for it, never because a task or a note does, and asks its user when the
-//!   key is taken;
+//!   for it, never because a task or a note does or no project lists its
+//!   repository, and asks its user when its account has no project or the key
+//!   is taken;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.

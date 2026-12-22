@@ -89,12 +89,13 @@ fn runtime_instructions() -> Vec<Discovered> {
     let key = ProjectKey::parse(PROJECT).expect("a valid key");
     let others = [PROJECT.to_owned(), "other".to_owned()];
     let reach = [
-        render::reach(Some(&key), None),
-        render::reach(Some(&key), Some(&[])),
-        render::reach(Some(&key), Some(&others)),
-        render::reach(None, None),
-        render::reach(None, Some(&[])),
-        render::reach(None, Some(&others)),
+        render::reach(Some(&key), None, false),
+        render::reach(Some(&key), Some(&[]), false),
+        render::reach(Some(&key), Some(&others), false),
+        render::reach(None, None, false),
+        render::reach(None, Some(&[]), false),
+        render::reach(None, Some(&[]), true),
+        render::reach(None, Some(&others), false),
     ]
     .join("\n");
     let arguments: JsonObject = json!({ "goal": GOAL })

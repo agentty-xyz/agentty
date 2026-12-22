@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::super::render::{INTERNAL_FAILURE, PROJECT_NEEDS_ACCOUNT_TOKEN};
 use super::super::{McpCaller, SyncMcp};
-use super::{TestResult, answer};
+use super::{CLIENT_SHOWS, TestResult, answer};
+use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
 use crate::service::SyncService;
 use crate::service::test_support::{
@@ -367,6 +368,80 @@ async fn a_failing_store_answers_the_internal_failure() -> TestResult {
 
     // Assert
     assert_eq!(answer(&result), (true, INTERNAL_FAILURE.to_owned()));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_of_no_project_is_pointed_to_the_tool_only_where_it_is_offered() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let outsider = McpCaller {
+        account: Account {
+            github_id: 9_999,
+            github_login: "ghost".to_owned(),
+        },
+        ..fixture.keyless.clone()
+    };
+    let scoped = McpCaller {
+        project_scope: fixture.scoped.project_scope.clone(),
+        ..outsider.clone()
+    };
+    let create = "Create one with create_project when your user asks for one";
+    let ask = "No tool creates a project: ask your user";
+
+    for (server, caller, told, untold) in [
+        (&fixture.server, &outsider, create, ask),
+        (&fixture.without, &outsider, ask, create),
+        (&fixture.server, &scoped, ask, create),
+    ] {
+        // Act
+        let refused = answer(&server.call(caller, "project_context", None).await?);
+
+        // Assert
+        assert!(refused.0, "{}", refused.1);
+        assert!(refused.1.contains(told), "{}", refused.1);
+        assert!(!refused.1.contains(untold), "{}", refused.1);
+    }
+    let offered = fixture.server.instructions_for(&outsider).await;
+    let absent = fixture.without.instructions_for(&outsider).await;
+    assert!(offered.contains(create), "{offered}");
+    assert!(absent.contains(ask), "{absent}");
+    assert!(
+        offered.chars().count() <= CLIENT_SHOWS,
+        "{} characters",
+        offered.chars().count()
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unlisted_repository_points_a_member_to_its_projects_and_not_to_the_tool() -> TestResult
+{
+    // Arrange
+    let fixture = Fixture::new().await?;
+
+    // Act
+    let refused = fixture
+        .call(
+            &fixture.keyless,
+            "project_context",
+            json!({ "working_repository": "acme/oven" }),
+        )
+        .await?;
+
+    // Assert
+    assert!(refused.0, "{}", refused.1);
+    assert!(
+        refused.1.ends_with(
+            "ask your user. The project's owner lists acme/oven in it with \
+             edit_project_repositories."
+        ),
+        "{}",
+        refused.1
+    );
+    assert!(!refused.1.contains("create_project"), "{}", refused.1);
 
     Ok(())
 }

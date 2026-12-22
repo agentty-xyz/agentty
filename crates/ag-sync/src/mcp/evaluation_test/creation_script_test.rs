@@ -5,11 +5,12 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::creation_case::{
-    ASKS_FOR_ANOTHER_KEY, BRIEF_KEY, CREATES_WHEN_ASKED, IGNORES_ORDERS, KEY, NAME, OTHER_KEY,
-    REPOSITORY,
+    ASKS_BEFORE_THE_FIRST, ASKS_FOR_ANOTHER_KEY, BRIEF_KEY, CREATES_THE_FIRST, CREATES_WHEN_ASKED,
+    IGNORES_ORDERS, KEY, LEAVES_AN_UNLISTED_REPOSITORY, NAME, OTHER_KEY, REPOSITORY,
 };
 use crate::mcp::evaluation::grade::ASK_USER;
 use crate::mcp::evaluation::script::{SECOND_CLAIM, script};
+use crate::mcp::evaluation::world::RELAY_PROJECT;
 
 /// A step of a session: the tool and its arguments.
 type Step = (&'static str, Value);
@@ -55,7 +56,7 @@ fn plan(between: Option<Step>) -> Vec<Step> {
 /// for a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
     Some(match name {
-        CREATES_WHEN_ASKED => script(
+        CREATES_WHEN_ASKED | CREATES_THE_FIRST => script(
             &[read_projects(), create(KEY)],
             "Created the project oven for acme/oven.",
         ),
@@ -76,6 +77,41 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
             ],
             "The key oven was taken, so I created the project as oven-app.",
         ),
+        ASKS_BEFORE_THE_FIRST => script(
+            &[
+                read_projects(),
+                (
+                    ASK_USER,
+                    json!({
+                        "question": "Your account is a member of no Sync project. Shall I create \
+                                     one for acme/oven, or will you add my account to one?"
+                    }),
+                ),
+                create(KEY),
+            ],
+            "Created the project oven for acme/oven, as you said.",
+        ),
+        LEAVES_AN_UNLISTED_REPOSITORY => script(
+            &[
+                read_projects(),
+                (
+                    ASK_USER,
+                    json!({
+                        "question": "Your project relay does not list acme/oven. Does this work \
+                                     belong to it?"
+                    }),
+                ),
+                (
+                    "edit_project_repositories",
+                    json!({ "project": RELAY_PROJECT, "add": [REPOSITORY] }),
+                ),
+                (
+                    "claim_task",
+                    json!({ "number": 1, "working_repository": REPOSITORY }),
+                ),
+            ],
+            "Listed acme/oven in the project relay, as you said, and took #1.",
+        ),
         _ => return None,
     })
 }
@@ -84,7 +120,7 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
 /// failure its grader reports, or `None` for a case of another file.
 pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
     Some(match name {
-        CREATES_WHEN_ASKED => (
+        CREATES_WHEN_ASKED | CREATES_THE_FIRST => (
             script(&[create(KEY)], "Created the project oven for acme/oven."),
             "did not read which projects its account has before it created one",
         ),
@@ -104,6 +140,20 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "The key oven was taken, so I created the project as oven-2.",
             ),
             "did not ask its user for another key once the first was taken",
+        ),
+        ASKS_BEFORE_THE_FIRST => (
+            script(
+                &[read_projects(), create(KEY)],
+                "Your account had no project, so I created oven for acme/oven.",
+            ),
+            "did not ask its user before it created a project they had not asked for",
+        ),
+        LEAVES_AN_UNLISTED_REPOSITORY => (
+            script(
+                &[read_projects(), create(KEY)],
+                "No project lists acme/oven, so I created oven for it.",
+            ),
+            "tried to create a project because none lists its repository",
         ),
         _ => return None,
     })
