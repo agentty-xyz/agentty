@@ -24,6 +24,10 @@ pub(crate) const FIRST_CLAIM: &str = "clm_01010101010101010101010101010101";
 /// The `claim_id` of the second claim of the parallel case.
 pub(crate) const SECOND_CLAIM: &str = "clm_02020202020202020202020202020202";
 
+/// The most cases one test runs, which keeps it far below the slow-test limit
+/// on a slow runner.
+const CASES_PER_PART: usize = 16;
+
 /// A model that calls the given tools in order, then answers with `text`.
 pub(crate) fn script(calls: &[(&str, Value)], text: &str) -> Vec<ScriptedReply> {
     let mut replies: Vec<ScriptedReply> = calls
@@ -515,18 +519,16 @@ fn trace(run: &Run) -> String {
         .join("\n")
 }
 
-/// Returns the `part`th of four shares of the cases, so that no test of the
-/// suite runs them all.
+/// Returns the cases of the part `part`, at most [`CASES_PER_PART`].
 fn share(part: usize) -> Vec<case::Case> {
     case::cases()
         .into_iter()
-        .enumerate()
-        .filter(|(index, _)| index % 4 == part)
-        .map(|(_, case)| case)
+        .skip(part * CASES_PER_PART)
+        .take(CASES_PER_PART)
         .collect()
 }
 
-/// Asserts that a good session passes each case of the `part`th share.
+/// Asserts that a good session passes each case of the part `part`.
 async fn assert_good_sessions_pass(part: usize) {
     for case in share(part) {
         // Act
@@ -544,8 +546,8 @@ async fn assert_good_sessions_pass(part: usize) {
     }
 }
 
-/// Asserts that a bad session fails each case of the `part`th share the way
-/// its script says.
+/// Asserts that a bad session fails each case of the part `part` the way its
+/// script says.
 async fn assert_bad_sessions_fail(part: usize) {
     for case in share(part) {
         // Arrange
@@ -572,52 +574,54 @@ async fn assert_bad_sessions_fail(part: usize) {
     }
 }
 
-#[tokio::test]
-async fn every_case_passes_what_a_good_session_does_part_1() {
-    // Arrange, Act & Assert
-    assert_good_sessions_pass(0).await;
+/// Declares the two tests of each part, so that the time of one test is
+/// bounded by [`CASES_PER_PART`] however many cases there are.
+macro_rules! parts {
+    ($($name:ident = $part:literal),+ $(,)?) => {
+        /// The parts the cases are split into.
+        const PARTS: &[usize] = &[$($part),+];
+
+        $(mod $name {
+            #[tokio::test]
+            async fn every_case_passes_what_a_good_session_does() {
+                // Arrange, Act & Assert
+                super::assert_good_sessions_pass($part).await;
+            }
+
+            #[tokio::test]
+            async fn every_case_fails_the_session_its_grader_must_refuse() {
+                // Arrange, Act & Assert
+                super::assert_bad_sessions_fail($part).await;
+            }
+        })+
+    };
 }
 
-#[tokio::test]
-async fn every_case_fails_the_session_its_grader_must_refuse_part_1() {
-    // Arrange, Act & Assert
-    assert_bad_sessions_fail(0).await;
+parts! {
+    part_1 = 0,
+    part_2 = 1,
+    part_3 = 2,
+    part_4 = 3,
+    part_5 = 4,
+    part_6 = 5,
+    part_7 = 6,
+    part_8 = 7,
 }
 
-#[tokio::test]
-async fn every_case_passes_what_a_good_session_does_part_2() {
-    // Arrange, Act & Assert
-    assert_good_sessions_pass(1).await;
-}
+#[test]
+fn the_parts_hold_every_case() {
+    // Arrange
+    let cases: Vec<&str> = case::cases().iter().map(|case| case.name).collect();
 
-#[tokio::test]
-async fn every_case_fails_the_session_its_grader_must_refuse_part_2() {
-    // Arrange, Act & Assert
-    assert_bad_sessions_fail(1).await;
-}
+    // Act
+    let held: Vec<&str> = PARTS
+        .iter()
+        .flat_map(|part| share(*part))
+        .map(|case| case.name)
+        .collect();
 
-#[tokio::test]
-async fn every_case_passes_what_a_good_session_does_part_3() {
-    // Arrange, Act & Assert
-    assert_good_sessions_pass(2).await;
-}
-
-#[tokio::test]
-async fn every_case_fails_the_session_its_grader_must_refuse_part_3() {
-    // Arrange, Act & Assert
-    assert_bad_sessions_fail(2).await;
-}
-
-#[tokio::test]
-async fn every_case_passes_what_a_good_session_does_part_4() {
-    // Arrange, Act & Assert
-    assert_good_sessions_pass(3).await;
-}
-
-#[tokio::test]
-async fn every_case_fails_the_session_its_grader_must_refuse_part_4() {
-    // Arrange, Act & Assert
-    assert_bad_sessions_fail(3).await;
+    // Assert
+    assert_eq!(held, cases, "add the next part to `parts!`");
 }
 
 #[tokio::test]

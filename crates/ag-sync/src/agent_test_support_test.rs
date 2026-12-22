@@ -4,7 +4,12 @@
 //! The loop offers the tools of a session, runs each call the model makes, and
 //! sends the answer back until the model answers in text. The graded cases run
 //! it against a scripted server, so no model and no key is involved.
+//!
+//! Only the first request of a session carries the tools. The scripted server
+//! has no use for them, and writing and reading the schemas of every tool
+//! again on each turn would take most of the time of a graded case.
 
+use std::mem::take;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -87,7 +92,7 @@ impl Agent {
         tools: &[Arc<dyn ToolHandler>],
         schema: Option<&Value>,
     ) -> Finished {
-        let offered: Vec<Value> = tools
+        let mut offered: Vec<Value> = tools
             .iter()
             .map(|tool| {
                 let definition = tool.definition();
@@ -116,7 +121,7 @@ impl Agent {
                 };
             }
             turns += 1;
-            let reply = match self.ask(&messages, &offered, schema).await {
+            let reply = match self.ask(&messages, &take(&mut offered), schema).await {
                 Ok(mut reply) => {
                     reply["role"] = json!("assistant");
                     reply
@@ -147,14 +152,18 @@ impl Agent {
         }
     }
 
-    /// Sends the conversation and returns the model's message.
+    /// Sends the conversation, with the `tools` it offers when there are any,
+    /// and returns the model's message.
     async fn ask(
         &self,
         messages: &[Value],
         tools: &[Value],
         schema: Option<&Value>,
     ) -> Result<Value, String> {
-        let mut request = json!({ "model": MODEL, "messages": messages, "tools": tools });
+        let mut request = json!({ "model": MODEL, "messages": messages });
+        if !tools.is_empty() {
+            request["tools"] = json!(tools);
+        }
         if let Some(schema) = schema {
             request["response_format"] = json!({
                 "type": "json_schema",
