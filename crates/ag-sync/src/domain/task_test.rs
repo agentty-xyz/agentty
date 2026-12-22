@@ -1120,6 +1120,40 @@ fn a_claim_held_until_a_future_time_is_not_stale_and_is_stale_again_once_it_pass
 }
 
 #[test]
+fn a_claim_turns_stale_at_the_later_of_the_end_of_its_quiet_and_its_held_until_date() {
+    // Arrange
+    let hold = |held_until_ms| {
+        held_until(held(open_task(1, "Waits"), octocat(), 1_000), 0)
+            .hold
+            .map(|hold| Hold {
+                held_until_ms,
+                ..hold
+            })
+            .expect("a held task has a hold")
+    };
+    let quiet_ends = 1_000 + STALE_AFTER_MS + 1;
+    let saturated = Hold {
+        last_activity_at_ms: u64::MAX,
+        ..hold(None)
+    };
+
+    // Act
+    let by_quiet = now().stale_at_ms(&hold(None));
+    let by_date = now().stale_at_ms(&hold(Some(quiet_ends + 5)));
+    let date_passed = now().stale_at_ms(&hold(Some(1)));
+    let at_the_end = now().stale_at_ms(&saturated);
+    let quiet_since = [None, Some(1), Some(quiet_ends)].map(|until| hold(until).quiet_since_ms());
+
+    // Assert
+    assert_eq!(by_quiet, quiet_ends);
+    assert_eq!(by_date, quiet_ends + 5);
+    assert_eq!(date_passed, quiet_ends);
+    assert_eq!(at_the_end, u64::MAX);
+    // The later of the last activity and the date.
+    assert_eq!(quiet_since, [1_000, 1_000, quiet_ends]);
+}
+
+#[test]
 fn held_claims_leave_the_stale_list_and_join_the_active_one() {
     // Arrange
     let quiet_since = TEST_NOW_MS - STALE_AFTER_MS - 1;

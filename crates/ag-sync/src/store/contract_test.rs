@@ -74,6 +74,8 @@ pub(crate) mod roadmap_test;
 pub(crate) mod roster_test;
 #[path = "contract_test/spike_test.rs"]
 pub(crate) mod spike_test;
+#[path = "contract_test/stale_notice_test.rs"]
+pub(crate) mod stale_notice_test;
 #[path = "contract_test/status_test.rs"]
 pub(crate) mod status_test;
 #[path = "contract_test/support_test.rs"]
@@ -384,6 +386,13 @@ macro_rules! noticed_scenarios {
             notice_test::simultaneous_inserts_of_one_notice_insert_it_once,
             notice_test::project_heads_answer_each_projects_latest_event_by_key,
             notice_test::a_joining_member_changes_the_projects_head,
+            stale_notice_test::a_second_insert_for_one_claim_activity_and_kind_changes_nothing,
+            stale_notice_test::the_reminder_new_activity_and_another_task_are_new_notices,
+            stale_notice_test::due_stale_notices_list_the_pending_ones_that_are_due_by_time_across_projects,
+            stale_notice_test::a_stale_notice_is_rescheduled_and_finished_as_the_notifier_decides,
+            stale_notice_test::a_missing_or_ended_stale_notice_is_not_changed_by_finishing_or_rescheduling,
+            stale_notice_test::a_stale_notice_needs_a_task_of_the_project_and_a_member_asking,
+            stale_notice_test::simultaneous_inserts_of_one_stale_notice_insert_it_once,
             closure_test::the_last_open_task_to_finish_closes_its_milestone_as_done_in_the_same_step,
             closure_test::the_last_open_task_to_be_canceled_closes_its_milestone_as_canceled_unless_one_is_done,
             closure_test::a_milestone_with_an_open_task_or_none_never_closes_by_itself_and_a_manual_close_works,

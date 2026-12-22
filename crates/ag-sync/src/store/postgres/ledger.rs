@@ -29,7 +29,7 @@ use crate::domain::dependency::Cost;
 use crate::domain::event::Subject;
 use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, Milestone, MilestoneText};
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey};
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
@@ -293,6 +293,78 @@ impl Ledger {
         .bind(self.project)
         .bind(notice.key.milestone.cast_signed())
         .bind(notice.key.closed_at_ms.cast_signed())
+        .bind(notice.status.as_str())
+        .bind(notice.outcome.map(notice::outcome_name))
+        .bind(notice.attempts.cast_signed())
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.updated_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(())
+    }
+
+    /// Inserts the pending stale-claim notice `notice` unless its key has a
+    /// row, and returns whether it did.
+    pub(crate) async fn insert_stale_notice(
+        &mut self,
+        notice: &Notice<StaleKey>,
+    ) -> Result<bool, SyncError> {
+        let done = sqlx::query(
+            "INSERT INTO stale_claim_notices (project_id, task_number, quiet_since_ms, reminder, \
+             status, attempts, due_at_ms, created_at_ms, updated_at_ms) VALUES ($1, $2, $3, $4, \
+             'pending', 0, $5, $6, $6) ON CONFLICT (project_id, task_number, quiet_since_ms, \
+             reminder) DO NOTHING",
+        )
+        .bind(self.project)
+        .bind(notice.key.task.cast_signed())
+        .bind(notice.key.quiet_since_ms.cast_signed())
+        .bind(notice.key.reminder)
+        .bind(notice.due_at_ms.cast_signed())
+        .bind(notice.created_at_ms.cast_signed())
+        .execute(&mut *self.transaction)
+        .await?;
+
+        Ok(done.rows_affected() == 1)
+    }
+
+    /// Returns the stale-claim notice `key`, locking its row `FOR UPDATE`, if
+    /// the project has it.
+    pub(crate) async fn find_stale_notice(
+        &mut self,
+        key: StaleKey,
+    ) -> Result<Option<Notice<StaleKey>>, SyncError> {
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            record::stale_columns!(),
+            " FROM stale_claim_notices n WHERE n.project_id = $1 AND n.task_number = $2 AND \
+             n.quiet_since_ms = $3 AND n.reminder = $4 FOR UPDATE"
+        ))
+        .bind(self.project)
+        .bind(bound(key.task))
+        .bind(bound(key.quiet_since_ms))
+        .bind(key.reminder)
+        .fetch_optional(&mut *self.transaction)
+        .await?;
+
+        row.as_ref().map(record::stale_of).transpose()
+    }
+
+    /// Stores what `notice` changed: its status, outcome, attempts, due
+    /// time, and update time.
+    pub(crate) async fn store_stale_notice(
+        &mut self,
+        notice: &Notice<StaleKey>,
+    ) -> Result<(), SyncError> {
+        sqlx::query(
+            "UPDATE stale_claim_notices SET status = $5, outcome = $6, attempts = $7, due_at_ms = \
+             $8, updated_at_ms = $9 WHERE project_id = $1 AND task_number = $2 AND quiet_since_ms \
+             = $3 AND reminder = $4",
+        )
+        .bind(self.project)
+        .bind(notice.key.task.cast_signed())
+        .bind(notice.key.quiet_since_ms.cast_signed())
+        .bind(notice.key.reminder)
         .bind(notice.status.as_str())
         .bind(notice.outcome.map(notice::outcome_name))
         .bind(notice.attempts.cast_signed())

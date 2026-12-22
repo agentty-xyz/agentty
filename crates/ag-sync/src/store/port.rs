@@ -30,7 +30,9 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
-use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{
+    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Filed, Finished};
@@ -2139,6 +2141,70 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
         key: ClosureKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Records the stale-claim notice `key` of the project as pending and due
+    /// at `due_at_ms`, inserted at `now_ms`, unless the project already has
+    /// one for the task, quiet, and kind, and returns whether it
+    /// did. A second insert of one key changes nothing, whatever the notice
+    /// has become since, so a claim is told of at most once and reminded of
+    /// at most once. Runs under the project's lock and appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `TaskNotFound` for a task the
+    /// project lacks.
+    async fn insert_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` pending stale-claim notices of every project
+    /// that are due at `now_ms`, the earliest `due_at_ms` first, then by
+    /// project key, task number, start of the quiet, and the first notice
+    /// before the reminder, each with its project. Like [`Store::due_notices`],
+    /// it is the notifier's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn due_stale_notices(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<StaleKey>>, SyncError>;
+
+    /// Ends the pending stale-claim notice `key` of the project at `now_ms`
+    /// as `ending` decides, as [`Store::finish_notice`] does a question
+    /// notice.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn finish_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Keeps the pending stale-claim notice `key` of the project pending
+    /// after a failed attempt at `now_ms`, due again at `due_at_ms`, as
+    /// [`Store::reschedule_notice`] does a question notice.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn reschedule_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;

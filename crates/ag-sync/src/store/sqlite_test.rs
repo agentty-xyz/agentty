@@ -9,12 +9,13 @@ use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
 
-use crate::domain::notice::{ClosureKey, Notice, NoticeKey};
+use crate::domain::notice::{ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey};
 use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::search::{Scope, SearchQuery, Semantic};
 use crate::domain::secret::SecretHash;
 use crate::domain::token::{NewToken, Token};
+use crate::notice::NoticeOutcome;
 use crate::service::test_support::{PROJECT_KEY, STRANGER, octocat};
 use crate::store::Store;
 use crate::store::contract::review_record_test::{finish_review, hold, seed_review};
@@ -29,7 +30,7 @@ use crate::store::contract::{
     link_test, member_test, milestone_dependency_test, milestone_test, notice_test,
     noticed_scenarios, ownership_test, project_test, repository_test, review_due_test,
     review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, spike_test,
-    status_test, task_test, token_test, work_test, work_time_test, worker_test,
+    stale_notice_test, status_test, task_test, token_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 
@@ -128,6 +129,17 @@ impl Noticed for SqliteStore {
 
         Ok(ledger.and_then(|ledger| ledger.closures.get(&key).copied()))
     }
+
+    async fn stale_notice(
+        &self,
+        project: &ProjectId,
+        key: StaleKey,
+    ) -> TestResult<Option<Notice<StaleKey>>> {
+        let mut connection = self.pool.acquire().await.map_err(SqliteError::from)?;
+        let ledger = ledger::load(&mut connection, project.key.as_str()).await?;
+
+        Ok(ledger.and_then(|ledger| ledger.stale_notices.get(&key).copied()))
+    }
 }
 
 noticed_scenarios!(on_sqlite);
@@ -215,7 +227,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
 
     Ok(())
 }
@@ -256,7 +268,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -343,7 +355,7 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
     assert_eq!(after.entry.task.review, None);
 
     Ok(())
@@ -383,7 +395,7 @@ async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_recor
     // Assert
     assert_eq!(after, before);
     assert_eq!(records, Vec::new());
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
 
     Ok(())
 }
@@ -430,6 +442,75 @@ async fn a_file_written_before_block_waits_reads_its_blocks_as_outside_waits_and
     );
     assert_eq!(entry.hold.map(|hold| hold.held_until_ms), Some(None));
     assert_eq!(notices, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_stale_claim_notice_migration_applies_to_a_file_that_holds_rows_and_notices_survive_a_reopen()
+-> TestResult {
+    // Arrange: a populated file in the state before the migration, which has
+    // no table for stale-claim notices and no record of the migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Kept"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "DROP TABLE stale_claim_notice",
+        "DELETE FROM _sqlx_migrations WHERE description = 'stale claim notice'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+    let reopened = SqliteStore::open(&path).await?;
+    let first = StaleKey {
+        task: 1,
+        quiet_since_ms: 40,
+        reminder: false,
+    };
+    let reminder = StaleKey {
+        reminder: true,
+        ..first
+    };
+    reopened
+        .insert_stale_notice(&key()?, first, 700, 100)
+        .await?;
+    reopened
+        .insert_stale_notice(&key()?, reminder, 900, 100)
+        .await?;
+    reopened
+        .finish_stale_notice(
+            &key()?,
+            first,
+            NoticeEnding::Answered(NoticeOutcome::OptedOut),
+            800,
+        )
+        .await?;
+    reopened.pool.close().await;
+
+    // Act
+    let again = SqliteStore::open(&path).await?;
+    let after = again.task(&key()?, 1, None).await?;
+    let migrations: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+        .fetch_one(&again.pool)
+        .await
+        .map_err(SqliteError::from)?;
+    let ended = again.stale_notice(&key()?.project, first).await?;
+    let waiting = again.stale_notice(&key()?.project, reminder).await?;
+
+    // Assert
+    assert_eq!(after, before);
+    assert_eq!(migrations, 12);
+    assert_eq!(
+        ended.map(|notice| (notice.status, notice.outcome, notice.attempts)),
+        Some((NoticeStatus::Skipped, Some(NoticeOutcome::OptedOut), 1))
+    );
+    assert_eq!(waiting, Some(Notice::new(reminder, 900, 100)));
 
     Ok(())
 }
@@ -499,7 +580,7 @@ async fn a_file_written_before_creators_is_migrated_and_each_project_starts_with
         project.map(|project| (project.id.owner, project.created_by)),
         Some((STRANGER, STRANGER))
     );
-    assert_eq!(migrations, 11);
+    assert_eq!(migrations, 12);
 
     Ok(())
 }

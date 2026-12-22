@@ -32,7 +32,9 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
-use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{
+    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
@@ -1218,6 +1220,64 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             reschedule_closure(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn insert_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            insert_stale_notice(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn due_stale_notices(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<StaleKey>>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            due_stale_notices(now_ms, limit)
+        )
+    }
+
+    async fn finish_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            finish_stale_notice(project, key, ending, now_ms)
+        )
+    }
+
+    async fn reschedule_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            reschedule_stale_notice(project, key, due_at_ms, now_ms)
         )
     }
 

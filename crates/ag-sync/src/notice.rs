@@ -1,7 +1,8 @@
 //! The bodies of the notices Sync sends and what their delivery came to: a
 //! question notice tells who must answer that an unanswered forecast is about
-//! to stop the work, and a milestone-closed notice tells a project's owner
-//! that Sync closed a milestone because its last open task closed. Each
+//! to stop the work, a milestone-closed notice tells a project's owner
+//! that Sync closed a milestone because its last open task closed, and a
+//! stale-claim notice tells an account that a claim it holds went stale. Each
 //! carries the project, what it is about, and an identifier that a delivery
 //! can send under once.
 
@@ -17,7 +18,8 @@ pub struct NoticeProject {
     pub name: String,
 }
 
-/// The task whose forecast is the question.
+/// The task a notice is about: the one whose forecast is the question, or
+/// whose claim went stale.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NoticeTask {
     /// The task's number.
@@ -98,6 +100,34 @@ pub struct MilestoneClosedNotice {
     pub owner_github_id: u64,
     /// The project.
     pub project: NoticeProject,
+}
+
+/// A claim that went stale: who holds it, which task it is, and how long it
+/// has been quiet. It is sent to the holder alone, once when the claim turns
+/// stale and once more as a reminder if it is still held and stale after a
+/// longer interval. A claim that has activity and goes stale again is sent
+/// its own notices.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StaleClaimNotice {
+    /// When the claim was taken, in Unix epoch milliseconds.
+    pub claimed_at_ms: u64,
+    /// The GitHub identifier of the account that holds the claim, who is
+    /// told.
+    pub holder_github_id: u64,
+    /// When the claim was taken or last noted on, in Unix epoch
+    /// milliseconds: the moment its quiet began.
+    pub last_activity_at_ms: u64,
+    /// The notice's identifier, unique per task, quiet of its claim, and
+    /// notice; a delivery that sends under it sends nothing twice.
+    pub notice_id: String,
+    /// The project.
+    pub project: NoticeProject,
+    /// Whether this is the reminder that follows the first notice.
+    pub reminder: bool,
+    /// How long a claim may be quiet before it is stale, in milliseconds.
+    pub stale_after_ms: u64,
+    /// The task whose claim is stale.
+    pub task: NoticeTask,
 }
 
 /// What a delivery did with a notice. Each ends it, and none is retried.

@@ -131,6 +131,15 @@ impl Hold {
             held_until_ms: self.held_until_ms,
         }
     }
+
+    /// Returns since when the claim has been quiet, in Unix epoch
+    /// milliseconds: its last activity, or the time its holder marked it held
+    /// until, whichever is later. A mark whose date passed before the last
+    /// activity thus changes nothing.
+    pub fn quiet_since_ms(&self) -> u64 {
+        self.last_activity_at_ms
+            .max(self.held_until_ms.unwrap_or(0))
+    }
 }
 
 /// The current time and the stale threshold, which together decide whether
@@ -149,11 +158,18 @@ impl Staleness {
     /// goes stale as usual once that time passes. A task's time box does not
     /// depend on it.
     pub fn is_stale(self, hold: &Hold) -> bool {
-        if hold.held_until_ms.is_some_and(|until| until > self.now_ms) {
-            return false;
-        }
+        self.now_ms >= self.stale_at_ms(hold)
+    }
 
-        self.now_ms.saturating_sub(hold.last_activity_at_ms) > self.stale_after_ms
+    /// Returns the first moment, in Unix epoch milliseconds, at which `hold`
+    /// reads as stale if nothing touches it first: the end of the quiet that
+    /// exceeds the threshold, or the time its holder marked it held until,
+    /// whichever is later. [`Staleness::is_stale`] is true from then on.
+    pub fn stale_at_ms(self, hold: &Hold) -> u64 {
+        hold.last_activity_at_ms
+            .saturating_add(self.stale_after_ms)
+            .saturating_add(1)
+            .max(hold.held_until_ms.unwrap_or(0))
     }
 }
 

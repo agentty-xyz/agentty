@@ -4,7 +4,7 @@ use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
 
 use super::{
     Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
-    status_name, task_row, tasks, token, worker,
+    stale_notices, status_name, task_row, tasks, token, worker,
 };
 use crate::domain::task::test_support::open_task;
 use crate::store::sqlite::SqliteError;
@@ -117,7 +117,6 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .int(0)
         .opt_text(None)
         .text("lost")]);
-
     // Assert
     assert!(is_malformed(&bad_key));
     assert!(is_malformed(&bad_invitation));
@@ -128,6 +127,35 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
     assert!(is_malformed(&bad_notice_status));
     assert!(is_malformed(&bad_closure_outcome));
     assert!(is_malformed(&bad_closure_status));
+}
+
+#[test]
+fn a_stale_claim_notice_row_with_a_value_the_domain_refuses_is_malformed() {
+    // Act
+    let bad_stale_outcome = stale_notices(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .flag(false)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(Some("lost"))
+        .text("sent")]);
+    let bad_stale_status = stale_notices(&[Row::new()
+        .text("acme")
+        .int(1)
+        .int(1)
+        .flag(true)
+        .int(0)
+        .int(0)
+        .int(0)
+        .opt_text(None)
+        .text("lost")]);
+
+    // Assert
+    assert!(is_malformed(&bad_stale_outcome));
+    assert!(is_malformed(&bad_stale_status));
 }
 
 #[test]

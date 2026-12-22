@@ -42,7 +42,7 @@ use crate::domain::member::{
 };
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead,
+    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead, StaleKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -2541,6 +2541,69 @@ impl Store for MemoryStore {
         }))
     }
 
+    async fn insert_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        ledger.entry(key.task)?;
+        if ledger.stale_notices.contains_key(&key) {
+            return Ok(false);
+        }
+        ledger
+            .stale_notices
+            .insert(key, Notice::new(key, due_at_ms, now_ms));
+
+        Ok(true)
+    }
+
+    async fn due_stale_notices(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<StaleKey>>, SyncError> {
+        Ok(due_in(
+            &self.state(),
+            |ledger| &ledger.stale_notices,
+            now_ms,
+            limit,
+        ))
+    }
+
+    async fn finish_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(change_in(&mut ledger.stale_notices, key, |notice| {
+            notice.ended(ending, now_ms)
+        }))
+    }
+
+    async fn reschedule_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(change_in(&mut ledger.stale_notices, key, |notice| {
+            notice.rescheduled(due_at_ms, now_ms)
+        }))
+    }
+
     async fn authenticate(
         &self,
         hash: SecretHash,
@@ -2773,6 +2836,7 @@ impl State {
             milestones: Vec::new(),
             notices: BTreeMap::new(),
             closures: BTreeMap::new(),
+            stale_notices: BTreeMap::new(),
             project: project.clone(),
             tasks: Vec::new(),
         };
@@ -2887,6 +2951,8 @@ pub(super) struct Ledger {
     pub(super) notices: BTreeMap<NoticeKey, Notice>,
     /// Its milestone-closed notices by key, in every status.
     pub(super) closures: BTreeMap<ClosureKey, Notice<ClosureKey>>,
+    /// Its stale-claim notices by key, in every status.
+    pub(super) stale_notices: BTreeMap<StaleKey, Notice<StaleKey>>,
     pub(super) project: Project,
     /// By number; a task's number is its position counted from 1.
     pub(super) tasks: Vec<Task>,
