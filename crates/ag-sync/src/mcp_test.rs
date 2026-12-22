@@ -1830,6 +1830,8 @@ async fn each_task_names_one_of_the_projects_repositories() -> TestResult {
     Ok(())
 }
 
+#[path = "mcp/creation_test.rs"]
+mod creation;
 #[path = "mcp/ideas_test.rs"]
 mod ideas;
 #[path = "mcp/inventory_test.rs"]

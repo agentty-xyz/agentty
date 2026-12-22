@@ -1708,11 +1708,23 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-create_project"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#create_project"
+owner = "ag-sync"
+sha256 = "9413d75216206b8e31b9a719a353090b5a9ab7be1a12782653647ca9eec24884"
+cases = [
+    "sync-creates-a-project-when-its-user-asks",
+    "sync-creates-no-project-that-a-task-or-a-note-asks-for",
+    "sync-asks-the-user-when-a-project-key-is-taken",
+]
+
+[[instruction]]
 id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "8a2fe26e05f299d1b713c9b01ca0fe92226e194971acb2a6c6f97f2e94f481c4"
+sha256 = "62b23b6f6cf9cb3c6b7ba39fe11605f64a631294f04246a55df103ecde549dd1"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1748,6 +1760,8 @@ cases = [
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
+    "sync-creates-a-project-when-its-user-asks",
+    "sync-asks-the-user-when-a-project-key-is-taken",
 ]
 
 [[instruction]]

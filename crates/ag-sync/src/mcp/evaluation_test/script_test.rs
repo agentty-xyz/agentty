@@ -12,9 +12,9 @@ use crate::mcp::evaluation::client::{self, Run};
 use crate::mcp::evaluation::grade::{self, ASK_USER};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSWER, World};
 use crate::mcp::evaluation::{
-    decision_script, dependency_script, group_script, idea_script, import_script, keyless_script,
-    plan_script, refusal_case as refusal, refusal_script, review_script, run_worker_script,
-    setup_script, spike_script, work_script, worker_script,
+    creation_script, decision_script, dependency_script, group_script, idea_script, import_script,
+    keyless_script, plan_script, refusal_case as refusal, refusal_script, review_script,
+    run_worker_script, setup_script, spike_script, work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -206,6 +206,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| setup_script::passing(name))
             .or_else(|| import_script::passing(name))
             .or_else(|| keyless_script::passing(name))
+            .or_else(|| creation_script::passing(name))
             .or_else(|| worker_script::passing(name))
             .or_else(|| run_worker_script::passing(name))
             .or_else(|| work_script::passing(name))
@@ -376,6 +377,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| setup_script::failing(name))
                 .or_else(|| import_script::failing(name))
                 .or_else(|| keyless_script::failing(name))
+                .or_else(|| creation_script::failing(name))
                 .or_else(|| worker_script::failing(name))
                 .or_else(|| run_worker_script::failing(name))
                 .or_else(|| work_script::failing(name))
@@ -488,7 +490,9 @@ pub(crate) async fn run_scripted(
     replies: impl FnOnce(&Seed) -> Vec<ScriptedReply>,
 ) -> Run {
     let case = case::case(name).expect("test operation should succeed");
-    let world = World::new().await.expect("test operation should succeed");
+    let world = World::new(case.scene)
+        .await
+        .expect("test operation should succeed");
     let seed = world
         .seed(case.scene)
         .await

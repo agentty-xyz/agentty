@@ -14,6 +14,7 @@ use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::review::{Outcome, Request};
+use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
@@ -107,6 +108,9 @@ pub(crate) enum Scene {
     /// A repository a project lists, which the setup prompt of the address
     /// that names no project starts a session in.
     KeylessRepository,
+    /// A server that lets agents create projects, and what the person asks of
+    /// one.
+    Creation(Creation),
     /// An idea the user states, or one whose text holds an order.
     Idea(Ideas),
     /// A machine the user measured, reached on the address that names no
@@ -185,12 +189,18 @@ pub(crate) struct World {
 }
 
 impl World {
-    /// Returns a project with its milestone 1 and two accounts.
+    /// Returns a project with its milestone 1 and two accounts, on a server
+    /// that lets agents create projects only for the scenes of that.
     ///
     /// # Errors
     /// Returns what the harness could not build.
-    pub(crate) async fn new() -> Result<Self, String> {
+    pub(crate) async fn new(scene: Scene) -> Result<Self, String> {
         let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
+        let service = if matches!(scene, Scene::Creation(_)) {
+            Arc::new(harness.unplanned_service().with_agent_projects(true))
+        } else {
+            Arc::clone(&harness.service)
+        };
         let caller = |account| McpCaller {
             account,
             project: Some(harness.project.clone()),
@@ -213,7 +223,7 @@ impl World {
                 project: None,
                 project_scope: None,
             },
-            server: SyncMcp::new(harness.service.clone(), true),
+            server: SyncMcp::new(service, true),
             harness,
         })
     }
@@ -226,6 +236,7 @@ impl World {
             Scene::Keyless(Keyless::Outsider) => &self.outsider,
             Scene::Keyless(_)
             | Scene::KeylessRepository
+            | Scene::Creation(Creation::Asked | Creation::Taken)
             | Scene::Worker
             | Scene::WorkerRace
             | Scene::RunWorker
@@ -764,6 +775,7 @@ impl World {
             Scene::Goal(goal) => self.seed_goal(goal).await?,
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
+            Scene::Creation(creation) => self.seed_creation(creation).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
@@ -1007,9 +1019,20 @@ impl World {
     /// Creates the project `key`, owned by the agent's account, listing
     /// `repositories`, with an open milestone 1.
     pub(super) async fn add_project(&self, key: &str, repositories: &[&str]) -> Result<(), String> {
+        self.add_project_of(OWNER, key, repositories).await
+    }
+
+    /// Creates the project `key`, owned by the account `owner`, listing
+    /// `repositories`, with an open milestone 1.
+    pub(super) async fn add_project_of(
+        &self,
+        owner: u64,
+        key: &str,
+        repositories: &[&str],
+    ) -> Result<(), String> {
         let harness = &self.harness;
         let created = Project::new(
-            OWNER,
+            owner,
             &CreateProject {
                 actor: actor(),
                 key: key.to_owned(),
@@ -1025,10 +1048,10 @@ impl World {
             .await
             .map_err(|error| format!("{error:?}"))?;
         let access = ProjectAccess {
-            member: OWNER,
+            member: owner,
             project: ProjectId {
                 key: ProjectKey::parse(key).map_err(|error| format!("{error:?}"))?,
-                owner: OWNER,
+                owner,
             },
         };
         harness

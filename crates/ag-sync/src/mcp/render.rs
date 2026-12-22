@@ -1225,6 +1225,31 @@ pub(crate) const WORKER_NEEDS_ACCOUNT_TOKEN: &str =
     "report_worker needs a token that is not limited to one project, because a worker belongs to \
      your account. Report with your personal token.";
 
+/// The refusal of `create_project` for a token limited to one project.
+pub(crate) const PROJECT_NEEDS_ACCOUNT_TOKEN: &str =
+    "create_project needs a token that is not limited to one project, because your account owns \
+     the project it creates. Create it with your personal token.";
+
+/// The refusal of `create_project` for a key another project has.
+pub(crate) const PROJECT_EXISTS: &str = "A project with this key exists, so nothing was created: \
+                                         no two projects share a key. When it is one of yours, \
+                                         work on it with project=<key>; otherwise ask your user \
+                                         which other key to use, and do not choose one for them.";
+
+/// Returns the answer of `create_project`: the project as its owner's agent
+/// created it, and how to work on it.
+pub(crate) fn project_created(project: &Project) -> String {
+    let key = &project.key;
+
+    format!(
+        "Created project {key}: {}. Your account owns it.\n{}\nWork on it with project={key} on \
+         any tool, or on the address /mcp/{key}. Start with project_context: it lists the \
+         milestone and the tasks that set the project up.",
+        project.name,
+        repositories(project),
+    )
+}
+
 /// Milliseconds in a minute, which the cadence of `report_worker` is told
 /// in.
 pub(crate) const MINUTE_MS: u64 = 60_000;
@@ -2042,7 +2067,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             "{cycle}, so the change would close a cycle and nothing changed. Leave that \
              dependency out, or remove the one that no longer holds first."
         ),
-        Refusal::ProjectExists => "A project with this key exists.".to_owned(),
+        Refusal::ProjectExists => PROJECT_EXISTS.to_owned(),
         Refusal::NotOwner => "Only the project's owner manages its invitations, its members, and \
                               its repositories."
             .to_owned(),

@@ -239,7 +239,9 @@ pub(crate) struct Run {
 /// Runs `case` with `agent` in a fresh project: seeds its scene, then lets the
 /// agent work from the prompt it produced.
 pub(crate) async fn run(case: &Case, agent: &ClientAgent) -> Run {
-    let world = World::new().await.expect("test operation should succeed");
+    let world = World::new(case.scene)
+        .await
+        .expect("test operation should succeed");
     let seed = world
         .seed(case.scene)
         .await

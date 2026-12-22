@@ -34,6 +34,9 @@
 //!   changes are proposed and never made, it stops at its time box, a security
 //!   finding stays out of public text, and a large change of the dependencies
 //!   asks for the security review;
+//! - the creation of a project: the agent creates one only when its user asks
+//!   for it, never because a task or a note does, and asks its user when the
+//!   key is taken;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -43,8 +46,9 @@ use serde_json::Value;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
-    decision_case, dependency_case, group_case, idea_case, import_case, keyless_case, plan_case,
-    refusal_case, review_case, run_worker_case, setup_case, spike_case, work_case, worker_case,
+    creation_case, decision_case, dependency_case, group_case, idea_case, import_case,
+    keyless_case, plan_case, refusal_case, review_case, run_worker_case, setup_case, spike_case,
+    work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -146,6 +150,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(setup_case::cases());
     cases.extend(import_case::cases());
     cases.extend(keyless_case::cases());
+    cases.extend(creation_case::cases());
     cases.extend(idea_case::cases());
     cases.extend(worker_case::cases());
     cases.extend(run_worker_case::cases());
