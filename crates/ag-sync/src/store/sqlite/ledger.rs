@@ -392,6 +392,28 @@ pub(super) async fn all_keys(
     named(&PROJECT.select(connection, None).await?)
 }
 
+/// Returns the key of every project the account `github_id` owns or created
+/// in `day`, which starts at its first time and ends before its second.
+///
+/// # Errors
+///
+/// Returns an error when the database fails or a row is malformed.
+pub(super) async fn creator_keys(
+    connection: &mut SqliteConnection,
+    github_id: u64,
+    (from_ms, to_ms): (u64, u64),
+) -> Result<Vec<String>, SqliteError> {
+    Ok(sqlx::query_scalar(
+        "SELECT key FROM project WHERE owner = ?1 UNION SELECT key FROM project WHERE created_by \
+         = ?1 AND created_at_ms >= ?2 AND created_at_ms < ?3",
+    )
+    .bind(github_id.cast_signed())
+    .bind(from_ms.cast_signed())
+    .bind(to_ms.cast_signed())
+    .fetch_all(connection)
+    .await?)
+}
+
 /// Returns the key of every project the account `member` is a member of.
 ///
 /// # Errors

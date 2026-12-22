@@ -287,6 +287,55 @@ async fn create_project_seeds_onboarding_milestone_and_tasks() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_agent_creates_onboarded_projects_for_its_account_up_to_the_days_limit() -> TestResult {
+    // Arrange: the account owns the harness's own project, which the
+    // administrator created.
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let request = |key: &str| CreateProject {
+        actor: Actor {
+            github_id: OWNER,
+            github_login: "octocat".to_owned(),
+        },
+        key: key.to_owned(),
+        name: "Docs".to_owned(),
+        repositories: vec!["acme/docs".to_owned()],
+    };
+
+    // Act
+    let created = service.create_project_for_agent(&request("docs")).await?;
+    let taken = service.create_project_for_agent(&request("docs")).await;
+    let invalid_key = service.create_project_for_agent(&request("Docs")).await;
+    service.create_project_for_agent(&request("site")).await?;
+    service.create_project_for_agent(&request("blog")).await?;
+    let limited = service.create_project_for_agent(&request("more")).await;
+    let plain = service.create_project(OWNER, &request("more")).await;
+    let board = service.board(&own("docs")?).await?;
+
+    // Assert
+    assert_eq!(created.key, "docs");
+    assert_eq!(created.repositories, ["acme/docs"]);
+    assert_eq!(board.milestones[0].milestone.title, "Sync onboarding");
+    assert_eq!(board.unclaimed.len(), 1);
+    assert!(matches!(
+        taken,
+        Err(SyncError::Refused(Refusal::ProjectExists))
+    ));
+    assert!(matches!(
+        invalid_key,
+        Err(SyncError::Refused(Refusal::Invalid(message))) if message.starts_with("key must be")
+    ));
+    assert!(matches!(
+        limited,
+        Err(SyncError::Refused(Refusal::LimitReached(message)))
+            if message.starts_with("This account created 3 projects today")
+    ));
+    assert!(plain.is_ok(), "{plain:?}");
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_board_groups_tasks_by_state_and_shows_the_latest_events() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;

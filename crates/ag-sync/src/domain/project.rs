@@ -2,12 +2,15 @@
 //! only, and named in URLs by a key that never changes and that no other
 //! project has.
 
-use ag_sync_types::limit::{PROJECT_KEY_MAX_CHARS, PROJECT_NAME_MAX_CHARS};
+use ag_sync_types::limit::{
+    AGENT_PROJECTS_OWNED_MAX, AGENT_PROJECTS_PER_DAY, PROJECT_KEY_MAX_CHARS, PROJECT_NAME_MAX_CHARS,
+};
 use ag_sync_types::model;
 
 use crate::body::CreateProject;
+use crate::clock::rfc3339;
 use crate::domain::refusal::Refusal;
-use crate::domain::{repository, text};
+use crate::domain::{idea, repository, text};
 
 /// A valid project key: 1 to 63 characters of `a-z`, `0-9`, `.`, `_`, and
 /// `-`, starting with a letter or digit.
@@ -119,6 +122,50 @@ impl Project {
                 .collect(),
         }
     }
+}
+
+/// What an account has when an agent creates a project for it, which
+/// [`check_quota`] decides on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Holdings {
+    /// How many projects it created on the UTC day of the creation, in any
+    /// way and whoever owns them now.
+    pub created_that_day: usize,
+    /// How many projects it owns, whoever created them.
+    pub owned: usize,
+}
+
+/// Decides whether an agent may create a project at `at_ms` for an account
+/// that has `holdings`.
+///
+/// # Errors
+///
+/// Refuses with `LimitReached` when the account owns
+/// [`AGENT_PROJECTS_OWNED_MAX`] projects, and then when it created
+/// [`AGENT_PROJECTS_PER_DAY`] that UTC day, which says when the day ends.
+pub fn check_quota(holdings: Holdings, at_ms: u64) -> Result<(), Refusal> {
+    let Holdings {
+        created_that_day,
+        owned,
+    } = holdings;
+    if owned >= AGENT_PROJECTS_OWNED_MAX {
+        return Err(Refusal::LimitReached(format!(
+            "This account owns {owned} projects, and an agent creates one only for an account \
+             that owns fewer than {AGENT_PROJECTS_OWNED_MAX}"
+        )));
+    }
+    if created_that_day >= AGENT_PROJECTS_PER_DAY {
+        let (_, ends_at_ms) = idea::day_of(at_ms);
+
+        return Err(Refusal::LimitReached(format!(
+            "This account created {created_that_day} projects today, and an agent creates one \
+             only for an account that created fewer than {AGENT_PROJECTS_PER_DAY} in the UTC day. \
+             The next day starts at {}",
+            rfc3339(ends_at_ms)
+        )));
+    }
+
+    Ok(())
 }
 
 /// Returns the projects of `projects` whose repositories list `repository`,

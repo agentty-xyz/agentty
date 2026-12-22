@@ -1,7 +1,8 @@
 use ag_sync_types::model;
 
 use crate::body::CreateProject;
-use crate::domain::project::{Project, ProjectKey, listing};
+use crate::domain::activity::DAY_MS;
+use crate::domain::project::{Holdings, Project, ProjectKey, check_quota, listing};
 use crate::domain::refusal::Refusal;
 use crate::service::test_support::actor;
 
@@ -109,6 +110,44 @@ fn projects_name_the_field_outside_its_limits() {
             matches!(&project, Err(Refusal::Invalid(message)) if message.starts_with(expected)),
             "{project:?}"
         );
+    }
+}
+
+#[test]
+fn an_agent_creates_projects_below_both_limits_and_a_refusal_names_the_one_reached() {
+    // Arrange
+    let holdings = |owned, created_that_day| Holdings {
+        created_that_day,
+        owned,
+    };
+    let owns = |owned: usize| {
+        Err(Refusal::LimitReached(format!(
+            "This account owns {owned} projects, and an agent creates one only for an account \
+             that owns fewer than 10"
+        )))
+    };
+    let created = |created: usize| {
+        Err(Refusal::LimitReached(format!(
+            "This account created {created} projects today, and an agent creates one only for an \
+             account that created fewer than 3 in the UTC day. The next day starts at \
+             1970-01-02T00:00:00Z"
+        )))
+    };
+    let cases = [
+        (holdings(0, 0), Ok(())),
+        (holdings(9, 2), Ok(())),
+        (holdings(10, 0), owns(10)),
+        (holdings(12, 5), owns(12)),
+        (holdings(9, 3), created(3)),
+        (holdings(0, 4), created(4)),
+    ];
+
+    for (holdings, expected) in cases {
+        // Act
+        let decided = check_quota(holdings, DAY_MS - 1);
+
+        // Assert
+        assert_eq!(decided, expected, "{holdings:?}");
     }
 }
 

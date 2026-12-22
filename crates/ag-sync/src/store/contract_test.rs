@@ -60,6 +60,8 @@ pub(crate) mod notice_test;
 pub(crate) mod ownership_test;
 #[path = "contract_test/project_test.rs"]
 pub(crate) mod project_test;
+#[path = "contract_test/quota_test.rs"]
+pub(crate) mod quota_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
 #[path = "contract_test/review_due_test.rs"]
@@ -239,6 +241,11 @@ macro_rules! scenarios {
             project_test::changes_answer_the_events_after_a_seq_up_to_a_limit,
             project_test::search_ranks_matched_words_then_title_words_then_newer_within_its_scope,
             project_test::search_does_not_count_the_words_the_projects_open_titles_share,
+            quota_test::the_eleventh_owned_project_is_refused_until_one_is_handed_away,
+            quota_test::the_fourth_creation_of_a_utc_day_is_refused_until_the_next_day,
+            quota_test::creations_outside_the_quota_count_that_day_and_handing_them_away_resets_nothing,
+            quota_test::a_taken_key_is_refused_before_a_limit_and_a_plain_creation_passes_both,
+            quota_test::simultaneous_creations_by_one_account_keep_to_both_limits,
             status_test::a_status_counts_the_project_and_each_milestone,
             status_test::a_status_answers_stale_active_and_done_tasks_within_its_limits,
             status_test::a_status_reads_only_its_own_project,

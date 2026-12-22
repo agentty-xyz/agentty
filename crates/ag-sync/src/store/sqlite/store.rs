@@ -143,6 +143,19 @@ impl Store for SqliteStore {
         )
     }
 
+    async fn create_project_in_quota(
+        &self,
+        project: Project,
+        seed: Seed,
+    ) -> Result<Project, SyncError> {
+        delegate!(
+            self,
+            Scope::creation(&project),
+            Mode::Write,
+            create_project_in_quota(project, seed)
+        )
+    }
+
     async fn list_projects(
         &self,
         member: u64,

@@ -35,6 +35,14 @@ pub const WORK_REPOSITORY_MIN_CHARS: usize = 3;
 /// is an empty segment, so the form carries no credential and no scheme.
 pub const WORK_REPOSITORY_PUNCTUATION: &str = "._-~:/";
 
+/// Most projects an account may own for an agent to create another for it.
+/// Projects cannot be deleted, so an agent never fills an account with them.
+pub const AGENT_PROJECTS_OWNED_MAX: usize = 10;
+
+/// Most projects an account may have created in a UTC day, by an agent or
+/// in any other way, for an agent to create another for it that day.
+pub const AGENT_PROJECTS_PER_DAY: usize = 3;
+
 /// Most open milestones the project list answers of each project.
 pub const PROJECT_LIST_OPEN_MILESTONES: usize = 10;
 

@@ -777,6 +777,23 @@ pub trait Store: Send + Sync {
     /// key, since no two projects share one, creating nothing.
     async fn create_project(&self, project: Project, seed: Seed) -> Result<Project, SyncError>;
 
+    /// Creates `project` as [`create_project`](Self::create_project) does
+    /// when what its creator has allows an agent to create one more, as
+    /// [`check_quota`](crate::domain::project::check_quota) decides on the
+    /// day the project is created. The count and the creation are one step,
+    /// so simultaneous calls for one creator never pass a limit together.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectExists` as
+    /// [`create_project`](Self::create_project) does, and then with
+    /// `LimitReached`, creating nothing.
+    async fn create_project_in_quota(
+        &self,
+        project: Project,
+        seed: Seed,
+    ) -> Result<Project, SyncError>;
+
     /// Returns every project the account `member` is a member of, whoever
     /// owns it, by key and then owner, with its task counts by the state
     /// derived at `staleness` and its open milestones.

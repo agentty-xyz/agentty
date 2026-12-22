@@ -53,7 +53,7 @@ use crate::domain::task::{
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, idea, repository, review, roadmap};
+use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
@@ -206,15 +206,14 @@ impl PostgresStore {
 
         Ok(changed.is_some())
     }
-}
 
-#[async_trait]
-impl Store for PostgresStore {
-    async fn create_project(&self, project: Project, mut seed: Seed) -> Result<Project, SyncError> {
-        let mut transaction = self.pool.begin().await?;
-        if !record::insert_project(&mut transaction, &project).await? {
-            return Err(Refusal::ProjectExists.into());
-        }
+    /// Files what `seed` holds in `project`, which `transaction` inserted,
+    /// commits it, and returns the project.
+    async fn seed_project(
+        transaction: Transaction<'static, Postgres>,
+        project: Project,
+        mut seed: Seed,
+    ) -> Result<Project, SyncError> {
         let access = ProjectAccess {
             member: project.id.owner,
             project: project.id.clone(),
@@ -235,6 +234,35 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(project)
+    }
+}
+
+#[async_trait]
+impl Store for PostgresStore {
+    async fn create_project(&self, project: Project, seed: Seed) -> Result<Project, SyncError> {
+        let mut transaction = self.pool.begin().await?;
+        if !record::insert_project(&mut transaction, &project).await? {
+            return Err(Refusal::ProjectExists.into());
+        }
+
+        Self::seed_project(transaction, project, seed).await
+    }
+
+    async fn create_project_in_quota(
+        &self,
+        project: Project,
+        seed: Seed,
+    ) -> Result<Project, SyncError> {
+        let mut transaction = self.pool.begin().await?;
+        invitation::lock_account(&mut transaction, project.created_by).await?;
+        let holdings =
+            record::holdings(&mut transaction, project.created_by, project.created_at_ms).await?;
+        if !record::insert_project(&mut transaction, &project).await? {
+            return Err(Refusal::ProjectExists.into());
+        }
+        project::check_quota(holdings, project.created_at_ms)?;
+
+        Self::seed_project(transaction, project, seed).await
     }
 
     async fn list_projects(

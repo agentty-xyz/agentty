@@ -44,7 +44,7 @@ use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
     ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, NoticeStatus, ProjectHead, StaleKey,
 };
-use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
 use crate::domain::review::{
@@ -60,7 +60,7 @@ use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, guard, idea, repository, review, roadmap};
+use crate::domain::{checkpoint, decision, guard, idea, project, repository, review, roadmap};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
@@ -102,6 +102,22 @@ impl MemoryStore {
 impl Store for MemoryStore {
     async fn create_project(&self, project: Project, seed: Seed) -> Result<Project, SyncError> {
         self.state().insert(project.clone(), seed)?;
+
+        Ok(project)
+    }
+
+    async fn create_project_in_quota(
+        &self,
+        project: Project,
+        seed: Seed,
+    ) -> Result<Project, SyncError> {
+        let mut state = self.state();
+        if state.named(&project.id.key).is_some() {
+            return Err(Refusal::ProjectExists.into());
+        }
+        let holdings = state.holdings(project.created_by, project.created_at_ms);
+        project::check_quota(holdings, project.created_at_ms)?;
+        state.insert(project.clone(), seed)?;
 
         Ok(project)
     }
@@ -2851,6 +2867,25 @@ impl State {
         self.projects.insert(project.id, ledger);
 
         Ok(())
+    }
+
+    /// Returns what the account `github_id` has when an agent creates a
+    /// project for it at `at_ms`.
+    fn holdings(&self, github_id: u64, at_ms: u64) -> Holdings {
+        let (from_ms, to_ms) = idea::day_of(at_ms);
+        let projects = || self.projects.values().map(|ledger| &ledger.project);
+
+        Holdings {
+            created_that_day: projects()
+                .filter(|project| {
+                    project.created_by == github_id
+                        && (from_ms..to_ms).contains(&project.created_at_ms)
+                })
+                .count(),
+            owned: projects()
+                .filter(|project| project.id.owner == github_id)
+                .count(),
+        }
     }
 
     /// Returns the ledgers of the projects the account `member` is a member
