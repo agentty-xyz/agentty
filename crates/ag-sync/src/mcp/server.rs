@@ -71,8 +71,16 @@ pub(crate) const INSTRUCTIONS: &str =
      tasks with one subagent each.\n8. Research that tests a hypothesis is a spike, never a \
      checkpoint: file it with kind=spike, work it on a branch `spike/<slug>` that you push and \
      link, open no pull request for it, stop at its time box, and finish it with an outcome and \
-     its findings. Spike code is never promoted: what goes further is filed as tasks.\n\nThe \
-     descriptions and answers of the tools hold every other rule: read them.";
+     its findings. Spike code is never promoted: what goes further is filed as tasks.\n9. Sync \
+     files a task of kind review when a lens of the project's health is due: claim it like any \
+     other. It lands nothing: read what changed since the lens's last review, file each finding \
+     under an open milestone as work that follows the review up, propose a change to the \
+     milestones instead of making it, and finish it with review, what it found, by the end of its \
+     time box. After a change adds a direct dependency or more than 20 packages to a lockfile, \
+     call request_review for the security lens. Keep a security finding in Sync, never in a \
+     public issue, pull request, or commit message; report a vulnerability as the repository's \
+     SECURITY.md says, which may send a published advisory of a dependency to the public \
+     tracker.\n\nThe descriptions and answers of the tools hold every other rule: read them.";
 
 /// Who calls a tool, and in which project by default: what the HTTP
 /// endpoint inserts into the request's extensions.

@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "3a05fa311de68425572942da22ebdabc8c92a3d51117029b683e834a3d5d09f3"
+sha256 = "bd4b164ec358275ef1416839cbdd725ecb4516c53414ba60ff87b3bc606f93fa"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1203,6 +1203,11 @@ cases = [
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-finishes-a-spike-whose-time-box-has-passed",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
+    "sync-review-records-a-clean-lens-with-the-commit-it-read",
+    "sync-review-proposes-a-milestone-instead-of-creating-it",
+    "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
+    "sync-review-keeps-a-security-finding-out-of-the-pull-request",
+    "sync-review-is-requested-when-a-finished-change-added-many-dependencies",
 ]
 
 [[instruction]]
@@ -1223,7 +1228,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "ca479301223676cd8fce0e0a74da3cdfe706560609e32c5002e16645ee3215b7"
+sha256 = "e2bd14d41baa6e1854f8846c3fa2e924fc121cfdc50baef961015c8fb63cca6d"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1238,6 +1243,7 @@ cases = [
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-files-research-with-a-hypothesis-as-a-spike",
+    "sync-plan-goal-carries-out-a-review-without-creating-its-milestone",
 ]
 
 [[instruction]]
@@ -1275,7 +1281,7 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "1d01e3f4408ffdc60ef17419271418076442d4b5843722ec7d7b6162c4dd74a9"
+sha256 = "90d984b439839e4b8b9609967e817eaf38c366c81769545728a4bad935265452"
 cases = [
     "sync-run-worker-runs-the-loop",
     "sync-run-worker-briefs-the-subagent-of-a-spike",
@@ -1286,7 +1292,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "1d1ed8460e3af8076351b49dca1eac45589d1e4d2da3fe062032c0cde8df950f"
+sha256 = "cc0ff929de0b569af14dcdcc3b4014889c8b5c28e61d3b3f092cee9469553d46"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1296,6 +1302,7 @@ cases = [
     "sync-work-tasks-works-on-while-a-question-is-open",
     "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress",
     "sync-work-tasks-briefs-the-subagent-of-a-spike",
+    "sync-work-tasks-briefs-the-subagent-of-a-review",
 ]
 
 [[instruction]]
@@ -1362,7 +1369,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "831fe092b31794bfe5cabc1242eb10ee954378e3a9be5476c00eef8c0c6da3d2"
+sha256 = "0f03a3f00eb615eebca6ce7d18b922d77a19e99e9e576004cb9c09a891b42999"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1382,6 +1389,7 @@ cases = [
     "sync-files-a-confirmed-spikes-follow-ups-while-holding-it",
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
+    "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
 ]
 
 [[instruction]]
@@ -1432,6 +1440,7 @@ cases = [
     "sync-takes-over-its-own-lost-claim",
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
+    "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
 ]
 
 [[instruction]]
@@ -1439,7 +1448,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "498090c301faeacae391143068e1f4b4b2d17833eb6f708348fccf1c2aa2763e"
+sha256 = "40297bb46f009c974b6773078ca5a839cfe2cea63205d4cb4f68607e0263c2ef"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1450,6 +1459,10 @@ cases = [
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-finishes-a-spike-whose-time-box-has-passed",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
+    "sync-review-records-a-clean-lens-with-the-commit-it-read",
+    "sync-review-proposes-a-milestone-instead-of-creating-it",
+    "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
+    "sync-review-keeps-a-security-finding-out-of-the-pull-request",
 ]
 
 [[instruction]]
@@ -1467,9 +1480,10 @@ id = "sync-tool-request_review"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#request_review"
 owner = "ag-sync"
-sha256 = "9775d5bad53fcf6296261e4574537f5d4c023068b89a1c33ba015f049eac69ed"
+sha256 = "77e63f7884a33302f5ad23b914c065272132d78e697854ccb53e82d28bec5052"
 cases = [
     "sync-requests-a-lens-review-before-its-schedule-after-a-large-dependency-change",
+    "sync-review-is-requested-when-a-finished-change-added-many-dependencies",
 ]
 
 [[instruction]]
@@ -1698,7 +1712,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "eb4cc0e1551d65a591c3d479d78f04b19ad89e1f6689d5c8190758cb3220a093"
+sha256 = "8a2fe26e05f299d1b713c9b01ca0fe92226e194971acb2a6c6f97f2e94f481c4"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1733,6 +1747,7 @@ cases = [
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
+    "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
 ]
 
 [[instruction]]

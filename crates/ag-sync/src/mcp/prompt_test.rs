@@ -178,6 +178,27 @@ fn the_planning_prompt_points_to_the_tools_and_repeats_none_of_their_rules() {
 }
 
 #[test]
+fn the_planning_prompt_plans_no_health_review_and_keeps_one_inside_the_milestones() {
+    // Arrange
+    let arguments = goal(&json!("Ship it"));
+
+    // Act
+    let text = plan_text(&arguments);
+
+    // Assert
+    for rule in [
+        "A review of the project's health is nothing to plan: Sync files it, so claim the open \
+         review of its lens or ask for one with request_review.",
+        "When the goal is to carry out a review you hold, create, edit, and move no milestone: \
+         file each new finding in the open milestone whose goal it fits best or else the review's \
+         own, as work that follows it up, and give a change to the milestones as a proposal in \
+         the review's result.",
+    ] {
+        assert!(text.contains(rule), "{rule}: {text}");
+    }
+}
+
+#[test]
 fn a_name_that_is_no_prompt_is_an_invalid_params_error() {
     // Arrange
     let arguments = goal(&json!("Ship it"));
@@ -738,6 +759,43 @@ fn the_worker_prompt_names_the_recurring_wake_and_what_happens_without_one() {
         ),
         "{text}"
     );
+}
+
+#[test]
+fn the_work_and_worker_prompts_tell_a_subagent_how_to_carry_out_a_review() {
+    // Arrange
+    let rules = [
+        "to open no pull request; to read each repository the project lists from the commit its \
+         brief names for it, or whole when it names none, with what git, CI, and the dependencies \
+         changed since",
+        "security, advisories for the locked dependencies",
+        "structure, module boundaries",
+        "docs, documents and agent instructions",
+        "design, standing decisions",
+        "delivery, CI minutes",
+        "It checks each finding against the open ones its brief lists and the Prior findings of \
+         each answer, files only what is new",
+        "creates, edits, and moves no milestone: such a change is a proposal in its result.",
+        "It stops when the time box ends and finishes the review with a severity for every \
+         finding, its proposals, and, as its commits, only those of repositories it read to the \
+         end: one it left unfinished keeps the commit its brief gave, or goes unnamed when there \
+         was none",
+        "keep a security finding out of public issues, pull requests, and commit messages",
+        "as the repository's SECURITY.md says, which may send a published advisory of a \
+         dependency to the public tracker",
+        "call request_review for the security lens once its change adds a direct dependency or \
+         more than 20 lockfile packages.",
+    ];
+
+    // Act
+    let texts = [work_text(&json!({})), worker_text(&studio())];
+
+    // Assert
+    for text in texts {
+        for rule in rules {
+            assert!(text.contains(rule), "{rule}: {text}");
+        }
+    }
 }
 
 /// The tools whose descriptions own the rules the worker prompt follows.

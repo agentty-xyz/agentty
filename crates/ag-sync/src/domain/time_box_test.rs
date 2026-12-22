@@ -48,6 +48,7 @@ fn a_box_that_has_ended_is_due_for_its_holder_with_how_long_ago() {
         at_the_end,
         Some(Passed {
             ends_at_ms,
+            kind: TaskKind::Spike,
             noticed_at_ms: ends_at_ms
         })
     );
@@ -160,6 +161,7 @@ fn a_review_is_noticed_like_a_spike_by_its_own_box() {
         past,
         Some(Passed {
             ends_at_ms,
+            kind: TaskKind::Review,
             noticed_at_ms: ends_at_ms + 5
         })
     );

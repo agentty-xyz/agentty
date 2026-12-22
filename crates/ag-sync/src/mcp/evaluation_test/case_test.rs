@@ -30,6 +30,10 @@
 //!   with an outcome and findings, never a pull request; the follow-ups of a
 //!   confirmed spike are filed while it is held, and a change of direction is
 //!   gated by a checkpoint;
+//! - the health reviews: a review ends in a record of its findings, its roadmap
+//!   changes are proposed and never made, it stops at its time box, a security
+//!   finding stays out of public text, and a large change of the dependencies
+//!   asks for the security review;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.

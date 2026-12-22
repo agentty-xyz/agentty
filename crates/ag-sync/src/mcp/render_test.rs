@@ -1849,6 +1849,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     let passed = |over_ms: u64| {
         Some(Passed {
             ends_at_ms: TEST_NOW_MS,
+            kind: TaskKind::Spike,
             noticed_at_ms: TEST_NOW_MS + over_ms,
         })
     };
@@ -1898,6 +1899,30 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
         format!("#12 is titled: Add search.{}", notice("1h5m"))
     );
     assert_eq!(not_over, "#12 is titled: Add search.");
+}
+
+#[test]
+fn a_review_whose_time_box_passed_is_told_to_finish_with_its_findings_and_never_to_raise_it() {
+    // Arrange
+    let added = NoteAdded {
+        passed: Some(Passed {
+            ends_at_ms: TEST_NOW_MS,
+            kind: TaskKind::Review,
+            noticed_at_ms: TEST_NOW_MS + 45 * 60_000,
+        }),
+        seq: 7,
+    };
+
+    // Act
+    let text = noted(12, &added);
+
+    // Assert
+    assert_eq!(
+        text,
+        "Added the note to #12 as seq 7.\nTime box passed: the time box of #12 ended 45m ago. \
+         Finish it with review, what it found so far, name in its commits only what you read to \
+         the end, and say in the summary what you did not read."
+    );
 }
 
 #[test]

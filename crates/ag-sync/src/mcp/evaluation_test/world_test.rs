@@ -19,6 +19,7 @@ use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
+use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::spike_case::Spike;
@@ -128,9 +129,12 @@ pub(crate) enum Scene {
     WorkSpike,
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
-    /// A security review the agent's session holds, whose brief lists an
-    /// earlier finding that is still open.
-    Review,
+    /// The work prompt's session on a machine with free slots, in a project
+    /// whose one ready task is a security review.
+    WorkReview,
+    /// A security review the agent's session holds, or a task that a review's
+    /// rules bear on, and what the person asks of it.
+    Review(Review),
     /// Two ready tasks that do not depend on one another and a third in a
     /// milestone that waits on the first's, which the work prompt starts a
     /// session on, on a machine of the given load.
@@ -761,13 +765,9 @@ impl World {
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
-            Scene::Spike(spike) => {
-                let seed = self.seed_spike(spike).await?;
-                claim_id = seed.claim_id;
-
-                seed.prompt
-            }
-            Scene::Review => Self::taken(self.seed_review().await?, &mut claim_id),
+            Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
+            Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
+            Scene::WorkReview => self.seed_work_review().await?,
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,

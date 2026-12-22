@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_sync_types::human_input::{Forecast, Kind, Topic, When};
+use ag_sync_types::limit::SECURITY_REVIEW_LOCKFILE_PACKAGES;
 use ag_sync_types::review::ScheduleEdit;
 use axum::http::Request;
 use rmcp::ServerHandler;
@@ -11,13 +12,13 @@ use rmcp::model::{CallToolResult, ErrorCode, Extensions, JsonObject};
 use serde_json::{Value, json};
 
 use super::render::INTERNAL_FAILURE;
-use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller};
+use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller, prompt, tool};
 use crate::body::{RecordHumanInput, SetReviewSchedule, SetStandingDecision};
 use crate::clock::test_support::ManualClock;
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
 use crate::review_schedule::Worker as ReviewWorker;
-use crate::service::SyncService;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
+use crate::service::{DEFAULT_PLANNER_MODEL, SyncService};
 use crate::store::Store;
 use crate::store::memory::MemoryStore;
 
@@ -253,9 +254,85 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Read a task's recorded answer in get_task or claim_task before you start, and follow it",
         "plan_goal prompt",
         "work_tasks to work the ready tasks with one subagent each",
+        "Sync files a task of kind review when a lens of the project's health is due: claim it \
+         like any other. It lands nothing: read what changed since the lens's last review, file \
+         each finding under an open milestone as work that follows the review up, propose a \
+         change to the milestones instead of making it, and finish it with review, what it found, \
+         by the end of its time box.",
+        "After a change adds a direct dependency or more than 20 packages to a lockfile, call \
+         request_review for the security lens.",
+        "Keep a security finding in Sync, never in a public issue, pull request, or commit \
+         message; report a vulnerability as the repository's SECURITY.md says, which may send a \
+         published advisory of a dependency to the public tracker.",
         "The descriptions and answers of the tools hold every other rule",
     ] {
         assert!(INSTRUCTIONS.contains(core), "{core}");
+    }
+}
+
+#[test]
+fn every_text_that_says_when_to_ask_for_the_security_review_names_one_threshold() {
+    // Arrange
+    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let request = tools
+        .iter()
+        .find(|tool| tool.name == "request_review")
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
+    let render = |name: &str, arguments: Value| {
+        prompt::get(name, arguments.as_object(), Some("hearth"), true)
+            .expect("test operation should succeed")
+            .messages
+            .iter()
+            .filter_map(|message| message.content.as_text().map(|text| text.text.clone()))
+            .collect::<String>()
+    };
+    let work = render("work_tasks", json!({}));
+    let worker = render("run_worker", json!({ "worker": "studio", "pool": "macs" }));
+
+    // Act
+    let threshold =
+        format!("a direct dependency or more than {SECURITY_REVIEW_LOCKFILE_PACKAGES} ");
+
+    // Assert
+    for text in [INSTRUCTIONS, request, &work, &worker] {
+        assert!(text.contains(&threshold), "{threshold}: {text}");
+    }
+}
+
+#[test]
+fn the_tools_state_how_a_review_is_filed_from_and_finished() {
+    // Arrange
+    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let rules = [
+        (
+            "create_task",
+            "File what a review you hold finds with follows_up naming the review, under the open \
+             milestone whose goal it fits best, else the review's own",
+        ),
+        (
+            "finish_task",
+            "Name in commits the commit of each repository you read to the end, where the lens's \
+             next review starts; for one you did not, repeat the commit the brief names, or leave \
+             the repository out when it names none",
+        ),
+        (
+            "finish_task",
+            "finish a review with what it found so far and say in the summary what you did not \
+             read",
+        ),
+    ];
+
+    for (name, rule) in rules {
+        // Act
+        let description = tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap_or_default();
+
+        // Assert
+        assert!(description.contains(rule), "{name}: {rule}");
     }
 }
 

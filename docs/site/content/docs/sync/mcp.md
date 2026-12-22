@@ -113,6 +113,11 @@ loop a session follows, which the tool descriptions refine:
 1. File research that tests a hypothesis as a
    [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work it
    on a pushed `spike/<slug>` branch with no pull request, stopping at its time box.
+1. Take a [review](@/docs/sync/reviews.md#sync-reviews-work) like any task, end it in
+   its record, propose a change to the milestones instead of making it, ask for the
+   security review after a change adds a direct dependency or more than
+   20<!--=SECURITY_REVIEW_LOCKFILE_PACKAGES--> packages to a lockfile, and keep a
+   security finding out of public text.
 
 They also point the user to the `plan_goal` and `work_tasks` prompts. The instructions
 end with the keys of the projects the caller can reach.
@@ -122,7 +127,8 @@ end with the keys of the projects the caller can reach.
 <a id="sync-mcp-prompts"></a>
 
 Prompts are texts a person starts and a session follows. They point to the tool
-descriptions for the rules of filing, so no rule lives in two places.
+descriptions for the rules of filing, and repeat a rule only where the session or its
+subagent needs it at hand.
 
 | Prompt             | Argument                                                                                           | What the session does                                                                                                                                                                                                      |
 | ------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -134,7 +140,10 @@ descriptions for the rules of filing, so no rule lives in two places.
 
 `plan_goal` files a part that tests a stated hypothesis as a spike, and `work_tasks` and
 `run_worker` tell the subagent of a spike how to work and finish it, as
-[Spikes](@/docs/sync/model.md#sync-model-spikes) says.
+[Spikes](@/docs/sync/model.md#sync-model-spikes) says. All three also state the rules of
+a health review, as [Working a Review](@/docs/sync/reviews.md#sync-reviews-work) says:
+`plan_goal` plans none, since Sync files it, and the other two tell its subagent where
+to start reading and what its lens asks.
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
@@ -252,8 +261,10 @@ A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes
 passed: the holder's first write after the end, which is `add_note`, `claim_task` (a
 takeover included), or `edit_task`, appends one `time_box_passed` event in the same step
 and answers a "Time box passed" notice. The notice says how long ago the box ended and
-asks the holder to finish the task with an outcome, where inconclusive is fine, or to
-raise the box with `edit_task` and say why in a note.
+asks the holder of a spike to finish it with an outcome, where inconclusive is fine, or
+to raise the box with `edit_task` and say why in a note. It asks the holder of a review
+to finish it with what it found so far, to name in its commits only what it read to the
+end, and to say in the summary what it did not read; a review's box is not raised.
 
 - The box counts from the task's first claim and runs through takeovers and releases.
 - Only the account that holds the task is told, and a closed task never is. A write of

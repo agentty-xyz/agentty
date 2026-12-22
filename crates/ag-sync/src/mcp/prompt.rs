@@ -1,6 +1,9 @@
 //! The prompts the server offers: texts the user starts and a session
 //! follows. Each one points to the tools' descriptions for the rules of
-//! filing and recording, so no rule has a second home here.
+//! filing and recording. The exceptions are the rules a subagent needs in its
+//! brief, [`SPIKE_RULES`] and [`REVIEW_RULES`], and the review's rules in
+//! `plan_goal`, which would otherwise create milestones: a change to one of
+//! those also changes the tool's description.
 
 use ag_sync_types::limit::{
     DISK_FLOOR_GB, WORKER_NAME_MAX_CHARS, WORKER_OFFLINE_AFTER_MS, WORKER_SLOTS_MAX,
@@ -42,6 +45,30 @@ const SPIKE_RULES: &str =
      milestone's goal, and otherwise as one checkpoint, due as a decision before_start, that \
      follows up the spike. It promotes no spike code: whatever goes further is built anew as \
      tasks.";
+
+/// What a subagent working a review is told, where the prompt hands it a task
+/// that may be one, as [`SPIKE_RULES`] is for a spike. The brief of the
+/// review holds its scope and what changed since the lens's last review.
+const REVIEW_RULES: &str =
+    "For a task of kind review, which reads the project through one lens and changes no code, \
+     tell it instead to open no pull request; to read each repository the project lists from the \
+     commit its brief names for it, or whole when it names none, with what git, CI, and the \
+     dependencies changed since; and to look, beside the scope of the brief, for what its lens \
+     asks: security, advisories for the locked dependencies, each package added, secrets, and \
+     unsafe code; structure, module boundaries, dependency direction, duplication, and size; \
+     docs, documents and agent instructions that the code contradicts; design, standing decisions \
+     the code breaks or has outgrown; delivery, CI minutes, flaky tests, build time, and \
+     coverage. It checks each finding against the open ones its brief lists and the Prior \
+     findings of each answer, files only what is new, in the open milestone whose goal it fits \
+     best or else the review's own, and creates, edits, and moves no milestone: such a change is \
+     a proposal in its result. It stops when the time box ends and finishes the review with a \
+     severity for every finding, its proposals, and, as its commits, only those of repositories \
+     it read to the end: one it left unfinished keeps the commit its brief gave, or goes unnamed \
+     when there was none, so that the lens's next review reads the rest. Tell every subagent to \
+     keep a security finding out of public issues, pull requests, and commit messages, and to \
+     report a vulnerability as the repository's SECURITY.md says, which may send a published \
+     advisory of a dependency to the public tracker; and to call request_review for the security \
+     lens once its change adds a direct dependency or more than 20 lockfile packages.";
 
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
@@ -356,8 +383,13 @@ fn plan_goal(goal: &str) -> String {
          near one to hold the goal. File the tasks in order with create_tasks, each with \
          acceptance criteria and a human_input forecast. A task whose criteria name a person's \
          confirmation or approval is forecast above none, with kind approval or decision, never \
-         as none: the answer of the call warns about one that is not.\n4. File each unknown part \
-         as a checkpoint. Ask it of every part before you file it: when naming its tasks means \
+         as none: the answer of the call warns about one that is not. A review of the project's \
+         health is nothing to plan: Sync files it, so claim the open review of its lens or ask \
+         for one with request_review. When the goal is to carry out a review you hold, create, \
+         edit, and move no milestone: file each new finding in the open milestone whose goal it \
+         fits best or else the review's own, as work that follows it up, and give a change to the \
+         milestones as a proposal in the review's result.\n4. File each unknown part as a \
+         checkpoint. Ask it of every part before you file it: when naming its tasks means \
          choosing a mechanism, an interface, or a decision that belongs to the user, the part is \
          unknown, and so is a part the goal asks to find out, research, decide, or cover, or \
          whose tasks the goal says to file later. Its brief states the goal and the questions. A \
@@ -525,16 +557,16 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          a task's work yourself. Tell the subagent to add a note at least once an hour, also \
          while it waits on CI; to work until the checks of its pull request are green and only \
          then finish the task, with the pull request as result_url; never to merge the pull \
-         request; and to release the claim when it cannot go on. {SPIKE_RULES}\n4. Measure anew \
-         and report again whenever the answer says to. An answer with no task, because no slot is \
-         free or nothing is ready, is no reason to stop: wait for the next report.\n5. Keep this \
-         loop running with your harness's recurring facility, such as Claude Code's /loop, \
-         self-paced, or a scheduled wake-up, and set it up before you wait. When your harness has \
-         none, say so: then the worker reads offline {offline} minutes after its last report and \
-         takes no work until someone runs this again.\n6. Run `{worker}` on this machine alone \
-         and give every other machine a name of its own, because the members of every project the \
-         worker takes a task in see its name.\n7. Each time you wait, say what the worker runs, \
-         its free slots, and when it reports next."
+         request; and to release the claim when it cannot go on. {SPIKE_RULES} {REVIEW_RULES}\n4. \
+         Measure anew and report again whenever the answer says to. An answer with no task, \
+         because no slot is free or nothing is ready, is no reason to stop: wait for the next \
+         report.\n5. Keep this loop running with your harness's recurring facility, such as \
+         Claude Code's /loop, self-paced, or a scheduled wake-up, and set it up before you wait. \
+         When your harness has none, say so: then the worker reads offline {offline} minutes \
+         after its last report and takes no work until someone runs this again.\n6. Run \
+         `{worker}` on this machine alone and give every other machine a name of its own, because \
+         the members of every project the worker takes a task in see its name.\n7. Each time you \
+         wait, say what the worker runs, its free slots, and when it reports next."
     )
 }
 
@@ -586,18 +618,19 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          exists; to finish the task with the pull request as result_url once its checks are \
          green; to release the claim with a note when it cannot go on; and to leave the merge to \
          the user, unless the project's standing decision on merge or the repository's guide lets \
-         it merge. {SPIKE_RULES}\n5. When a part of the work is not known well enough to name its \
-         tasks, file it as a checkpoint instead of planning it in detail, or as a spike when it \
-         tests a hypothesis.\n6. Review each subagent's result against the acceptance criteria of \
-         its task, or for a spike against its hypothesis and signal, before you count it \
-         done.\n7. When your harness has no subagents, work the tasks one at a time yourself \
-         instead, and say so.\n8. When the subagents you started have ended, call project_context \
-         again. While a task under \"Yours to resume\"{under} or \"Ready to take\"{under} is held \
-         by no claim and waits on no other, go back to step 2 with it. When there is none, go \
-         back to step 2 with a task under \"Waiting on other tasks or milestones\"{under} that no \
-         claim holds and whose every prerequisite is a task under \"In progress\". When there is \
-         still none, stop, and end with what ran, what finished, what waits on whom, each \
-         question still unanswered, and that nothing is ready, resumable, or startable ahead."
+         it merge. {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the work is not known well \
+         enough to name its tasks, file it as a checkpoint instead of planning it in detail, or \
+         as a spike when it tests a hypothesis.\n6. Review each subagent's result against the \
+         acceptance criteria of its task, for a spike against its hypothesis and signal, or for a \
+         review against its lens and the record Sync answered, before you count it done.\n7. When \
+         your harness has no subagents, work the tasks one at a time yourself instead, and say \
+         so.\n8. When the subagents you started have ended, call project_context again. While a \
+         task under \"Yours to resume\"{under} or \"Ready to take\"{under} is held by no claim \
+         and waits on no other, go back to step 2 with it. When there is none, go back to step 2 \
+         with a task under \"Waiting on other tasks or milestones\"{under} that no claim holds \
+         and whose every prerequisite is a task under \"In progress\". When there is still none, \
+         stop, and end with what ran, what finished, what waits on whom, each question still \
+         unanswered, and that nothing is ready, resumable, or startable ahead."
     )
 }
 
