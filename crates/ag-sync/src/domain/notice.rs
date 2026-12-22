@@ -59,6 +59,39 @@ impl ClosureKey {
     }
 }
 
+/// What names a stale-claim notice within its project: the task, since when
+/// the claim has been quiet, and whether it is the reminder. A claim that has
+/// activity or is marked held until a date after it went stale, and goes
+/// stale again, is a new quiet to notice, so it is a new key.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct StaleKey {
+    /// The task whose claim is stale.
+    pub task: u64,
+    /// Since when the claim was quiet when it went stale, as
+    /// [`crate::domain::task::Hold::quiet_since_ms`] reads it.
+    pub quiet_since_ms: u64,
+    /// Whether it is the reminder that follows the first notice.
+    pub reminder: bool,
+}
+
+impl StaleKey {
+    /// Returns the identifier of the notice in the project `project`: the hex
+    /// of a SHA-256 over the project, the task, the start of the quiet, and
+    /// which of the two notices it is, so it is unique per notice and a
+    /// delivery can send under it once.
+    pub fn id(&self, project: &ProjectKey) -> String {
+        let name = format!(
+            "sync/stale-claim-notice/v1/{}/{}/{}/{}",
+            project.as_str(),
+            self.task,
+            self.quiet_since_ms,
+            if self.reminder { "reminder" } else { "first" }
+        );
+
+        hex::encode(SecretHash::of(&name).as_bytes())
+    }
+}
+
 /// Where a notice stands.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum NoticeStatus {
@@ -164,7 +197,8 @@ impl NoticeEnding {
 }
 
 /// A notice as the store keeps it, named by `Key`: a [`NoticeKey`] for a
-/// question, a [`ClosureKey`] for a milestone that closed.
+/// question, a [`ClosureKey`] for a milestone that closed, a [`StaleKey`] for a
+/// claim that went stale.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Notice<Key = NoticeKey> {
     /// How many calls were made for it.

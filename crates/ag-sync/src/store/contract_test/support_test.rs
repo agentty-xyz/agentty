@@ -7,7 +7,7 @@ use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRequest;
 use crate::domain::milestone::{Milestone, MilestoneDraft};
-use crate::domain::notice::{ClosureKey, Notice, NoticeKey};
+use crate::domain::notice::{ClosureKey, Notice, NoticeKey, StaleKey};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::secret::SecretHash;
@@ -49,6 +49,14 @@ pub(crate) trait Noticed: Store {
         project: &ProjectId,
         key: ClosureKey,
     ) -> TestResult<Option<Notice<ClosureKey>>>;
+
+    /// Returns the stale-claim notice `key` of the project `project` names,
+    /// whatever its status, if the project has it.
+    async fn stale_notice(
+        &self,
+        project: &ProjectId,
+        key: StaleKey,
+    ) -> TestResult<Option<Notice<StaleKey>>>;
 }
 
 /// Returns the project [`seed`] creates as its owner asks for it.

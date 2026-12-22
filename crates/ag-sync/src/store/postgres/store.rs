@@ -37,7 +37,9 @@ use crate::domain::idea::{IdeaId, Recovery};
 use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
-use crate::domain::notice::{ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{
+    ClosureKey, DueNotice, Notice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
@@ -2879,6 +2881,98 @@ impl Store for PostgresStore {
             .and_then(|notice| notice.rescheduled(due_at_ms, now_ms));
         if let Some(changed) = &changed {
             ledger.store_closure(changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
+    }
+
+    async fn insert_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        ledger.entry(key.task).await?;
+        let inserted = ledger
+            .insert_stale_notice(&Notice::new(key, due_at_ms, now_ms))
+            .await?;
+        ledger.commit().await?;
+
+        Ok(inserted)
+    }
+
+    async fn due_stale_notices(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<StaleKey>>, SyncError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            record::stale_columns!(),
+            ", p.key, p.owner_github_id FROM stale_claim_notices n JOIN projects p ON p.id = \
+             n.project_id WHERE n.status = 'pending' AND n.due_at_ms <= $1 ORDER BY n.due_at_ms, \
+             p.key, n.task_number, n.quiet_since_ms, n.reminder LIMIT $2"
+        ))
+        .bind(record::bound(now_ms))
+        .bind(record::limit(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                let project: String = record::column(row, "key")?;
+                let owner: i64 = record::column(row, "owner_github_id")?;
+
+                Ok(DueNotice {
+                    notice: record::stale_of(row)?,
+                    project: ProjectId {
+                        key: ProjectKey::parse(&project)
+                            .ok()
+                            .ok_or_else(failure::undecodable)?,
+                        owner: owner.cast_unsigned(),
+                    },
+                })
+            })
+            .collect()
+    }
+
+    async fn finish_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        ending: NoticeEnding,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let changed = ledger
+            .find_stale_notice(key)
+            .await?
+            .and_then(|notice| notice.ended(ending, now_ms));
+        if let Some(changed) = &changed {
+            ledger.store_stale_notice(changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
+    }
+
+    async fn reschedule_stale_notice(
+        &self,
+        project: &ProjectAccess,
+        key: StaleKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let changed = ledger
+            .find_stale_notice(key)
+            .await?
+            .and_then(|notice| notice.rescheduled(due_at_ms, now_ms));
+        if let Some(changed) = &changed {
+            ledger.store_stale_notice(changed).await?;
         }
         ledger.commit().await?;
 

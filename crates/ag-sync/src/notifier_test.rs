@@ -1,4 +1,4 @@
-use super::test_support::{RecordingNotifier, sample_closure, sample_notice};
+use super::test_support::{RecordingNotifier, sample_closure, sample_notice, sample_stale_claim};
 use super::{Notifier, NotifyFailure};
 use crate::notice::NoticeOutcome;
 
@@ -69,4 +69,22 @@ async fn the_recording_notifier_keeps_each_closure_notice_apart_from_the_questio
     assert_eq!(second, Ok(NoticeOutcome::Sent));
     assert_eq!(notifier.closures(), vec![closure.clone(), closure]);
     assert_eq!(notifier.sent(), vec![]);
+}
+
+#[tokio::test]
+async fn the_recording_notifier_keeps_each_stale_claim_notice_apart_from_the_others() {
+    // Arrange
+    let notifier = RecordingNotifier::answering(vec![Err(NotifyFailure::Unreachable)]);
+    let stale = sample_stale_claim();
+
+    // Act
+    let first = notifier.send_stale_claim(&stale).await;
+    let second = notifier.send_stale_claim(&stale).await;
+
+    // Assert
+    assert_eq!(first, Err(NotifyFailure::Unreachable));
+    assert_eq!(second, Ok(NoticeOutcome::Sent));
+    assert_eq!(notifier.stale_claims(), vec![stale.clone(), stale]);
+    assert_eq!(notifier.sent(), vec![]);
+    assert_eq!(notifier.closures(), vec![]);
 }

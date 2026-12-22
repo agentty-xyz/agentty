@@ -374,6 +374,15 @@ A claim says one session holds one task.
   goes stale as usual. The date lies at most 30<!--=HELD_UNTIL_MAX_DAYS--> days ahead. A
   held claim's time box still ends when it did. This is the shared rule for the mark; no
   tool sets it.
+- When a claim turns stale, Sync queues one notice for the account that holds it through
+  the host's notifier, which a host without one never sends and which the host delivers
+  with its own settings and retries. If the claim is still held and still stale
+  24<!--=STALE_CLAIM_REMINDER_HOURS--> hours after Sync found it stale, one reminder
+  follows, and no more. Taking the claim over, a note, finishing, canceling, or
+  releasing the task, or a held-until date in the future ends a notice that has not gone
+  out without a call, and a claim that goes stale again after activity or after such a
+  date sends its own notices. The notice goes to the holder alone: no other account is
+  told, and nothing is reassigned.
 - A takeover ends the live claim and gives the caller a new one. It is always explicit
   and recorded, and it is allowed in two cases:
   - The caller's own account holds the claim, stale or not, which is how a session that

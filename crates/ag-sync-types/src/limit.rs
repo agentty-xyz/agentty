@@ -408,6 +408,13 @@ pub const WAIT_NOTICE_MIN_GAP_HOURS: u64 = 24;
 /// [`WAIT_NOTICE_MIN_GAP_HOURS`], in milliseconds.
 pub const WAIT_NOTICE_MIN_GAP_MS: u64 = WAIT_NOTICE_MIN_GAP_HOURS * 60 * 60 * 1_000;
 
+/// Hours after Sync finds a claim stale that its holder gets one
+/// reminder, when the claim is still held and still stale.
+pub const STALE_CLAIM_REMINDER_HOURS: u64 = 24;
+
+/// [`STALE_CLAIM_REMINDER_HOURS`], in milliseconds.
+pub const STALE_CLAIM_REMINDER_MS: u64 = STALE_CLAIM_REMINDER_HOURS * 60 * 60 * 1_000;
+
 /// Most wait notices one member receives in a day, from every project.
 pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;
 

@@ -1,17 +1,20 @@
 //! The notifier: one background task that tells a task's creator, through
 //! the [`crate::notifier::Notifier`], that their unanswered question is
-//! about to stop the work, and a project's owner that Sync closed a milestone
-//! because its last open task closed. It reads each
-//! project that changed since it last looked, records a notice for each gate
-//! with a low runway, and, once a notice is due, checks the question again
+//! about to stop the work, a project's owner that Sync closed a milestone
+//! because its last open task closed, and the account that holds a claim that
+//! the claim went stale. It reads each
+//! project that changed since it last looked, or whose next claim turns stale,
+//! records a notice for each gate with a low runway and for each stale claim,
+//! and, once a notice is due, checks the question or the claim again
 //! before it calls the notifier. It runs at start and after each write that
-//! wakes it, and sleeps until the next notice is due; it never runs on a
-//! write's path.
+//! wakes it, and sleeps until the next notice is due or the next claim turns
+//! stale; it never runs on a write's path.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ag_sync_types::limit::STALE_CLAIM_REMINDER_MS;
 use ag_sync_types::model::{HumanInput, MilestoneStatus};
 use ag_sync_types::owner_queue;
 use ag_sync_types::owner_queue::Gate;
@@ -19,13 +22,15 @@ use tokio::sync::Notify;
 
 use crate::clock::Clock;
 use crate::domain::member::Members;
-use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{
+    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+};
 use crate::domain::project::{ProjectAccess, ProjectId};
 use crate::domain::refusal::SyncError;
-use crate::domain::task::Staleness;
+use crate::domain::task::{Hold, Staleness};
 use crate::notice::{
     MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
-    NoticeTask, QuestionNotice,
+    NoticeTask, QuestionNotice, StaleClaimNotice,
 };
 use crate::notifier::Notifier;
 use crate::service::runway_of;
@@ -50,7 +55,8 @@ const MIN_PAUSE: Duration = Duration::from_secs(1);
 pub struct Round {
     /// Notices that gave up after the last attempt failed.
     pub failed: u64,
-    /// Notices recorded for gates that read as low.
+    /// Notices recorded for gates that read as low and for stale claims, two
+    /// for each claim: its first notice and its reminder.
     pub inserted: u64,
     /// Notices that no longer applied when they came due.
     pub obsolete: u64,
@@ -70,7 +76,7 @@ struct Asked {
     notice: QuestionNotice,
 }
 
-/// Sends question notices.
+/// Sends question, milestone-closed, and stale-claim notices.
 pub struct Worker {
     clock: Arc<dyn Clock>,
     /// How long after a gate first reads as low its notice is due.
@@ -84,6 +90,10 @@ pub struct Worker {
     retry_after: Duration,
     stale_after_ms: u64,
     store: Arc<dyn Store>,
+    /// When the first claim of each project that is held and not stale yet
+    /// turns stale, by key, for the projects that have one: no write marks
+    /// that moment, so the worker reads the project again then.
+    turning_stale: Mutex<BTreeMap<String, u64>>,
     wake: Arc<Notify>,
 }
 
@@ -106,6 +116,7 @@ impl Worker {
             retry_after,
             stale_after_ms,
             store,
+            turning_stale: Mutex::new(BTreeMap::new()),
             wake,
         }
     }
@@ -127,25 +138,36 @@ impl Worker {
     }
 
     /// Returns how long to sleep before the next round, or `None` to wait for
-    /// a wake alone: no notice is pending. A pending notice is read as the
-    /// earliest of all, which the store lists when asked for the notices due
-    /// at the end of time, of both kinds.
+    /// a wake alone: no notice is pending and no claim is about to turn
+    /// stale. A pending notice is read as the earliest of all, which the
+    /// store lists when asked for the notices due at the end of time, of
+    /// every kind.
     async fn pause(&self, round: &Round) -> Option<Duration> {
         if round.interrupted {
             return Some(self.retry_after);
         }
 
-        let (Ok(questions), Ok(closures)) = (
+        let (Ok(questions), Ok(closures), Ok(stale)) = (
             self.store.due_notices(u64::MAX, 1).await,
             self.store.due_closures(u64::MAX, 1).await,
+            self.store.due_stale_notices(u64::MAX, 1).await,
         ) else {
             return Some(self.retry_after);
         };
+        let turning = self
+            .turning_stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .min()
+            .copied();
         let next = questions
             .first()
             .map(|next| next.notice.due_at_ms)
             .into_iter()
             .chain(closures.first().map(|next| next.notice.due_at_ms))
+            .chain(stale.first().map(|next| next.notice.due_at_ms))
+            .chain(turning)
             .min()?;
 
         Some(Duration::from_millis(next.saturating_sub(self.clock.now_ms())).max(MIN_PAUSE))
@@ -170,7 +192,9 @@ impl Worker {
     /// Returns the store's failure, which ends the round.
     async fn work(&self, round: &mut Round) -> Result<(), SyncError> {
         for head in self.store.project_heads().await? {
-            if self.read_at(&head) != Some((head.latest_seq, head.members)) {
+            if self.read_at(&head) != Some((head.latest_seq, head.members))
+                || self.is_turning_stale(&head.project)
+            {
                 round.inserted += self.record(&head.project).await?;
                 self.heads
                     .lock()
@@ -193,10 +217,22 @@ impl Worker {
         loop {
             let due = self.store.due_closures(self.clock.now_ms(), PAGE).await?;
             if due.is_empty() {
-                return Ok(());
+                break;
             }
             for notice in due {
                 self.deliver_closure(notice, round).await?;
+            }
+        }
+        loop {
+            let due = self
+                .store
+                .due_stale_notices(self.clock.now_ms(), PAGE)
+                .await?;
+            if due.is_empty() {
+                return Ok(());
+            }
+            for notice in due {
+                self.deliver_stale(notice, round).await?;
             }
         }
     }
@@ -209,6 +245,24 @@ impl Worker {
             .unwrap_or_else(PoisonError::into_inner)
             .get(head.project.key.as_str())
             .copied()
+    }
+
+    /// Returns whether the first claim of `project` that was not stale at the
+    /// last read has turned stale since.
+    fn is_turning_stale(&self, project: &ProjectId) -> bool {
+        self.turning_stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(project.key.as_str())
+            .is_some_and(|at_ms| *at_ms <= self.clock.now_ms())
+    }
+
+    /// Returns when a claim is stale, as the worker decides it.
+    fn staleness(&self) -> Staleness {
+        Staleness {
+            now_ms: self.clock.now_ms(),
+            stale_after_ms: self.stale_after_ms,
+        }
     }
 
     /// Returns the owner's access to `project`, which every project has a
@@ -228,19 +282,15 @@ impl Worker {
     /// Returns the store's failure.
     async fn read(&self, project: &ProjectId) -> Result<(Overview, Members), SyncError> {
         let access = Self::access(project);
-        let now_ms = self.clock.now_ms();
-        let staleness = Staleness {
-            now_ms,
-            stale_after_ms: self.stale_after_ms,
-        };
+        let staleness = self.staleness();
         let overview = self.store.overview(&access, 0, 0, staleness).await?;
-        let members = self.store.members(&access, now_ms).await?;
+        let members = self.store.members(&access, staleness.now_ms).await?;
 
         Ok((overview, members))
     }
 
-    /// Records a notice for each low gate of `project` and returns how many
-    /// were new.
+    /// Records a notice for each low gate of `project` and each claim of it
+    /// that is stale, and returns how many were new.
     ///
     /// # Errors
     ///
@@ -260,6 +310,64 @@ impl Worker {
                 .await?;
             inserted += u64::from(new);
         }
+
+        Ok(inserted + self.record_stale(project, &overview, &members).await?)
+    }
+
+    /// Records the first notice and the reminder of each claim of `project`
+    /// that is stale and held by a member, and returns how many were new. A
+    /// claim of someone else's, whom the project has no member for, is left
+    /// out. It also notes when the next claim that is not stale yet turns
+    /// stale.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's failure.
+    async fn record_stale(
+        &self,
+        project: &ProjectId,
+        overview: &Overview,
+        members: &Members,
+    ) -> Result<u64, SyncError> {
+        let access = Self::access(project);
+        let staleness = self.staleness();
+        let mut inserted = 0;
+        let mut turning: Option<u64> = None;
+        for entry in &overview.open {
+            let Some(hold) = &entry.hold else {
+                continue;
+            };
+            if !staleness.is_stale(hold) {
+                let at_ms = staleness.stale_at_ms(hold);
+                turning = Some(turning.map_or(at_ms, |earliest| earliest.min(at_ms)));
+                continue;
+            }
+            if !holds_as_member(members, hold) {
+                continue;
+            }
+            for reminder in [false, true] {
+                let key = StaleKey {
+                    task: entry.task.number,
+                    quiet_since_ms: hold.quiet_since_ms(),
+                    reminder,
+                };
+                let due_at_ms =
+                    staleness.now_ms + if reminder { STALE_CLAIM_REMINDER_MS } else { 0 };
+                let new = self
+                    .store
+                    .insert_stale_notice(&access, key, due_at_ms, staleness.now_ms)
+                    .await?;
+                inserted += u64::from(new);
+            }
+        }
+        let mut waiting = self
+            .turning_stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match turning {
+            Some(at_ms) => waiting.insert(project.key.as_str().to_owned(), at_ms),
+            None => waiting.remove(project.key.as_str()),
+        };
 
         Ok(inserted)
     }
@@ -403,6 +511,64 @@ impl Worker {
 
         Ok(())
     }
+
+    /// Checks the claim of the due stale-claim notice again, and ends the
+    /// notice as obsolete when it no longer applies: the task closed, its
+    /// claim ended, changed hands, had activity, or is not stale. Otherwise
+    /// it calls the notifier and ends the notice with its outcome, or tries
+    /// again later.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's failure.
+    async fn deliver_stale(
+        &self,
+        due: DueNotice<StaleKey>,
+        round: &mut Round,
+    ) -> Result<(), SyncError> {
+        let access = Self::access(&due.project);
+        let (overview, members) = self.read(&due.project).await?;
+        let now_ms = self.clock.now_ms();
+        let Some(notice) = stale_claim(&overview, &members, self.staleness(), due.notice.key)
+        else {
+            self.store
+                .finish_stale_notice(&access, due.notice.key, NoticeEnding::Obsolete, now_ms)
+                .await?;
+            round.obsolete += 1;
+
+            return Ok(());
+        };
+        let Ok(outcome) = self.notifier.send_stale_claim(&notice).await else {
+            if let Some(due_at_ms) = retry_at(due.notice.attempts + 1, now_ms) {
+                self.store
+                    .reschedule_stale_notice(&access, due.notice.key, due_at_ms, now_ms)
+                    .await?;
+                round.retried += 1;
+            } else {
+                self.store
+                    .finish_stale_notice(&access, due.notice.key, NoticeEnding::Failed, now_ms)
+                    .await?;
+                round.failed += 1;
+            }
+
+            return Ok(());
+        };
+        self.store
+            .finish_stale_notice(
+                &access,
+                due.notice.key,
+                NoticeEnding::Answered(outcome),
+                now_ms,
+            )
+            .await?;
+        if outcome == NoticeOutcome::Sent {
+            round.sent += 1;
+        } else {
+            round.skipped += 1;
+        }
+
+        Ok(())
+    }
 }
 
 /// Returns when the failed attempt number `attempts` of a notice is tried
@@ -448,6 +614,54 @@ fn asked(overview: &Overview, members: &Members, gate: &Gate) -> Option<Asked> {
                 number: task.number,
                 title: task.title.clone(),
             },
+        },
+    })
+}
+
+/// Returns whether the account that holds `hold` is a member of the project
+/// `members` belong to, which a notice can be sent to.
+fn holds_as_member(members: &Members, hold: &Hold) -> bool {
+    members
+        .members
+        .iter()
+        .any(|member| member.github_id == hold.account.github_id)
+}
+
+/// Returns the notice for the stale claim `key` names, when it still is one:
+/// the task is open, its live claim has been quiet since the time in the key,
+/// reads as stale at `staleness`, and is held by a member of the project.
+fn stale_claim(
+    overview: &Overview,
+    members: &Members,
+    staleness: Staleness,
+    key: StaleKey,
+) -> Option<StaleClaimNotice> {
+    let entry = overview
+        .open
+        .iter()
+        .find(|entry| entry.task.number == key.task)?;
+    let hold = entry.hold.as_ref()?;
+    if hold.quiet_since_ms() != key.quiet_since_ms
+        || !staleness.is_stale(hold)
+        || !holds_as_member(members, hold)
+    {
+        return None;
+    }
+
+    Some(StaleClaimNotice {
+        claimed_at_ms: hold.claimed_at_ms,
+        holder_github_id: hold.account.github_id,
+        last_activity_at_ms: hold.last_activity_at_ms,
+        notice_id: key.id(&overview.project.id.key),
+        project: NoticeProject {
+            key: overview.project.id.key.as_str().to_owned(),
+            name: overview.project.name.clone(),
+        },
+        reminder: key.reminder,
+        stale_after_ms: staleness.stale_after_ms,
+        task: NoticeTask {
+            number: entry.task.number,
+            title: entry.task.title.clone(),
         },
     })
 }

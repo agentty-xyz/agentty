@@ -1,5 +1,6 @@
 use crate::domain::notice::{
-    ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, outcome_name, parse_outcome,
+    ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, outcome_name,
+    parse_outcome,
 };
 use crate::domain::project::ProjectKey;
 use crate::notice::NoticeOutcome;
@@ -213,4 +214,44 @@ fn a_closure_identifier_differs_by_project_milestone_and_close_time_and_from_a_q
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 5);
+}
+
+#[test]
+fn a_stale_claim_notice_is_named_by_task_quiet_and_whether_it_is_the_reminder() {
+    // Arrange
+    let project = ProjectKey::parse("acme").expect("a key");
+    let other = ProjectKey::parse("oven").expect("a key");
+    let key = StaleKey {
+        task: 3,
+        quiet_since_ms: 40,
+        reminder: false,
+    };
+
+    // Act
+    let mut ids = vec![
+        key.id(&project),
+        key.id(&other),
+        StaleKey { task: 4, ..key }.id(&project),
+        StaleKey {
+            quiet_since_ms: 41,
+            ..key
+        }
+        .id(&project),
+        StaleKey {
+            reminder: true,
+            ..key
+        }
+        .id(&project),
+        KEY.id(&project),
+    ];
+
+    // Assert
+    assert_eq!(key.id(&project), key.id(&project));
+    assert!(
+        ids.iter()
+            .all(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    );
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 6);
 }

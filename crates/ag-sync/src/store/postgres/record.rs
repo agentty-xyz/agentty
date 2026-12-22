@@ -40,7 +40,7 @@ use crate::domain::activity::TaskTimes;
 use crate::domain::dependency;
 use crate::domain::event::Event;
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
@@ -1422,6 +1422,30 @@ pub(crate) fn closure_of(row: &PgRow) -> Result<Notice<ClosureKey>, SyncError> {
     let key = ClosureKey {
         closed_at_ms: closed_at_ms.cast_unsigned(),
         milestone: milestone.cast_unsigned(),
+    };
+
+    notice_state(row, key)
+}
+
+/// The columns of `stale_claim_notices n` that [`stale_of`] reads.
+macro_rules! stale_columns {
+    () => {
+        "n.task_number, n.quiet_since_ms, n.reminder, n.status, n.outcome, n.attempts, \
+         n.due_at_ms, n.created_at_ms, n.updated_at_ms"
+    };
+}
+
+pub(crate) use stale_columns;
+
+/// Returns the stale-claim notice a row of [`stale_columns`] holds. A status
+/// or an outcome no rule spells is undecodable.
+pub(crate) fn stale_of(row: &PgRow) -> Result<Notice<StaleKey>, SyncError> {
+    let task: i64 = column(row, "task_number")?;
+    let quiet_since_ms: i64 = column(row, "quiet_since_ms")?;
+    let key = StaleKey {
+        task: task.cast_unsigned(),
+        quiet_since_ms: quiet_since_ms.cast_unsigned(),
+        reminder: column(row, "reminder")?,
     };
 
     notice_state(row, key)

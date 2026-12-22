@@ -26,7 +26,9 @@ use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
-use crate::domain::notice::{ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead};
+use crate::domain::notice::{
+    ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
+};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
@@ -793,6 +795,44 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _key: ClosureKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn insert_stale_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: StaleKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn due_stale_notices(
+        &self,
+        _now_ms: u64,
+        _limit: usize,
+    ) -> Result<Vec<DueNotice<StaleKey>>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn finish_stale_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: StaleKey,
+        _ending: NoticeEnding,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn reschedule_stale_notice(
+        &self,
+        _project: &ProjectAccess,
+        _key: StaleKey,
         _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {

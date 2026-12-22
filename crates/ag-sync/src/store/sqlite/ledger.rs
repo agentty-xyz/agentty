@@ -20,7 +20,7 @@ use crate::domain::account::Account;
 use crate::domain::event::Event;
 use crate::domain::member::{Invitation, InvitationId, Member};
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus};
+use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
@@ -304,6 +304,25 @@ static CLOSURE_NOTICE: Table = Table {
     order: "milestone, closed_at_ms",
 };
 
+/// A project's stale-claim notices.
+static STALE_CLAIM_NOTICE: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("task", Int),
+        ("quiet_since_ms", Int),
+        ("reminder", Int),
+        ("attempts", Int),
+        ("created_at_ms", Int),
+        ("due_at_ms", Int),
+        ("outcome", Text),
+        ("status", Text),
+        ("updated_at_ms", Int),
+    ],
+    key: 4,
+    name: "stale_claim_notice",
+    order: "task, quiet_since_ms, reminder",
+};
+
 /// The live tokens, found by the hash of their secret.
 static TOKEN: Table = Table {
     columns: &[
@@ -445,6 +464,7 @@ pub(super) async fn load(
         review_records: review_records(&REVIEW_RECORD.select(connection, own).await?)?,
         review_schedules: review_schedules(&REVIEW_SCHEDULE.select(connection, own).await?)?,
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
+        stale_notices: stale_notices(&STALE_CLAIM_NOTICE.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
     }))
 }
@@ -570,6 +590,9 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
     }
     for notice in ledger.closures.values() {
         snapshot.insert(&CLOSURE_NOTICE, closure_row(project, notice));
+    }
+    for notice in ledger.stale_notices.values() {
+        snapshot.insert(&STALE_CLAIM_NOTICE, stale_notice_row(project, notice));
     }
 
     Ok(())
@@ -1270,6 +1293,56 @@ fn closures(rows: &[Row]) -> Result<BTreeMap<ClosureKey, Notice<ClosureKey>>, Sq
     }
 
     Ok(closures)
+}
+
+/// Returns the row of the stale-claim `notice` of the project `project`.
+fn stale_notice_row(project: &str, notice: &Notice<StaleKey>) -> Row {
+    Row::new()
+        .text(project)
+        .int(notice.key.task)
+        .int(notice.key.quiet_since_ms)
+        .flag(notice.key.reminder)
+        .int(notice.attempts)
+        .int(notice.created_at_ms)
+        .int(notice.due_at_ms)
+        .opt_text(notice.outcome.map(notice::outcome_name))
+        .text(notice.status.as_str())
+        .int(notice.updated_at_ms)
+}
+
+/// Reads the stale-claim notices of a project.
+fn stale_notices(rows: &[Row]) -> Result<BTreeMap<StaleKey, Notice<StaleKey>>, SqliteError> {
+    let mut stale = BTreeMap::new();
+    for row in rows {
+        let mut cells = after_project(row)?;
+        let key = StaleKey {
+            task: cells.int()?,
+            quiet_since_ms: cells.int()?,
+            reminder: cells.flag()?,
+        };
+        let attempts = cells.int()?;
+        let created_at_ms = cells.int()?;
+        let due_at_ms = cells.int()?;
+        let outcome = cells
+            .opt_text()?
+            .map(|name| notice::parse_outcome(&name).ok_or(SqliteError::Malformed))
+            .transpose()?;
+        let status = NoticeStatus::parse(&cells.text()?).ok_or(SqliteError::Malformed)?;
+        stale.insert(
+            key,
+            Notice {
+                attempts,
+                created_at_ms,
+                due_at_ms,
+                key,
+                outcome,
+                status,
+                updated_at_ms: cells.int()?,
+            },
+        );
+    }
+
+    Ok(stale)
 }
 
 /// Reads a worker and its key, the account and the lowercase of its name,
