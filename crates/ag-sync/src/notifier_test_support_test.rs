@@ -2,12 +2,13 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use ag_sync_types::human_input::{Kind, Level, When};
 use ag_sync_types::model::MilestoneStatus;
 use async_trait::async_trait;
-use tracing::subscriber::DefaultGuard;
+use tracing::Dispatch;
+use tracing::subscriber::{DefaultGuard, NoSubscriber};
 
 use super::{Notifier, NotifyFailure};
 use crate::notice::{
@@ -220,6 +221,11 @@ impl Notifier for RecordingNotifier {
     }
 }
 
+/// A second dispatcher that lives as long as the test process. While only one
+/// is registered, a log line first reached on a thread without a subscriber is
+/// switched off for every thread, and a capture on another thread misses it.
+static SECOND_DISPATCH: LazyLock<Dispatch> = LazyLock::new(|| Dispatch::new(NoSubscriber::new()));
+
 /// What a subscriber wrote, shared with the test that reads it.
 #[derive(Clone, Default)]
 struct Written(Arc<Mutex<Vec<u8>>>);
@@ -246,6 +252,7 @@ pub(crate) struct Warnings {
 impl Warnings {
     /// Starts capturing the warnings and errors of this thread.
     pub(crate) fn capture() -> Self {
+        LazyLock::force(&SECOND_DISPATCH);
         let written = Written::default();
         let writer = written.clone();
         let subscriber = tracing_subscriber::fmt()

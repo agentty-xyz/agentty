@@ -647,9 +647,10 @@ impl Worker {
 /// `notice_id` got, is a failure. Call it before the store keeps what becomes
 /// of the notice, so a store that fails then does not lose the reason. `kind`
 /// names the kind of notice, and `outcome` in the line says `retried` for a
-/// notice that is tried again and `failed` for one that this attempt ends. The
-/// identifier is a hash, and a failure holds no text of the delivery, so the
-/// line names no title, address, or account.
+/// notice that is to be tried again and `failed` for one that this attempt is
+/// to end: when the store then fails, the notice stays due and the same attempt
+/// is made and logged again. The identifier is a hash, and a failure holds no
+/// text of the delivery, so the line names no title, address, or account.
 pub(crate) fn log_failure(
     kind: &str,
     notice_id: &str,
