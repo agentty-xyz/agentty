@@ -1775,8 +1775,9 @@ fn work_tools() -> Vec<Tool> {
             GET_TASK,
             "Read one task: its brief, acceptance criteria, human input, state, milestone, \
              repository, holder, outcome, reported usage, what it depends on and what depends on \
-             it, and latest 20 events. A spike also shows its hypothesis, signal, time box, and \
-             exclusions.",
+             it, and latest 20 events. Its times (lead, waiting, cycle, blocked, claim churn) \
+             cover its whole history, so read them instead of working them out from the events. A \
+             spike also shows its hypothesis, signal, time box, and exclusions.",
             schema_for_type::<TaskArguments>(),
         ),
     ];

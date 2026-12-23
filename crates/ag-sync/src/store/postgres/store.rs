@@ -555,6 +555,7 @@ impl Store for PostgresStore {
             event_limit.map_or(i64::MAX, record::limit),
         )
         .await?;
+        let marks = record::timing_marks(&mut read, stored.id, number).await?;
         let depends_on = record::dependencies(&mut read, stored.id, number).await?;
         let links = record::links(&mut read, stored.id, number).await?;
         let dependencies = record::dependency_entries(&mut read, stored.id, number).await?;
@@ -572,6 +573,7 @@ impl Store for PostgresStore {
             follow_ups,
             follows_up,
             links,
+            marks,
             milestone,
             more_dependents,
             more_follow_ups,

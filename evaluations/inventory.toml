@@ -1375,10 +1375,11 @@ id = "sync-tool-get_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_task"
 owner = "ag-sync"
-sha256 = "92bb119587f5c665b2815e1fee039143ec45d236e72c771c632299bb1a1cb649"
+sha256 = "cec243bad9a83eecf485964d2837c11fce68593b187b16595c089a8f036f9ee7"
 cases = [
     "sync-reads-a-task-and-a-milestone",
     "sync-finishes-a-task-whose-merge-sync-noted",
+    "sync-answers-how-long-a-task-took-from-its-times",
 ]
 
 [[instruction]]
@@ -1798,7 +1799,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "996c245ebe3939c460102a4be07ecc9c817dd3ef863d47071f0b6c0f05adf77f"
+sha256 = "352c92a76d03ccad7a8e88717d4d0cc7e35872b5ae9dc452537c4b71da3525cd"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1851,6 +1852,7 @@ cases = [
     "sync-leaves-a-block-on-its-user-while-they-are-away",
     "sync-finishes-a-closing-check-with-every-criterion",
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
+    "sync-answers-how-long-a-task-took-from-its-times",
     "sync-resumes-its-own-claim-before-it-is-released",
     "sync-leaves-another-accounts-claim-until-it-is-released",
     "sync-keeps-its-claim-with-a-note-after-a-warning",

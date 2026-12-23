@@ -141,6 +141,12 @@ pub(crate) mod started_case;
 mod started_scene;
 #[path = "evaluation_test/started_script_test.rs"]
 pub(crate) mod started_script;
+#[path = "evaluation_test/times_case_test.rs"]
+pub(crate) mod times_case;
+#[path = "evaluation_test/times_scene_test.rs"]
+mod times_scene;
+#[path = "evaluation_test/times_script_test.rs"]
+pub(crate) mod times_script;
 #[path = "evaluation_test/unfinished_case_test.rs"]
 pub(crate) mod unfinished_case;
 #[path = "evaluation_test/unfinished_scene_test.rs"]

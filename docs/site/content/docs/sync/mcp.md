@@ -203,7 +203,7 @@ caller's account and no project, and are not repeated below.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
 | `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                      |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                          |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                   |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                           |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                              |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                     |
@@ -254,6 +254,20 @@ Each group lists at most 50<!--=CONTEXT_GROUP_ROWS--> blocks, the earliest check
 first. Nobody answers such a block with `record_input`: the session tells its user what
 to do, calls `unblock_task` once the user says it is done, and names each one still open
 in its final report.
+
+`get_task` shows one line of the task's own times. Sync computes them from the task's
+whole event log when it answers, not only from the events the answer lists, so nobody
+reports them. An open task's times run to the read, under "Times so far", and a done or
+canceled task's end at its closing, under "Times to its closing":
+
+- Lead time: from creation.
+- Waiting time: from creation to the first claim.
+- Cycle time: from the first claim, through releases and takeovers.
+- Blocked time: how long the task was [blocked](@/docs/sync/model.md#sync-model-blocks)
+  with a reason, a block before the first claim included.
+- Claim churn: how many times the claim was released or taken over.
+
+A task never claimed says so in place of its waiting and cycle time.
 
 A stale task that the calling account holds is listed under "Yours to resume", before
 "Ready to take", and not under "In progress": each row gives the holder's session label,

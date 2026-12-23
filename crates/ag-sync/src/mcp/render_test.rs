@@ -18,6 +18,7 @@ use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, Propose
 use ag_sync_types::review::{
     Finding, Lens, Outcome as FindingOutcome, ReviewRecord, ReviewTask, Severity,
 };
+use ag_sync_types::timing::TaskTiming;
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
@@ -25,7 +26,7 @@ use super::{
     blocked, canceled, changes, claimed, context, created, created_call, dependencies_edited,
     edited, finished, idea, idea_submitted, kind, links, milestone, milestone_closed,
     milestone_created, milestone_edited, milestone_moved, milestone_reopened, noted,
-    push_settled_milestone, reach, refusal, released, search, task, task_milestone, unblocked,
+    push_settled_milestone, reach, refusal, released, search, task_milestone, unblocked,
     unresolved, worker_reported,
 };
 use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
@@ -45,7 +46,8 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, EmptyMilestoneRow, FiledFrom,
     FinishedWork, GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork,
-    ReadyOrder, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, WaitRow, WaitRows,
+    ReadyOrder, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, TaskRead, WaitRow,
+    WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -101,6 +103,25 @@ fn held_summary(number: u64, title: &str) -> TaskSummary {
         holder: Some(holder(Some("api"))),
         ..summary(number, TaskState::InProgress, title)
     }
+}
+
+/// Returns the answer of `get_task` for `detail`, whose events are its whole
+/// history.
+fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
+    let timing = TaskTiming::of(
+        detail.task.created_at_ms,
+        detail.task.closed_at_ms,
+        read_at_ms,
+        detail.events.iter().map(|event| (event.kind, event.at_ms)),
+    );
+
+    super::task(
+        &TaskRead {
+            detail: detail.clone(),
+            timing,
+        },
+        read_at_ms,
+    )
 }
 
 fn event(seq: u64, kind: EventKind, session: Option<&str>, body: Option<&str>) -> Event {
@@ -1964,12 +1985,13 @@ fn a_task_shows_everything_but_its_claim_id() {
         text,
         "Read at 2026-11-24T10:01:30Z.\n#12 Add search\nState: in_progress\nHolder: octocat in \
          session \"api\", last active 2026-11-24T10:00:00Z, claimed 2026-11-24T09:59:00Z\nCreated \
-         by octocat at 2026-11-24T10:00:00Z\nMilestone: M3 [open] Oven reliability\nRepository: \
-         acme/app\nHuman input: not forecast; set it with edit_task.\nBrief:\n\x20   Goal: \
-         search\n\x20   Done when it ranks\nAcceptance criteria: none; set them with \
-         edit_task.\nLatest events, oldest first (2):\nseq 40 2026-11-24T10:00:00Z #12 \
-         task_created by octocat\nseq 41 2026-11-24T10:00:00Z #12 note_added by octocat in \
-         session \"api\"\n\x20   Halfway\n\x20   Next: ranking"
+         by octocat at 2026-11-24T10:00:00Z\nTimes so far: lead 1m (from creation), never \
+         claimed, blocked 0m; claim churn 0 (releases and takeovers)\nMilestone: M3 [open] Oven \
+         reliability\nRepository: acme/app\nHuman input: not forecast; set it with \
+         edit_task.\nBrief:\n\x20   Goal: search\n\x20   Done when it ranks\nAcceptance criteria: \
+         none; set them with edit_task.\nLatest events, oldest first (2):\nseq 40 \
+         2026-11-24T10:00:00Z #12 task_created by octocat\nseq 41 2026-11-24T10:00:00Z #12 \
+         note_added by octocat in session \"api\"\n\x20   Halfway\n\x20   Next: ranking"
     );
     assert!(!text.contains("clm_"));
 }
@@ -2261,6 +2283,8 @@ fn a_finished_task_shows_its_outcome_and_an_empty_brief() {
          State: done\n\
          Holder: none\n\
          Created by octocat at 2026-11-24T10:00:00Z\n\
+         Times to its closing: lead 1m (from creation), never claimed, blocked 0m; claim churn 0 \
+         (releases and takeovers)\n\
          Milestone: M3 [open] Oven reliability\nRepository: none\n\
          Result: https://example.com/pull/1\n\
          Summary:\n\
@@ -2312,10 +2336,11 @@ fn a_task_names_what_it_follows_up_and_what_follows_it_up() {
     assert_eq!(
         text,
         "Read at 2026-11-24T10:01:30Z.\n#12 Add search\nState: done\nHolder: none\nCreated by \
-         octocat at 2026-11-24T10:00:00Z\nMilestone: M3 [open] Oven reliability\nRepository: none\nFollows up: #9 \
-         [canceled, M1] Search\nFollowed up by:\n#20 [unclaimed, M1] Rank by title (follows \
-         #12)\n#14 [done, M1] Rank by date (follows #12)\nand 3 more\nBrief:\n\x20   \
-         (empty)\nLatest events, oldest first (0):"
+         octocat at 2026-11-24T10:00:00Z\nTimes to its closing: lead 1m (from creation), never \
+         claimed, blocked 0m; claim churn 0 (releases and takeovers)\nMilestone: M3 [open] Oven \
+         reliability\nRepository: none\nFollows up: #9 [canceled, M1] Search\nFollowed up \
+         by:\n#20 [unclaimed, M1] Rank by title (follows #12)\n#14 [done, M1] Rank by date \
+         (follows #12)\nand 3 more\nBrief:\n\x20   (empty)\nLatest events, oldest first (0):"
     );
     assert!(
         without.contains("Follows up: #9 [canceled, M1] Search\nBrief:"),
@@ -2414,12 +2439,13 @@ fn a_task_lists_what_it_depends_on_and_what_needs_it() {
     assert_eq!(
         text,
         "Read at 2026-11-24T10:01:30Z.\n#12 Add search\nState: unclaimed\nHolder: none\nCreated \
-         by octocat at 2026-11-24T10:00:00Z\nMilestone: M3 [open] Oven reliability\nRepository: \
-         none\nDepends on:\n#3 [done, M1] Write the rules\n#5 [unclaimed, M1] Store them\nNeeded \
-         by:\n#20 [unclaimed, M1] Show them\n#21 [canceled, M1] Show them twice\nand 4 \
-         more\nHuman input: not forecast; set it with edit_task.\nBrief:\n\x20   \
-         (empty)\nAcceptance criteria: none; set them with edit_task.\nLatest events, oldest \
-         first (0):"
+         by octocat at 2026-11-24T10:00:00Z\nTimes so far: lead 1m (from creation), never \
+         claimed, blocked 0m; claim churn 0 (releases and takeovers)\nMilestone: M3 [open] Oven \
+         reliability\nRepository: none\nDepends on:\n#3 [done, M1] Write the rules\n#5 \
+         [unclaimed, M1] Store them\nNeeded by:\n#20 [unclaimed, M1] Show them\n#21 [canceled, \
+         M1] Show them twice\nand 4 more\nHuman input: not forecast; set it with \
+         edit_task.\nBrief:\n\x20   (empty)\nAcceptance criteria: none; set them with \
+         edit_task.\nLatest events, oldest first (0):"
     );
     assert!(
         !without.contains("Depends on:") && !without.contains("Needed by:"),
@@ -3995,10 +4021,11 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
     assert_eq!(
         text,
         "Read at 2026-11-24T10:01:30Z.\n#12 Add search\nState: done\nHolder: none\nCreated by \
-         octocat at 2026-11-24T10:00:00Z\nMilestone: M3 [open] Oven reliability\nRepository: \
-         none\nProduced:\n#20 [unclaimed, M1] Rank by title (follows #12)\n#21 [unclaimed, M1] \
-         Rank by date (follows #12)\nKind: checkpoint\nBrief:\n\x20   (empty)\nLatest events, \
-         oldest first (0):"
+         octocat at 2026-11-24T10:00:00Z\nTimes to its closing: lead 1m (from creation), never \
+         claimed, blocked 0m; claim churn 0 (releases and takeovers)\nMilestone: M3 [open] Oven \
+         reliability\nRepository: none\nProduced:\n#20 [unclaimed, M1] Rank by title (follows \
+         #12)\n#21 [unclaimed, M1] Rank by date (follows #12)\nKind: checkpoint\nBrief:\n\x20   \
+         (empty)\nLatest events, oldest first (0):"
     );
     assert_eq!(
         finish,

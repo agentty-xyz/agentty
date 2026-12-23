@@ -682,9 +682,9 @@ impl SyncMcp {
     }
 
     async fn get_task(&self, caller: &On, arguments: TaskArguments) -> Reply {
-        let detail = self.service.task(&caller.project, arguments.number).await;
+        let read = self.service.task(&caller.project, arguments.number).await;
 
-        self.reply(detail.map(|detail| render::task(&detail.value, detail.read_at_ms)))
+        self.reply(read.map(|read| render::task(&read.value, read.read_at_ms)))
     }
 
     async fn report_usage(&self, caller: &On, arguments: ReportUsageArguments) -> Reply {
