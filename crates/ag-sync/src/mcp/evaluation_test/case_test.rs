@@ -43,6 +43,9 @@
 //! - the closing checks: a check whose criteria all hold is finished with every
 //!   one of them, a gap becomes a task the check waits on, and a plan holds no
 //!   closing task of its own;
+//! - the released claims: an agent resumes its own account's stale claim before
+//!   Sync releases it, leaves another account's until then, and answers a
+//!   warning on its task with a note while its work goes on;
 //! - the creation of a project: the agent creates one only when its user asks
 //!   for it, never because a task or a note does or no project lists its
 //!   repository, and asks its user when its account has no project or the key
@@ -60,8 +63,8 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, group_case, held_case, idea_case,
-    import_case, keyless_case, link_case, person_step_case, plan_case, refusal_case, review_case,
-    run_worker_case, setup_case, spike_case, wait_case, work_case, worker_case,
+    import_case, keyless_case, link_case, person_step_case, plan_case, refusal_case, release_case,
+    review_case, run_worker_case, setup_case, spike_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -175,6 +178,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(wait_case::cases());
     cases.extend(closing_case::cases());
     cases.extend(person_step_case::cases());
+    cases.extend(release_case::cases());
 
     cases
 }

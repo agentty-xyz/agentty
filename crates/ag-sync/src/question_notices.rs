@@ -21,14 +21,15 @@ use ag_sync_types::owner_queue::Gate;
 use tokio::sync::Notify;
 
 use crate::clock::Clock;
+use crate::domain::claim::{ClaimRelease, QuietClaim};
 use crate::domain::member::Members;
 use crate::domain::notice::{
     ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
 };
-use crate::domain::project::{ProjectAccess, ProjectId};
+use crate::domain::project::{Project, ProjectAccess, ProjectId};
 use crate::domain::pull_request;
 use crate::domain::refusal::SyncError;
-use crate::domain::task::{Hold, Staleness};
+use crate::domain::task::{Hold, Staleness, TaskEntry};
 use crate::notice::{
     MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
     NoticeTask, QuestionNotice, StaleClaimNotice,
@@ -79,6 +80,9 @@ struct Asked {
 
 /// Sends question, milestone-closed, and stale-claim notices.
 pub struct Worker {
+    /// Whether Sync releases claims, whose date a stale-claim notice then
+    /// names; off until [`Self::with_claim_release`].
+    claim_release: ClaimRelease,
     clock: Arc<dyn Clock>,
     /// How long after a gate first reads as low its notice is due.
     delay_ms: u64,
@@ -110,6 +114,7 @@ impl Worker {
         retry_after: Duration,
     ) -> Self {
         Self {
+            claim_release: ClaimRelease::Off,
             clock,
             delay_ms,
             heads: Mutex::new(BTreeMap::new()),
@@ -119,6 +124,18 @@ impl Worker {
             store,
             turning_stale: Mutex::new(BTreeMap::new()),
             wake,
+        }
+    }
+
+    /// Returns the worker naming in each stale-claim notice the date before
+    /// which the claim is not released, when `claim_release` is on. Give it the
+    /// value of the wait worker, which releases the claims
+    /// ([`crate::wait_notices::Worker::with_claim_release`]).
+    #[must_use]
+    pub fn with_claim_release(self, claim_release: ClaimRelease) -> Self {
+        Self {
+            claim_release,
+            ..self
         }
     }
 
@@ -516,8 +533,9 @@ impl Worker {
     /// Checks the claim of the due stale-claim notice again, and ends the
     /// notice as obsolete when it no longer applies: the task closed, its
     /// claim ended, changed hands, had activity, or is not stale. Otherwise
-    /// it adds the linked pull request that Sync noted as merged, calls the
-    /// notifier, and ends the notice with its outcome, or tries again later.
+    /// it adds the linked pull request that Sync noted as merged and the date
+    /// of the claim's release, calls the notifier, and ends the notice with its
+    /// outcome, or tries again later.
     ///
     /// # Errors
     ///
@@ -529,9 +547,14 @@ impl Worker {
     ) -> Result<(), SyncError> {
         let access = Self::access(&due.project);
         let (overview, members) = self.read(&due.project).await?;
+        let view = self.store.task(&access, due.notice.key.task, None).await?;
         let now_ms = self.clock.now_ms();
-        let Some(notice) = stale_claim(&overview, &members, self.staleness(), due.notice.key)
-        else {
+        let Some(notice) = stale_claim(
+            &view.entry,
+            (&overview.project, &members),
+            self.staleness(),
+            due.notice.key,
+        ) else {
             self.store
                 .finish_stale_notice(&access, due.notice.key, NoticeEnding::Obsolete, now_ms)
                 .await?;
@@ -539,10 +562,10 @@ impl Worker {
 
             return Ok(());
         };
-        let view = self.store.task(&access, due.notice.key.task, None).await?;
         let notice = StaleClaimNotice {
             merged_pull_request: pull_request::noted_merged(&view.links, &view.events)
                 .map(str::to_owned),
+            release_not_before_ms: self.release_not_before_ms(&access, &view.entry).await?,
             ..notice
         };
         let Ok(outcome) = self.notifier.send_stale_claim(&notice).await else {
@@ -575,6 +598,27 @@ impl Worker {
         }
 
         Ok(())
+    }
+
+    /// Returns the moment before which Sync does not release the live claim of
+    /// `entry`, or `None` when it releases none.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's failure.
+    async fn release_not_before_ms(
+        &self,
+        access: &ProjectAccess,
+        entry: &TaskEntry,
+    ) -> Result<Option<u64>, SyncError> {
+        if self.claim_release == ClaimRelease::Off {
+            return Ok(None);
+        }
+        let warnings = self.store.claim_warnings(access).await?;
+        let warned_at_ms = warnings.get(&entry.task.number).copied();
+
+        Ok(QuietClaim::of(entry, warned_at_ms, self.stale_after_ms)
+            .map(|quiet| quiet.not_before_ms(self.clock.now_ms())))
     }
 }
 
@@ -634,20 +678,17 @@ fn holds_as_member(members: &Members, hold: &Hold) -> bool {
         .any(|member| member.github_id == hold.account.github_id)
 }
 
-/// Returns the notice for the stale claim `key` names, when it still is one:
-/// the task is open, its live claim has been quiet since the time in the key,
-/// reads as stale at `staleness`, and is held by a member of the project. An
-/// overview holds no events, so the notice names no merged pull request.
+/// Returns the notice for the stale claim `key` names on the task of `entry`,
+/// when it still is one: the task has a live claim, which ends when the task
+/// closes, and that claim has been quiet since the time in the key, reads as
+/// stale at `staleness`, and is held by a member of the project. An entry holds
+/// no events, so the notice names no merged pull request and no release.
 fn stale_claim(
-    overview: &Overview,
-    members: &Members,
+    entry: &TaskEntry,
+    (project, members): (&Project, &Members),
     staleness: Staleness,
     key: StaleKey,
 ) -> Option<StaleClaimNotice> {
-    let entry = overview
-        .open
-        .iter()
-        .find(|entry| entry.task.number == key.task)?;
     let hold = entry.hold.as_ref()?;
     if hold.quiet_since_ms() != key.quiet_since_ms
         || !staleness.is_stale(hold)
@@ -661,11 +702,12 @@ fn stale_claim(
         holder_github_id: hold.account.github_id,
         last_activity_at_ms: hold.last_activity_at_ms,
         merged_pull_request: None,
-        notice_id: key.id(&overview.project.id.key),
+        notice_id: key.id(&project.id.key),
         project: NoticeProject {
-            key: overview.project.id.key.as_str().to_owned(),
-            name: overview.project.name.clone(),
+            key: project.id.key.as_str().to_owned(),
+            name: project.name.clone(),
         },
+        release_not_before_ms: None,
         reminder: key.reminder,
         stale_after_ms: staleness.stale_after_ms,
         task: NoticeTask {

@@ -115,8 +115,8 @@ pub struct StaleClaimNotice {
     /// The GitHub identifier of the account that holds the claim, who is
     /// told.
     pub holder_github_id: u64,
-    /// When the claim was taken or last noted on, in Unix epoch
-    /// milliseconds: the moment its quiet began.
+    /// When the claim was last active, in Unix epoch milliseconds: the moment
+    /// its quiet began.
     pub last_activity_at_ms: u64,
     /// The address of the pull request the task links, when Sync noted on
     /// the task that it merged, so the task may only need finishing. The note
@@ -128,6 +128,11 @@ pub struct StaleClaimNotice {
     pub notice_id: String,
     /// The project.
     pub project: NoticeProject,
+    /// The moment before which Sync does not release the claim, in Unix epoch
+    /// milliseconds, as it stood when the notice was sent; `None` for a host
+    /// that releases no claim. Word it as "not before": the release may come
+    /// later.
+    pub release_not_before_ms: Option<u64>,
     /// Whether this is the reminder that follows the first notice.
     pub reminder: bool,
     /// How long a claim may be quiet before it is stale, in milliseconds.

@@ -1736,7 +1736,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
 
 /// Returns the block a row of an [`entries`] statement holds:
 /// `tasks_blocked_both` stores its reason and time together or not at all.
-fn blocked_of(row: &PgRow) -> Result<Option<Blocked>, SyncError> {
+pub(crate) fn blocked_of(row: &PgRow) -> Result<Option<Blocked>, SyncError> {
     let reason: Option<String> = column(row, "blocked_reason")?;
     let since_ms: Option<i64> = column(row, "blocked_at_ms")?;
     let waits_on: Option<String> = column(row, "blocked_waits_on")?;

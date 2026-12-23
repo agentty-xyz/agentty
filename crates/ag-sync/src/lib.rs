@@ -6,8 +6,8 @@
 //! repositories, and verification of extra credentials. It serves the MCP tools
 //! an agent calls over Streamable HTTP, behind the tokens it stores and the
 //! signed tokens a host verifies. Background workers fill the embeddings, plan
-//! submitted ideas, file due reviews, send question notices, and act on the
-//! blocks whose date passed.
+//! submitted ideas, file due reviews, send question notices, act on the
+//! blocks whose date passed, and warn of and release abandoned claims.
 
 pub mod access;
 pub mod body;

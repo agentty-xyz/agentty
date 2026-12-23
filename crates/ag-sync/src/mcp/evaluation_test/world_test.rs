@@ -3,17 +3,21 @@
 //! seeds through Sync's own tools.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::human_input::Topic as ForecastTopic;
+use ag_sync_types::limit::CLAIM_WARNING_MS;
 use ag_sync_types::model::Wait;
 use ag_sync_types::review::{Lens, Schedule, ScheduleEdit};
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::body::{CreateProject, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
+use crate::domain::claim::ClaimRelease;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
@@ -25,6 +29,7 @@ use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
+use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
@@ -38,6 +43,7 @@ use crate::mcp::prompt::{self, RUN_WORKER, SETUP_REPOSITORY, WORK_TASKS};
 use crate::mcp::{McpCaller, SyncMcp};
 use crate::service::test_support::{Harness, OWNER, STALE_AFTER_MS, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
+use crate::wait_notices::Worker as WaitWorker;
 
 /// The GitHub id of the account that is a member of no project.
 const OUTSIDER_ID: u64 = 9_999;
@@ -151,6 +157,9 @@ pub(crate) enum Scene {
     Held(Held),
     /// A closing check the agent's session holds, and what it found.
     Closing(Closing),
+    /// A claim that Sync warned of, on a server that releases claims, and
+    /// whose it is.
+    Release(Release),
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -210,16 +219,21 @@ pub(crate) struct World {
 
 impl World {
     /// Returns a project with its milestone 1 and two accounts, on a server
-    /// that lets agents create projects only for the scenes of that.
+    /// that lets agents create projects or releases claims only for the
+    /// scenes of that.
     ///
     /// # Errors
     /// Returns what the harness could not build.
     pub(crate) async fn new(scene: Scene) -> Result<Self, String> {
         let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
-        let service = if matches!(scene, Scene::Creation(_)) {
-            Arc::new(harness.unplanned_service().with_agent_projects(true))
-        } else {
-            Arc::clone(&harness.service)
+        let service = match scene {
+            Scene::Creation(_) => Arc::new(harness.unplanned_service().with_agent_projects(true)),
+            Scene::Release(_) => Arc::new(
+                harness
+                    .unplanned_service()
+                    .with_claim_release(ClaimRelease::On),
+            ),
+            _ => Arc::clone(&harness.service),
         };
         let caller = |account| McpCaller {
             account,
@@ -613,6 +627,26 @@ impl World {
         self.work_prompt()
     }
 
+    /// Lets every claim stay quiet until Sync warns of its release, and has the
+    /// wait worker leave that warning on each task.
+    pub(super) async fn abandon_claims(&self) {
+        self.harness
+            .clock
+            .advance(STALE_AFTER_MS + 1 + CLAIM_WARNING_MS);
+        WaitWorker::new(
+            (
+                Arc::clone(&self.harness.store) as Arc<dyn Store>,
+                Arc::new(self.harness.clock.clone()),
+            ),
+            None,
+            Arc::new(Notify::new()),
+            Duration::ZERO,
+        )
+        .with_claim_release(ClaimRelease::On, STALE_AFTER_MS)
+        .round()
+        .await;
+    }
+
     /// Returns the text of the work prompt with at most [`MAX_PARALLEL`]
     /// subagents at once.
     ///
@@ -845,6 +879,7 @@ impl World {
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
+            Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,
@@ -865,12 +900,7 @@ impl World {
                 Self::seed_setup(None)?
             }
             Scene::Import(import) => self.seed_import(import).await?,
-            Scene::Topic(topic) => {
-                let seed = self.seed_topic(topic).await?;
-                claim_id = seed.claim_id;
-
-                seed.prompt
-            }
+            Scene::Topic(topic) => Self::taken(self.seed_topic(topic).await?, &mut claim_id),
         };
 
         Ok(Seed { claim_id, prompt })

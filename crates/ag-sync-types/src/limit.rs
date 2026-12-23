@@ -212,8 +212,9 @@ pub const STATUS_BLOCKED_TASKS: usize = 25;
 pub const STATUS_STALE_TASKS: usize = 25;
 
 /// Tasks in progress a project's status answers, latest activity first. Its
-/// own limit, apart from the stale tasks', because claims never expire: a
-/// project's stale tasks cannot crowd out the work that moves.
+/// own limit, apart from the stale tasks', because a stale claim stays for
+/// days, or until someone ends it: a project's stale tasks cannot crowd out
+/// the work that moves.
 pub const STATUS_ACTIVE_TASKS: usize = 25;
 
 /// Done tasks a project's status answers, most recently closed first.
@@ -458,6 +459,33 @@ pub const STALE_CLAIM_REMINDER_HOURS: u64 = 24;
 
 /// [`STALE_CLAIM_REMINDER_HOURS`], in milliseconds.
 pub const STALE_CLAIM_REMINDER_MS: u64 = STALE_CLAIM_REMINDER_HOURS * 60 * 60 * 1_000;
+
+/// Hours a claim stays stale before Sync warns, with a note on its task, that
+/// it will release the claim.
+pub const CLAIM_WARNING_HOURS: u64 = 24;
+
+/// [`CLAIM_WARNING_HOURS`], in milliseconds.
+pub const CLAIM_WARNING_MS: u64 = CLAIM_WARNING_HOURS * 60 * 60 * 1_000;
+
+/// Hours a claim stays stale before Sync releases it.
+pub const CLAIM_RELEASE_HOURS: u64 = 72;
+
+/// [`CLAIM_RELEASE_HOURS`], in milliseconds.
+pub const CLAIM_RELEASE_MS: u64 = CLAIM_RELEASE_HOURS * 60 * 60 * 1_000;
+
+/// Fewest hours between the warning and the release, for a warning that came
+/// late.
+pub const CLAIM_WARNING_NOTICE_HOURS: u64 = 48;
+
+/// [`CLAIM_WARNING_NOTICE_HOURS`], in milliseconds.
+pub const CLAIM_WARNING_NOTICE_MS: u64 = CLAIM_WARNING_NOTICE_HOURS * 60 * 60 * 1_000;
+
+/// Days after its start for which a block without a `check_at` puts off the
+/// release of its task's claim.
+pub const CLAIM_RELEASE_BLOCK_DAYS: u64 = 7;
+
+/// [`CLAIM_RELEASE_BLOCK_DAYS`], in milliseconds.
+pub const CLAIM_RELEASE_BLOCK_MS: u64 = CLAIM_RELEASE_BLOCK_DAYS * DAY_MS;
 
 /// Most wait notices one member receives in a day, from every project.
 pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;

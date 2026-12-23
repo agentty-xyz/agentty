@@ -48,7 +48,7 @@ use crate::body::{
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::block_wait::{self, KnownLogin, Named};
-use crate::domain::claim::{self, ClaimRequest, HeldChange, Note};
+use crate::domain::claim::{self, ClaimRelease, ClaimRequest, HeldChange, Note, QuietClaim};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
@@ -282,6 +282,10 @@ pub struct Context {
     pub read_at_ms: u64,
     /// How the tasks ready to take are ordered, and by what.
     pub ready: ReadyOrder,
+    /// The moment before which Sync does not release the claim of each stale
+    /// task, by task number, in Unix epoch milliseconds; empty for a host that
+    /// releases none.
+    pub release_not_before_ms: BTreeMap<u64, u64>,
     /// What the unanswered questions that stop work leave to do, whoever
     /// created them.
     pub runway: Runway,
@@ -815,6 +819,9 @@ pub struct SyncService {
     /// Whether agents create projects over MCP; off until
     /// [`Self::with_agent_projects`].
     agent_projects: bool,
+    /// Whether Sync releases claims, whose date the context then names; off
+    /// until [`Self::with_claim_release`].
+    claim_release: ClaimRelease,
     clock: Arc<dyn Clock>,
     /// Wakes the embedder after a write that may change a task's text.
     embedding_wake: Arc<Notify>,
@@ -854,6 +861,7 @@ impl SyncService {
     ) -> Self {
         Self {
             agent_projects: false,
+            claim_release: ClaimRelease::Off,
             clock,
             embedding_wake,
             entropy,
@@ -883,6 +891,18 @@ impl SyncService {
     /// Returns whether agents create projects over MCP.
     pub fn agents_create_projects(&self) -> bool {
         self.agent_projects
+    }
+
+    /// Returns the service naming, when `claim_release` is on, the date before
+    /// which each stale claim of a project's context is not released. The
+    /// service releases none itself: give the same value to the wait worker
+    /// ([`crate::wait_notices::Worker::with_claim_release`]).
+    #[must_use]
+    pub fn with_claim_release(self, claim_release: ClaimRelease) -> Self {
+        Self {
+            claim_release,
+            ..self
+        }
     }
 
     /// Returns the service waking the question notifier through
@@ -3069,10 +3089,8 @@ impl SyncService {
             mut waiting,
         } = open_groups(&overview, staleness, Some(login));
         let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
-        let more_past_horizon = past_horizon.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        let more_ready_to_plan = ready_to_plan.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        past_horizon.truncate(CONTEXT_GROUP_ROWS);
-        ready_to_plan.truncate(CONTEXT_GROUP_ROWS);
+        let more_past_horizon = cut_group(&mut past_horizon);
+        let more_ready_to_plan = cut_group(&mut ready_to_plan);
         let ReadyTasks {
             order,
             parallel,
@@ -3091,16 +3109,11 @@ impl SyncService {
             (&positions, &runway),
             Some(login),
         );
-        let more_blocked = blocked.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        let more_in_progress = in_progress.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        let more_resume = resume.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        let more_unclaimed = unclaimed.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        let more_waiting = waiting.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        blocked.truncate(CONTEXT_GROUP_ROWS);
-        in_progress.truncate(CONTEXT_GROUP_ROWS);
-        resume.truncate(CONTEXT_GROUP_ROWS);
-        unclaimed.truncate(CONTEXT_GROUP_ROWS);
-        waiting.truncate(CONTEXT_GROUP_ROWS);
+        let more_blocked = cut_group(&mut blocked);
+        let more_in_progress = cut_group(&mut in_progress);
+        let more_resume = cut_group(&mut resume);
+        let more_unclaimed = cut_group(&mut unclaimed);
+        let more_waiting = cut_group(&mut waiting);
         let (milestones, more_milestones) = context_milestones(&overview, &lanes);
         let queue_creators = queue_creators(&overview, &queue.rows);
         let (spikes, more_spikes, spike_findings) =
@@ -3144,6 +3157,7 @@ impl SyncService {
             queue_more_own: queue.left_out_own,
             ready_to_plan,
             ready: order,
+            release_not_before_ms: self.release_dates(project, &overview, staleness).await?,
             resume,
             reviews: self.lens_health(project).await?,
             runway_what: soonest_question(&overview, &runway),
@@ -3175,6 +3189,34 @@ impl SyncService {
             wait_rows(overview, staleness, waits.on_account),
             wait_rows(overview, staleness, waits.on_others),
         ))
+    }
+
+    /// Returns the moment before which Sync does not release the claim of each
+    /// stale task of `project`'s `overview`, by task number; none when Sync
+    /// releases no claim.
+    async fn release_dates(
+        &self,
+        project: &ProjectAccess,
+        overview: &Overview,
+        staleness: Staleness,
+    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+        if self.claim_release == ClaimRelease::Off {
+            return Ok(BTreeMap::new());
+        }
+        let warnings = self.store.claim_warnings(project).await?;
+
+        Ok(overview
+            .open
+            .iter()
+            .filter(|entry| entry.state(staleness) == TaskState::Stale)
+            .filter_map(|entry| {
+                let number = entry.task.number;
+                let warned_at_ms = warnings.get(&number).copied();
+                let quiet = QuietClaim::of(entry, warned_at_ms, staleness.stale_after_ms)?;
+
+                Some((number, quiet.not_before_ms(staleness.now_ms)))
+            })
+            .collect())
     }
 
     /// Returns how each lens other than the board stands in `project`: the
@@ -5023,6 +5065,15 @@ fn owner_queue(
         left_out_own,
         rows,
     }
+}
+
+/// Keeps the first [`CONTEXT_GROUP_ROWS`] of `rows`, and returns how many it
+/// left out.
+fn cut_group<T>(rows: &mut Vec<T>) -> usize {
+    let left_out = rows.len().saturating_sub(CONTEXT_GROUP_ROWS);
+    rows.truncate(CONTEXT_GROUP_ROWS);
+
+    left_out
 }
 
 /// Returns what each milestone of `overview` is stored as, by number.

@@ -40,6 +40,9 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 | `--stale-after <SECONDS>`  | `SYNC_STALE_AFTER`            | `14400`          | Seconds without activity after which a claimed task reads as stale, 1 to 31,536,000.                                                                                                       |
 | `--agents-create-projects` | `SYNC_AGENTS_CREATE_PROJECTS` | off              | Lets agents create projects with the `create_project` tool, within the [limits](@/docs/sync/administration.md#sync-admin-agent-projects) per member. The variable takes `true` or `false`. |
 
+The server [releases a claim](@/docs/sync/model.md#sync-model-claim-release) that stays
+stale for days, after a warning on its task; `--stale-after` moves when that begins.
+
 `sync-server serve` stops on `SIGINT` or `SIGTERM`: it lets the requests in flight
 finish for up to 10 seconds, stops its workers, and closes the database. It writes logs
 as JSON lines on standard output: the store it opened, the address it listens on, the

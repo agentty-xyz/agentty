@@ -10,6 +10,8 @@ pub(crate) mod block_test;
 pub(crate) mod call_test;
 #[path = "contract_test/checkpoint_test.rs"]
 pub(crate) mod checkpoint_test;
+#[path = "contract_test/claim_release_test.rs"]
+pub(crate) mod claim_release_test;
 #[path = "contract_test/claim_test.rs"]
 pub(crate) mod claim_test;
 #[path = "contract_test/claim_worker_test.rs"]
@@ -199,6 +201,13 @@ macro_rules! scenarios {
             claim_test::a_note_marks_its_claim_held_and_a_later_one_keeps_moves_or_clears_the_mark,
             claim_test::a_held_claim_is_neither_stale_nor_taken_over_until_its_date_passes,
             claim_test::a_release_and_a_takeover_drop_the_time_a_claim_was_held_until,
+            claim_release_test::a_quiet_claim_is_warned_of_once_and_the_warning_is_no_activity,
+            claim_release_test::a_warned_claim_is_released_and_its_task_keeps_all_but_the_claim,
+            claim_release_test::a_note_or_a_finish_before_the_release_wins,
+            claim_release_test::a_mark_and_a_block_put_the_release_off,
+            claim_release_test::the_end_of_a_block_is_activity_of_the_claim,
+            claim_release_test::simultaneous_steps_warn_and_release_once,
+            claim_release_test::the_next_releases_are_listed_across_projects_earliest_first,
             concurrency_test::simultaneous_creations_of_one_key_make_one_project,
             concurrency_test::simultaneous_claims_grant_exactly_one,
             concurrency_test::simultaneous_guarded_creates_make_one_task,

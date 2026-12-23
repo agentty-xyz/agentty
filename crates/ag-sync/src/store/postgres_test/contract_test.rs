@@ -6,12 +6,12 @@ use crate::domain::project::ProjectId;
 use crate::domain::refusal::SyncError;
 use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
 use crate::store::contract::{
-    acceptance_test, block_test, call_test, checkpoint_test, claim_test, claim_worker_test,
-    closing_check_test, closure_test, concurrency_test, decision_answer_test, decision_test,
-    dependency_test, edit_test, embedding_test, follow_up_test, funnel_test, human_input_test,
-    idea_decision_test, idea_planning_test, idea_test, invitation_test, joinable_scenarios,
-    kind_test, leave_test, link_test, member_test, milestone_dependency_test, milestone_test,
-    notice_test, noticed_scenarios, ownership_test, person_wait_test, project_test,
+    acceptance_test, block_test, call_test, checkpoint_test, claim_release_test, claim_test,
+    claim_worker_test, closing_check_test, closure_test, concurrency_test, decision_answer_test,
+    decision_test, dependency_test, edit_test, embedding_test, follow_up_test, funnel_test,
+    human_input_test, idea_decision_test, idea_planning_test, idea_test, invitation_test,
+    joinable_scenarios, kind_test, leave_test, link_test, member_test, milestone_dependency_test,
+    milestone_test, notice_test, noticed_scenarios, ownership_test, person_wait_test, project_test,
     pull_request_test, quota_test, repository_test, review_due_test, review_record_test,
     review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, stale_notice_test,
     status_test, task_test, token_test, wait_test, work_test, work_time_test, worker_test,

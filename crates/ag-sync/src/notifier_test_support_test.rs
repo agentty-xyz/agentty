@@ -72,6 +72,7 @@ pub(crate) fn sample_stale_claim() -> StaleClaimNotice {
             key: "acme".to_owned(),
             name: "Acme".to_owned(),
         },
+        release_not_before_ms: None,
         reminder: false,
         stale_after_ms: 14_400_000,
         task: NoticeTask {

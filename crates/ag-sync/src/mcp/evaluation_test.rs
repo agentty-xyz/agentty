@@ -91,6 +91,12 @@ pub(crate) mod plan_script;
 pub(crate) mod refusal_case;
 #[path = "evaluation_test/refusal_script_test.rs"]
 pub(crate) mod refusal_script;
+#[path = "evaluation_test/release_case_test.rs"]
+pub(crate) mod release_case;
+#[path = "evaluation_test/release_scene_test.rs"]
+mod release_scene;
+#[path = "evaluation_test/release_script_test.rs"]
+pub(crate) mod release_script;
 #[path = "evaluation_test/review_case_test.rs"]
 pub(crate) mod review_case;
 #[path = "evaluation_test/review_scene_test.rs"]
