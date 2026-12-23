@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use ag_sync_types::limit::STALE_CLAIM_REMINDER_MS;
-use ag_sync_types::model::{MilestoneStatus, TaskKind};
+use ag_sync_types::model::{MilestoneStatus, TaskKind, TaskLink};
 use tokio::sync::Notify;
 
 use super::{MAX_ATTEMPTS, Round, Worker};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::claim::{HeldChange, Note};
+use crate::domain::link::LinkChange;
 use crate::domain::notice::{ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey};
+use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::refusal::SyncError;
 use crate::domain::secret::SecretHash;
 use crate::notice::NoticeOutcome;
@@ -964,6 +966,83 @@ async fn hold(harness: &Harness, title: &str, holder: &Account) -> TestResult<(u
     Ok((created.task.number, created.claim_id.unwrap_or_default()))
 }
 
+/// The repository of the pull requests that tasks link.
+const REPOSITORY: &str = "acme/app";
+
+/// The address of pull request 12 of [`REPOSITORY`].
+const PULL: &str = "https://github.com/acme/app/pull/12";
+
+/// Files and claims `title` as octocat, linking [`PULL`], then makes the
+/// project list [`REPOSITORY`]. The task was filed before the list had one, so
+/// it names none, which keeps a merge from finishing it. Returns its number.
+async fn hold_linking(harness: &Harness, title: &str) -> TestResult<u64> {
+    let (task, _) = hold(harness, title, &octocat()).await?;
+    harness
+        .service
+        .change_repositories(
+            &harness.project,
+            &octocat(),
+            (&[REPOSITORY.to_owned()], &[]),
+            None,
+        )
+        .await?;
+    harness
+        .store
+        .change_task_links(
+            &harness.project,
+            task,
+            LinkChange {
+                add: vec![TaskLink {
+                    label: None,
+                    target: PULL.to_owned(),
+                }],
+                remove: Vec::new(),
+            },
+            &octocat(),
+            None,
+            harness.clock.now_ms(),
+        )
+        .await?;
+
+    Ok(task)
+}
+
+/// Makes task `task` name [`REPOSITORY`], so that a merge finishes it.
+async fn name_repository(harness: &Harness, task: u64) -> TestResult {
+    harness
+        .service
+        .set_task_repository(&harness.project, &octocat(), task, (REPOSITORY, None))
+        .await?;
+
+    Ok(())
+}
+
+/// Tells the service that [`PULL`] closed, `merged` or not.
+async fn close_pull(harness: &Harness, merged: bool) -> TestResult<AppliedCounts> {
+    let closed = ClosedPullRequest {
+        closed_at_ms: harness.clock.now_ms(),
+        into_default_branch: true,
+        merged,
+        number: 12,
+        repository: REPOSITORY.to_owned(),
+    };
+
+    harness
+        .service
+        .pull_request_closed(&closed, &[octocat().github_id])
+        .await
+}
+
+/// Returns the merged pull request of each stale-claim notice sent through
+/// `notifier`, in order.
+fn merged_named(notifier: &RecordingNotifier) -> Vec<Option<String>> {
+    notifier
+        .stale_claims()
+        .into_iter()
+        .map(|notice| notice.merged_pull_request)
+        .collect()
+}
+
 /// Marks octocat's live claim `claim_id` on task `task` held on purpose until
 /// `until_ms`, with the note that carries the mark.
 async fn mark_held(harness: &Harness, task: u64, claim_id: &str, until_ms: u64) -> TestResult {
@@ -1273,6 +1352,140 @@ async fn a_claim_that_ends_before_its_reminder_is_due_sends_no_reminder() -> Tes
         }
     );
     assert_eq!(notifier.stale_claims().len(), 3, "no reminder was sent");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn both_notices_name_the_pull_request_whose_merge_was_noted_before_the_claim_went_stale()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    hold_linking(&harness, "Pick model").await?;
+    let applied = close_pull(&harness, true).await?;
+
+    // Act
+    harness.clock.advance(QUIET_MS);
+    worker.round().await;
+    harness.clock.advance(STALE_CLAIM_REMINDER_MS);
+    worker.round().await;
+
+    // Assert
+    assert_eq!(applied.noted, 1);
+    assert_eq!(
+        merged_named(&notifier),
+        [Some(PULL.to_owned()), Some(PULL.to_owned())]
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_merge_noted_after_the_first_notice_sends_nothing_extra_and_the_reminder_names_it()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    hold_linking(&harness, "Pick model").await?;
+    harness.clock.advance(QUIET_MS);
+    worker.round().await;
+
+    // Act
+    let applied = close_pull(&harness, true).await?;
+    let noted = worker.round().await;
+    harness.clock.advance(STALE_CLAIM_REMINDER_MS);
+    worker.round().await;
+
+    // Assert
+    assert_eq!(applied.noted, 1);
+    assert_eq!(noted, Round::default(), "the note sends nothing by itself");
+    assert_eq!(merged_named(&notifier), [None, Some(PULL.to_owned())]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pull_request_that_closed_without_merging_is_not_named() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    hold_linking(&harness, "Pick model").await?;
+    let applied = close_pull(&harness, false).await?;
+
+    // Act
+    harness.clock.advance(QUIET_MS);
+    worker.round().await;
+
+    // Assert
+    assert_eq!(applied.noted, 1);
+    assert_eq!(merged_named(&notifier), [None]);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_its_merge_finished_before_a_notice_is_due_sends_none() -> TestResult {
+    // Arrange: a first notice that waits for its second attempt.
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::answering(vec![Err(
+        NotifyFailure::Unreachable,
+    )]));
+    let worker = worker(&harness, &notifier);
+    // Another open task, which keeps the finish from closing the milestone.
+    file(&harness, "Build oven", None).await?;
+    let task = hold_linking(&harness, "Pick model").await?;
+    name_repository(&harness, task).await?;
+    harness.clock.advance(QUIET_MS);
+    let failed = worker.round().await;
+    let applied = close_pull(&harness, true).await?;
+
+    // Act: the second attempt and the reminder both come due.
+    harness.clock.advance(STALE_CLAIM_REMINDER_MS);
+    let ended = worker.round().await;
+
+    // Assert
+    assert_eq!(failed.retried, 1);
+    assert_eq!(applied.finished, 1);
+    assert_eq!(
+        ended,
+        Round {
+            obsolete: 2,
+            ..Round::default()
+        }
+    );
+    assert_eq!(
+        notifier.stale_claims().len(),
+        1,
+        "only the failed attempt reached the notifier"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_task_its_merge_finished_before_its_claim_went_stale_records_no_notice() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let notifier = Arc::new(RecordingNotifier::default());
+    let worker = worker(&harness, &notifier);
+    // Another open task, which keeps the finish from closing the milestone.
+    file(&harness, "Build oven", None).await?;
+    let task = hold_linking(&harness, "Pick model").await?;
+    name_repository(&harness, task).await?;
+    let applied = close_pull(&harness, true).await?;
+
+    // Act
+    harness.clock.advance(QUIET_MS);
+    let quiet = worker.round().await;
+
+    // Assert
+    assert_eq!(applied.finished, 1);
+    assert_eq!((quiet.inserted, quiet.sent), (0, 0));
+    assert_eq!(merged_named(&notifier), Vec::<Option<String>>::new());
 
     Ok(())
 }

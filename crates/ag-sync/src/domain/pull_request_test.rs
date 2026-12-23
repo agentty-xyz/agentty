@@ -3,7 +3,7 @@ use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, TaskKind, TaskLink, Wait,
 };
 
-use super::{Applied, AppliedCounts, ClosedPullRequest, Outcome, actor};
+use super::{Applied, AppliedCounts, ClosedPullRequest, Outcome, actor, noted_merged};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::account::Account;
 use crate::domain::event::Event;
@@ -430,6 +430,95 @@ fn an_earlier_note_of_something_else_stops_no_event() {
         matches!(&again, Outcome::Note(body) if body.contains("10:00:01Z")),
         "{again:?}"
     );
+}
+
+#[test]
+fn a_note_of_the_merge_gives_the_linked_address_whatever_its_reason_and_spelling() {
+    // Arrange
+    let target = "https://github.com/Acme/App/pull/12/files";
+    let other_branch = ClosedPullRequest {
+        into_default_branch: false,
+        ..merge()
+    };
+    let blocked = with_forecast(Kind::Access, false);
+
+    for merged in [merge(), other_branch] {
+        let body = note(merged.decide(&blocked, &links(), &[])).expect("a note of the merge");
+        let events = [
+            event(EventKind::TaskClaimed, None),
+            event(EventKind::NoteAdded, Some("Opened the pull request")),
+            event(EventKind::NoteAdded, Some(&body)),
+            event(EventKind::NoteAdded, Some("Looking at it")),
+        ];
+
+        // Act
+        let named =
+            noted_merged(&[link("closed-pull-request"), link(target)], &events).map(str::to_owned);
+
+        // Assert
+        assert_eq!(named.as_deref(), Some(target));
+    }
+}
+
+#[test]
+fn no_merged_pull_request_is_named_without_a_note_of_the_linked_ones_merge() {
+    // Arrange
+    let closed = note(close().decide(&task(), &links(), &[])).expect("a note of the close");
+    let merged = format!("{MERGED}it is blocked.");
+    let noted = |body: &str| vec![event(EventKind::NoteAdded, Some(body))];
+    let cases = [
+        ("no events", links(), Vec::new()),
+        ("a close without merging", links(), noted(&closed)),
+        (
+            "a person's note",
+            links(),
+            noted(&format!("{PULL} merged at noon")),
+        ),
+        (
+            "an agent's note with the same text",
+            links(),
+            vec![Event {
+                session: Some("bakery".to_owned()),
+                ..event(EventKind::NoteAdded, Some(&merged))
+            }],
+        ),
+        (
+            "a note with more after the address",
+            links(),
+            noted(&format!(
+                "Automatically noted: {PULL}/ is not merged at all"
+            )),
+        ),
+        (
+            "a note without an address",
+            links(),
+            noted("Automatically noted: it merged at noon"),
+        ),
+        (
+            "another event",
+            links(),
+            vec![event(EventKind::TaskBlocked, Some(&merged))],
+        ),
+        ("no link", Vec::new(), noted(&merged)),
+        (
+            "a link to another host",
+            vec![link("https://gitlab.com/acme/app/-/merge_requests/12")],
+            noted(&merged),
+        ),
+        (
+            "another pull request linked since",
+            vec![link("https://github.com/acme/app/pull/13")],
+            noted(&merged),
+        ),
+    ];
+
+    for (case, links, events) in cases {
+        // Act
+        let named = noted_merged(&links, &events);
+
+        // Assert
+        assert_eq!(named, None, "{case}");
+    }
 }
 
 #[test]

@@ -118,6 +118,11 @@ pub struct StaleClaimNotice {
     /// When the claim was taken or last noted on, in Unix epoch
     /// milliseconds: the moment its quiet began.
     pub last_activity_at_ms: u64,
+    /// The address of the pull request the task links, when Sync noted on
+    /// the task that it merged, so the task may only need finishing. The note
+    /// says why the merge did not finish it: it may have gone into another
+    /// branch than the default one, or the task may be blocked.
+    pub merged_pull_request: Option<String>,
     /// The notice's identifier, unique per task, quiet of its claim, and
     /// notice; a delivery that sends under it sends nothing twice.
     pub notice_id: String,

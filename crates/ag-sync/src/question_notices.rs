@@ -26,6 +26,7 @@ use crate::domain::notice::{
     ClosureKey, DueNotice, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
 };
 use crate::domain::project::{ProjectAccess, ProjectId};
+use crate::domain::pull_request;
 use crate::domain::refusal::SyncError;
 use crate::domain::task::{Hold, Staleness};
 use crate::notice::{
@@ -515,8 +516,8 @@ impl Worker {
     /// Checks the claim of the due stale-claim notice again, and ends the
     /// notice as obsolete when it no longer applies: the task closed, its
     /// claim ended, changed hands, had activity, or is not stale. Otherwise
-    /// it calls the notifier and ends the notice with its outcome, or tries
-    /// again later.
+    /// it adds the linked pull request that Sync noted as merged, calls the
+    /// notifier, and ends the notice with its outcome, or tries again later.
     ///
     /// # Errors
     ///
@@ -537,6 +538,12 @@ impl Worker {
             round.obsolete += 1;
 
             return Ok(());
+        };
+        let view = self.store.task(&access, due.notice.key.task, None).await?;
+        let notice = StaleClaimNotice {
+            merged_pull_request: pull_request::noted_merged(&view.links, &view.events)
+                .map(str::to_owned),
+            ..notice
         };
         let Ok(outcome) = self.notifier.send_stale_claim(&notice).await else {
             if let Some(due_at_ms) = retry_at(due.notice.attempts + 1, now_ms) {
@@ -629,7 +636,8 @@ fn holds_as_member(members: &Members, hold: &Hold) -> bool {
 
 /// Returns the notice for the stale claim `key` names, when it still is one:
 /// the task is open, its live claim has been quiet since the time in the key,
-/// reads as stale at `staleness`, and is held by a member of the project.
+/// reads as stale at `staleness`, and is held by a member of the project. An
+/// overview holds no events, so the notice names no merged pull request.
 fn stale_claim(
     overview: &Overview,
     members: &Members,
@@ -652,6 +660,7 @@ fn stale_claim(
         claimed_at_ms: hold.claimed_at_ms,
         holder_github_id: hold.account.github_id,
         last_activity_at_ms: hold.last_activity_at_ms,
+        merged_pull_request: None,
         notice_id: key.id(&overview.project.id.key),
         project: NoticeProject {
             key: overview.project.id.key.as_str().to_owned(),

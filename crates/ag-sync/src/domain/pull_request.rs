@@ -146,15 +146,12 @@ impl ClosedPullRequest {
     /// Returns the pull request's own address, which every body names, so
     /// that a repeated event gives the same text however the task links it.
     fn url(&self) -> String {
-        format!(
-            "https://github.com/{}/pull/{}",
-            self.repository, self.number
-        )
+        address(&self.repository, self.number)
     }
 
     /// Returns how every note of this merge starts, up to its time.
     fn merged_note_start(&self) -> String {
-        format!("Automatically noted: {} merged at ", self.url())
+        merged_note_start(&self.repository, self.number)
     }
 
     /// Returns whether `events` hold a note of this merge, whatever its
@@ -162,10 +159,7 @@ impl ClosedPullRequest {
     fn noted_merge(&self, events: &[Event]) -> bool {
         let start = self.merged_note_start();
 
-        notes(events).any(|note| {
-            note.get(..start.len())
-                .is_some_and(|head| head.eq_ignore_ascii_case(&start))
-        })
+        notes(events).any(|note| starts_with(note, &start))
     }
 
     /// Returns the first reason why the merge may not finish `task`, if any.
@@ -208,6 +202,24 @@ impl ClosedPullRequest {
 
         format!("{finished} No one confirmed the acceptance criteria.")
     }
+}
+
+/// Returns the address, as `links` hold it, of the linked pull request that a
+/// note Sync left among `events` says merged, if there is one. A note of a
+/// pull request the task no longer links counts for nothing, as the task
+/// cannot be finished with it, and neither does one that carries a session's
+/// label, as Sync's own notes carry none.
+pub fn noted_merged<'links>(links: &'links [TaskLink], events: &[Event]) -> Option<&'links str> {
+    let linked = link::pull_request(links)?;
+    let pull_request = link::github_pull_request(&linked.target)?;
+    let start = merged_note_start(&pull_request.repository, pull_request.number);
+
+    events
+        .iter()
+        .filter(|event| event.session.is_none())
+        .filter_map(note)
+        .any(|note| starts_with(note, &start))
+        .then_some(linked.target.as_str())
 }
 
 /// Returns the account that a change by a closed pull request is recorded as:
@@ -286,10 +298,35 @@ fn note_once(body: String, events: &[Event]) -> Outcome {
 
 /// Returns the text of each note among `events`.
 fn notes(events: &[Event]) -> impl Iterator<Item = &str> {
-    events
-        .iter()
-        .filter(|event| event.kind == EventKind::NoteAdded)
-        .filter_map(|event| event.body.as_deref())
+    events.iter().filter_map(note)
+}
+
+/// Returns the text of `event` when it is a note.
+fn note(event: &Event) -> Option<&str> {
+    event
+        .body
+        .as_deref()
+        .filter(|_| event.kind == EventKind::NoteAdded)
+}
+
+/// Returns the address of pull request `number` of `repository`.
+fn address(repository: &str, number: u64) -> String {
+    format!("https://github.com/{repository}/pull/{number}")
+}
+
+/// Returns how every note Sync leaves of the merge of pull request `number` of
+/// `repository` starts, up to its time.
+fn merged_note_start(repository: &str, number: u64) -> String {
+    format!(
+        "Automatically noted: {} merged at ",
+        address(repository, number)
+    )
+}
+
+/// Returns whether `note` starts with `start`, in any case.
+fn starts_with(note: &str, start: &str) -> bool {
+    note.get(..start.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(start))
 }
 
 #[cfg(test)]
