@@ -172,6 +172,9 @@ pub const TASK_FOLLOW_UPS: usize = 20;
 /// Most tasks that depend on a task a task's read answers, by number.
 pub const TASK_DEPENDENTS: usize = 20;
 
+/// Most started milestones that the answer which starts one more names.
+pub const STARTED_MILESTONES_SHOWN: usize = 3;
+
 /// Most tasks a finish names as ready to take now; the rest are counted.
 pub const READY_NOW_TASKS: usize = 10;
 

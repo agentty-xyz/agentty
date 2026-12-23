@@ -308,27 +308,64 @@ pub fn effective_positions(milestones: &[LaneMilestone]) -> BTreeMap<u64, u64> {
     positions
 }
 
+/// Where a milestone stands in the order work is taken in: by its effective
+/// position, then by its own `position`, which orders the milestones that
+/// block the same one.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct MilestoneRank {
+    /// Its effective position, as [`effective_positions`] derives it.
+    pub effective: u64,
+    /// Its own `position`.
+    pub position: u64,
+}
+
+impl MilestoneRank {
+    /// The rank after every other, of a milestone nothing read.
+    pub const LAST: Self = Self {
+        effective: u64::MAX,
+        position: u64::MAX,
+    };
+}
+
+/// Returns the rank of every milestone of `milestones`: an open one by the
+/// [`effective_positions`], and a closed one, which holds up none, by its
+/// own `position`.
+pub fn ranks(milestones: &[LaneMilestone]) -> BTreeMap<u64, MilestoneRank> {
+    let effective = effective_positions(milestones);
+
+    milestones
+        .iter()
+        .map(|milestone| {
+            let rank = MilestoneRank {
+                effective: effective
+                    .get(&milestone.number)
+                    .copied()
+                    .unwrap_or(milestone.position),
+                position: milestone.position,
+            };
+
+            (milestone.number, rank)
+        })
+        .collect()
+}
+
 /// Returns the numbers of the open milestones of `milestones` in work
 /// order: again and again, among those whose open dependencies are all
-/// taken, the one of the lowest effective position and then the lowest
-/// `position`. Milestones a cycle leaves over, which the write rules
-/// prevent, follow by effective position and `position`.
+/// taken, the one of the lowest [`MilestoneRank`]. Milestones a cycle leaves
+/// over, which the write rules prevent, follow by the same rank.
 pub fn work_order(milestones: &[LaneMilestone]) -> Vec<u64> {
-    let effective = effective_positions(milestones);
-    let own: BTreeMap<u64, u64> = milestones
-        .iter()
-        .filter(|milestone| milestone.status == MilestoneStatus::Open)
-        .map(|milestone| (milestone.number, milestone.position))
-        .collect();
+    let ranks = ranks(milestones);
     let waits = waits_on(milestones);
     let rank = |number: u64| {
         (
-            effective.get(&number).copied().unwrap_or(u64::MAX),
-            own.get(&number).copied().unwrap_or(u64::MAX),
+            ranks.get(&number).copied().unwrap_or(MilestoneRank::LAST),
             number,
         )
     };
-    let mut remaining: BTreeMap<u64, usize> = effective.keys().map(|number| (*number, 0)).collect();
+    let mut remaining: BTreeMap<u64, usize> = open_numbers(milestones)
+        .into_iter()
+        .map(|number| (number, 0))
+        .collect();
     let mut dependents: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
     for (number, waited) in &waits {
         if !remaining.contains_key(number) {
@@ -339,13 +376,13 @@ pub fn work_order(milestones: &[LaneMilestone]) -> Vec<u64> {
             dependents.entry(*target).or_default().push(*number);
         }
     }
-    let mut free: BTreeSet<(u64, u64, u64)> = remaining
+    let mut free: BTreeSet<(MilestoneRank, u64)> = remaining
         .iter()
         .filter(|(_, count)| **count == 0)
         .map(|(number, _)| rank(*number))
         .collect();
     let mut order = Vec::new();
-    while let Some((_, _, number)) = free.pop_first() {
+    while let Some((_, number)) = free.pop_first() {
         order.push(number);
         remaining.remove(&number);
         for dependent in dependents.get(&number).into_iter().flatten() {
@@ -358,9 +395,10 @@ pub fn work_order(milestones: &[LaneMilestone]) -> Vec<u64> {
             }
         }
     }
-    let mut leftover: Vec<(u64, u64, u64)> = remaining.keys().map(|number| rank(*number)).collect();
+    let mut leftover: Vec<(MilestoneRank, u64)> =
+        remaining.keys().map(|number| rank(*number)).collect();
     leftover.sort_unstable();
-    order.extend(leftover.into_iter().map(|(_, _, number)| number));
+    order.extend(leftover.into_iter().map(|(_, number)| number));
 
     order
 }

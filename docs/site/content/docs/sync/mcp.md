@@ -314,6 +314,19 @@ link as soon as it is open. Once Sync has finished a task by itself on the
 [merge of that pull request](@/docs/sync/model.md#sync-model-pull-requests), a claim, a
 note, or a finish of it is refused, and the refusal says that nothing is left to finish.
 
+<a id="sync-mcp-started"></a>
+
+When a claim is the first in its milestone, the answer of `claim_task`, or of
+`create_task` with `claim=true`, lists the other milestones that are
+[started](@/docs/sync/model.md#sync-model-milestone-order), still open, and have a task
+that can start now. `create_milestone` lists the same. The list names up to
+3<!--=STARTED_MILESTONES_SHOWN--> of them, those with the fewest open tasks first, each
+with its open tasks, how many can start now, and since when it is started, and counts
+the rest. It is a reminder only: the agent keeps the task it claimed, the project's
+milestone order decides what comes next, and no call is refused because of open
+milestones. The answer has no such list when no milestone qualifies, nor on a later
+claim in the same milestone.
+
 A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
 [review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has
 passed: the holder's first write after the end, which is `add_note`, `claim_task` (a

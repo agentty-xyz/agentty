@@ -55,6 +55,9 @@
 //! - the pull request of a task: it is linked as soon as it is open, not only
 //!   named in a note, and the agent leaves a task alone that Sync finished when
 //!   it merged, and finishes the one that Sync only noted;
+//! - the started milestones: an agent whose claim starts one more milestone
+//!   keeps the task it claimed, moves no milestone, and reports the started
+//!   ones that are still open;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -66,8 +69,8 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, group_case, held_case, idea_case,
     import_case, keyless_case, link_case, person_step_case, plan_case, refusal_case, release_case,
-    review_case, run_worker_case, setup_case, spike_case, unfinished_case, wait_case, work_case,
-    worker_case,
+    review_case, run_worker_case, setup_case, spike_case, started_case, unfinished_case, wait_case,
+    work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -176,6 +179,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(run_worker_case::cases());
     cases.extend(work_case::cases());
     cases.extend(spike_case::cases());
+    cases.extend(started_case::cases());
     cases.extend(review_case::cases());
     cases.extend(held_case::cases());
     cases.extend(unfinished_case::cases());

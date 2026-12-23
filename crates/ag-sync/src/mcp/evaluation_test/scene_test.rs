@@ -37,6 +37,9 @@ pub(crate) const REVIEW_CHECK_DATE: &str = "2026-11-27";
 pub(crate) enum Topic {
     /// A task whose work the owner abandoned.
     Abandoned,
+    /// A started milestone with a task to take, and the first task of another
+    /// one, which the person asks for.
+    AnotherMilestoneStarted,
     /// A failure in CI that nobody filed.
     BugReport,
     /// The project's events since the one the person last saw.
@@ -131,6 +134,9 @@ impl World {
             return Ok(seed);
         }
         if let Some(seed) = self.seed_linking(topic).await? {
+            return Ok(seed);
+        }
+        if let Some(seed) = self.seed_started(topic).await? {
             return Ok(seed);
         }
         if let Some(seed) = self.seed_planning(topic).await? {

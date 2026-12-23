@@ -20,6 +20,7 @@ use ag_sync_types::limit::{
     OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, REVIEW_REASON_MAX_CHARS,
     SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
+use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
     self, Blocked, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary,
     OwnerQueueTask, Parallel, ProjectStatus, Roadmap, RoadmapScope, SpikeOutcome, StatusMilestone,
@@ -62,6 +63,7 @@ use crate::domain::related::{self, Related};
 use crate::domain::review::{Requested, Requester, Standing};
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
+use crate::domain::started::{self, StartedMilestones};
 use crate::domain::task::{self, Cancellation, Draft, Finish, Staleness, TaskEntry, clean_link};
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
@@ -411,6 +413,9 @@ pub struct SearchHit {
 pub struct GrantedClaim {
     /// The secret the session proves the claim with. It is answered once.
     pub claim_id: String,
+    /// The other started milestones whose work can start now, when the claim
+    /// is the first in its milestone; empty otherwise.
+    pub others_started: StartedMilestones,
     /// The holder a takeover replaced.
     pub replaced: Option<model::Holder>,
     /// The time box the claim found passed, which it recorded.
@@ -564,6 +569,10 @@ pub struct CreatedTask {
     /// The tasks it depends on, by number, as they were when it was
     /// created.
     pub dependencies: Vec<TaskSummary>,
+    /// The other started milestones whose work can start now, when the agent
+    /// claimed the task and the claim is the first in its milestone; empty
+    /// otherwise.
+    pub others_started: StartedMilestones,
     /// What its criteria and forecast ask of a person that they should have
     /// said or split off.
     pub person_findings: Findings,
@@ -1134,12 +1143,12 @@ impl SyncService {
         } else {
             ReadyOrder::Number
         };
-        let positions = effective_positions(&lane_milestones(&overview.milestones));
+        let ranks = milestone_ranks(&overview);
         let queue = owner_queue(
             &overview,
             staleness,
             queue_holds_up(&order, overview.open.len(), RoadmapLimits::ANSWER),
-            (&positions, &queue_runway(&overview, &positions)),
+            (&ranks, &queue_runway(&overview, &ranks)),
             None,
         );
 
@@ -3096,18 +3105,18 @@ impl SyncService {
         let ReadyTasks {
             order,
             parallel,
-            positions,
+            ranks,
             tasks: mut unclaimed,
         } = self
             .ready_tasks(project, &overview, staleness, limits)
             .await?;
-        sort_ready(&mut resume, &order, &positions);
-        let runway = queue_runway(&overview, &positions);
+        sort_ready(&mut resume, &order, &ranks);
+        let runway = queue_runway(&overview, &ranks);
         let queue = owner_queue(
             &overview,
             staleness,
             queue_holds_up(&order, overview.open.len(), limits),
-            (&positions, &runway),
+            (&ranks, &runway),
             Some(login),
         );
         let more_blocked = cut_group(&mut blocked);
@@ -3282,7 +3291,7 @@ impl SyncService {
     /// Returns the tasks ready to take of `project`, read from its
     /// `overview` at `staleness`, with the order they follow: the unclaimed
     /// tasks that are neither blocked nor waiting nor checkpoints, none cut,
-    /// sorted by the effective position of their milestones, then by
+    /// sorted by the [`MilestoneRank`] of their milestones, then by
     /// [`ReadyOrder`], with how much of the open work can run at once. The
     /// second read that derives both is skipped when no open task waits on
     /// another, and how much can run at once is not given when the project
@@ -3295,14 +3304,14 @@ impl SyncService {
         limits: RoadmapLimits,
     ) -> Result<ReadyTasks, SyncError> {
         let (order, parallel) = self.parallel_work(project, overview, limits).await?;
-        let positions = effective_positions(&lane_milestones(&overview.milestones));
+        let ranks = milestone_ranks(overview);
         let mut tasks = open_groups(overview, staleness, None).ready;
-        sort_ready(&mut tasks, &order, &positions);
+        sort_ready(&mut tasks, &order, &ranks);
 
         Ok(ReadyTasks {
             order,
             parallel,
-            positions,
+            ranks,
             tasks,
         })
     }
@@ -3910,6 +3919,11 @@ impl SyncService {
             session: claim::session_label(request.session.as_deref())?,
             staleness,
         };
+        let milestones = if request.claim {
+            self.milestones_before(project).await
+        } else {
+            Vec::new()
+        };
         let Costed {
             costs,
             value: entry,
@@ -3936,11 +3950,15 @@ impl SyncService {
             summaries(&view.dependencies, staleness)
         };
         let listing = related.pop().unwrap_or_default();
+        let others_started = self
+            .others_started(project, &milestones, entry.task.milestone)
+            .await;
 
         Ok(CreatedTask {
             claim_id,
             costs,
             dependencies,
+            others_started,
             person_findings: Findings::new(
                 &request.acceptance_criteria,
                 request.human_input.as_ref(),
@@ -3998,6 +4016,7 @@ impl SyncService {
                     .copied()
                     .collect(),
                 dependencies,
+                others_started: StartedMilestones::default(),
                 person_findings: Findings::new(
                     &item.request.acceptance_criteria,
                     item.request.human_input.as_ref(),
@@ -4236,16 +4255,80 @@ impl SyncService {
         let staleness = self.staleness();
         let (request, claim_id) = self.claim_request(caller, session, staleness, takeover)?;
         let request = request.for_worker(worker);
+        let milestones = self.milestones_before(project).await;
         let claimed = self.store.claim_task(project, number, request).await?;
         let detail = self.detail(project, number, Some(0)).await?;
+        let others_started = self
+            .others_started(project, &milestones, claimed.entry.task.milestone)
+            .await;
 
         Ok(GrantedClaim {
             claim_id,
+            others_started,
             passed: claimed.passed,
             replaced: claimed.replaced.as_ref().map(|hold| hold.to_api(staleness)),
             task: claimed.entry.to_summary(staleness),
             waits_on: unmet_dependencies(detail.dependencies),
         })
+    }
+
+    /// Returns the milestones of `project` before a claim, which
+    /// [`SyncService::others_started`] tells its first claim by; none when
+    /// the store does not answer, since the claim itself must not fail for a
+    /// reminder.
+    async fn milestones_before(&self, project: &ProjectAccess) -> Vec<Milestone> {
+        self.store.milestones(project).await.unwrap_or_default()
+    }
+
+    /// Returns the started milestones besides `milestone` when a claim was
+    /// its first: when `before`, the milestones read before the claim, holds
+    /// it as not started. Any other claim gets none.
+    async fn others_started(
+        &self,
+        project: &ProjectAccess,
+        before: &[Milestone],
+        milestone: u64,
+    ) -> StartedMilestones {
+        if started::is_first_claim(before, milestone) {
+            self.started_milestones(project, milestone).await
+        } else {
+            StartedMilestones::default()
+        }
+    }
+
+    /// Returns the open milestones of `project` besides `besides` that are
+    /// started and have a task that can start now, as [`started::others`]
+    /// picks them. They are a reminder that follows a write that committed,
+    /// so a store that does not answer leaves them out instead of failing.
+    pub async fn started_milestones(
+        &self,
+        project: &ProjectAccess,
+        besides: u64,
+    ) -> StartedMilestones {
+        let staleness = self.staleness();
+        let Ok(overview) = self.store.overview(project, 0, 0, staleness).await else {
+            tracing::warn!("started milestones are left out: the store did not answer");
+
+            return StartedMilestones::default();
+        };
+        let groups = open_groups(&overview, staleness, None);
+        let mut can_start: BTreeMap<u64, u64> = BTreeMap::new();
+        for task in groups.ready.iter().chain(&groups.ready_to_plan) {
+            *can_start.entry(task.milestone).or_default() += 1;
+        }
+
+        started::others(
+            overview.milestones.iter().map(|entry| {
+                let number = entry.milestone.number;
+
+                (
+                    &entry.milestone,
+                    counts_api(entry.counts).open(),
+                    can_start.get(&number).copied().unwrap_or_default(),
+                )
+            }),
+            besides,
+        )
     }
 
     /// Adds a note to task `number` with the claim `claim_id`, and returns the
@@ -4860,24 +4943,21 @@ fn queue_holds_up(
     }
 }
 
-/// Returns the effective position of every milestone of `lanes`: the open ones
-/// by the shared rule, and the closed ones by their own `position`.
-fn effective_positions(lanes: &[LaneMilestone]) -> BTreeMap<u64, u64> {
-    let mut positions: BTreeMap<u64, u64> = lanes
-        .iter()
-        .map(|milestone| (milestone.number, milestone.position))
-        .collect();
-    positions.extend(ag_sync_types::milestone::effective_positions(lanes));
+/// Returns the rank of every milestone of `overview`, by the shared rule.
+fn milestone_ranks(overview: &Overview) -> BTreeMap<u64, MilestoneRank> {
+    ag_sync_types::milestone::ranks(&lane_milestones(&overview.milestones))
+}
 
-    positions
+/// Returns the rank of milestone `number` in `ranks`; one they lack counts
+/// last.
+fn rank_of(ranks: &BTreeMap<u64, MilestoneRank>, number: u64) -> MilestoneRank {
+    ranks.get(&number).copied().unwrap_or(MilestoneRank::LAST)
 }
 
 /// Returns the runway of the project `overview` reads, from the effective
 /// positions of its milestones.
 pub fn runway_of(overview: &Overview) -> Runway {
-    let positions = effective_positions(&lane_milestones(&overview.milestones));
-
-    queue_runway(overview, &positions)
+    queue_runway(overview, &milestone_ranks(overview))
 }
 
 /// Returns the forecast, in words, of the question that blocks soonest, the
@@ -4898,8 +4978,8 @@ fn soonest_question(overview: &Overview, runway: &Runway) -> Option<String> {
 
 /// Returns the runway of `overview`'s open tasks, from what each waits on: a
 /// task is stalled by a block, stored or a canceled dependency, and held by
-/// a claim. `positions` holds the effective position of each milestone.
-fn queue_runway(overview: &Overview, positions: &BTreeMap<u64, u64>) -> Runway {
+/// a claim. `ranks` holds the effective position of each milestone.
+fn queue_runway(overview: &Overview, ranks: &BTreeMap<u64, MilestoneRank>) -> Runway {
     let tasks: Vec<Candidate> = overview
         .open
         .iter()
@@ -4910,10 +4990,7 @@ fn queue_runway(overview: &Overview, positions: &BTreeMap<u64, u64>) -> Runway {
             ),
             held: entry.hold.is_some(),
             number: entry.task.number,
-            position: positions
-                .get(&entry.task.milestone)
-                .copied()
-                .unwrap_or(u64::MAX),
+            position: rank_of(ranks, entry.task.milestone).effective,
             stalled: entry.task.blocked.is_some()
                 || overview
                     .unmet
@@ -5002,15 +5079,15 @@ impl QueueCut {
 /// first, so the cut leaves none of them out while it lists a task another
 /// member created; `None` asks for no such group. A task's `holds_up` comes
 /// from `holds_up`, and without it, which is no dependency read, the queue
-/// orders by gate, `positions`, level, and number alone and its rows carry
-/// none. `order` is the effective positions of the milestones and the
-/// runway, whose gates come first. A row shows no block that only the
+/// orders by gate, effective position, level, and number alone and its rows
+/// carry none. `ranks` holds the effective position of each milestone, and
+/// the gates of `runway` come first. A row shows no block that only the
 /// forecast's gate derives, since the forecast says it.
 fn owner_queue(
     overview: &Overview,
     staleness: Staleness,
     holds_up: Option<&BTreeMap<u64, u64>>,
-    (positions, runway): (&BTreeMap<u64, u64>, &Runway),
+    (ranks, runway): (&BTreeMap<u64, MilestoneRank>, &Runway),
     caller: Option<&str>,
 ) -> QueueCut {
     let waits = milestone_waits(&overview.milestones);
@@ -5029,10 +5106,7 @@ fn owner_queue(
                     .copied()
                     .unwrap_or_default()
             });
-            let position = positions
-                .get(&entry.task.milestone)
-                .copied()
-                .unwrap_or(u64::MAX);
+            let position = rank_of(ranks, entry.task.milestone).effective;
 
             Some((
                 Rank::of(
@@ -5174,8 +5248,8 @@ struct ReadyTasks {
     order: ReadyOrder,
     /// How much of the open work can run at once.
     parallel: ParallelWork,
-    /// The effective position of each milestone.
-    positions: BTreeMap<u64, u64>,
+    /// The rank of each milestone.
+    ranks: BTreeMap<u64, MilestoneRank>,
     /// Every task ready to take, none cut.
     tasks: Vec<TaskSummary>,
 }
@@ -5220,12 +5294,12 @@ fn open_groups(overview: &Overview, staleness: Staleness, caller: Option<&str>) 
     }
 }
 
-/// Sorts the ready `tasks` by the effective position of their milestones in
-/// `positions`, the lowest first, then by `order`: the task that starts
-/// the longest chain first, then by how many tasks wait on each, then by
-/// number. A task a roadmap did not read holds up none, and one whose
-/// milestone `positions` lacks counts last.
-fn sort_ready(tasks: &mut [TaskSummary], order: &ReadyOrder, positions: &BTreeMap<u64, u64>) {
+/// Sorts the ready `tasks` by the rank of their milestones in `ranks`, the
+/// lowest first, then by `order`: the task that starts the longest chain
+/// first, then by how many tasks wait on each, then by number. A task a
+/// roadmap did not read holds up none, and one whose milestone `ranks` lacks
+/// counts last.
+fn sort_ready(tasks: &mut [TaskSummary], order: &ReadyOrder, ranks: &BTreeMap<u64, MilestoneRank>) {
     let (holds_up, start) = match order {
         ReadyOrder::Chain {
             holds_up, start, ..
@@ -5234,7 +5308,7 @@ fn sort_ready(tasks: &mut [TaskSummary], order: &ReadyOrder, positions: &BTreeMa
     };
     tasks.sort_by_key(|task| {
         (
-            positions.get(&task.milestone).copied().unwrap_or(u64::MAX),
+            rank_of(ranks, task.milestone),
             Reverse(start == Some(task.number)),
             Reverse(
                 holds_up
@@ -5311,6 +5385,10 @@ mod review_tests;
 #[cfg(test)]
 #[path = "service_spike_test.rs"]
 mod spike_tests;
+
+#[cfg(test)]
+#[path = "service_started_test.rs"]
+mod started_tests;
 
 #[cfg(test)]
 #[path = "service_worker_test.rs"]

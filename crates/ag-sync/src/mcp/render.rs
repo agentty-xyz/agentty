@@ -33,6 +33,7 @@ use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Gated, Refusal};
 use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
 use crate::domain::review::Requested;
+use crate::domain::started::StartedMilestones;
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::domain::time_box::Passed;
@@ -689,8 +690,9 @@ pub(crate) fn review_requested(requested: &Requested) -> String {
     }
 }
 
-/// Returns the answer of `create_milestone`.
-pub(crate) fn milestone_created(milestone: &Milestone) -> String {
+/// Returns the answer of `create_milestone`, with the `started` milestones it
+/// joins.
+pub(crate) fn milestone_created(milestone: &Milestone, started: &StartedMilestones) -> String {
     let mut text = format!(
         "Created M{number} {}. File tasks under it with milestone={number} in create_task or \
          set_task_milestone.",
@@ -705,8 +707,38 @@ pub(crate) fn milestone_created(milestone: &Milestone) -> String {
             .collect();
         let _ = write!(text, " Its work can land only after {}.", joined(&after));
     }
+    started_lines(&mut text, started);
 
     text
+}
+
+/// Appends the reminder that names the other `started` milestones whose work
+/// can start now, saying how many it leaves out, or nothing when there are
+/// none. It leaves the claimed task and the project's order as they are.
+fn started_lines(text: &mut String, started: &StartedMilestones) {
+    if started.listed.is_empty() {
+        return;
+    }
+    text.push_str("\nOther milestones that are started and unfinished:");
+    for milestone in &started.listed {
+        let _ = write!(
+            text,
+            "\n{INDENT}M{} {}: {}, {} can start now, started {}",
+            milestone.number,
+            milestone.title,
+            open_tasks(milestone.open),
+            milestone.can_start,
+            calendar::date(milestone.since_ms)
+        );
+    }
+    if started.more > 0 {
+        let _ = write!(text, "\n{INDENT}...and {} more", started.more);
+    }
+    text.push_str(
+        "\nThis is a reminder, not an order: keep any task you hold. The project's milestone \
+         order decides what comes next, and \"Ready to take\" follows it. Use move_milestone only \
+         for an order the owner states.",
+    );
 }
 
 /// Returns the answer of `edit_milestone_dependencies`: what the milestone
@@ -1671,6 +1703,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
         text.push('\n');
         text.push_str(&prior);
     }
+    started_lines(&mut text, &created.others_started);
 
     text
 }
@@ -1943,6 +1976,7 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
     }
     time_box_notice(&mut text, task.number, claimed.passed);
     text.push_str(&claim_lines(task, &claimed.claim_id));
+    started_lines(&mut text, &claimed.others_started);
 
     text
 }

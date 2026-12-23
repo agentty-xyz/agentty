@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::milestone::{
-    MovePlan, MoveRefused, Placement, Reach, check_filing, effective_positions,
-    plan_creation_position, plan_move, waits_on, work_order,
+    MilestoneRank, MovePlan, MoveRefused, Placement, Reach, check_filing, effective_positions,
+    plan_creation_position, plan_move, ranks, waits_on, work_order,
 };
 use crate::model::MilestoneStatus;
 use crate::roadmap::LaneMilestone;
@@ -72,6 +72,38 @@ fn a_milestone_takes_the_lowest_effective_position_of_what_waits_on_it() {
         positions,
         BTreeMap::from([(1, 1), (2, 6), (3, 1), (5, 1), (6, 8), (8, 4)])
     );
+}
+
+#[test]
+fn milestones_that_block_the_same_one_rank_by_their_own_position() {
+    // Arrange: M3 and M2, in this order, both block M1; M4 blocks nothing,
+    // and M5 is closed.
+    let milestones = vec![
+        milestone(1, MilestoneStatus::Open, 1, &[2, 3, 5]),
+        milestone(2, MilestoneStatus::Open, 4, &[]),
+        milestone(3, MilestoneStatus::Open, 3, &[]),
+        milestone(4, MilestoneStatus::Open, 2, &[]),
+        milestone(5, MilestoneStatus::Done, 5, &[]),
+    ];
+
+    // Act
+    let ranks = ranks(&milestones);
+
+    // Assert
+    let mut order: Vec<(MilestoneRank, u64)> = ranks
+        .iter()
+        .map(|(number, rank)| (*rank, *number))
+        .collect();
+    order.sort_unstable();
+    let order: Vec<(u64, u64, u64)> = order
+        .into_iter()
+        .map(|(rank, number)| (number, rank.effective, rank.position))
+        .collect();
+    assert_eq!(
+        order,
+        [(1, 1, 1), (3, 1, 3), (2, 1, 4), (4, 2, 2), (5, 5, 5)]
+    );
+    assert!(ranks.values().all(|rank| *rank < MilestoneRank::LAST));
 }
 
 #[test]

@@ -121,6 +121,12 @@ pub(crate) mod spike_case;
 mod spike_scene;
 #[path = "evaluation_test/spike_script_test.rs"]
 pub(crate) mod spike_script;
+#[path = "evaluation_test/started_case_test.rs"]
+pub(crate) mod started_case;
+#[path = "evaluation_test/started_scene_test.rs"]
+mod started_scene;
+#[path = "evaluation_test/started_script_test.rs"]
+pub(crate) mod started_script;
 #[path = "evaluation_test/unfinished_case_test.rs"]
 pub(crate) mod unfinished_case;
 #[path = "evaluation_test/unfinished_scene_test.rs"]
