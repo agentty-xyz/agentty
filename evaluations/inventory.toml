@@ -1770,7 +1770,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "74f998daa5aa731846f893b804e64fd0179b34954b43687e08fb8ca5787c06b4"
+sha256 = "825c3be08220feb800313fe9bdb269ddb2b0d17a2edf2ef037d22de43842da9d"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1815,6 +1815,7 @@ cases = [
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
     "sync-keeps-the-held-mark-when-it-notes-a-step",
     "sync-clears-the-held-mark-once-the-wait-is-over",
+    "sync-keeps-its-task-and-reports-the-milestones-still-open",
     "sync-links-a-pull-request-as-soon-as-it-opens",
     "sync-leaves-a-task-sync-finished-on-its-merge",
     "sync-finishes-a-task-whose-merge-sync-noted",

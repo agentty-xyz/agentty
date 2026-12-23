@@ -36,6 +36,7 @@ use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Basis, Pair, Pairs, Prior, Reason, Related};
 use crate::domain::review::Standing;
+use crate::domain::started::StartedMilestones;
 use crate::domain::task::TaskStatus;
 use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
@@ -2073,6 +2074,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
             ..held_summary(12, "Add search")
         },
         waits_on: Vec::new(),
+        others_started: StartedMilestones::default(),
     };
     let edited_task = Task {
         number: 12,
@@ -2350,6 +2352,7 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let edited = |dependencies: Option<Vec<TaskSummary>>| EditedDependencies {
         costs: Vec::new(),
@@ -2439,6 +2442,7 @@ fn a_new_dependency_says_what_it_costs_after_what_the_task_waits_on() {
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let edited = EditedDependencies {
         costs: vec![implied],
@@ -2635,6 +2639,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         related: Vec::new(),
         task: held_summary(15, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let without_claim = CreatedTask {
         person_findings: Findings::default(),
@@ -2645,6 +2650,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         related: Vec::new(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let fresh = GrantedClaim {
         claim_id: claim_id.to_owned(),
@@ -2652,6 +2658,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         replaced: None,
         task: held_summary(12, "Add search"),
         waits_on: Vec::new(),
+        others_started: StartedMilestones::default(),
     };
     let takeover = GrantedClaim {
         replaced: Some(holder(None)),
@@ -2718,6 +2725,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
             ..held_summary(12, "Add search")
         },
         waits_on: Vec::new(),
+        others_started: StartedMilestones::default(),
     };
 
     for (kind, asked) in [
@@ -3579,7 +3587,7 @@ fn milestone_changes_confirm_what_changed() {
 
     // Act
     let answers = [
-        milestone_created(&open),
+        milestone_created(&open, &StartedMilestones::default()),
         milestone_edited(&open),
         milestone_closed(&canceled),
         milestone_reopened(&open),
@@ -3614,6 +3622,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             related: Vec::new(),
             task: summary(52, TaskState::Unclaimed, "Draw the roadmap"),
             unchecked: 0,
+            others_started: StartedMilestones::default(),
         },
         CreatedTask {
             person_findings: Findings::default(),
@@ -3627,6 +3636,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             related: Vec::new(),
             task: summary(53, TaskState::Unclaimed, "Rank the ready tasks"),
             unchecked: 0,
+            others_started: StartedMilestones::default(),
         },
     ];
 
@@ -3667,6 +3677,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         related: related.clone(),
         task: held_summary(15, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let unclaimed = CreatedTask {
         person_findings: Findings::default(),
@@ -3677,6 +3688,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         related: related[..1].to_vec(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
 
     // Act
@@ -3724,6 +3736,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             }],
             task: summary(52, TaskState::Unclaimed, "Draw the roadmap"),
             unchecked: 2,
+            others_started: StartedMilestones::default(),
         },
         CreatedTask {
             person_findings: Findings::default(),
@@ -3734,6 +3747,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             related: Vec::new(),
             task: summary(53, TaskState::Unclaimed, "Rank the ready tasks"),
             unchecked: 1,
+            others_started: StartedMilestones::default(),
         },
         CreatedTask {
             person_findings: Findings::default(),
@@ -3744,6 +3758,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             related: Vec::new(),
             task: summary(54, TaskState::Unclaimed, "Show the ready tasks"),
             unchecked: 0,
+            others_started: StartedMilestones::default(),
         },
     ];
 
@@ -4366,6 +4381,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
             ..held_summary(12, "Add search")
         },
         waits_on: Vec::new(),
+        others_started: StartedMilestones::default(),
     };
 
     // Act
@@ -4415,6 +4431,7 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         }],
         task,
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
 
     // Act
@@ -4714,6 +4731,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
         replaced: None,
         task: task.clone(),
         waits_on: Vec::new(),
+        others_started: StartedMilestones::default(),
     };
     let refused = Refusal::TaskHeld {
         holder: on_studio,
@@ -4739,6 +4757,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
         related: Vec::new(),
         task,
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
 
     // Act
@@ -4962,6 +4981,7 @@ fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing(
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Share relay connections"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let findings = vec![
         prior(Reason::CloseInMeaning, "A pool of 8 doubled the latency."),
@@ -5073,6 +5093,7 @@ fn a_created_task_lists_the_earlier_review_findings_with_lens_severity_and_state
         related: Vec::new(),
         task: summary(52, TaskState::Unclaimed, "Share relay connections"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
 
     // Act
@@ -5437,6 +5458,7 @@ fn a_warning_names_the_criteria_of_a_person_by_number_and_says_nothing_for_none(
         related: Vec::new(),
         task: summary(15, TaskState::Unclaimed, "Add search"),
         unchecked: 0,
+        others_started: StartedMilestones::default(),
     };
     let warning = |named: &str| {
         format!(

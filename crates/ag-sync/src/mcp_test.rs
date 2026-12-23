@@ -2155,6 +2155,8 @@ mod keyless;
 mod person_step;
 #[path = "mcp/projects_test.rs"]
 mod projects;
+#[path = "mcp/started_test.rs"]
+mod started;
 #[path = "mcp/waits_test.rs"]
 mod waits;
 #[path = "mcp/worker_test.rs"]

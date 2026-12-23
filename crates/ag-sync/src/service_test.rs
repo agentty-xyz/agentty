@@ -10,6 +10,7 @@ use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
+use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
     Actor, ChainDependency, DoneWork, EventKind, FinishedTask, MilestoneStatus, Parallel,
     RoadmapScope, SpikeOutcome, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState,
@@ -1198,6 +1199,15 @@ async fn the_context_cuts_the_tasks_to_resume_and_counts_what_it_left_out() -> T
     Ok(())
 }
 
+/// Returns the rank of a milestone at `position` whose effective position is
+/// `effective`.
+fn rank(effective: u64, position: u64) -> MilestoneRank {
+    MilestoneRank {
+        effective,
+        position,
+    }
+}
+
 #[test]
 fn a_ready_task_the_roadmap_did_not_read_sorts_after_the_others() {
     // Arrange: #9 was created after the roadmap was read
@@ -1233,10 +1243,10 @@ fn a_ready_task_the_roadmap_did_not_read_sorts_after_the_others() {
         })
         .collect();
 
-    let positions = [(1, 1)].into_iter().collect();
+    let ranks = [(1, rank(1, 1))].into_iter().collect();
 
     // Act
-    sort_ready(&mut ready, &order, &positions);
+    sort_ready(&mut ready, &order, &ranks);
 
     // Assert
     let numbers: Vec<u64> = ready.iter().map(|task| task.number).collect();
@@ -1278,12 +1288,14 @@ fn ready_tasks_sort_by_their_milestones_effective_position_before_any_other_orde
             waits_on_milestones: None,
         })
         .collect();
-    let positions = [(1, 2), (2, 1), (3, 3)].into_iter().collect();
+    let ranks = [(1, rank(2, 2)), (2, rank(1, 1)), (3, rank(3, 3))]
+        .into_iter()
+        .collect();
     let mut by_number = ready.clone();
 
     // Act
-    sort_ready(&mut ready, &order, &positions);
-    sort_ready(&mut by_number, &ReadyOrder::Number, &positions);
+    sort_ready(&mut ready, &order, &ranks);
+    sort_ready(&mut by_number, &ReadyOrder::Number, &ranks);
 
     // Assert
     let numbers: Vec<u64> = ready.iter().map(|task| task.number).collect();
@@ -1508,7 +1520,7 @@ async fn ready_tasks_are_the_unclaimed_tasks_that_wait_on_nothing_in_the_context
     assert_eq!(numbers, [2, 3, 1]);
     assert_eq!(ready.tasks, context.board.unclaimed);
     assert_eq!(ready.order, context.ready);
-    assert_eq!(ready.positions, [(1, 1)].into_iter().collect());
+    assert_eq!(ready.ranks, [(1, rank(1, 1))].into_iter().collect());
 
     Ok(())
 }

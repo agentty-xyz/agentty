@@ -850,8 +850,16 @@ impl SyncMcp {
                 (arguments.before, arguments.after),
             )
             .await;
+        let created = match created {
+            Ok(created) => created,
+            Err(error) => return self.reply(Err(error)),
+        };
+        let started = self
+            .service
+            .started_milestones(&caller.project, created.number)
+            .await;
 
-        self.reply(created.map(|created| render::milestone_created(&created)))
+        self.reply(Ok(render::milestone_created(&created, &started)))
     }
 
     async fn edit_milestone(&self, caller: &On, arguments: EditMilestoneArguments) -> Reply {

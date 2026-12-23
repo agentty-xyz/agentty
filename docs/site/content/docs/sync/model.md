@@ -89,7 +89,8 @@ work is for and where a new task belongs. It is named `M3`, by a number that cou
   confirms every criterion by number with `criteria_met`.
 - A `position` that orders the open milestones. A milestone is created last, or
   immediately before or after another open milestone, and `move_milestone` moves it. The
-  tools tell an agent to move one only when the owner states the order.
+  tools tell an agent to move one only when the owner states the order. Tasks ready to
+  take follow [this order](#sync-model-milestone-order).
 - Up to 20<!--=DEPENDENCIES_MAX--> dependencies on other milestones: "M4 depends on M2"
   means M4's work cannot land until M2 is done. A dependency never closes a cycle. While
   a milestone it depends on is open, a milestone's unclaimed tasks read as waiting
@@ -135,6 +136,25 @@ each criterion with what landed. Sync files it, so a plan needs no closing task.
   `close_milestone` or with new work.
 - Work that closes later, after such a check or after a reopen, gets a new check once it
   leaves the milestone no open task.
+
+### Order and Started Milestones
+
+<a id="sync-model-milestone-order"></a>
+
+A milestone that others wait on is as urgent as the most urgent of them: its effective
+position is the lowest `position` among its own and those of the open milestones that
+depend on it, directly or through others. The tasks ready to take, in `project_context`
+and for a worker's report, are sorted by:
+
+1. the effective position of their milestone;
+1. the milestone's own `position`, which orders the milestones that block the same one;
+1. the task that starts the longest chain, then how many tasks wait on each, then the
+   task's number.
+
+A milestone is started once one of its tasks was claimed for the first time. Any number
+of milestones may be open and started, and Sync refuses nothing because of it. The
+[answers](@/docs/sync/mcp.md#sync-mcp-started) that start one more only remind the agent
+of the others.
 
 ## Tasks
 
