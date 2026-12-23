@@ -60,6 +60,7 @@ fn a_closed_task_is_refused_with_its_status() {
     assert_eq!(
         refused,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 5,
             status: TaskStatus::Canceled,
         })

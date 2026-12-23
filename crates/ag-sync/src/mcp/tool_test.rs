@@ -909,7 +909,10 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
         ),
         (
             "add_note",
-            vec!["each decision, finished step, and blocker"],
+            vec![
+                "each decision, finished step, and blocker",
+                "A note is not a link: add the pull request with edit_task_links",
+            ],
         ),
         (
             "finish_task",
@@ -918,6 +921,10 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
                 "refused while one is unmet",
                 "correct the criteria with edit_task",
                 "A done task never reopens",
+                "On a server that receives GitHub events, Sync may finish a task by itself",
+                "starts with `Automatically finished:`, and nothing is left for you to finish",
+                "settle the reason it gives, check the criteria, then finish the task",
+                "finish it yourself after the merge, or, when the merge is left to a person, once",
             ],
         ),
         ("release_task", vec!["so that another session can take it"]),
@@ -937,7 +944,14 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
             "move_milestone",
             vec!["only when the owner states the order"],
         ),
-        ("edit_task_links", vec!["as soon as each exists"]),
+        (
+            "edit_task_links",
+            vec![
+                "as soon as each exists",
+                "A server that receives GitHub events finds the task by this link",
+                "on any other server the link finishes nothing by itself",
+            ],
+        ),
     ]
     .map(|(name, phrases)| (name, described(name), phrases));
 

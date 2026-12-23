@@ -447,6 +447,7 @@ pub(crate) async fn a_person_records_no_input_a_task_does_not_forecast_nor_text_
         matches!(
             closed,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 3,
                 status: TaskStatus::Canceled
             }))

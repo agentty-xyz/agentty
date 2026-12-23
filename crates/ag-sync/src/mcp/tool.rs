@@ -1451,6 +1451,7 @@ pub(crate) fn listed(model: &str, plans: bool) -> Vec<Tool> {
 pub(crate) fn tools(model: &str) -> Vec<Tool> {
     let mut tools = work_tools();
     tools.extend(holding_tools());
+    tools.extend(following_tools());
     tools.extend(planning_tools(model));
     tools.extend(correcting_tools());
 
@@ -1647,8 +1648,7 @@ fn filing_tools() -> Vec<Tool> {
     ]
 }
 
-/// Returns the tools that hold a task, note on it, and end the work, and
-/// read what others did.
+/// Returns the tools that hold a task, note on it, and end the work.
 fn holding_tools() -> Vec<Tool> {
     vec![
         writing(
@@ -1671,13 +1671,14 @@ fn holding_tools() -> Vec<Tool> {
             ADD_NOTE,
             "Record a step on a task you hold, as it happens: each decision, finished step, and \
              blocker, as concise Markdown. A note asks no one: put a question for a person in a \
-             forecast, or in block_task when the task is stuck now. When the work waits days for \
-             something nobody can hurry, such as a maintainer's review of a stack, keep the claim \
-             and pass held_until, the day after the one you expect to go on, with a note that \
-             says what it waits for: until that day starts in UTC the claim is not stale, so do \
-             not release it or leave it to go stale. A later note without held_until keeps the \
-             mark, and one with a later date moves it; once the wait is over, pass an empty \
-             held_until with the note that says so.",
+             forecast, or in block_task when the task is stuck now. A note is not a link: add the \
+             pull request with edit_task_links. When the work waits days for something nobody can \
+             hurry, such as a maintainer's review of a stack, keep the claim and pass held_until, \
+             the day after the one you expect to go on, with a note that says what it waits for: \
+             until that day starts in UTC the claim is not stale, so do not release it or leave \
+             it to go stale. A later note without held_until keeps the mark, and one with a later \
+             date moves it; once the wait is over, pass an empty held_until with the note that \
+             says so.",
             schema_for_type::<NoteArguments>(),
         ),
         writing(
@@ -1713,9 +1714,16 @@ fn holding_tools() -> Vec<Tool> {
              what it found so far and say in the summary what you did not read. A task with \
              acceptance criteria is finished only with criteria_met naming every one of them, and \
              is refused while one is unmet: finish the work, or correct the criteria with \
-             edit_task when what done means changed. A done task never reopens. When it is the \
-             last open task of its milestone, Sync closes the milestone by itself, as done, and \
-             the answer says so: do not call close_milestone for it.",
+             edit_task when what done means changed. A done task never reopens. On a server that \
+             receives GitHub events, Sync may finish a task by itself when the pull request it \
+             links merges: its summary then starts with `Automatically finished:`, and nothing is \
+             left for you to finish. When Sync instead leaves a note that starts with \
+             `Automatically noted:` and says that the pull request merged, settle the reason it \
+             gives, check the criteria, then finish the task. Without either, finish it yourself \
+             after the merge, or, when the merge is left to a person, once the pull request's \
+             checks are green. When the finished task is the last open one of its milestone, Sync \
+             closes the milestone by itself, as done, and the answer says so: do not call \
+             close_milestone for it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(
@@ -1726,6 +1734,13 @@ fn holding_tools() -> Vec<Tool> {
              instead.",
             schema_for_type::<ReleaseArguments>(),
         ),
+    ]
+}
+
+/// Returns the tools that follow the work of others: ask for a review of what
+/// changed, and read what other sessions did.
+fn following_tools() -> Vec<Tool> {
+    vec![
         writing(
             REQUEST_REVIEW,
             "Ask for the review of a lens now, when the project's state calls for it before its \
@@ -1851,8 +1866,10 @@ fn correcting_tools() -> Vec<Tool> {
             EDIT_TASK_LINKS,
             "Record where a task's work is: its branch, its pull request, or a plan entry, as \
              soon as each exists, or remove a link. A task keeps at most 5 links and one pull \
-             request; one task leads to one pull request. Works on an open task, with or without \
-             a claim.",
+             request; one task leads to one pull request. A server that receives GitHub events \
+             finds the task by this link when the pull request closes, and may finish it or leave \
+             a note on it; on any other server the link finishes nothing by itself. Works on an \
+             open task, with or without a claim.",
             schema_for_type::<EditLinksArguments>(),
         ),
         writing(

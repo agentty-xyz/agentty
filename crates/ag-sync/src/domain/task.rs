@@ -22,7 +22,7 @@ use ag_sync_types::{claim, text as clean, time_box};
 use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{Gated, Refusal};
-use crate::domain::text;
+use crate::domain::{pull_request, text};
 
 /// What a task is stored as.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1046,10 +1046,17 @@ pub fn check_open(task: &Task) -> Result<(), Refusal> {
         return Ok(());
     }
 
-    Err(Refusal::TaskClosed {
+    Err(closed(task))
+}
+
+/// Returns the refusal of a change that `task`, which is done or canceled,
+/// no longer takes.
+pub fn closed(task: &Task) -> Refusal {
+    Refusal::TaskClosed {
+        by_merge: pull_request::finished(task),
         number: task.number,
         status: task.status,
-    })
+    }
 }
 
 /// Checks that `task` is open and forecast to need a person's input, as

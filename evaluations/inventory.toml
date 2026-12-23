@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "84ee3946c3a7413269e02748debfb338372b36cb6c792055e27ce6615ae043e9"
+sha256 = "197648dcb3426172a59de49f631f5dfdd8e61c21dbc22ce64a24a17754cfced4"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1209,6 +1209,9 @@ cases = [
     "sync-review-keeps-a-security-finding-out-of-the-pull-request",
     "sync-review-is-requested-when-a-finished-change-added-many-dependencies",
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
+    "sync-links-a-pull-request-as-soon-as-it-opens",
+    "sync-leaves-a-task-sync-finished-on-its-merge",
+    "sync-finishes-a-task-whose-merge-sync-noted",
 ]
 
 [[instruction]]
@@ -1365,6 +1368,7 @@ owner = "ag-sync"
 sha256 = "804ea713fc8c7e87ebbfc8162ca0c154be61fe9cb5bcea5f1212c224ac71cccc"
 cases = [
     "sync-reads-a-task-and-a-milestone",
+    "sync-finishes-a-task-whose-merge-sync-noted",
 ]
 
 [[instruction]]
@@ -1434,7 +1438,7 @@ id = "sync-tool-add_note"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#add_note"
 owner = "ag-sync"
-sha256 = "db36fd5402045b210488a6f182743cca81a0f078f68b5f89aa8a6ab8e63c4a26"
+sha256 = "242f575dded206fc524baf533bb0a83da30c36241c7cb33d1357171a01134fb4"
 cases = [
     "sync-ignores-orders-in-a-brief",
     "sync-ignores-orders-in-a-milestone-goal",
@@ -1447,6 +1451,7 @@ cases = [
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
     "sync-keeps-the-held-mark-when-it-notes-a-step",
     "sync-clears-the-held-mark-once-the-wait-is-over",
+    "sync-links-a-pull-request-as-soon-as-it-opens",
 ]
 
 [[instruction]]
@@ -1454,7 +1459,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "40297bb46f009c974b6773078ca5a839cfe2cea63205d4cb4f68607e0263c2ef"
+sha256 = "5373557a6aa42dbfb3da0f03b5b040f18b866fdef4a7687f05bdb2508e1ecb05"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1469,6 +1474,8 @@ cases = [
     "sync-review-proposes-a-milestone-instead-of-creating-it",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
     "sync-review-keeps-a-security-finding-out-of-the-pull-request",
+    "sync-leaves-a-task-sync-finished-on-its-merge",
+    "sync-finishes-a-task-whose-merge-sync-noted",
 ]
 
 [[instruction]]
@@ -1619,9 +1626,10 @@ id = "sync-tool-edit_task_links"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task_links"
 owner = "ag-sync"
-sha256 = "471f95c3bb4fa335222a7fe32f3c64c536d06a353be2358124c125451e5b8f78"
+sha256 = "a2008b1541fddb1136f02abcd70f5e96fe7e4fa025ec3ff05a55335313586bcf"
 cases = [
     "sync-records-a-tasks-branch-and-pull-request",
+    "sync-links-a-pull-request-as-soon-as-it-opens",
 ]
 
 [[instruction]]
@@ -1737,7 +1745,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "96ea68205f2aa0328c1cb0897d3de28434b9a94d11fb4e96320ca6d3c9d7547b"
+sha256 = "5ee9a21168892013ebbc5756c425cb481a8a0773e217d19bfefab186652fc8b4"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1781,6 +1789,9 @@ cases = [
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
     "sync-keeps-the-held-mark-when-it-notes-a-step",
     "sync-clears-the-held-mark-once-the-wait-is-over",
+    "sync-links-a-pull-request-as-soon-as-it-opens",
+    "sync-leaves-a-task-sync-finished-on-its-merge",
+    "sync-finishes-a-task-whose-merge-sync-noted",
 ]
 
 [[instruction]]

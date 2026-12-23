@@ -121,6 +121,7 @@ pub(crate) async fn a_bug_names_where_it_was_found_and_its_kind_is_corrected_whi
         matches!(
             closed,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 3,
                 status: TaskStatus::Canceled
             }))

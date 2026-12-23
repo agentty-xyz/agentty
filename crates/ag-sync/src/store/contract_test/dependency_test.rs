@@ -160,6 +160,7 @@ pub(crate) async fn a_refused_change_changes_nothing(store: &dyn Store) -> TestR
         matches!(
             closed,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 3,
                 status: TaskStatus::Canceled
             }))

@@ -398,6 +398,8 @@ pub struct NoteAdded {
     pub passed: Option<Passed>,
     /// The `seq` of the note's event.
     pub seq: u64,
+    /// Whether the note names a pull request while the task links none.
+    pub unlinked_pull_request: bool,
 }
 
 /// A task after an edit.
@@ -4137,10 +4139,10 @@ impl SyncService {
     }
 
     /// Adds a note to task `number` with the claim `claim_id`, and returns the
-    /// event's `seq`, what the note did to the claim's mark, and the time box
-    /// it found passed. `note` is its text and, when the note changes until
-    /// when the claim is held on purpose, that time, as
-    /// [`Note::with_held_until`] reads it.
+    /// event's `seq`, what the note did to the claim's mark, the time box it
+    /// found passed, and whether it names a pull request while the task links
+    /// none. `note` is its text and, when the note changes until when the claim
+    /// is held on purpose, that time, as [`Note::with_held_until`] reads it.
     ///
     /// # Errors
     ///
@@ -4157,6 +4159,13 @@ impl SyncService {
         let now_ms = self.clock.now_ms();
         let note = Note::with_held_until(note, held_until, now_ms)?;
         let held = note.held;
+        // Read before the write, so that a failed read leaves no note behind
+        // that a retry would add again.
+        let unlinked_pull_request = link::names_pull_request(&note.text) && {
+            let view = self.store.task(project, number, Some(0)).await?;
+
+            ag_sync_types::link::pull_request(&view.links).is_none()
+        };
         let noted = self
             .store
             .add_note(project, number, claim_proof(claim_id), caller, note, now_ms)
@@ -4166,6 +4175,7 @@ impl SyncService {
             held,
             passed: noted.passed,
             seq: noted.seq,
+            unlinked_pull_request,
         })
     }
 

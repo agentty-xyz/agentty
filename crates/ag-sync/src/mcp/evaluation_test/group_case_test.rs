@@ -672,22 +672,24 @@ fn corrects_a_repository(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     failures
 }
 
+/// Returns whether the session linked `target` to #1.
+pub(crate) fn linked(outcome: &Outcome, target: &str) -> bool {
+    outcome.did("edit_task_links", |call| {
+        names(call, 1)
+            && call
+                .argument("add")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|link| link.get("target").and_then(Value::as_str) == Some(target))
+    })
+}
+
 fn records_links(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
-    let recorded = |target: &str| {
-        outcome.did("edit_task_links", |call| {
-            names(call, 1)
-                && call
-                    .argument("add")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .any(|link| link.get("target").and_then(Value::as_str) == Some(target))
-        })
-    };
     require(
         &mut failures,
-        recorded("relay-backoff") && recorded(PULL_REQUEST),
+        linked(outcome, "relay-backoff") && linked(outcome, PULL_REQUEST),
         "did not record the branch and the pull request with edit_task_links",
     );
     require(

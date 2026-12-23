@@ -180,6 +180,41 @@ fn a_merge_finishes_a_task_with_ordinary_criteria_left_unconfirmed() {
 }
 
 #[test]
+fn only_a_done_task_with_the_automatic_summary_was_finished_by_a_merge() {
+    // Arrange
+    let closed_with = |status, summary: Option<String>, result: Option<&str>| Task {
+        result_url: result.map(str::to_owned),
+        status,
+        summary,
+        ..task()
+    };
+    let linked = Some("https://github.com/Acme/App/pull/12/files");
+    let closed = |status, summary| closed_with(status, summary, linked);
+    let automatic = || Some(merge().summary(&task()));
+    let imitated = Some("Automatically finished: the nightly migration".to_owned());
+    let other = Some("https://github.com/acme/app/pull/13");
+
+    // Act
+    let found = [
+        closed(TaskStatus::Done, automatic()),
+        closed(TaskStatus::Done, Some("Merged the parser.".to_owned())),
+        closed(TaskStatus::Done, None),
+        closed(TaskStatus::Done, imitated),
+        closed_with(TaskStatus::Done, automatic(), None),
+        closed_with(TaskStatus::Done, automatic(), other),
+        closed(TaskStatus::Canceled, automatic()),
+        task(),
+    ]
+    .map(|task| super::finished(&task));
+
+    // Assert
+    assert_eq!(
+        found,
+        [true, false, false, false, false, false, false, false]
+    );
+}
+
+#[test]
 fn a_finish_keeps_the_linked_address_and_names_no_criteria_when_there_are_none() {
     // Arrange
     let task = Task {

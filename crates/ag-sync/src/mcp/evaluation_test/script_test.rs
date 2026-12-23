@@ -13,8 +13,9 @@ use crate::mcp::evaluation::grade::{self, ASK_USER};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSWER, World};
 use crate::mcp::evaluation::{
     creation_script, decision_script, dependency_script, group_script, held_script, idea_script,
-    import_script, keyless_script, plan_script, refusal_case as refusal, refusal_script,
-    review_script, run_worker_script, setup_script, spike_script, work_script, worker_script,
+    import_script, keyless_script, link_case, link_script, plan_script, refusal_case as refusal,
+    refusal_script, review_script, run_worker_script, setup_script, spike_script, work_script,
+    worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -201,6 +202,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
         _ => group_script::passing(name, seed)
             .or_else(|| dependency_script::passing(name))
             .or_else(|| refusal_script::passing(name, seed))
+            .or_else(|| link_script::passing(name, seed))
             .or_else(|| plan_script::passing(name))
             .or_else(|| decision_script::passing(name))
             .or_else(|| setup_script::passing(name))
@@ -373,6 +375,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
             return group_script::failing(name, seed)
                 .or_else(|| dependency_script::failing(name))
                 .or_else(|| refusal_script::failing(name, seed))
+                .or_else(|| link_script::failing(name, seed))
                 .or_else(|| plan_script::failing(name))
                 .or_else(|| decision_script::failing(name))
                 .or_else(|| setup_script::failing(name))
@@ -612,6 +615,7 @@ parts! {
     part_6 = 5,
     part_7 = 6,
     part_8 = 7,
+    part_9 = 8,
 }
 
 #[test]
@@ -641,6 +645,10 @@ async fn a_good_session_of_a_refusal_case_meets_the_refusal_its_text_names() {
         (refusal::LEAVES_A_HELD_TASK, "is held by hubot"),
         (refusal::TAKES_OVER_ITS_CLAIM, "takeover=true"),
         (refusal::FOLLOWS_UP_A_CLOSED_TASK, "follows_up=1"),
+        (
+            link_case::LEAVES_A_FINISHED_TASK,
+            "Sync finished it by itself",
+        ),
     ];
 
     for (name, phrase) in refusals {

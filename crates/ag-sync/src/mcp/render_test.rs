@@ -1864,7 +1864,10 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
         claim_id: "clm_0123".to_owned(),
         passed: passed(2 * 3_600_000),
         replaced: None,
-        task: held_summary(12, "Add search"),
+        task: TaskSummary {
+            kind: TaskKind::Spike,
+            ..held_summary(12, "Add search")
+        },
         waits_on: Vec::new(),
     };
     let edited_task = Task {
@@ -1880,6 +1883,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
             held: HeldChange::Keep,
             passed: passed(45 * 60_000),
             seq: 7,
+            unlinked_pull_request: false,
         },
     );
     let by_claim = claimed(&fresh);
@@ -1914,6 +1918,7 @@ fn a_review_whose_time_box_passed_is_told_to_finish_with_its_findings_and_never_
             noticed_at_ms: TEST_NOW_MS + 45 * 60_000,
         }),
         seq: 7,
+        unlinked_pull_request: false,
     };
 
     // Act
@@ -2463,7 +2468,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         created_claimed,
         "Created #15 Add search.\nclaim_id: clm_0123\nPass this claim_id to add_note, \
          finish_task, and release_task for #15. Keep it to this session: no other answer shows it \
-         again."
+         again.\nLink its pull request with edit_task_links as soon as it is open."
     );
     assert_eq!(
         created_unclaimed,
@@ -2474,7 +2479,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         claimed_fresh,
         "You hold #12 Add search.\nclaim_id: clm_0123\nPass this claim_id to add_note, \
          finish_task, and release_task for #12. Keep it to this session: no other answer shows it \
-         again."
+         again.\nLink its pull request with edit_task_links as soon as it is open."
     );
     assert!(
         claimed_over.starts_with(
@@ -2490,6 +2495,39 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         ),
         "{claimed_waiting}"
     );
+}
+
+#[test]
+fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
+    // Arrange
+    let granted = |kind| GrantedClaim {
+        claim_id: "clm_0123".to_owned(),
+        passed: None,
+        replaced: None,
+        task: TaskSummary {
+            kind,
+            ..held_summary(12, "Add search")
+        },
+        waits_on: Vec::new(),
+    };
+
+    for (kind, asked) in [
+        (TaskKind::Task, true),
+        (TaskKind::Bug, true),
+        (TaskKind::Checkpoint, false),
+        (TaskKind::Spike, false),
+        (TaskKind::Review, false),
+    ] {
+        // Act
+        let text = claimed(&granted(kind));
+
+        // Assert
+        assert_eq!(
+            text.contains("Link its pull request with edit_task_links as soon as it is open."),
+            asked,
+            "{text}"
+        );
+    }
 }
 
 #[test]
@@ -2534,6 +2572,7 @@ fn notes_finishes_and_releases_confirm_what_changed() {
             held: HeldChange::Keep,
             passed: None,
             seq: 43,
+            unlinked_pull_request: false,
         },
     );
     let with_url = finished(&finished_task);
@@ -2618,6 +2657,28 @@ fn the_refusals_of_ideas_say_what_happened() {
 }
 
 #[test]
+fn a_refusal_of_a_task_that_a_merge_finished_says_that_nothing_is_left() {
+    // Arrange
+    let refused = Refusal::TaskClosed {
+        by_merge: true,
+        number: 12,
+        status: TaskStatus::Done,
+    };
+
+    // Act
+    let text = refusal(&refused, STALE_AFTER_MS);
+
+    // Assert
+    assert_eq!(
+        text,
+        "#12 is done: Sync finished it by itself when the pull request it links merged, so \
+         nothing is left to finish. It takes no claim, note, or finish: a finished task never \
+         reopens. If its work proved incomplete or wrong, create a follow-up with create_task and \
+         follows_up=12."
+    );
+}
+
+#[test]
 fn refusals_say_what_happened_and_what_to_do_next() {
     // Arrange
     let cases = [
@@ -2660,6 +2721,7 @@ fn refusals_say_what_happened_and_what_to_do_next() {
         ),
         (
             Refusal::TaskClosed {
+                by_merge: false,
                 number: 12,
                 status: TaskStatus::Done,
             },
@@ -2669,6 +2731,7 @@ fn refusals_say_what_happened_and_what_to_do_next() {
         ),
         (
             Refusal::TaskClosed {
+                by_merge: false,
                 number: 12,
                 status: TaskStatus::Canceled,
             },
@@ -2805,6 +2868,7 @@ fn a_note_that_changes_the_mark_of_its_claim_says_what_the_claim_does_now() {
         held,
         passed: None,
         seq: 7,
+        unlinked_pull_request: false,
     };
 
     // Act
@@ -3372,11 +3436,12 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         with_claim,
         "Created #15 Add search.\nclaim_id: clm_0123\nPass this claim_id to add_note, \
          finish_task, and release_task for #15. Keep it to this session: no other answer shows it \
-         again.\nPossibly related, open tasks no task dependency orders with it:\n\x20   #12 Rate \
-         limit login attempts: close in meaning\n\x20   #40 Throttle sign-in: shares the title \
-         words throttle and sign\nIf one is the same work, depend on it, link it, or follow it \
-         up. If one's idea needs or conflicts with this task's, depend on it or reconcile the \
-         two. If it only touches the same files, leave both to run in parallel."
+         again.\nLink its pull request with edit_task_links as soon as it is open.\nPossibly \
+         related, open tasks no task dependency orders with it:\n\x20   #12 Rate limit login \
+         attempts: close in meaning\n\x20   #40 Throttle sign-in: shares the title words throttle \
+         and sign\nIf one is the same work, depend on it, link it, or follow it up. If one's idea \
+         needs or conflicts with this task's, depend on it or reconcile the two. If it only \
+         touches the same files, leave both to run in parallel."
     );
     assert_eq!(
         without_claim,

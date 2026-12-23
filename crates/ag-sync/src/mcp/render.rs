@@ -29,7 +29,7 @@ use crate::clock::rfc3339;
 use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
-use crate::domain::refusal::{CallDuplicates, Refusal};
+use crate::domain::refusal::{CallDuplicates, Gated, Refusal};
 use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
 use crate::domain::review::Requested;
 use crate::domain::task::TaskStatus;
@@ -1536,7 +1536,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
             task.number,
             task.title,
             on_worker(task.holder.as_ref()),
-            claim_lines(task.number, claim_id)
+            claim_lines(task, claim_id)
         ),
         None => format!(
             "Created #{number} {}. It is unclaimed: call claim_task with number={number} before \
@@ -1837,7 +1837,7 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
         );
     }
     time_box_notice(&mut text, task.number, claimed.passed);
-    text.push_str(&claim_lines(task.number, &claimed.claim_id));
+    text.push_str(&claim_lines(task, &claimed.claim_id));
 
     text
 }
@@ -1872,6 +1872,13 @@ pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
                 rfc3339(until_ms)
             );
         }
+    }
+    if noted.unlinked_pull_request {
+        let _ = write!(
+            text,
+            "\nThe note names a pull request, but #{number} links none, and a note is not a link. \
+             If it is the pull request of #{number}, add it now with edit_task_links."
+        );
     }
     time_box_notice(&mut text, number, noted.passed);
 
@@ -2150,7 +2157,11 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         Refusal::OwnerCannotLeave => {
             "The owner cannot leave the project or be removed from it.".to_owned()
         }
-        Refusal::TaskClosed { number, status } => closed(*number, *status),
+        Refusal::TaskClosed {
+            by_merge,
+            number,
+            status,
+        } => closed(*number, *status, *by_merge),
         Refusal::TaskUnclaimed(number) => format!("#{number} has no live claim."),
         Refusal::NoHumanInput(number) => format!(
             "#{number} forecasts no human input, so it takes none: set its human_input first."
@@ -2167,18 +2178,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             (*state, *takeover_refused, *needs_decision),
             stale_after_ms,
         ),
-        Refusal::HumanInputRequired(gated) => format!(
-            "{} {}",
-            gated.page_message(),
-            match gated.when {
-                When::AtLanding => {
-                    "Keep the work ready, and finish it once the answer is recorded."
-                }
-                When::BeforeStart | When::MidWork => {
-                    "If your user cannot answer now, take another task from project_context."
-                }
-            }
-        ),
+        Refusal::HumanInputRequired(gated) => input_required(gated),
         Refusal::NotYourClaim(number) => format!(
             "That claim_id does not hold #{number}: its claim was released, finished, or taken \
              over, or the id is wrong. Call get_task with number={number} to see who holds it, \
@@ -2199,8 +2199,33 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
     }
 }
 
-/// Returns the text of a claim, note, or finish refused for a closed task.
-fn closed(number: u64, status: TaskStatus) -> String {
+/// Returns the text of a claim or a finish refused until a person's answer is
+/// recorded.
+fn input_required(gated: &Gated) -> String {
+    format!(
+        "{} {}",
+        gated.page_message(),
+        match gated.when {
+            When::AtLanding => "Keep the work ready, and finish it once the answer is recorded.",
+            When::BeforeStart | When::MidWork => {
+                "If your user cannot answer now, take another task from project_context."
+            }
+        }
+    )
+}
+
+/// Returns the text of a claim, note, or finish refused for a closed task,
+/// which Sync finished by itself when its pull request merged if `by_merge`.
+fn closed(number: u64, status: TaskStatus, by_merge: bool) -> String {
+    if by_merge {
+        return format!(
+            "#{number} is done: Sync finished it by itself when the pull request it links merged, \
+             so nothing is left to finish. It takes no claim, note, or finish: a finished task \
+             never reopens. If its work proved incomplete or wrong, create a follow-up with \
+             create_task and follows_up={number}."
+        );
+    }
+
     format!(
         "#{number} is {}, so it takes no claim, note, or finish: a finished task never reopens. \
          If its work proved incomplete or wrong, create a follow-up with create_task and \
@@ -2956,12 +2981,19 @@ fn indented(text: &mut String, body: &str) {
     }
 }
 
-/// Returns the lines that hand a session its new `claim_id`.
-fn claim_lines(number: u64, claim_id: &str) -> String {
-    format!(
+/// Returns the lines that hand a session its new `claim_id` of `task`, and
+/// ask for the link of its pull request when its kind leads to one.
+fn claim_lines(task: &TaskSummary, claim_id: &str) -> String {
+    let mut text = format!(
         "claim_id: {claim_id}\nPass this claim_id to add_note, finish_task, and release_task for \
-         #{number}. Keep it to this session: no other answer shows it again."
-    )
+         #{}. Keep it to this session: no other answer shows it again.",
+        task.number
+    );
+    if matches!(task.kind, TaskKind::Task | TaskKind::Bug) {
+        text.push_str("\nLink its pull request with edit_task_links as soon as it is open.");
+    }
+
+    text
 }
 
 /// Returns the text of a claim refused while another claim holds the task.

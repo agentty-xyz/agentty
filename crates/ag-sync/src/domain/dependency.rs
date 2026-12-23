@@ -9,7 +9,7 @@ use ag_sync_types::dependency::{self, Change, Edge, Refused, Status};
 use ag_sync_types::roadmap::{self, Unmet};
 
 use crate::domain::refusal::Refusal;
-use crate::domain::task::{Task, TaskStatus};
+use crate::domain::task::{self, Task, TaskStatus};
 
 /// What a new dependency costs the work that can run in parallel. Sync
 /// answers it to the filer after the change and never refuses the change
@@ -187,10 +187,7 @@ pub fn plan(
         |number| status(number).map(rule_status),
     )
     .map_err(|refused| match refused {
-        Refused::TaskClosed => Refusal::TaskClosed {
-            number: task.number,
-            status: task.status,
-        },
+        Refused::TaskClosed => task::closed(task),
         Refused::Invalid(invalid) => Refusal::invalid(invalid.message()),
     })
 }

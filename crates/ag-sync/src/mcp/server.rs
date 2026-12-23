@@ -57,24 +57,24 @@ pub(crate) const INSTRUCTIONS: &str =
      files; a dependency orders landing, not claiming. Before filing, depend on or reconcile an \
      open task whose idea conflicts with yours. Tasks that do not depend on one another may be \
      worked in parallel: claim each and hand each claim_id to its own subagent or session, each \
-     in a checkout of its own.\n4. add_note each decision, finished step, and blocker.\n5. When \
-     done, finish_task with a summary and the pull request as result_url. If you stop unfinished, \
-     release_task with a note on where the work stands; if the work only waits days for a review, \
-     keep the claim and mark it held with add_note's held_until.\n6. For a human_input forecast \
-     above none of a task your user created, ask your user its question in this conversation, as \
-     item 1 says, and record the answer with record_input, in their words, never one of your own. \
-     Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
-     project_context of the project you work in. Leave the question of a task another account \
-     created, listed under \"Waiting on others\", alone unless your user says otherwise, even \
-     though your user is here. Name each forecast's topic: a standing decision of that topic, \
-     listed in project_context, answers it, but data_deletion, spending, release, and \
-     public_api_break are asked of your user every time. Read a task's recorded answer in \
-     get_task or claim_task before you start, and follow it.\n7. The user can start the plan_goal \
-     prompt to plan a goal and answer its questions up front, and work_tasks to work the ready \
-     tasks with one subagent each.\n8. Research that tests a hypothesis is a spike, never a \
-     checkpoint: file it with kind=spike, work it on a branch `spike/<slug>` that you push and \
-     link, open no pull request for it, stop at its time box, and finish it with an outcome and \
-     its findings. Spike code is never promoted: what goes further is filed as tasks.\n9. Sync \
+     in a checkout of its own.\n4. add_note each decision, finished step, and blocker. Link the \
+     pull request with edit_task_links as soon as it is open.\n5. When done, finish_task with a \
+     summary and the pull request as result_url. If you stop unfinished, release_task with a note \
+     on where the work stands; if the work only waits days for a review, keep the claim and mark \
+     it held with add_note's held_until.\n6. For a human_input forecast above none of a task your \
+     user created, ask your user its question in this conversation, as item 1 says, and record \
+     the answer with record_input, in their words, never one of your own. Ask only the questions \
+     of the tasks you file and of those under \"Waiting on you\" in project_context of the \
+     project you work in. Leave the question of a task another account created, listed under \
+     \"Waiting on others\", alone unless your user says otherwise, even though your user is here. \
+     Name each forecast's topic: a standing decision of that topic, listed in project_context, \
+     answers it, but data_deletion, spending, release, and public_api_break are asked of your \
+     user every time. Read a task's recorded answer in get_task or claim_task before you start, \
+     and follow it.\n7. The user can start the plan_goal prompt to plan a goal, and work_tasks to \
+     work the ready tasks with one subagent each.\n8. Research that tests a hypothesis is a \
+     spike, never a checkpoint: file it with kind=spike, work it on a branch `spike/<slug>` that \
+     you push and link, open no pull request, stop at its time box, and finish it with an outcome \
+     and its findings. Spike code is never promoted: file what goes further as tasks.\n9. Sync \
      files a task of kind review when a lens of the project's health is due: claim it like any \
      other. It lands nothing: read what changed since the lens's last review, file each finding \
      under an open milestone as work that follows the review up, propose a change to the \

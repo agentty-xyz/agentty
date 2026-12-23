@@ -6,7 +6,7 @@ use ag_sync_types::link::{self, Change, Refused};
 use ag_sync_types::model::TaskLink;
 
 use crate::domain::refusal::Refusal;
-use crate::domain::task::{Task, TaskStatus};
+use crate::domain::task::{self, Task, TaskStatus};
 
 /// The links a change of a task's links names.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -33,10 +33,7 @@ pub fn plan(task: &Task, current: &[TaskLink], change: &LinkChange) -> Result<Ch
         &change.remove,
     )
     .map_err(|refused| match refused {
-        Refused::TaskClosed => Refusal::TaskClosed {
-            number: task.number,
-            status: task.status,
-        },
+        Refused::TaskClosed => task::closed(task),
         Refused::Invalid(invalid) => Refusal::invalid(invalid.message()),
     })
 }
@@ -61,6 +58,22 @@ pub fn new_links(links: &[TaskLink]) -> Result<Vec<TaskLink>, Refusal> {
 /// pull request and the result is another.
 pub fn check_result(links: &[TaskLink], result_url: Option<&str>) -> Result<(), Refusal> {
     link::check_result(links, result_url).map_err(Refusal::Invalid)
+}
+
+/// Returns whether `text` holds the address of a pull request, as
+/// [`link::is_pull_request`] recognizes one, whatever Markdown or punctuation
+/// surrounds it.
+pub fn names_pull_request(text: &str) -> bool {
+    text.match_indices("http").any(|(start, _)| {
+        let address = text[start..]
+            .split(|character: char| {
+                !character.is_ascii_graphic() || "<>()[]{}\"'`*|\\,;".contains(character)
+            })
+            .next()
+            .unwrap_or_default();
+
+        link::is_pull_request(address.trim_end_matches(['.', ':', '!', '?', '_', '~']))
+    })
 }
 
 /// Returns the body of a link event: `label: target`, or the target alone.

@@ -105,7 +105,8 @@ loop a session follows, which the tool descriptions refine:
    adds, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, and work
    tasks that do not depend on one another in parallel, even when they touch the same
    files, one claim per subagent or session, each in a checkout of its own.
-1. `add_note` each decision, finished step, and blocker.
+1. `add_note` each decision, finished step, and blocker, and link the pull request with
+   `edit_task_links` as soon as it is open.
 1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
    with a note when stopping unfinished. Work that only waits days for a review keeps
    its claim, marked [held on purpose](@/docs/sync/model.md#sync-model-claims) with
@@ -255,20 +256,25 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Holding and Finishing a Task
 
-| Tool           | Does                                                                                                                                                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it. |
-| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark.                   |
-| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).   |
-| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                       |
-| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                 |
-| `block_task`   | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).     |
-| `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                 |
+| Tool           | Does                                                                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                       |
+| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark. |
+| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).                                                                         |
+| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                             |
+| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                       |
+| `block_task`   | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                           |
+| `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                                                                                       |
 
 `block_task` with a `reason` alone waits on something `outside`, also when it replaces a
 block that named a person or a date. `check_at` is a date, which is the start of that
 day in UTC, or an RFC 3339 time. A `waits_on` that names a task is refused: the blocked
 task depends on it instead, through `edit_task_dependencies`.
+
+The answer that hands over the claim of a `task` or a `bug` asks for its pull request's
+link as soon as it is open. Once Sync has finished a task by itself on the
+[merge of that pull request](@/docs/sync/model.md#sync-model-pull-requests), a claim, a
+note, or a finish of it is refused, and the refusal says that nothing is left to finish.
 
 A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
 [review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has
@@ -292,15 +298,15 @@ end, and to say in the summary what it did not read; a review's box is not raise
 
 ### Correcting a Task
 
-| Tool                     | Does                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes).  |
-| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike or a [review](@/docs/sync/reviews.md#sync-reviews-filing) keeps its kind. |
-| `edit_task_links`        | Adds or removes links, such as the branch and the pull request.                                                                           |
-| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                        |
-| `set_task_milestone`     | Moves a task to another open milestone.                                                                                                   |
-| `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                         |
-| `record_input`           | Records the user's answer to a task's forecast.                                                                                           |
+| Tool                     | Does                                                                                                                                                  |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes).              |
+| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike or a [review](@/docs/sync/reviews.md#sync-reviews-filing) keeps its kind.             |
+| `edit_task_links`        | Adds or removes links, such as the branch and the pull request, which a host may [finish the task by](@/docs/sync/model.md#sync-model-pull-requests). |
+| `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                                    |
+| `set_task_milestone`     | Moves a task to another open milestone.                                                                                                               |
+| `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                                     |
+| `record_input`           | Records the user's answer to a task's forecast.                                                                                                       |
 
 ### Milestones, Repositories, and Ideas
 

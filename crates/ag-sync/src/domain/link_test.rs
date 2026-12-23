@@ -1,6 +1,8 @@
 use ag_sync_types::model::TaskLink;
 
-use crate::domain::link::{LinkChange, check_result, event_body, new_links, plan};
+use crate::domain::link::{
+    LinkChange, check_result, event_body, names_pull_request, new_links, plan,
+};
 use crate::domain::refusal::Refusal;
 use crate::domain::task::TaskStatus;
 use crate::domain::task::test_support::open_task;
@@ -43,6 +45,7 @@ fn a_change_is_decided_by_the_shared_rules_with_syncs_refusals() {
     assert_eq!(
         closed,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 7,
             status: TaskStatus::Done
         })
@@ -53,6 +56,37 @@ fn a_change_is_decided_by_the_shared_rules_with_syncs_refusals() {
             "remove must hold targets of 1 to 500 characters on one line"
         ))
     );
+}
+
+#[test]
+fn a_text_names_a_pull_request_only_by_its_address() {
+    for (text, named) in [
+        (PULL.to_owned(), true),
+        (format!("Opened {PULL}."), true),
+        (format!("Opened [#12]({PULL}), checks run"), true),
+        (format!("- **<{PULL}>**: green"), true),
+        (format!("_{PULL}_ and `{PULL}`"), true),
+        (format!("See {PULL}/files?w=1#diff, then merge"), true),
+        (
+            "http://git.example.com/a/b/-/merge_requests/4!".to_owned(),
+            true,
+        ),
+        (
+            "https://example.com/a, then https://github.com/o/r/pull/3".to_owned(),
+            true,
+        ),
+        ("Opened #12, the pull request".to_owned(), false),
+        ("https://github.com/acme/web/issues/12".to_owned(), false),
+        ("https://github.com/acme/web/pull/".to_owned(), false),
+        ("Reads http and https \u{2014} no address".to_owned(), false),
+        (String::new(), false),
+    ] {
+        // Act
+        let found = names_pull_request(&text);
+
+        // Assert
+        assert_eq!(found, named, "{text}");
+    }
 }
 
 #[test]

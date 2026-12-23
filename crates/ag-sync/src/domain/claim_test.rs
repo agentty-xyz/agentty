@@ -509,6 +509,7 @@ fn a_closed_task_takes_no_claim() -> Result<(), Refusal> {
     assert_eq!(
         decision,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 1,
             status: TaskStatus::Done,
         })
@@ -538,6 +539,7 @@ fn proofs_must_be_the_live_claim_of_an_open_task() {
     assert_eq!(
         closed,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 2,
             status: TaskStatus::Canceled,
         })

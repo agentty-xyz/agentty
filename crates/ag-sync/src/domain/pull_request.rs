@@ -15,6 +15,12 @@ use crate::domain::event::Event;
 use crate::domain::project::ProjectId;
 use crate::domain::task::{Finish, Hold, Task, TaskStatus};
 
+/// How the summary of every task that a merge finished starts.
+const FINISHED_START: &str = "Automatically finished: ";
+
+/// What stands between the pull request and the time in the text of a merge.
+const MERGED_AT: &str = " merged at ";
+
 /// A GitHub pull request that closed, merged or not, as its host reports it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClosedPullRequest {
@@ -192,7 +198,7 @@ impl ClosedPullRequest {
     /// Returns the summary the finished `task` keeps.
     fn summary(&self, task: &Task) -> String {
         let finished = format!(
-            "Automatically finished: {} merged at {}.",
+            "{FINISHED_START}{}{MERGED_AT}{}.",
             self.url(),
             rfc3339(self.closed_at_ms)
         );
@@ -220,6 +226,27 @@ pub fn noted_merged<'links>(links: &'links [TaskLink], events: &[Event]) -> Opti
         .filter_map(note)
         .any(|note| starts_with(note, &start))
         .then_some(linked.target.as_str())
+}
+
+/// Returns whether Sync finished `task` by itself when the pull request it
+/// links merged: its summary starts the way Sync writes it and names the pull
+/// request that is its result.
+pub fn finished(task: &Task) -> bool {
+    let named = task
+        .summary
+        .as_deref()
+        .and_then(|summary| summary.strip_prefix(FINISHED_START))
+        .and_then(|rest| rest.split_once(MERGED_AT))
+        .and_then(|(address, _)| link::github_pull_request(address));
+    let result = task
+        .result_url
+        .as_deref()
+        .and_then(link::github_pull_request);
+
+    task.status == TaskStatus::Done
+        && named
+            .zip(result)
+            .is_some_and(|(named, result)| named.is(&result.repository, result.number))
 }
 
 /// Returns the account that a change by a closed pull request is recorded as:
@@ -318,7 +345,7 @@ fn address(repository: &str, number: u64) -> String {
 /// `repository` starts, up to its time.
 fn merged_note_start(repository: &str, number: u64) -> String {
     format!(
-        "Automatically noted: {} merged at ",
+        "Automatically noted: {}{MERGED_AT}",
         address(repository, number)
     )
 }

@@ -22,6 +22,8 @@ pub enum Refusal {
     ProjectExists,
     /// The task is done or canceled.
     TaskClosed {
+        /// Whether Sync finished it by itself when its pull request merged.
+        by_merge: bool,
         /// The task's number.
         number: u64,
         /// Whether it is done or canceled.
