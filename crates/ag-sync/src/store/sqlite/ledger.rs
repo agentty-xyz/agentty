@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use Kind::{Blob, Int, Text};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::idea::Idea;
-use ag_sync_types::model::{StandingDecision, TaskLink};
+use ag_sync_types::model::{Actor, StandingDecision, TaskLink};
 use ag_sync_types::review::{ReviewRecord, ReviewSchedule};
+use ag_sync_types::usage::{Basis, Figures, SourceUsage, UsageReport};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use sqlx::SqliteConnection;
 
@@ -342,6 +343,33 @@ static WAIT_NOTICE: Table = Table {
     order: "task, check_at_ms",
 };
 
+/// The reports of the usage of a project's tasks, one per task, account, and
+/// source.
+static TASK_USAGE: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("task", Int),
+        ("github_id", Int),
+        ("source", Text),
+        ("github_login", Text),
+        ("label", Text),
+        ("input_tokens", Int),
+        ("cached_input_tokens", Int),
+        ("output_tokens", Int),
+        ("active_seconds", Int),
+        ("cpu_seconds", Int),
+        ("memory_gb_seconds", Int),
+        ("model", Text),
+        ("measured_by", Text),
+        ("basis", Text),
+        ("as_of_ms", Int),
+        ("reported_at_ms", Int),
+    ],
+    key: 4,
+    name: "task_usage",
+    order: "task, github_id, source",
+};
+
 /// The live tokens, found by the hash of their secret.
 static TOKEN: Table = Table {
     columns: &[
@@ -507,6 +535,7 @@ pub(super) async fn load(
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
         stale_notices: stale_notices(&STALE_CLAIM_NOTICE.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
+        usage: usage(&TASK_USAGE.select(connection, own).await?)?,
         wait_notices: wait_notices(&WAIT_NOTICE.select(connection, own).await?)?,
     }))
 }
@@ -638,6 +667,11 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
     }
     for notice in ledger.wait_notices.values() {
         snapshot.insert(&WAIT_NOTICE, wait_notice_row(project, notice));
+    }
+    for (number, sources) in &ledger.usage {
+        for source in sources {
+            snapshot.insert(&TASK_USAGE, usage_row(project, *number, source));
+        }
     }
 
     Ok(())
@@ -1433,6 +1467,84 @@ fn wait_notices(rows: &[Row]) -> Result<BTreeMap<WaitKey, Notice<WaitKey>>, Sqli
             ))
         })
         .collect()
+}
+
+/// Returns the row of `usage`, a report of the task `number` of the project
+/// `project`.
+fn usage_row(project: &str, number: u64, usage: &SourceUsage) -> Row {
+    let report = &usage.report;
+    let figures = &report.figures;
+
+    Row::new()
+        .text(project)
+        .int(number)
+        .int(usage.reporter.github_id)
+        .text(&report.source)
+        .text(&usage.reporter.github_login)
+        .opt_text(report.label.as_deref())
+        .opt_int(figures.input_tokens)
+        .opt_int(figures.cached_input_tokens)
+        .opt_int(figures.output_tokens)
+        .opt_int(figures.active_seconds)
+        .opt_int(figures.cpu_seconds)
+        .opt_int(figures.memory_gb_seconds)
+        .opt_text(report.model.as_deref())
+        .opt_text(report.measured_by.as_deref())
+        .opt_text(report.basis.map(Basis::as_str))
+        .opt_int(report.as_of_ms)
+        .int(usage.reported_at_ms)
+}
+
+/// Reads the reports of the usage of a project's tasks by their tasks, each
+/// task's in the order of the rows.
+fn usage(rows: &[Row]) -> Result<BTreeMap<u64, Vec<SourceUsage>>, SqliteError> {
+    let mut usage: BTreeMap<u64, Vec<SourceUsage>> = BTreeMap::new();
+    for row in rows {
+        let mut cells = after_project(row)?;
+        let task = cells.int()?;
+        let github_id = cells.int()?;
+        let source = cells.text()?;
+        let github_login = cells.text()?;
+        let label = cells.opt_text()?;
+        let input_tokens = cells.opt_int()?;
+        let cached_input_tokens = cells.opt_int()?;
+        let output_tokens = cells.opt_int()?;
+        let active_seconds = cells.opt_int()?;
+        let cpu_seconds = cells.opt_int()?;
+        let memory_gb_seconds = cells.opt_int()?;
+        let model = cells.opt_text()?;
+        let measured_by = cells.opt_text()?;
+        let basis = cells
+            .opt_text()?
+            .map(|name| Basis::parse(&name).ok_or(SqliteError::Malformed))
+            .transpose()?;
+        let as_of_ms = cells.opt_int()?;
+        usage.entry(task).or_default().push(SourceUsage {
+            report: UsageReport {
+                as_of_ms,
+                basis,
+                figures: Figures {
+                    active_seconds,
+                    cached_input_tokens,
+                    cpu_seconds,
+                    input_tokens,
+                    memory_gb_seconds,
+                    output_tokens,
+                },
+                label,
+                measured_by,
+                model,
+                source,
+            },
+            reported_at_ms: cells.int()?,
+            reporter: Actor {
+                github_id,
+                github_login,
+            },
+        });
+    }
+
+    Ok(usage)
 }
 
 /// Reads a worker and its key, the account and the lowercase of its name,

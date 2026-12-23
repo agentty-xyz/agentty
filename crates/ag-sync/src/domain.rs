@@ -34,6 +34,7 @@ pub mod task;
 pub mod text;
 pub mod time_box;
 pub mod token;
+pub mod usage;
 pub mod wait;
 pub mod work;
 pub mod worker;

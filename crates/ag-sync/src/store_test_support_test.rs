@@ -9,6 +9,7 @@ use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDeci
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
+use ag_sync_types::usage::{SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -40,6 +41,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
@@ -983,6 +985,34 @@ impl Store for FailingStore {
         _name: &str,
         _now_ms: u64,
     ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn report_usage(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _report: UsageReport,
+        _reporter: &Account,
+        _at_ms: u64,
+    ) -> Result<UsageChange, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn remove_usage(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _source: (u64, &str),
+    ) -> Result<UsageChange, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn task_usage(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+    ) -> Result<Vec<SourceUsage>, SyncError> {
         Err(unavailable())
     }
 }

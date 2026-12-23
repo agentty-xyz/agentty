@@ -9,6 +9,7 @@ use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
 use tempfile::TempDir;
 
+use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::idea;
 use crate::domain::notice::{
     ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
@@ -34,7 +35,8 @@ use crate::store::contract::{
     notice_test, noticed_scenarios, ownership_test, person_wait_test, project_test,
     pull_request_test, quota_test, repository_test, review_due_test, review_record_test,
     review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, stale_notice_test,
-    status_test, task_test, token_test, wait_test, work_test, work_time_test, worker_test,
+    status_test, task_test, token_test, usage_test, wait_test, work_test, work_time_test,
+    worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
@@ -281,7 +283,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
 
     Ok(())
 }
@@ -322,7 +324,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -409,7 +411,7 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
     assert_eq!(after.entry.task.review, None);
 
     Ok(())
@@ -449,7 +451,7 @@ async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_recor
     // Assert
     assert_eq!(after, before);
     assert_eq!(records, Vec::new());
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
 
     Ok(())
 }
@@ -559,12 +561,59 @@ async fn the_stale_claim_notice_migration_applies_to_a_file_that_holds_rows_and_
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
     assert_eq!(
         ended.map(|notice| (notice.status, notice.outcome, notice.attempts)),
         Some((NoticeStatus::Skipped, Some(NoticeOutcome::OptedOut), 1))
     );
     assert_eq!(waiting, Some(Notice::new(reminder, 900, 100)));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_usage_migration_applies_to_a_file_that_holds_rows_and_reports_survive_a_reopen()
+-> TestResult {
+    // Arrange: a populated file in the state before the migration, which has
+    // no table for usage and no record of the migration.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let store = SqliteStore::open(&path).await?;
+    seed(&store).await?;
+    create_tasks(&store, &["Kept"]).await?;
+    let before = store.task(&key()?, 1, None).await?;
+    for statement in [
+        "DROP TABLE task_usage",
+        "DELETE FROM _sqlx_migrations WHERE description = 'task usage'",
+    ] {
+        sqlx::query(statement)
+            .execute(&store.pool)
+            .await
+            .map_err(SqliteError::from)?;
+    }
+    store.pool.close().await;
+    let reopened = SqliteStore::open(&path).await?;
+    for report in [usage_test::full("run-1"), usage_test::tokens("run-2", 0)] {
+        reopened
+            .report_usage(&key()?, 1, report, &octocat(), TEST_NOW_MS)
+            .await?;
+    }
+    let stored = reopened.task_usage(&key()?, 1).await?;
+    reopened.pool.close().await;
+
+    // Act
+    let again = SqliteStore::open(&path).await?;
+    let after = again.task(&key()?, 1, None).await?;
+    let read = again.task_usage(&key()?, 1).await?;
+
+    // Assert
+    assert_eq!(after, before);
+    let reports: Vec<_> = read.iter().map(|usage| usage.report.clone()).collect();
+    assert_eq!(
+        reports,
+        [usage_test::full("run-1"), usage_test::tokens("run-2", 0)]
+    );
+    assert_eq!(read, stored);
 
     Ok(())
 }
@@ -634,7 +683,7 @@ async fn a_file_written_before_creators_is_migrated_and_each_project_starts_with
         project.map(|project| (project.id.owner, project.created_by)),
         Some((STRANGER, STRANGER))
     );
-    assert_eq!(migrations, 12);
+    assert_eq!(migrations, 13);
 
     Ok(())
 }

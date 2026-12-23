@@ -26,6 +26,7 @@ use ag_sync_types::review::{
 };
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
+use ag_sync_types::usage::{SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -63,6 +64,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::{self, Passed};
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::{self, UsageChange};
 use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
@@ -3071,6 +3073,50 @@ impl Store for MemoryStore {
 
         Ok(())
     }
+
+    async fn report_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        report: UsageReport,
+        reporter: &Account,
+        at_ms: u64,
+    ) -> Result<UsageChange, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let change = usage::report(ledger.usage_of(number)?, report, reporter, at_ms)?;
+        ledger.usage.insert(number, change.sources.clone());
+
+        Ok(change)
+    }
+
+    async fn remove_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        source: (u64, &str),
+    ) -> Result<UsageChange, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let held = ledger.usage_of(number)?;
+        let change = usage::remove(held, source, (project.member, role))?;
+        ledger.usage.insert(number, change.sources.clone());
+
+        Ok(change)
+    }
+
+    async fn task_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<Vec<SourceUsage>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.usage_of(number)?)
+    }
 }
 
 /// Everything the store holds.
@@ -3159,6 +3205,7 @@ impl State {
             wait_notices: BTreeMap::new(),
             project: project.clone(),
             tasks: Vec::new(),
+            usage: BTreeMap::new(),
         };
         if let Some(milestone) = seed.milestone {
             ledger.insert_milestone(milestone)?;
@@ -3297,6 +3344,9 @@ pub(super) struct Ledger {
     pub(super) project: Project,
     /// By number; a task's number is its position counted from 1.
     pub(super) tasks: Vec<Task>,
+    /// The reports of the usage of its tasks by task number, in the order of
+    /// [`UsageChange::sources`].
+    pub(super) usage: BTreeMap<u64, Vec<SourceUsage>>,
 }
 
 impl Ledger {
@@ -3589,6 +3639,17 @@ impl Ledger {
             .rfind(|event| event.task == Some(task.number) && event.kind == EventKind::TaskBlocked)
             .map_or(&task.created_by, |event| &event.actor)
             .clone()
+    }
+
+    /// Returns the reports of task `number`'s usage.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `TaskNotFound`.
+    fn usage_of(&self, number: u64) -> Result<Vec<SourceUsage>, Refusal> {
+        self.entry(number)?;
+
+        Ok(self.usage.get(&number).cloned().unwrap_or_default())
     }
 
     /// Returns the links of task `number`, in the order they were added.
