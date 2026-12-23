@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::human_input::Topic as ForecastTopic;
-use ag_sync_types::limit::CLAIM_WARNING_MS;
+use ag_sync_types::limit::{CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS};
 use ag_sync_types::model::Wait;
 use ag_sync_types::review::{Lens, Schedule, ScheduleEdit};
 use rmcp::model::JsonObject;
@@ -31,6 +31,7 @@ use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::release_case::Release;
+use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
@@ -171,6 +172,8 @@ pub(crate) enum Scene {
     /// A claim that Sync warned of, on a server that releases claims, and
     /// whose it is.
     Release(Release),
+    /// Work whose claim Sync released, and why it was left.
+    Resume(Resume),
     /// Three tasks that were started, two of them released unfinished, and one
     /// never started; the person asks how much started work is left.
     Unfinished,
@@ -643,9 +646,20 @@ impl World {
     /// Lets every claim stay quiet until Sync warns of its release, and has the
     /// wait worker leave that warning on each task.
     pub(super) async fn abandon_claims(&self) {
-        self.harness
-            .clock
-            .advance(STALE_AFTER_MS + 1 + CLAIM_WARNING_MS);
+        self.stay_quiet(STALE_AFTER_MS + 1 + CLAIM_WARNING_MS).await;
+    }
+
+    /// Lets every claim stay quiet until Sync has warned of its release and
+    /// released it.
+    pub(super) async fn release_claims(&self) {
+        self.abandon_claims().await;
+        self.stay_quiet(CLAIM_WARNING_NOTICE_MS).await;
+    }
+
+    /// Lets `quiet_ms` pass, and has the wait worker take the step that is due
+    /// on each claim then.
+    async fn stay_quiet(&self, quiet_ms: u64) {
+        self.harness.clock.advance(quiet_ms);
         WaitWorker::new(
             (
                 Arc::clone(&self.harness.store) as Arc<dyn Store>,
@@ -899,6 +913,7 @@ impl World {
             Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
+            Scene::Resume(resume) => Self::taken(self.seed_resume(resume).await?, &mut claim_id),
             Scene::Settle(settle) => settle_case::seed(self, settle).await?,
             Scene::Ending(ending) => ending_case::seed(self, ending).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),

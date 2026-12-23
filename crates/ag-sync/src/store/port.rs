@@ -22,6 +22,7 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
+use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::{Cost, DependencyChange};
@@ -717,6 +718,8 @@ pub struct Claimed {
     /// The time box the claim's write found passed, which the same step
     /// recorded; see [`crate::domain::time_box::due`].
     pub passed: Option<Passed>,
+    /// The automatic release that had left the task unclaimed, if one had.
+    pub released: Option<AutomaticRelease>,
     /// The live claim a takeover ended.
     pub replaced: Option<Hold>,
 }
@@ -1831,7 +1834,8 @@ pub trait Store: Send + Sync {
     /// Gives task `number` the claim `request` asks for, as
     /// [`crate::domain::claim::decide`] and then
     /// [`crate::domain::claim::check_settled`] allow, the latter over the
-    /// project's held tasks read in the same step, ending a live claim on a
+    /// project's held tasks and the automatic release that left the task
+    /// unclaimed, both read in the same step, ending a live claim on a
     /// takeover, and appends `task_claimed` or `claim_taken_over`. A request
     /// that names a worker is first checked by
     /// [`crate::domain::claim::check_worker`] against the names of the
@@ -2478,6 +2482,20 @@ pub trait Store: Send + Sync {
         milestone: u64,
         now_ms: u64,
     ) -> Result<Option<u64>, SyncError>;
+
+    /// Returns the open tasks of the project that an automatic release left
+    /// unclaimed, by number, each with that release and its latest link: the
+    /// latest event of the task's claims is one [`AutomaticRelease::of`] reads.
+    /// A task whose claim its holder released, or that was claimed since, is
+    /// not among them.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn released_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError>;
 
     /// Records the wait notice `key` of the project as pending, inserted and
     /// due at `now_ms`, and returns whether it did: `false` changes nothing,

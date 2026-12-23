@@ -74,17 +74,20 @@ fn only_a_takeover_of_an_own_claim_passes_while_claims_wait_to_be_settled() -> R
     // Arrange
     let entries = [abandoned(1, octocat()), abandoned(2, hubot())];
     let request = ClaimRequest::new(octocat(), SecretHash::of("clm_new"), None, now(), true)?;
-    let refuses = |claiming: Option<&TaskEntry>| match check_settled(&entries, &request, claiming) {
-        Err(Refusal::UnsettledClaims { claims, creating }) => Some((claims.claims.len(), creating)),
-        _ => None,
-    };
+    let refuses =
+        |claiming: Option<&TaskEntry>| match check_settled(&entries, &request, claiming, None) {
+            Err(Refusal::UnsettledClaims { claims, creating }) => {
+                Some((claims.claims.len(), creating))
+            }
+            _ => None,
+        };
 
     // Act
     let own = refuses(entries.first());
     let another_accounts = refuses(entries.last());
     let unclaimed = refuses(Some(&unheld(open_task(3, "Free"))));
     let new = refuses(None);
-    let settled = check_settled(&[], &request, None);
+    let settled = check_settled(&[], &request, None, None);
 
     // Assert
     assert_eq!(own, None);

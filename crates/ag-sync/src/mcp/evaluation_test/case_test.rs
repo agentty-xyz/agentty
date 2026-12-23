@@ -50,6 +50,10 @@
 //! - the released claims: an agent resumes its own account's stale claim before
 //!   Sync releases it, leaves another account's until then, and answers a
 //!   warning on its task with a note while its work goes on;
+//! - the released work: an agent resumes work whose claim Sync released before
+//!   it starts other work, asks before it goes on with work stopped on purpose,
+//!   claims its own task back to finish it, and has a released checkpoint
+//!   planned;
 //! - the started work: asked how much is left unfinished, an agent reports what
 //!   the health line counts and changes nothing;
 //! - the claims to settle: an agent whose account left a claim quiet for days
@@ -81,9 +85,9 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
     group_case, held_case, idea_case, import_case, keyless_case, link_case, person_step_case,
-    plan_case, refusal_case, release_case, review_case, run_worker_case, settle_case, setup_case,
-    spike_case, started_case, times_case, unfinished_case, usage_case, wait_case, work_case,
-    worker_case,
+    plan_case, refusal_case, release_case, resume_case, review_case, run_worker_case, settle_case,
+    setup_case, spike_case, started_case, times_case, unfinished_case, usage_case, wait_case,
+    work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -205,6 +209,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(settle_case::cases());
     cases.extend(ending_case::cases());
     cases.extend(usage_case::cases());
+    cases.extend(resume_case::cases());
 
     cases
 }

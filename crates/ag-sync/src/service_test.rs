@@ -3290,7 +3290,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
     assert_eq!(reported.events.len(), 2);
     assert!(matches!(
         lost,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert!(matches!(
         elsewhere,
@@ -3317,7 +3317,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
     );
     assert!(matches!(
         released_again,
-        Err(SyncError::Refused(Refusal::NotYourClaim(2)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 2, .. }))
     ));
 
     Ok(())

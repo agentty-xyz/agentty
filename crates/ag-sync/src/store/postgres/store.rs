@@ -30,6 +30,7 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::domain::account::Account;
+use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
@@ -896,7 +897,7 @@ impl Store for PostgresStore {
             ledger.guard(&task, not_duplicates).await?;
         }
         if let Some(request) = &task.claim {
-            claim::check_settled(&ledger.held_entries().await?, request, None)?;
+            claim::check_settled(&ledger.held_entries().await?, request, None, None)?;
         }
         let number = ledger.insert_task(&task).await?;
         for other in depends_on {
@@ -2325,7 +2326,13 @@ impl Store for PostgresStore {
         request.takeover_decision = ledger.decision(Topic::Takeover).await?.is_some();
         let current = ledger.entry(number).await?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
-        claim::check_settled(&ledger.held_entries().await?, &request, Some(&current))?;
+        let released = AutomaticRelease::standing(&ledger.claim_events(number).await?);
+        claim::check_settled(
+            &ledger.held_entries().await?,
+            &request,
+            Some(&current),
+            released.as_ref(),
+        )?;
         ledger.grant(number, &request, decision).await?;
         let passed = ledger
             .note_time_box(number, &request.account, request.staleness.now_ms)
@@ -2336,6 +2343,7 @@ impl Store for PostgresStore {
         Ok(Claimed {
             entry,
             passed,
+            released,
             replaced: current.hold,
         })
     }
@@ -3357,6 +3365,40 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(filed)
+    }
+
+    async fn released_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let rows = sqlx::query(events!(
+            "WHERE project_id = $1 AND kind = 'claim_released' AND session = $2 AND seq IN \
+             (SELECT max(e.seq) FROM tasks t JOIN events e ON e.project_id = t.project_id AND \
+             e.task_number = t.number WHERE t.project_id = $1 AND t.status = 'open' AND e.kind IN \
+             ('task_claimed', 'claim_taken_over', 'claim_released') GROUP BY t.number)"
+        ))
+        .bind(stored.id)
+        .bind(claim::RELEASE_SESSION)
+        .fetch_all(&mut *read)
+        .await?;
+        let mut releases = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let event = record::event(row)?;
+            releases.extend(event.task.zip(AutomaticRelease::of(&event)));
+        }
+        let numbers: Vec<u64> = releases.iter().map(|(number, _)| *number).collect();
+        let mut links = record::latest_links(&mut read, stored.id, &numbers).await?;
+
+        Ok(releases
+            .into_iter()
+            .map(|(number, release)| {
+                let link = links.remove(&number);
+
+                (number, ReleasedTask { link, release })
+            })
+            .collect())
     }
 
     async fn insert_wait_notice(

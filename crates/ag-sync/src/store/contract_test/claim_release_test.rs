@@ -201,7 +201,7 @@ pub(crate) async fn a_warned_claim_is_released_and_its_task_keeps_all_but_the_cl
     );
     assert!(matches!(
         old_claim,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert!(taken.is_ok(), "any member takes it without a decision");
 

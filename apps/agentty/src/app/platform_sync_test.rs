@@ -1178,7 +1178,7 @@ async fn a_held_task_reports_activity_and_forgets_a_claim_another_session_took()
     // Act
     app.report_platform_task_activity(&session_id).await;
     drive_until(&mut app, |app| {
-        notice(app, &session_id).is_some_and(|notice| notice.contains("took over task #12"))
+        notice(app, &session_id).is_some_and(|notice| notice.contains("no longer holds task #12"))
     })
     .await;
 
@@ -1186,6 +1186,14 @@ async fn a_held_task_reports_activity_and_forgets_a_claim_another_session_took()
     let activity = wait_for_calls(&platform, "activity", 1).await;
     assert_eq!(activity[0], "activity 12 clm_secret");
     assert_eq!(platform_task(&app, &session_id).await.claim_id, None);
+    assert_eq!(
+        notice(&app, &session_id).as_deref(),
+        Some(
+            "This session no longer holds task #12 on the platform's Sync, so it no longer \
+             reports its work there: another session took the task over, or its claim was \
+             released, as Sync does after days without activity."
+        )
+    );
 }
 
 #[tokio::test]
@@ -2284,7 +2292,7 @@ async fn a_held_task_reports_branch_and_link_updates_and_handles_refusals() {
     )
     .await;
     drive_until(&mut app, |app| {
-        notice(app, &first).is_some_and(|text| text.contains("took over task #12"))
+        notice(app, &first).is_some_and(|text| text.contains("no longer holds task #12"))
     })
     .await;
     assert_eq!(platform_task(&app, &first).await.claim_id, None);
@@ -2635,7 +2643,8 @@ async fn settled_sessions_confirm_cached_acceptance_criteria_and_retry_without_o
     app.settle_platform_tasks().await;
     let second = drive_until_calls(&mut app, &platform, "finish", 3).await;
 
-    // Act 3: `ClaimLost` does not retry and surfaces the takeover notice.
+    // Act 3: `ClaimLost` does not retry and surfaces the notice of the lost
+    // claim.
     app.services
         .db()
         .sessions()
@@ -2645,7 +2654,7 @@ async fn settled_sessions_confirm_cached_acceptance_criteria_and_retry_without_o
     app.settle_platform_tasks().await;
     let finishes = drive_until_calls(&mut app, &platform, "finish", 4).await;
     drive_until(&mut app, |app| {
-        notice(app, &lost_id).is_some_and(|text| text.contains("took over task"))
+        notice(app, &lost_id).is_some_and(|text| text.contains("no longer holds task"))
     })
     .await;
 

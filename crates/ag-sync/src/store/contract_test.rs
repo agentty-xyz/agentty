@@ -74,6 +74,8 @@ pub(crate) mod project_test;
 pub(crate) mod pull_request_test;
 #[path = "contract_test/quota_test.rs"]
 pub(crate) mod quota_test;
+#[path = "contract_test/released_test.rs"]
+pub(crate) mod released_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
 #[path = "contract_test/review_due_test.rs"]
@@ -220,6 +222,9 @@ macro_rules! scenarios {
             claim_release_test::the_end_of_a_block_is_activity_of_the_claim,
             claim_release_test::simultaneous_steps_warn_and_release_once,
             claim_release_test::the_next_releases_are_listed_across_projects_earliest_first,
+            released_test::only_open_tasks_that_an_automatic_release_left_unclaimed_wait_to_be_resumed,
+            released_test::a_call_with_a_released_claim_is_told_of_the_release_and_records_nothing,
+            released_test::the_former_holder_claims_a_released_task_back_while_its_other_claims_are_old,
             concurrency_test::simultaneous_creations_of_one_key_make_one_project,
             concurrency_test::simultaneous_claims_grant_exactly_one,
             concurrency_test::simultaneous_guarded_creates_make_one_task,

@@ -53,17 +53,17 @@ pub(crate) const INSTRUCTIONS: &str =
      and list each unanswered question in your final report. A required before_start forecast \
      still refuses its own task's claim until it is answered. Tell your user what each task \
      \"Waiting on you to act\" needs, and call unblock_task only once they say it is done. Then \
-     search_tasks with words of your goal.\n2. Claim a matching task with claim_task, the top of \
-     \"Ready to take\" first, or create_task with claim=true. Keep its claim_id.\n3. A task \
-     depends on another only when its idea needs what the other adds or conflicts with it, never \
-     because both touch the same files; a dependency orders landing, not claiming. Before filing, \
-     depend on or reconcile an open task whose idea conflicts with yours. Tasks that do not \
-     depend on one another may be worked in parallel: claim each and hand each claim_id to its \
-     own subagent or session, each in a checkout of its own.\n4. add_note each decision, finished \
-     step, and blocker. Link the pull request with edit_task_links as soon as it is open.\n5. \
-     When done, finish_task with a summary and the pull request as result_url. If you stop \
-     unfinished, release_task with a note on where the work stands; if the work only waits days \
-     for a review, keep the claim and mark it held with add_note's held_until. Before your \
+     search_tasks with words of your goal.\n2. Claim a matching task with claim_task, first the \
+     top of \"Work to resume\", then of \"Ready to take\", or create_task with claim=true. Keep \
+     its claim_id.\n3. A task depends on another only when its idea needs what the other adds or \
+     conflicts with it, never because both touch the same files; a dependency orders landing, not \
+     claiming. Before filing, depend on or reconcile an open task whose idea conflicts with \
+     yours. Tasks that do not depend on one another may run in parallel: claim each and hand each \
+     claim_id to its own subagent or session, each in a checkout of its own.\n4. add_note each \
+     decision, finished step, and blocker. Link the pull request with edit_task_links once it is \
+     open.\n5. When done, finish_task with a summary and the pull request as result_url. If you \
+     stop unfinished, release_task with a note on where the work stands; if the work only waits \
+     days for a review, keep the claim and mark it held with add_note's held_until. Before your \
      session ends, settle every claim it took: finish it, release it with a note, block its task, \
      or mark it held. Leave the claims of other sessions alone.\n6. For a human_input forecast \
      above none of a task your user created, ask your user its question as item 1 says and record \
@@ -81,8 +81,8 @@ pub(crate) const INSTRUCTIONS: &str =
      review, and finish it by the end of its time box, as finish_task says. Keep a security \
      finding in Sync, never in a public issue, pull request, or commit message; report a \
      vulnerability as the repository's SECURITY.md says, which may send a published advisory of a \
-     dependency to the public tracker.\n\nThe descriptions and answers of the tools hold every \
-     other rule: read them.";
+     dependency to the public tracker.\n\nThe tools' descriptions and answers hold every other \
+     rule: read them.";
 
 /// Who calls a tool, and in which project by default: what the HTTP
 /// endpoint inserts into the request's extensions.

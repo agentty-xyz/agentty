@@ -611,8 +611,11 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          wait until a subagent ends or a few minutes pass, then measure again.\n3. Claim first \
          each task under \"Yours to resume\"{under}, the stale claims of your own account, which \
          need no standing decision, with claim_task and takeover=true, then claim from the top of \
-         \"Ready to take\"{under}, and never one that another account holds. When no ready task \
-         is left and a slot is free, claim ahead: take a task under \"Waiting on other tasks or \
+         \"Work to resume\"{under}, work somebody started and left, without takeover, then from \
+         the top of \"Ready to take\"{under}, and never one that another account holds. Tell the \
+         subagent of a task under \"Work to resume\" what the answer of claim_task says of the \
+         work that stopped, so that it finds out first why it did. When no ready task is left and \
+         a slot is free, claim ahead: take a task under \"Waiting on other tasks or \
          milestones\"{under} whose every prerequisite is a task under \"In progress\". Never \
          claim ahead a task that waits on a milestone, on a canceled task, or on a task that \
          nobody holds. A task claimed ahead builds on the branch of its prerequisite, or on the \
@@ -631,14 +634,16 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          exists; to finish the task with the pull request as result_url once its checks are \
          green; to release the claim with a note when it cannot go on; {OWN_CLAIMS_RULE}; and to \
          leave the merge to the user, unless the project's standing decision on merge or the \
-         repository's guide lets it merge. {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the \
-         work is not known well enough to name its tasks, file it as a checkpoint instead of \
-         planning it in detail, or as a spike when it tests a hypothesis.\n6. Review each \
-         subagent's result against the acceptance criteria of its task, for a spike against its \
-         hypothesis and signal, or for a review against its lens and the record Sync answered, \
-         before you count it done.\n7. When your harness has no subagents, work the tasks one at \
-         a time yourself instead, and say so.\n8. When the subagents you started have ended, call \
-         project_context again. While a task under \"Yours to resume\"{under} or \"Ready to \
+         repository's guide lets it merge. The work of a checkpoint is to plan: tell its subagent \
+         instead to file the tasks the checkpoint calls for, and then to finish it with no pull \
+         request. {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the work is not known well \
+         enough to name its tasks, file it as a checkpoint instead of planning it in detail, or \
+         as a spike when it tests a hypothesis.\n6. Review each subagent's result against the \
+         acceptance criteria of its task, for a spike against its hypothesis and signal, or for a \
+         review against its lens and the record Sync answered, before you count it done.\n7. When \
+         your harness has no subagents, work the tasks one at a time yourself instead, and say \
+         so.\n8. When the subagents you started have ended, call project_context again. While a \
+         task under \"Yours to resume\"{under}, \"Work to resume\"{under}, or \"Ready to \
          take\"{under} is held by no claim and waits on no other, go back to step 2 with it. When \
          there is none, go back to step 2 with a task under \"Waiting on other tasks or \
          milestones\"{under} that no claim holds and whose every prerequisite is a task under \

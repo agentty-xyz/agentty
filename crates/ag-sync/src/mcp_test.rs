@@ -252,15 +252,15 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Tell your user what each task \"Waiting on you to act\" needs, and call unblock_task \
          only once they say it is done.",
         "search_tasks with words of your goal",
-        "Claim a matching task with claim_task, the top of \"Ready to take\" first, or \
-         create_task with claim=true. Keep its claim_id.",
+        "Claim a matching task with claim_task, first the top of \"Work to resume\", then of \
+         \"Ready to take\", or create_task with claim=true. Keep its claim_id.",
         "A task depends on another only when its idea needs what the other adds or conflicts with \
          it, never because both touch the same files; a dependency orders landing, not claiming.",
         "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
-        "Tasks that do not depend on one another may be worked in parallel: claim each and hand \
-         each claim_id to its own subagent or session, each in a checkout of its own.",
+        "Tasks that do not depend on one another may run in parallel: claim each and hand each \
+         claim_id to its own subagent or session, each in a checkout of its own.",
         "add_note each decision, finished step, and blocker. Link the pull request with \
-         edit_task_links as soon as it is open.",
+         edit_task_links once it is open.",
         "keep the claim and mark it held with add_note's held_until",
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
@@ -283,7 +283,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Keep a security finding in Sync, never in a public issue, pull request, or commit \
          message; report a vulnerability as the repository's SECURITY.md says, which may send a \
          published advisory of a dependency to the public tracker.",
-        "The descriptions and answers of the tools hold every other rule",
+        "The tools' descriptions and answers hold every other rule",
     ] {
         assert!(INSTRUCTIONS.contains(core), "{core}");
     }
@@ -2157,6 +2157,8 @@ mod other_claims;
 mod person_step;
 #[path = "mcp/projects_test.rs"]
 mod projects;
+#[path = "mcp/released_test.rs"]
+mod released;
 #[path = "mcp/settle_test.rs"]
 mod settle;
 #[path = "mcp/started_test.rs"]

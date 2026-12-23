@@ -346,8 +346,9 @@ impl App {
                     claim.map_or_else(String::new, |claim| format!(" #{}", claim.task_number));
                 let notice = if error == SyncError::ClaimLost {
                     format!(
-                        "Another session took over task{number} on the platform's Sync, so this \
-                         session no longer reports its work there."
+                        "This session no longer holds task{number} on the platform's Sync, so it \
+                         no longer reports its work there: another session took the task over, or \
+                         its claim was released, as Sync does after days without activity."
                     )
                 } else {
                     format!(

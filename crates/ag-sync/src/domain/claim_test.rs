@@ -3,6 +3,7 @@ use ag_sync_types::limit::HELD_UNTIL_MAX_DAYS;
 use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskState};
 
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::automatic_release::LostClaim;
 use crate::domain::claim::{
     ClaimDecision, ClaimRequest, HeldChange, Note, check_held, check_proof, check_worker,
     check_worker_claims, decide, session_label,
@@ -107,6 +108,25 @@ fn a_session_may_not_take_the_label_of_the_closing_checks() {
     assert_eq!(exact, refused);
     assert_eq!(spaced, refused);
     assert_eq!(longer, Ok(Some("closing check of M1".to_owned())));
+}
+
+#[test]
+fn a_session_may_not_take_the_label_of_the_automatic_releases() {
+    // Arrange
+    let labels = ["stale claim", " stale\tclaim\n", "stale claim of #1"];
+
+    // Act
+    let [exact, spaced, longer] = labels.map(|label| session_label(Some(label)));
+
+    // Assert
+    let refused = Err(Refusal::Invalid(
+        "session must not be `stale claim`, the label of the claims Sync releases itself; choose \
+         another"
+            .to_owned(),
+    ));
+    assert_eq!(exact, refused);
+    assert_eq!(spaced, refused);
+    assert_eq!(longer, Ok(Some("stale claim of #1".to_owned())));
 }
 
 #[test]
@@ -546,15 +566,27 @@ fn proofs_must_be_the_live_claim_of_an_open_task() {
     let live = SecretHash::of("clm_live");
 
     // Act
-    let proven = check_proof(&open, Some(&live), &live);
-    let wrong = check_proof(&open, Some(&live), &SecretHash::of("clm_other"));
-    let unheld_check = check_proof(&open, None, &live);
-    let closed = check_proof(&canceled, None, &live);
+    let proven = check_proof(&open, Some(&live), &live, &[]);
+    let wrong = check_proof(&open, Some(&live), &SecretHash::of("clm_other"), &[]);
+    let unheld_check = check_proof(&open, None, &live, &[]);
+    let closed = check_proof(&canceled, None, &live, &[]);
 
     // Assert
     assert_eq!(proven, Ok(()));
-    assert_eq!(wrong, Err(Refusal::NotYourClaim(1)));
-    assert_eq!(unheld_check, Err(Refusal::NotYourClaim(1)));
+    assert_eq!(
+        wrong,
+        Err(Refusal::NotYourClaim {
+            lost: LostClaim::Other,
+            number: 1
+        })
+    );
+    assert_eq!(
+        unheld_check,
+        Err(Refusal::NotYourClaim {
+            lost: LostClaim::Other,
+            number: 1
+        })
+    );
     assert_eq!(
         closed,
         Err(Refusal::TaskClosed {

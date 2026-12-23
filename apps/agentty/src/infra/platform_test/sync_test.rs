@@ -927,7 +927,7 @@ fn sync_errors_and_claims_read_plainly_without_the_claim() {
         texts,
         [
             "Another session holds task #12.",
-            "Another session took the task over.",
+            "This session no longer holds the task.",
             "The task was finished or canceled elsewhere.",
             "The platform does not offer Sync to this account.",
             "Create a milestone.",

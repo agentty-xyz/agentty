@@ -812,7 +812,7 @@ pub(crate) async fn an_unanswered_required_forecast_due_at_landing_refuses_only_
     assert!(
         matches!(
             &wrong_claim,
-            Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+            Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
         ),
         "a lost claim is refused first: {wrong_claim:?}"
     );

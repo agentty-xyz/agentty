@@ -255,9 +255,9 @@ refused whole, and one that would close a cycle is refused.
 Dependencies order landing, not claiming, and never refuse: a task can be claimed and
 finished whatever it waits on, so a stacked change can start before the one below it
 lands. Unclaimed tasks that wait on an open task or milestone read as `waiting`, and
-`project_context` lists only the others under "Ready to take". A task also reads
-`blocked` when it is [blocked](#sync-model-blocks), gated by a required person's answer,
-or depends on a canceled task.
+`project_context` lists only the others under "Work to resume" and "Ready to take". A
+task also reads `blocked` when it is [blocked](#sync-model-blocks), gated by a required
+person's answer, or depends on a canceled task.
 
 When `create_task`, `create_tasks`, or `edit_task_dependencies` adds a dependency on an
 open task, the answer says what it costs the work that can run in parallel: a dependency
@@ -461,9 +461,10 @@ A claim says one session holds one task.
   such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
   characters, when it was taken, and its last activity. Taking the claim, every note
-  added with `add_note`, and the end of a block on its task count as activity. The label
-  `closing check` is refused, since it marks a
-  [closing check](#sync-model-closing-checks).
+  added with `add_note`, and the end of a block on its task count as activity. The
+  labels `closing check` and `stale claim` are refused, since they mark a
+  [closing check](#sync-model-closing-checks) and an
+  [automatic release](#sync-model-claim-release).
 - `claim_task` and `create_task` with `claim=true` take an optional `worker`: the name
   of one of the caller's [workers](#sync-model-workers), in any letter case, which the
   claim records as the worker spells it. Any other name is refused naming `worker`, and
@@ -535,7 +536,8 @@ A claim says one session holds one task.
     notes and links.
   - Taking over a claim of the caller's own account is never refused for this, nor are
     notes, finishes, releases, blocks, and creations without a claim. Taking over
-    another account's claim starts new work, so it is checked.
+    another account's claim starts new work, so it is checked. Claiming back a task
+    whose claim of the same account Sync [released](#sync-model-claim-release) is not.
   - Work started through a front end built on the library's `start_work` is not checked.
 
 A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
@@ -574,6 +576,25 @@ It is the same for every kind of task. `project_context` says "released not befo
 the date next to each stale claim it lists as in progress or yours to resume, and the
 stale-claim notice carries the same date. A host that leaves the release off warns of
 nothing, releases nothing, and names no date.
+
+Released work is picked up before work nobody started. Sync stores nothing for this: a
+task counts as released while it is open and unclaimed and the latest event of its
+claims is the automatic release. One that its holder or the owner released, or that was
+claimed again since, does not count.
+
+- `project_context` lists the released tasks that wait on nothing under
+  ["Work to resume"](@/docs/sync/mcp.md#sync-mcp-resume), checkpoints included, and a
+  worker's [report](#sync-model-workers) answers them first.
+- `claim_task` takes one without a takeover. The account whose claim was released may
+  claim it back even while other claims of its own
+  [wait to be settled](#sync-model-claims), since that is resumed work. The event names
+  the account by its login, so one renamed since the release settles its claims first.
+- A call with the old `claim_id` records nothing. Its refusal says that Sync released
+  the claim, when, and since when it was quiet. While the task is unclaimed, the refusal
+  names `claim_task`, after which the call is repeated with the new `claim_id`. Once the
+  task was claimed again, it names the holder, whose claim is not to be taken over. Once
+  that later claim was taken over or released too, the refusal says only that the
+  `claim_id` does not hold the task.
 
 ### Closed Pull Requests
 
@@ -718,9 +739,10 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 - A report answers at most one task for the worker to take next, so a machine takes on
   work one task at a time. Sync reads the account's projects by key that list a
   repository the worker has, at most 10<!--=WORKER_PROJECTS_READ_MAX--> of them, and
-  answers the first of a project's tasks in `project_context`'s "Ready to take" order
-  that is done in a repository the worker has and needs no unanswered `required` input
-  due `before_start` or `mid_work`. That is stricter than a claim, which waits only for
+  answers the first of a project's tasks, those under `project_context`'s "Work to
+  resume" before the others, each in the order "Ready to take" lists them, that is done
+  in a repository the worker has and needs no unanswered `required` input due
+  `before_start` or `mid_work`. That is stricter than a claim, which waits only for
   input due before the start, because a worker runs unattended. Checkpoints and tasks
   that name no repository are never answered. The answer gives the `claim_task` call
   that takes the task, naming the worker, or says why there is none: no free slot, or
