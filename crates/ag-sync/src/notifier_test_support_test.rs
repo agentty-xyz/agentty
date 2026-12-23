@@ -66,6 +66,7 @@ pub(crate) fn sample_stale_claim() -> StaleClaimNotice {
         claimed_at_ms: 1_000,
         holder_github_id: 583_231,
         last_activity_at_ms: 2_000,
+        merged_pull_request: None,
         notice_id: "9b2e7d5a-3333-4444-a555-b66677778888".to_owned(),
         project: NoticeProject {
             key: "acme".to_owned(),

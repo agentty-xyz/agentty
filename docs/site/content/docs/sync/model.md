@@ -416,7 +416,10 @@ A claim says one session holds one task.
   canceling, or releasing the task, or a held-until date in the future ends a notice
   that has not gone out without a call, and a claim that goes stale again after activity
   or after such a date sends its own notices. The notice goes to the holder alone: no
-  other account is told, and nothing is reassigned.
+  other account is told, and nothing is reassigned. It names the pull request the task
+  links when Sync [noted its merge](#sync-model-pull-requests) before the notice goes
+  out, so the holder knows that the task may only need finishing. A merge noted after
+  the first notice sends nothing extra; the reminder names it.
 - A takeover ends the live claim and gives the caller a new one. It is always explicit
   and recorded, and it is allowed in two cases:
   - The caller's own account holds the claim, stale or not, which is how a session that
