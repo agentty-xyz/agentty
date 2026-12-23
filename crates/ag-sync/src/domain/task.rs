@@ -107,7 +107,8 @@ pub struct Hold {
     pub account: Account,
     /// When it was claimed, in Unix epoch milliseconds.
     pub claimed_at_ms: u64,
-    /// When the claim was taken or last noted on.
+    /// When the claim was last active: taken, noted on or reported active by
+    /// its holder, or left by a block of its task that ended.
     pub last_activity_at_ms: u64,
     /// The label of the holding session.
     pub session: Option<String>,

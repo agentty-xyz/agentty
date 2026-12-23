@@ -240,7 +240,10 @@ A stale task that the calling account holds is listed under "Yours to resume", b
 when it was last active, and the task's latest link, and the group says to take it over
 with `claim_task` and `takeover=true`. The stale tasks of other accounts stay under "In
 progress", and `claim_task` takes them over only while the project keeps a `takeover`
-[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions).
+[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions). On a server
+that [releases abandoned claims](@/docs/sync/model.md#sync-model-claim-release), each
+stale row in both groups ends with the date before which its claim is not released, as
+in `(released not before 2026-12-24)`.
 
 When the project has spikes, `project_context` lists the open ones under "Spikes", held
 or ready to take, each with its time box: the time left, how long ago it passed, or that

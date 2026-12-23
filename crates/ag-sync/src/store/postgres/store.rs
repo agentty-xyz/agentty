@@ -31,7 +31,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest, Note};
+use crate::domain::claim::{
+    self, ClaimDecision, ClaimRequest, NextRelease, Note, QuietClaim, ReleaseStep,
+};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::event::Subject;
 use crate::domain::funnel::Window;
@@ -2026,6 +2028,8 @@ impl Store for PostgresStore {
         if let Some(change) = &change {
             if let Some(blocked) = &change.blocked {
                 ledger.check_wait(number, &blocked.waits_on, actor).await?;
+            } else {
+                ledger.touch_claim(number, at_ms).await?;
             }
             ledger.set_blocked(number, change.blocked.as_ref()).await?;
             ledger
@@ -3174,6 +3178,7 @@ impl Store for PostgresStore {
         };
         let actor = ledger.blocked_by(number).await?.unwrap_or(task.created_by);
         ledger.set_blocked(number, change.blocked.as_ref()).await?;
+        ledger.touch_claim(number, now_ms).await?;
         ledger
             .append_by(
                 Subject::task(number),
@@ -3186,6 +3191,103 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(true)
+    }
+
+    async fn next_claim_releases(
+        &self,
+        stale_after_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<NextRelease>, SyncError> {
+        let rows = sqlx::query(concat!(
+            "SELECT p.key, p.owner_github_id, t.number, (SELECT max(e.at_ms) FROM events e WHERE \
+             e.project_id = c.project_id AND e.task_number = c.task_number AND e.kind = \
+             'note_added' AND e.session = $1) AS warned_at_ms, ",
+            record::blocked!(),
+            ", ",
+            record::holder!(),
+            " FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = \
+             c.task_number JOIN projects p ON p.id = c.project_id WHERE c.ended_at_ms IS NULL"
+        ))
+        .bind(claim::RELEASE_SESSION)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut releases = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let blocked = record::blocked_of(row)?;
+            let project = record::project_id_of(row)?;
+            let task: i64 = record::column(row, "number")?;
+            let warned_at_ms: Option<i64> = record::column(row, "warned_at_ms")?;
+            releases.extend(record::hold_of(row)?.map(|hold| {
+                let quiet = QuietClaim {
+                    blocked: blocked.as_ref(),
+                    hold: &hold,
+                    stale_after_ms,
+                    warned_at_ms: warned_at_ms.map(i64::cast_unsigned),
+                };
+
+                NextRelease {
+                    at_ms: quiet.next().0,
+                    project,
+                    task: task.cast_unsigned(),
+                }
+            }));
+        }
+
+        Ok(claim::earliest_releases(releases, limit))
+    }
+
+    async fn advance_claim_release(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        staleness: Staleness,
+    ) -> Result<Option<ReleaseStep>, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let entry = ledger.entry(number).await?;
+        let warned_at_ms = ledger.claim_warning(number).await?;
+        let Some(event) = QuietClaim::of(&entry, warned_at_ms, staleness.stale_after_ms)
+            .and_then(|quiet| quiet.due(staleness.now_ms))
+        else {
+            return Ok(None);
+        };
+        if event.step == ReleaseStep::Release {
+            ledger.end_claim(number, staleness.now_ms).await?;
+        }
+        ledger
+            .append_by(
+                Subject::task(number),
+                event.kind,
+                (&event.actor, Some(claim::RELEASE_SESSION.to_owned())),
+                Some(event.body),
+                staleness.now_ms,
+            )
+            .await?;
+        ledger.commit().await?;
+
+        Ok(Some(event.step))
+    }
+
+    async fn claim_warnings(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let warnings: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT e.task_number, max(e.at_ms) FROM claims c JOIN events e ON e.project_id = \
+             c.project_id AND e.task_number = c.task_number WHERE c.project_id = $1 AND \
+             c.ended_at_ms IS NULL AND e.kind = 'note_added' AND e.session = $2 GROUP BY \
+             e.task_number",
+        )
+        .bind(stored.id)
+        .bind(claim::RELEASE_SESSION)
+        .fetch_all(&mut *read)
+        .await?;
+
+        Ok(warnings
+            .into_iter()
+            .map(|(task, at_ms)| (task.cast_unsigned(), at_ms.cast_unsigned()))
+            .collect())
     }
 
     async fn insert_wait_notice(

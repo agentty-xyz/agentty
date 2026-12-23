@@ -410,7 +410,8 @@ pub struct Holder {
     pub claimed_at_ms: u64,
     /// The holding account's GitHub login.
     pub github_login: String,
-    /// When the claim was taken, last noted on, or last reported active.
+    /// When the claim was last active: taken, noted on or reported active by
+    /// its holder, or left by a block of its task that ended.
     pub last_activity_at_ms: u64,
     /// The label the holding session chose, if any.
     pub session: Option<String>,

@@ -1,5 +1,7 @@
 //! Store doubles shared by the sync unit suites.
 
+use std::collections::BTreeMap;
+
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -21,7 +23,7 @@ use super::{
 };
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, Note};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -893,6 +895,30 @@ impl Store for FailingStore {
         _number: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn next_claim_releases(
+        &self,
+        _stale_after_ms: u64,
+        _limit: usize,
+    ) -> Result<Vec<NextRelease>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn advance_claim_release(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _staleness: Staleness,
+    ) -> Result<Option<ReleaseStep>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn claim_warnings(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, u64>, SyncError> {
         Err(unavailable())
     }
 

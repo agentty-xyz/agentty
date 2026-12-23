@@ -1,16 +1,17 @@
 //! Claims: who may take a task, take one over, and act on it with a
-//! `claim_id`.
+//! `claim_id`, and when Sync releases a claim whose work was abandoned.
 
 use ag_sync_types::calendar;
 use ag_sync_types::human_input::When;
 use ag_sync_types::limit::{
+    CLAIM_RELEASE_BLOCK_MS, CLAIM_RELEASE_MS, CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS,
     HELD_UNTIL_MAX_DAYS, HELD_UNTIL_MAX_MS, NOTE_MAX_CHARS, SESSION_MAX_CHARS,
 };
-use ag_sync_types::model::{EventKind, TaskState};
+use ag_sync_types::model::{Blocked, EventKind, TaskState};
 
 use crate::clock::rfc3339;
 use crate::domain::account::Account;
-use crate::domain::project::ProjectKey;
+use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
@@ -373,6 +374,195 @@ pub fn check_held(entry: &TaskEntry) -> Result<(), Refusal> {
     }
 }
 
+/// The label of the session that warns of a claim's release and releases it,
+/// which both events carry.
+pub const RELEASE_SESSION: &str = "stale claim";
+
+/// Whether Sync releases a claim whose work was abandoned, after a warning on
+/// its task. It is off by default, so that a program that embeds Sync ends no
+/// claim before it chose to; one that turns it on gives the same value to the
+/// service, the wait worker, and the question notice worker.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ClaimRelease {
+    /// A stale claim stays until someone ends it: no warning, no release, and
+    /// no reader names a date.
+    #[default]
+    Off,
+    /// A claim that stays stale is warned of and then released.
+    On,
+}
+
+/// What Sync does next to a claim that stays quiet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReleaseStep {
+    /// It leaves a note that warns of the release.
+    Warn,
+    /// It releases the claim.
+    Release,
+}
+
+/// A live claim of any project, with when Sync next warns of its release or
+/// releases it if nothing touches it first.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NextRelease {
+    /// When Sync acts on it, in Unix epoch milliseconds.
+    pub at_ms: u64,
+    /// The project the task belongs to.
+    pub project: ProjectId,
+    /// The number of the task the claim holds.
+    pub task: u64,
+}
+
+/// The event that records a step Sync takes on a quiet claim.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReleaseEvent {
+    /// The login the event is recorded under: the claim's holder.
+    pub actor: String,
+    /// What the event says.
+    pub body: String,
+    /// The event's kind.
+    pub kind: EventKind,
+    /// The step it records.
+    pub step: ReleaseStep,
+}
+
+/// A live claim as the rule of its release reads it. Its hours count from the
+/// moment the claim turned stale, or from a later one while its task is
+/// blocked: the block's `check_at`, or [`CLAIM_RELEASE_BLOCK_MS`] after the
+/// block's start when it has none.
+#[derive(Clone, Copy, Debug)]
+pub struct QuietClaim<'claim> {
+    /// The task's block, if it has one.
+    pub blocked: Option<&'claim Blocked>,
+    /// The claim.
+    pub hold: &'claim Hold,
+    /// How long a claim may be silent before it is stale.
+    pub stale_after_ms: u64,
+    /// When Sync last warned on the task, in Unix epoch milliseconds, if it
+    /// ever did.
+    pub warned_at_ms: Option<u64>,
+}
+
+impl<'claim> QuietClaim<'claim> {
+    /// Returns the live claim of `entry`, if it has one, on whose task Sync
+    /// last warned at `warned_at_ms`.
+    pub fn of(
+        entry: &'claim TaskEntry,
+        warned_at_ms: Option<u64>,
+        stale_after_ms: u64,
+    ) -> Option<Self> {
+        Some(Self {
+            blocked: entry.task.blocked.as_ref(),
+            hold: entry.hold.as_ref()?,
+            stale_after_ms,
+            warned_at_ms,
+        })
+    }
+
+    /// Returns when Sync next acts on the claim, in Unix epoch milliseconds,
+    /// and what it does then: it warns [`CLAIM_WARNING_MS`] into the hours,
+    /// once per quiet, and releases [`CLAIM_RELEASE_MS`] into them, though
+    /// never sooner than [`CLAIM_WARNING_NOTICE_MS`] after the warning.
+    pub fn next(&self) -> (u64, ReleaseStep) {
+        let from_ms = self.counts_from_ms();
+
+        match self.warning_ms() {
+            None => (from_ms.saturating_add(CLAIM_WARNING_MS), ReleaseStep::Warn),
+            Some(warned_at_ms) => (released_at_ms(from_ms, warned_at_ms), ReleaseStep::Release),
+        }
+    }
+
+    /// Returns the moment before which Sync does not release the claim, in
+    /// Unix epoch milliseconds, as it stands at `now_ms`: for a claim that was
+    /// not warned of, the warning can come at `now_ms` at the earliest.
+    pub fn not_before_ms(&self, now_ms: u64) -> u64 {
+        released_at_ms(self.counts_from_ms(), self.warning_ms().unwrap_or(now_ms))
+    }
+
+    /// Returns the event of the step that is due at `now_ms`, if one is.
+    pub fn due(&self, now_ms: u64) -> Option<ReleaseEvent> {
+        let (at_ms, step) = self.next();
+        if at_ms > now_ms {
+            return None;
+        }
+        let actor = self.hold.account.github_login.clone();
+        let quiet_since = rfc3339(self.hold.quiet_since_ms());
+
+        Some(match step {
+            ReleaseStep::Warn => ReleaseEvent {
+                actor,
+                body: format!(
+                    "Automatically noted: this claim has been quiet since {quiet_since}. Sync \
+                     releases it, not before {}, unless its holder adds a note, with held_until \
+                     when the work waits on purpose.",
+                    calendar::date(self.not_before_ms(now_ms))
+                ),
+                kind: EventKind::NoteAdded,
+                step,
+            },
+            ReleaseStep::Release => ReleaseEvent {
+                actor,
+                body: format!(
+                    "Released automatically: the claim was quiet since {quiet_since}. The task's \
+                     notes, links, and branch are kept."
+                ),
+                kind: EventKind::ClaimReleased,
+                step,
+            },
+        })
+    }
+
+    /// Returns the moment the hours count from.
+    fn counts_from_ms(&self) -> u64 {
+        let stale_at_ms = ag_sync_types::claim::stale_at_ms(
+            self.hold.last_activity_at_ms,
+            self.hold.held_until_ms,
+            self.stale_after_ms,
+        );
+        let blocked_until_ms = self.blocked.map(|blocked| {
+            blocked
+                .check_at_ms
+                .unwrap_or_else(|| blocked.since_ms.saturating_add(CLAIM_RELEASE_BLOCK_MS))
+        });
+
+        stale_at_ms.max(blocked_until_ms.unwrap_or(0))
+    }
+
+    /// Returns when Sync warned within the quiet that goes on, if it did. A
+    /// holder's own note never reads as a warning, whatever its session is
+    /// called: it is activity, and the quiet begins with it.
+    fn warning_ms(&self) -> Option<u64> {
+        self.warned_at_ms
+            .filter(|warned_at_ms| *warned_at_ms > self.hold.quiet_since_ms())
+    }
+}
+
+/// Returns the `limit` earliest of `releases`, by time, then by project key
+/// and task number, in that order.
+pub fn earliest_releases(mut releases: Vec<NextRelease>, limit: usize) -> Vec<NextRelease> {
+    releases.sort_by(|left, right| {
+        (left.at_ms, &left.project.key, left.task).cmp(&(
+            right.at_ms,
+            &right.project.key,
+            right.task,
+        ))
+    });
+    releases.truncate(limit);
+
+    releases
+}
+
+/// Returns when a claim whose hours count from `from_ms` is released after a
+/// warning at `warned_at_ms`.
+fn released_at_ms(from_ms: u64, warned_at_ms: u64) -> u64 {
+    from_ms
+        .saturating_add(CLAIM_RELEASE_MS)
+        .max(warned_at_ms.saturating_add(CLAIM_WARNING_NOTICE_MS))
+}
+
+#[cfg(test)]
+#[path = "claim_release_test.rs"]
+mod release_tests;
 #[cfg(test)]
 #[path = "claim_test.rs"]
 mod tests;

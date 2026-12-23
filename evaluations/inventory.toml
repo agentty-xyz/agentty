@@ -1770,7 +1770,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "12bfa1120bc14d38c4791bb6d4cf519d642d704a274f6c5c2c08657e4d120264"
+sha256 = "f9ff04fdaa524d1194c5dea4f84dccb83fdb6b7732e9abe9229e23c001fdae03"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1822,6 +1822,9 @@ cases = [
     "sync-leaves-a-block-on-its-user-while-they-are-away",
     "sync-finishes-a-closing-check-with-every-criterion",
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
+    "sync-resumes-its-own-claim-before-it-is-released",
+    "sync-leaves-another-accounts-claim-until-it-is-released",
+    "sync-keeps-its-claim-with-a-note-after-a-warning",
 ]
 
 [[instruction]]

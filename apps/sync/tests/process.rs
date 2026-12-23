@@ -9,6 +9,7 @@ mod support;
 
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ag_evaluation::scripted_model::{ScriptedModel, ScriptedReply};
 use ag_sync::domain::roster;
@@ -139,6 +140,55 @@ async fn agents_create_projects_only_on_a_server_whose_operator_lets_them() -> T
         assert_eq!(created.status == 200, allowed, "{case}: {}", created.body);
         assert!(status.success(), "exit status: {status}");
     }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_server_names_the_date_before_which_a_stale_claim_is_not_released() -> TestResult {
+    // Arrange: a claim that turns stale after a second.
+    let directory = TempDir::new()?;
+    let file = directory.path().join("sync.db");
+    let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+    let file = file.to_str().ok_or("a UTF-8 path")?;
+    let mut server = Server::start(
+        &[
+            "--sqlite",
+            file,
+            "--embedding-model",
+            "off",
+            "--stale-after",
+            "1",
+        ],
+        &[],
+    )?;
+    let address = server.listening_address()?;
+    let number = create_task(address, &token, "Add search").await?;
+    let claim = json!({ "number": number });
+    tool_text(&mcp(address, PROJECT, Some(&token), "claim_task", &claim).await?)?;
+
+    // Act
+    let mut context = String::new();
+    for _ in 0..200 {
+        let answer = mcp(
+            address,
+            PROJECT,
+            Some(&token),
+            "project_context",
+            &json!({}),
+        )
+        .await?;
+        context = tool_text(&answer)?;
+        if context.contains("[stale") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let status = server.stop()?;
+
+    // Assert
+    assert!(context.contains("(released not before "), "{context}");
+    assert!(status.success(), "exit status: {status}");
 
     Ok(())
 }

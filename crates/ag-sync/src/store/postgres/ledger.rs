@@ -530,6 +530,22 @@ impl Ledger {
         .await?)
     }
 
+    /// Returns when Sync last warned on task `number` that it releases a claim,
+    /// if it ever did.
+    pub(crate) async fn claim_warning(&mut self, number: u64) -> Result<Option<u64>, SyncError> {
+        let warned_at_ms: Option<i64> = sqlx::query_scalar(
+            "SELECT max(at_ms) FROM events WHERE project_id = $1 AND task_number = $2 AND kind = \
+             'note_added' AND session = $3",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .bind(claim::RELEASE_SESSION)
+        .fetch_one(&mut *self.transaction)
+        .await?;
+
+        Ok(warned_at_ms.map(i64::cast_unsigned))
+    }
+
     /// Returns the notes of task `number`, oldest first.
     pub(crate) async fn notes(&mut self, number: u64) -> Result<Vec<Event>, SyncError> {
         record::latest_events(

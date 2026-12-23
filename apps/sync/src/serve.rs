@@ -1,7 +1,7 @@
 //! The service's runtime: [`run`] joins the store, the clock, the random
 //! source, the embedding model, the worker that fills embeddings, the planner
 //! and its worker when one is configured, the worker that files due reviews,
-//! the worker that acts on the blocks whose date passed, the router, and the
+//! the worker that ends blocks and claims by their dates, the router, and the
 //! stop signals. A signal that arrives while the model loads stops the process
 //! at once, which loses nothing.
 
@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use ag_router::EmbeddingProvider;
 use ag_sync::clock::SystemClock;
+use ag_sync::domain::claim::ClaimRelease;
 use ag_sync::embedding::engine::Engine;
 use ag_sync::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT};
 use ag_sync::embedding::routed::Routed;
@@ -191,6 +192,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         Arc::clone(&wake),
     )
     .with_agent_projects(agents_create_projects)
+    .with_claim_release(ClaimRelease::On)
     .with_queries(Arc::clone(&queries))
     .with_wait_wake(Some(Arc::clone(&wait_wake)))
     .with_planner_wake(planning.as_ref().map(|(_, wake)| Arc::clone(wake)));
@@ -216,7 +218,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         )
         .run(),
     );
-    let waits = start_waits(Arc::clone(&opened.store), wait_wake);
+    let waits = start_waits(Arc::clone(&opened.store), wait_wake, stale_after_ms);
     let worker = start_embedding(embedding, Arc::clone(&opened.store), wake, queries);
     serve(
         listener,
@@ -330,12 +332,19 @@ fn start_planning(
     ))
 }
 
-/// Starts the worker that ends the blocks whose date passed, whenever `wake`
+/// Starts the worker that ends the blocks whose date passed and releases the
+/// claims that stay stale by the threshold `stale_after_ms`, whenever `wake`
 /// is notified or a date comes, and returns its task. The server delivers no
 /// notice, so the ones for members end unsent.
-pub(crate) fn start_waits(store: Arc<dyn Store>, wake: Arc<Notify>) -> JoinHandle<()> {
+pub(crate) fn start_waits(
+    store: Arc<dyn Store>,
+    wake: Arc<Notify>,
+    stale_after_ms: u64,
+) -> JoinHandle<()> {
     tokio::spawn(
-        WaitWorker::new((store, Arc::new(SystemClock)), None, wake, WAIT_RETRY_AFTER).run(),
+        WaitWorker::new((store, Arc::new(SystemClock)), None, wake, WAIT_RETRY_AFTER)
+            .with_claim_release(ClaimRelease::On, stale_after_ms)
+            .run(),
     )
 }
 

@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use ag_router::{EmbeddingModel, FakeEmbeddingProvider};
 use ag_sync::domain::account::Account;
+use ag_sync::domain::claim::ClaimRequest;
 use ag_sync::domain::milestone::MilestoneDraft;
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use ag_sync::domain::search::Semantic;
+use ag_sync::domain::secret::SecretHash;
 use ag_sync::domain::task::{Draft, KindChange, Staleness};
 use ag_sync::embedding::query::{Queries, Unavailable};
 use ag_sync::store::memory::MemoryStore;
@@ -288,8 +290,8 @@ async fn the_embedder_is_woken_on_a_schedule_for_tasks_other_processes_filed() {
 }
 
 #[tokio::test]
-async fn the_server_ends_a_block_whose_date_passed() {
-    // Arrange: a task blocked until a date long past.
+async fn the_server_ends_a_block_whose_date_passed_and_warns_of_an_abandoned_claim() {
+    // Arrange: a task blocked until a date long past, and one held since.
     let store: Arc<dyn Store> = Arc::new(MemoryStore::default());
     let owner = Account {
         github_id: 1,
@@ -310,6 +312,24 @@ async fn the_server_ends_a_block_whose_date_passed() {
         name: "Acme".to_owned(),
         repositories: Vec::new(),
     };
+    let staleness = Staleness {
+        now_ms: 1,
+        stale_after_ms: 1,
+    };
+    let task = |title: &str| NewTask {
+        body: None,
+        claim: None,
+        creator: owner.clone(),
+        depends_on: Vec::new(),
+        draft: Draft::new(title, "Goal", 1).expect("a draft"),
+        follows_up: None,
+        guard: None,
+        kind: KindChange::default(),
+        links: Vec::new(),
+        repository: None,
+        session: None,
+        staleness,
+    };
     let seed = Seed {
         milestone: Some(NewMilestone {
             at_ms: 1,
@@ -318,23 +338,7 @@ async fn the_server_ends_a_block_whose_date_passed() {
             draft: MilestoneDraft::new("Ship", "Goal").expect("a draft"),
             placement: None,
         }),
-        tasks: vec![NewTask {
-            body: None,
-            claim: None,
-            creator: owner.clone(),
-            depends_on: Vec::new(),
-            draft: Draft::new("Publish", "Goal", 1).expect("a draft"),
-            follows_up: None,
-            guard: None,
-            kind: KindChange::default(),
-            links: Vec::new(),
-            repository: None,
-            session: None,
-            staleness: Staleness {
-                now_ms: 1,
-                stale_after_ms: 1,
-            },
-        }],
+        tasks: vec![task("Publish"), task("Abandoned")],
     };
     store
         .create_project(project, seed)
@@ -349,14 +353,26 @@ async fn the_server_ends_a_block_whose_date_passed() {
         .set_task_blocked(&access, 1, request, &owner, None, 1)
         .await
         .expect("a block");
+    let claim = ClaimRequest::new(
+        owner.clone(),
+        SecretHash::of("clm_1"),
+        None,
+        staleness,
+        false,
+    )
+    .expect("a request");
+    store.claim_task(&access, 2, claim).await.expect("a claim");
 
     // Act
-    let waits = start_waits(Arc::clone(&store), Arc::new(Notify::new()));
+    let waits = start_waits(Arc::clone(&store), Arc::new(Notify::new()), 1);
     let mut blocked = true;
+    let mut warned = false;
     for _ in 0..200 {
         let view = store.task(&access, 1, None).await.expect("the task");
         blocked = view.entry.task.blocked.is_some();
-        if !blocked {
+        let warnings = store.claim_warnings(&access).await.expect("the warnings");
+        warned = warnings.contains_key(&2);
+        if !blocked && warned {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -365,4 +381,5 @@ async fn the_server_ends_a_block_whose_date_passed() {
 
     // Assert
     assert!(!blocked);
+    assert!(warned);
 }

@@ -1,5 +1,6 @@
 //! The store itself: its file, its transactions, and the port over them.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use super::scope::Scope;
 use super::session::{Mode, Session, snapshot};
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, Note};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -1365,6 +1366,45 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             end_date_wait(project, number, now_ms)
+        )
+    }
+
+    async fn next_claim_releases(
+        &self,
+        stale_after_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<NextRelease>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            next_claim_releases(stale_after_ms, limit)
+        )
+    }
+
+    async fn advance_claim_release(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        staleness: Staleness,
+    ) -> Result<Option<ReleaseStep>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            advance_claim_release(project, number, staleness)
+        )
+    }
+
+    async fn claim_warnings(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            claim_warnings(project)
         )
     }
 

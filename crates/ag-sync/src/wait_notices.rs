@@ -3,11 +3,13 @@
 //! member a block waits on, through the [`crate::notifier::Notifier`], that
 //! its date came. A notice is recorded once per task and date, checked again
 //! before the call, and put off while the member was told too recently or too
-//! often. The task runs at start and after each write that wakes it, and
-//! sleeps until the next date or notice, though never long, since a write by
+//! often. Where the program turned [`ClaimRelease`] on, it also warns on the
+//! task of a claim that stays stale, and then releases the claim. The task
+//! runs at start and after each write that wakes it, and sleeps until the next
+//! date, step of a release, or notice, though never long, since a write by
 //! another process does not wake it; it never runs on a write's path. It runs
-//! in a program without a notifier too, whose blocks end by themselves
-//! all the same.
+//! in a program without a notifier too, whose blocks and abandoned claims end
+//! by themselves all the same.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +17,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 use crate::clock::Clock;
+use crate::domain::claim::{ClaimRelease, ReleaseStep};
 use crate::domain::member::Members;
 use crate::domain::notice::{DueNotice, NoticeChange, NoticeEnding, WaitKey};
 use crate::domain::project::{ProjectAccess, ProjectId};
@@ -49,11 +52,13 @@ pub struct Round {
     pub inserted: u64,
     /// Whether the store failed, which ends the round.
     pub interrupted: bool,
-    /// When the next date or notice comes, in Unix epoch milliseconds, if one
-    /// does.
+    /// When the next date, step of a claim's release, or notice comes, in
+    /// Unix epoch milliseconds, if one does.
     pub next_at_ms: Option<u64>,
     /// Notices that no longer applied when they came due.
     pub obsolete: u64,
+    /// Claims released because they stayed stale.
+    pub released: u64,
     /// Failed attempts that will be tried again.
     pub retried: u64,
     /// Notices the notifier sent.
@@ -62,19 +67,27 @@ pub struct Round {
     pub skipped: u64,
     /// Tasks whose block ended because its date passed.
     pub unblocked: u64,
+    /// Notes left on tasks whose claim will be released.
+    pub warned: u64,
 }
 
-/// Ends the blocks whose date passed and sends wait notices.
+/// Ends the blocks whose date passed, releases abandoned claims, and sends
+/// wait notices.
 pub struct Worker {
+    /// Whether it releases claims; off until [`Self::with_claim_release`].
+    claim_release: ClaimRelease,
     clock: Arc<dyn Clock>,
-    /// Wakes the question notifier after a round that ended a block; none
-    /// until [`Self::with_notice_wake`].
+    /// Wakes the question notifier after a round that ended a block or a
+    /// claim; none until [`Self::with_notice_wake`].
     notice_wake: Option<Arc<Notify>>,
     /// Sends the notices; without one, each ends as unconfigured.
     notifier: Option<Arc<dyn Notifier>>,
     /// How long a round that the store interrupted waits for a wake before
     /// it runs again.
     retry_after: Duration,
+    /// How long a claim may be silent before it is stale, which only the
+    /// release of claims reads.
+    stale_after_ms: u64,
     store: Arc<dyn Store>,
     wake: Arc<Notify>,
 }
@@ -93,19 +106,33 @@ impl Worker {
         retry_after: Duration,
     ) -> Self {
         Self {
+            claim_release: ClaimRelease::Off,
             clock,
             notice_wake: None,
             notifier,
             retry_after,
+            stale_after_ms: 0,
             store,
             wake,
         }
     }
 
+    /// Returns the worker releasing claims as `claim_release` says, by the
+    /// stale threshold `stale_after_ms`. Give both the values of the service
+    /// ([`crate::service::SyncService::with_claim_release`]).
+    #[must_use]
+    pub fn with_claim_release(self, claim_release: ClaimRelease, stale_after_ms: u64) -> Self {
+        Self {
+            claim_release,
+            stale_after_ms,
+            ..self
+        }
+    }
+
     /// Returns the worker waking the question notifier
     /// ([`crate::question_notices::Worker`]) through `notice_wake`, when there
-    /// is one, after each round that ended a block: the task that is free
-    /// again may be the next to need an answer.
+    /// is one, after each round that ended a block or a claim: the task that
+    /// is free again may be the next to need an answer.
     #[must_use]
     pub fn with_notice_wake(self, notice_wake: Option<Arc<Notify>>) -> Self {
         Self {
@@ -114,9 +141,10 @@ impl Worker {
         }
     }
 
-    /// Runs a round at once, then one after each wake, when the next date or
-    /// notice comes, after [`MAX_PAUSE`] at the latest, or `retry_after` after
-    /// an interrupted round, until the task is aborted.
+    /// Runs a round at once, then one after each wake, when the next date,
+    /// step of a claim's release, or notice comes, after [`MAX_PAUSE`] at the
+    /// latest, or `retry_after` after an interrupted round, until the task is
+    /// aborted.
     pub async fn run(self) {
         loop {
             let round = self.round().await;
@@ -127,8 +155,8 @@ impl Worker {
         }
     }
 
-    /// Returns how long to sleep after `round`: until the next date or notice
-    /// comes, at least [`MIN_PAUSE`] and at most [`MAX_PAUSE`].
+    /// Returns how long to sleep after `round`: until what the round found
+    /// next comes, at least [`MIN_PAUSE`] and at most [`MAX_PAUSE`].
     fn pause(&self, round: &Round) -> Duration {
         if round.interrupted {
             return self.retry_after;
@@ -141,16 +169,18 @@ impl Worker {
             .clamp(MIN_PAUSE, MAX_PAUSE)
     }
 
-    /// Acts on every date that passed, then on every notice that is due,
-    /// wakes the question notifier when a block ended, and logs the counts
-    /// when it did anything.
+    /// Acts on every date that passed, then on every claim whose warning or
+    /// release is due, then on every notice that is due, wakes the question
+    /// notifier when a block or a claim ended, and logs the counts when it did
+    /// anything.
     pub async fn round(&self) -> Round {
         let mut round = Round::default();
         match self.work(&mut round).await {
             Ok(next_at_ms) => round.next_at_ms = next_at_ms,
             Err(_) => round.interrupted = true,
         }
-        if let Some(wake) = self.notice_wake.as_ref().filter(|_| round.unblocked > 0) {
+        let freed = round.unblocked + round.released > 0;
+        if let Some(wake) = self.notice_wake.as_ref().filter(|_| freed) {
             wake.notify_one();
         }
         let idle = Round {
@@ -164,17 +194,62 @@ impl Worker {
         round
     }
 
-    /// Runs the round's two steps and returns when the next date or notice
-    /// comes, if one does.
+    /// Runs the round's steps and returns when the next date, step of a
+    /// claim's release, or notice comes, if one does. The dates come first: a
+    /// block that ends is activity of its task's claim.
     ///
     /// # Errors
     ///
     /// Returns the store's failure, which ends the round.
     async fn work(&self, round: &mut Round) -> Result<Option<u64>, SyncError> {
         let next_wait = self.pass_dates(round).await?;
+        let next_release = match self.claim_release {
+            ClaimRelease::Off => None,
+            ClaimRelease::On => self.release_claims(round).await?,
+        };
         let next_notice = self.send_due(round).await?;
 
-        Ok(next_wait.into_iter().chain(next_notice).min())
+        Ok(next_wait
+            .into_iter()
+            .chain(next_release)
+            .chain(next_notice)
+            .min())
+    }
+
+    /// Warns of the release of each claim that is due for it and releases each
+    /// one that was warned of long enough ago, a page at a time, and returns
+    /// when the first step still ahead comes. A claim that was acted on is due
+    /// later or gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's failure.
+    async fn release_claims(&self, round: &mut Round) -> Result<Option<u64>, SyncError> {
+        loop {
+            let staleness = Staleness {
+                now_ms: self.clock.now_ms(),
+                stale_after_ms: self.stale_after_ms,
+            };
+            let releases = self
+                .store
+                .next_claim_releases(self.stale_after_ms, PAGE)
+                .await?;
+            let next_at_ms = releases.first().map(|release| release.at_ms);
+            if next_at_ms.is_none_or(|at_ms| at_ms > staleness.now_ms) {
+                return Ok(next_at_ms);
+            }
+            for release in releases
+                .iter()
+                .take_while(|release| release.at_ms <= staleness.now_ms)
+            {
+                let step = self
+                    .store
+                    .advance_claim_release(&access(&release.project), release.task, staleness)
+                    .await?;
+                round.warned += u64::from(step == Some(ReleaseStep::Warn));
+                round.released += u64::from(step == Some(ReleaseStep::Release));
+            }
+        }
     }
 
     /// Acts on each block whose date passed, a page at a time, and returns
@@ -382,6 +457,9 @@ fn awaited(overview: &Overview, members: &Members, key: WaitKey) -> Option<WaitN
     })
 }
 
+#[cfg(test)]
+#[path = "wait_notices_release_test.rs"]
+mod release_tests;
 #[cfg(test)]
 #[path = "wait_notices_test.rs"]
 mod tests;

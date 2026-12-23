@@ -266,11 +266,11 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     milestones(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Others);
     group(&mut text, "Blocked", &context.blocked, context.more_blocked);
-    group(
+    group_with(
         &mut text,
         "In progress",
-        &board.in_progress,
-        context.more_in_progress,
+        (&board.in_progress, context.more_in_progress),
+        |task| release_text(context, task),
     );
     spike_groups(&mut text, context);
     if !context.ready_to_plan.is_empty() {
@@ -281,7 +281,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
             context.more_ready_to_plan,
         );
     }
-    resume_group(&mut text, &context.resume, context.more_resume);
+    resume_group(&mut text, context);
     ready_group(
         &mut text,
         &board.unclaimed,
@@ -2303,8 +2303,31 @@ fn closed(number: u64, status: TaskStatus, by_merge: bool) -> String {
     )
 }
 
+/// Returns the date before which Sync does not release the claim of `task`,
+/// in parentheses, for a stale task of a host that releases claims, and
+/// nothing otherwise.
+fn release_text(context: &Context, task: &TaskSummary) -> String {
+    context
+        .release_not_before_ms
+        .get(&task.number)
+        .map_or_else(String::new, |at_ms| {
+            format!(" (released not before {})", calendar::date(*at_ms))
+        })
+}
+
 /// Appends a titled group of tasks, saying how many it left out.
 fn group(text: &mut String, title: &str, tasks: &[TaskSummary], left_out: usize) {
+    group_with(text, title, (tasks, left_out), |_| String::new());
+}
+
+/// Appends a titled group of `tasks`, each line ending with what `suffix` says
+/// of its task, and says that it left out `left_out` more.
+fn group_with(
+    text: &mut String,
+    title: &str,
+    (tasks, left_out): (&[TaskSummary], usize),
+    suffix: impl Fn(&TaskSummary) -> String,
+) {
     if tasks.is_empty() {
         let _ = write!(text, "\n{title}: none\n");
 
@@ -2313,6 +2336,7 @@ fn group(text: &mut String, title: &str, tasks: &[TaskSummary], left_out: usize)
     let _ = write!(text, "\n{title} ({}):\n", tasks.len() + left_out);
     for task in tasks {
         text.push_str(&task_line(task));
+        text.push_str(&suffix(task));
         text.push('\n');
     }
     if left_out > 0 {
@@ -2320,10 +2344,12 @@ fn group(text: &mut String, title: &str, tasks: &[TaskSummary], left_out: usize)
     }
 }
 
-/// Appends the caller's own stale `tasks`, each with the session that held it,
-/// when it was last active, and its latest link, and the call that resumes
-/// it, when there are any; `left_out` more are not listed.
-fn resume_group(text: &mut String, tasks: &[TaskSummary], left_out: usize) {
+/// Appends the caller's own stale tasks in `context`, each with the session
+/// that held it, when it was last active, its latest link, and when its claim
+/// is released, and the call that resumes it, when there are any, and says how
+/// many are not listed.
+fn resume_group(text: &mut String, context: &Context) {
+    let (tasks, left_out) = (&context.resume, context.more_resume);
     if tasks.is_empty() {
         return;
     }
@@ -2339,6 +2365,7 @@ fn resume_group(text: &mut String, tasks: &[TaskSummary], left_out: usize) {
         if let Some(link) = &task.link {
             let _ = write!(text, " (latest link {})", link_text(link));
         }
+        text.push_str(&release_text(context, task));
         text.push('\n');
     }
     if left_out > 0 {

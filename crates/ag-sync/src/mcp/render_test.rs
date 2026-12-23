@@ -216,6 +216,7 @@ fn bare_context() -> Context {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        release_not_before_ms: BTreeMap::new(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -466,6 +467,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        release_not_before_ms: BTreeMap::new(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -531,6 +533,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        release_not_before_ms: BTreeMap::new(),
         resume: Vec::new(),
         ready: order,
         runway: Runway::default(),
@@ -1055,6 +1058,7 @@ fn an_empty_owner_queue_says_none() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        release_not_before_ms: BTreeMap::new(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -1468,6 +1472,7 @@ fn context_lists_the_callers_stale_tasks_to_resume_before_the_ready_ones() {
     // Arrange
     let context_value = Context {
         more_resume: 1,
+        release_not_before_ms: BTreeMap::new(),
         resume: vec![
             TaskSummary {
                 holder: Some(holder(Some("api"))),
@@ -1537,6 +1542,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         past_horizon: Vec::new(),
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
+        release_not_before_ms: BTreeMap::new(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),

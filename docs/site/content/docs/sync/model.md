@@ -412,18 +412,21 @@ A claim says one session holds one task.
   when they touch the same files. Each `claim_id` belongs to the agent doing that task,
   such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
-  characters, when it was taken, and its last activity. Taking the claim and every note
-  added with `add_note` count as activity. The label `closing check` is refused, since
-  it marks a [closing check](#sync-model-closing-checks).
+  characters, when it was taken, and its last activity. Taking the claim, every note
+  added with `add_note`, and the end of a block on its task count as activity. The label
+  `closing check` is refused, since it marks a
+  [closing check](#sync-model-closing-checks).
 - `claim_task` and `create_task` with `claim=true` take an optional `worker`: the name
   of one of the caller's [workers](#sync-model-workers), in any letter case, which the
   claim records as the worker spells it. Any other name is refused naming `worker`, and
   so is a `worker` on a creation without a claim. Every reader of the task sees the
   holder `on worker "<name>"`.
-- A claim never ends on its own, because Sync cannot tell a long-running session from a
-  dead one. After the stale threshold without activity the task reads `stale`. Work that
-  runs on a worker adds a note at least hourly, waits on CI included, so that its claim
-  goes stale only when the work is abandoned.
+- After the stale threshold without activity the task reads `stale`. Sync cannot tell a
+  long-running session from a dead one, so a stale claim still holds its task until its
+  holder ends it, another session takes it over, or Sync
+  [releases it](#sync-model-claim-release). Work that runs on a worker adds a note at
+  least hourly, waits on CI included, so that its claim goes stale only when the work is
+  abandoned.
 - A holder may mark its claim held on purpose until a date, such as a stack that waits
   days for a review, with a note that passes `held_until`. Until then the task reads
   `in_progress (held until <date>)`, takeover refuses the claim as not stale, and board
@@ -459,7 +462,8 @@ A claim says one session holds one task.
     account's stale claim is refused without one, and the refusal says to ask the
     project's owner to set the decision, or the holder to release the task. Revoking the
     decision refuses these takeovers again. Another account's live claim is always
-    refused.
+    refused. Once Sync [released](#sync-model-claim-release) the claim, any member
+    claims the task without a takeover or a decision.
 - One worker never takes over another worker's live claim: a takeover of a claim that is
   not stale and names a worker is refused when it names another worker. The same worker,
   and a session of the account that names no worker, may still take it over, and the
@@ -473,6 +477,34 @@ refuses the finish until the work is done, or `edit_task` corrects the criteria.
 refusal of a [closing check](#sync-model-closing-checks) asks for the missing tasks
 instead. Canceling takes a reason, needs no claim, ends any claim, and leaves the tasks
 that depend on the task with a broken dependency.
+
+### Released Claims
+
+<a id="sync-model-claim-release"></a>
+
+Sync releases a claim whose work was abandoned, on a host that turns this on;
+`sync-server` does. It warns first, on the task itself, and counts from the moment the
+claim turned stale:
+
+- After 24<!--=CLAIM_WARNING_HOURS--> hours it leaves one note on the task, which says
+  before which date the claim is not released and how to keep it. The note is not
+  activity.
+- After 72<!--=CLAIM_RELEASE_HOURS--> hours, and never sooner than
+  48<!--=CLAIM_WARNING_NOTICE_HOURS--> hours after that note, it releases the claim. No
+  claim is released without the note. The `claim_released` event names the holder, with
+  the session label `stale claim`, and says since when the claim was quiet.
+- Any activity before then keeps the claim, and so does a held-until date, from which
+  the hours count anew. After the release the old `claim_id` proves nothing.
+- While the task is blocked, the hours count at the earliest from the block's
+  `check_at`, or from 7<!--=CLAIM_RELEASE_BLOCK_DAYS--> days after the task was first
+  blocked when it has none.
+- The release keeps the task's notes, links, and block, and touches no branch. The task
+  is unclaimed again, so any member may take it and go on from there.
+
+It is the same for every kind of task. `project_context` says "released not before" with
+the date next to each stale claim it lists as in progress or yours to resume, and the
+stale-claim notice carries the same date. A host that leaves the release off warns of
+nothing, releases nothing, and names no date.
 
 ### Closed Pull Requests
 

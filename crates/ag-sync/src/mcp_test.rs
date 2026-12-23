@@ -2137,6 +2137,8 @@ async fn each_task_names_one_of_the_projects_repositories() -> TestResult {
     Ok(())
 }
 
+#[path = "mcp/claim_release_test.rs"]
+mod claim_release;
 #[path = "mcp/closing_test.rs"]
 mod closing;
 #[path = "mcp/creation_test.rs"]

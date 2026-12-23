@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, Note};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
@@ -2348,6 +2348,54 @@ pub trait Store: Send + Sync {
         number: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;
+
+    /// Returns at most `limit` live claims of every project with when Sync next
+    /// warns of its release or releases it, as
+    /// [`crate::domain::claim::QuietClaim::next`] decides for claims that are
+    /// stale after `stale_after_ms`, whether that time came or not, the
+    /// earliest first, then by project key and task number. Like
+    /// [`Store::next_waits`], it is the wait worker's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn next_claim_releases(
+        &self,
+        stale_after_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<NextRelease>, SyncError>;
+
+    /// Takes the step that is due at `staleness` on the live claim of task
+    /// `number`, under the project's lock, as
+    /// [`crate::domain::claim::QuietClaim::due`] decides, and returns it:
+    /// `None` changes nothing, for a claim that ended, had activity, or was
+    /// stepped by another process first. A warning appends `note_added` and is
+    /// no activity of the claim. A release ends the claim, keeps the task's
+    /// block, and appends `claim_released`. Both are recorded as the holder,
+    /// with the session label [`crate::domain::claim::RELEASE_SESSION`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`.
+    async fn advance_claim_release(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        staleness: Staleness,
+    ) -> Result<Option<ReleaseStep>, SyncError>;
+
+    /// Returns when Sync last warned that it releases a claim of each held
+    /// task of the project, by task number, for the tasks it ever warned on.
+    /// The warning may be of an earlier claim or quiet, which
+    /// [`crate::domain::claim::QuietClaim`] tells apart.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn claim_warnings(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, u64>, SyncError>;
 
     /// Records the wait notice `key` of the project as pending, inserted and
     /// due at `now_ms`, and returns whether it did: `false` changes nothing,

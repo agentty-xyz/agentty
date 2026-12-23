@@ -33,7 +33,9 @@ use async_trait::async_trait;
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
 use crate::domain::block_wait::{self, KnownLogin};
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange, Note};
+use crate::domain::claim::{
+    self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, QuietClaim, ReleaseStep,
+};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
@@ -1600,6 +1602,8 @@ impl Store for MemoryStore {
         if let Some(change) = &change {
             if let Some(blocked) = &change.blocked {
                 ledger.check_wait(number, &blocked.waits_on, actor)?;
+            } else {
+                ledger.touch(number, at_ms);
             }
             ledger.set_blocked(number, change.blocked.as_ref());
             ledger.append(
@@ -2833,6 +2837,7 @@ impl Store for MemoryStore {
         };
         let actor = ledger.blocker_of(&task);
         ledger.set_blocked(number, change.blocked.as_ref());
+        ledger.touch(number, now_ms);
         ledger.append_by(
             Subject::task(number),
             change.kind,
@@ -2842,6 +2847,68 @@ impl Store for MemoryStore {
         );
 
         Ok(true)
+    }
+
+    async fn next_claim_releases(
+        &self,
+        stale_after_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<NextRelease>, SyncError> {
+        let state = self.state();
+        let mut releases = Vec::new();
+        for (project, ledger) in &state.projects {
+            let warnings = ledger.claim_warnings();
+            for number in ledger.claims.keys().copied() {
+                let entry = ledger.entry(number)?;
+                let warned_at_ms = warnings.get(&number).copied();
+                let quiet = QuietClaim::of(&entry, warned_at_ms, stale_after_ms);
+                releases.extend(quiet.map(|quiet| NextRelease {
+                    at_ms: quiet.next().0,
+                    project: project.clone(),
+                    task: number,
+                }));
+            }
+        }
+
+        Ok(claim::earliest_releases(releases, limit))
+    }
+
+    async fn advance_claim_release(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        staleness: Staleness,
+    ) -> Result<Option<ReleaseStep>, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let entry = ledger.entry(number)?;
+        let warned_at_ms = ledger.claim_warnings().get(&number).copied();
+        let Some(event) = QuietClaim::of(&entry, warned_at_ms, staleness.stale_after_ms)
+            .and_then(|quiet| quiet.due(staleness.now_ms))
+        else {
+            return Ok(None);
+        };
+        if event.step == ReleaseStep::Release {
+            ledger.claims.remove(&number);
+        }
+        ledger.append_by(
+            Subject::task(number),
+            event.kind,
+            (&event.actor, Some(claim::RELEASE_SESSION.to_owned())),
+            Some(event.body),
+            staleness.now_ms,
+        );
+
+        Ok(Some(event.step))
+    }
+
+    async fn claim_warnings(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.claim_warnings())
     }
 
     async fn insert_wait_notice(
@@ -4402,6 +4469,20 @@ impl Ledger {
         );
 
         Ok(Some(passed))
+    }
+
+    /// Returns when Sync last warned that it releases a claim of each held
+    /// task, by task number, for the tasks it ever warned on.
+    fn claim_warnings(&self) -> BTreeMap<u64, u64> {
+        self.events
+            .iter()
+            .filter(|event| {
+                event.kind == EventKind::NoteAdded
+                    && event.session.as_deref() == Some(claim::RELEASE_SESSION)
+            })
+            .filter_map(|event| Some((event.task?, event.at_ms)))
+            .filter(|(task, _)| self.claims.contains_key(task))
+            .collect()
     }
 
     /// Counts `at_ms` as the activity of task `number`'s live claim.
