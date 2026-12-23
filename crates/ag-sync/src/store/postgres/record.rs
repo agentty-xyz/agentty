@@ -1181,27 +1181,8 @@ pub(crate) async fn done_lives(
     .bind(since_ms)
     .fetch_all(&mut *connection)
     .await?;
-    let kinds: Vec<&str> = TIMING_EVENT_KINDS
-        .iter()
-        .map(|kind| kind.as_str())
-        .collect();
     let numbers: Vec<i64> = tasks.iter().map(|task| task.0).collect();
-    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT task_number, kind, at_ms FROM events WHERE project_id = $1 AND task_number = \
-         ANY($2) AND kind = ANY($3) ORDER BY seq",
-    )
-    .bind(project)
-    .bind(numbers)
-    .bind(kinds)
-    .fetch_all(connection)
-    .await?;
-    let mut marks: HashMap<i64, Vec<(EventKind, u64)>> = HashMap::new();
-    for (task, kind, at_ms) in rows {
-        marks
-            .entry(task)
-            .or_default()
-            .push((kind_of(&kind)?, at_ms.cast_unsigned()));
-    }
+    let mut marks = event_marks(connection, project, numbers, &TIMING_EVENT_KINDS).await?;
 
     Ok(tasks
         .into_iter()
@@ -1240,27 +1221,8 @@ pub(crate) async fn closed_lives(
     .bind(since_ms)
     .fetch_all(&mut *connection)
     .await?;
-    let kinds: Vec<&str> = FORECAST_EVENT_KINDS
-        .iter()
-        .map(|kind| kind.as_str())
-        .collect();
     let numbers: Vec<i64> = tasks.iter().map(|task| task.0).collect();
-    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
-        "SELECT task_number, kind, at_ms FROM events WHERE project_id = $1 AND task_number = \
-         ANY($2) AND kind = ANY($3) ORDER BY seq",
-    )
-    .bind(project)
-    .bind(numbers)
-    .bind(kinds)
-    .fetch_all(connection)
-    .await?;
-    let mut marks: HashMap<i64, Vec<(EventKind, u64)>> = HashMap::new();
-    for (task, kind, at_ms) in rows {
-        marks
-            .entry(task)
-            .or_default()
-            .push((kind_of(&kind)?, at_ms.cast_unsigned()));
-    }
+    let mut marks = event_marks(connection, project, numbers, &FORECAST_EVENT_KINDS).await?;
 
     tasks
         .into_iter()
@@ -1279,6 +1241,49 @@ pub(crate) async fn closed_lives(
             },
         )
         .collect()
+}
+
+/// Returns the kind and time of every event of [`TIMING_EVENT_KINDS`] that
+/// names task `number` of the project whose row is `project`, oldest first.
+pub(crate) async fn timing_marks(
+    connection: &mut PgConnection,
+    project: i64,
+    number: u64,
+) -> Result<Vec<(EventKind, u64)>, SyncError> {
+    let number = bound(number);
+    let mut marks = event_marks(connection, project, vec![number], &TIMING_EVENT_KINDS).await?;
+
+    Ok(marks.remove(&number).unwrap_or_default())
+}
+
+/// Returns the kind and time of the events of `kinds` that name each task
+/// of `numbers` of the project whose row is `project`, oldest first, by
+/// task; a task without one is left out.
+async fn event_marks(
+    connection: &mut PgConnection,
+    project: i64,
+    numbers: Vec<i64>,
+    kinds: &[EventKind],
+) -> Result<HashMap<i64, Vec<(EventKind, u64)>>, SyncError> {
+    let kinds: Vec<&str> = kinds.iter().map(|kind| kind.as_str()).collect();
+    let rows: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT task_number, kind, at_ms FROM events WHERE project_id = $1 AND task_number = \
+         ANY($2) AND kind = ANY($3) ORDER BY seq",
+    )
+    .bind(project)
+    .bind(numbers)
+    .bind(kinds)
+    .fetch_all(connection)
+    .await?;
+    let mut marks: HashMap<i64, Vec<(EventKind, u64)>> = HashMap::new();
+    for (task, kind, at_ms) in rows {
+        marks
+            .entry(task)
+            .or_default()
+            .push((kind_of(&kind)?, at_ms.cast_unsigned()));
+    }
+
+    Ok(marks)
 }
 
 /// Returns the tasks `numbers` of the project whose row is `project` with

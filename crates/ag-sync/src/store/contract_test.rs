@@ -98,6 +98,8 @@ pub(crate) mod status_test;
 pub(crate) mod support_test;
 #[path = "contract_test/task_test.rs"]
 pub(crate) mod task_test;
+#[path = "contract_test/task_time_test.rs"]
+pub(crate) mod task_time_test;
 #[path = "contract_test/token_test.rs"]
 pub(crate) mod token_test;
 #[path = "contract_test/unfinished_test.rs"]
@@ -273,6 +275,8 @@ macro_rules! scenarios {
             work_time_test::a_task_and_its_milestone_read_the_first_claim_from_the_log,
             work_time_test::a_milestone_follows_its_tasks_when_one_is_filed_elsewhere,
             work_time_test::a_task_read_by_its_earliest_claim_not_its_latest_entry_in_the_log,
+            task_time_test::a_task_with_more_events_than_a_read_answers_has_the_times_of_its_whole_history,
+            task_time_test::a_canceled_task_and_one_never_claimed_have_their_times,
             unfinished_test::a_release_lowers_the_stale_count_and_keeps_the_task_unfinished_at_its_age,
             unfinished_test::a_released_task_that_waits_is_unfinished_and_raises_no_signal,
             unfinished_test::an_open_milestone_with_no_open_task_counts_unless_it_is_a_schedules_home,

@@ -385,6 +385,11 @@ impl Store for MemoryStore {
             .events
             .iter()
             .filter(|event| event.task == Some(number));
+        let marks = events
+            .clone()
+            .filter(|event| TIMING_EVENT_KINDS.contains(&event.kind))
+            .map(|event| (event.kind, event.at_ms))
+            .collect();
 
         let mut follow_ups: Vec<TaskEntry> = ledger
             .tasks
@@ -426,6 +431,7 @@ impl Store for MemoryStore {
                 .follows_up
                 .and_then(|followed| ledger.entry(followed).ok()),
             links: ledger.links_of(number),
+            marks,
             milestone: milestone::named(entry.task.milestone, &ledger.milestones)?.clone(),
             more_dependents: u64::try_from(more_dependents).unwrap_or(u64::MAX),
             more_follow_ups: u64::try_from(more_follow_ups).unwrap_or(u64::MAX),

@@ -2931,7 +2931,7 @@ async fn a_task_answers_its_latest_events_to_agents() -> TestResult {
     let all = service.task_detail(&own(PROJECT_KEY)?, 1).await?;
 
     // Assert
-    let detail = read.value;
+    let detail = read.value.detail;
     assert_eq!(read.read_at_ms, TEST_NOW_MS + 11);
     assert_eq!(detail.events.len(), TASK_EVENTS);
     assert_eq!(all.events.len(), TASK_EVENTS + 2);
@@ -3888,9 +3888,9 @@ async fn a_finished_task_names_no_dependent_ready_that_waits_on_a_milestone() ->
         .await?;
 
     // Act
-    let before = service.task(project, 2).await?.value;
-    let shipping = service.task(project, 4).await?.value;
-    let tuning = service.task(project, 5).await?.value;
+    let before = service.task(project, 2).await?.value.detail;
+    let shipping = service.task(project, 4).await?.value.detail;
+    let tuning = service.task(project, 5).await?.value.detail;
     let finished = service
         .finish_task(
             project,
@@ -3901,7 +3901,7 @@ async fn a_finished_task_names_no_dependent_ready_that_waits_on_a_milestone() ->
             None,
         )
         .await?;
-    let after = service.task(project, 2).await?.value;
+    let after = service.task(project, 2).await?.value.detail;
 
     // Assert
     let waits: Vec<(u64, Option<Vec<u64>>)> = before

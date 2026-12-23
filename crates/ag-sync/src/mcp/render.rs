@@ -22,6 +22,7 @@ use ag_sync_types::person_input::{Findings, Steps};
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
+use ag_sync_types::timing::TaskTiming;
 use ag_sync_types::usage::{SourceUsage, Total, Totals, UsageReport};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 use ag_sync_types::{block, calendar, time_box};
@@ -44,7 +45,7 @@ use crate::domain::usage::UsageChange;
 use crate::service::{
     Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
     MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, SettledMilestone,
-    USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
+    TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -953,7 +954,8 @@ fn reason(hit: &SearchHit) -> String {
 }
 
 /// Returns the answer of `get_task`.
-pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
+pub(crate) fn task(read: &TaskRead, read_at_ms: u64) -> String {
+    let detail = &read.detail;
     let task = &detail.task;
     let mut text = format!(
         "{}#{} {}\nState: {}\n",
@@ -996,6 +998,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
         task.created_by,
         rfc3339(task.created_at_ms)
     );
+    times_line(&mut text, task.state, &read.timing);
     let _ = writeln!(
         text,
         "Milestone: M{} [{}] {}",
@@ -1046,6 +1049,42 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
     }
 
     text.trim_end().to_owned()
+}
+
+/// Appends the times of a task in `state`, which run to the read while it is
+/// open and end at its closing after. A task never claimed has no waiting
+/// and no cycle time.
+fn times_line(text: &mut String, state: TaskState, timing: &TaskTiming) {
+    let until = if matches!(state, TaskState::Done | TaskState::Canceled) {
+        "to its closing"
+    } else {
+        "so far"
+    };
+    let claimed = match (timing.waiting_ms, timing.cycle_ms) {
+        (Some(waiting_ms), Some(cycle_ms)) => format!(
+            "waiting {} (before the first claim), cycle {} (from the first claim)",
+            time_span(waiting_ms),
+            time_span(cycle_ms)
+        ),
+        _ => "never claimed".to_owned(),
+    };
+    let _ = writeln!(
+        text,
+        "Times {until}: lead {} (from creation), {claimed}, blocked {}; claim churn {} (releases \
+         and takeovers)",
+        time_span(timing.lead_ms),
+        time_span(timing.blocked_ms),
+        timing.churn
+    );
+}
+
+/// Returns `duration_ms` as [`elapsed`] does, and no time at all as `0m`.
+fn time_span(duration_ms: u64) -> String {
+    if duration_ms == 0 {
+        return "0m".to_owned();
+    }
+
+    elapsed(duration_ms)
 }
 
 /// How an answer states a figure, or a whole report, that nobody sent: it is

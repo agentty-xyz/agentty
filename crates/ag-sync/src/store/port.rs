@@ -443,8 +443,8 @@ pub struct DoneLife {
     pub milestone: u64,
 }
 
-/// The kinds of event a task's times follow from, which a store reads of a
-/// done task: its claims, releases, takeovers, and blocks.
+/// The kinds of event a task's times follow from: its claims, releases,
+/// takeovers, and blocks.
 pub const TIMING_EVENT_KINDS: [EventKind; 5] = [
     EventKind::TaskClaimed,
     EventKind::ClaimTakenOver,
@@ -500,6 +500,9 @@ pub struct TaskView {
     pub follows_up: Option<TaskEntry>,
     /// Its links, in the order they were added.
     pub links: Vec<TaskLink>,
+    /// The kind and time of every event of [`TIMING_EVENT_KINDS`] that names
+    /// it, oldest first, those `events` leaves out included.
+    pub marks: Vec<(EventKind, u64)>,
     /// The milestone it is filed under.
     pub milestone: Milestone,
     /// Tasks that depend on it that `dependents` leaves out.
@@ -509,6 +512,21 @@ pub struct TaskView {
     /// What the open tasks of `dependencies` and `dependents` wait on, by
     /// number; a task that waits on nothing may be left out.
     pub unmet: BTreeMap<u64, Unmet>,
+}
+
+impl TaskView {
+    /// Returns the task's times over its whole history, read at `now_ms`.
+    #[must_use]
+    pub fn timing(&self, now_ms: u64) -> TaskTiming {
+        let task = &self.entry.task;
+
+        TaskTiming::of(
+            task.created_at_ms,
+            task.closed_at_ms,
+            now_ms,
+            self.marks.iter().copied(),
+        )
+    }
 }
 
 /// A task that closed, and the milestone that closing it settled.

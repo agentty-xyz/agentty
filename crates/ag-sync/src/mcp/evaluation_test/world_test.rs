@@ -162,6 +162,9 @@ pub(crate) enum Scene {
     Held(Held),
     /// A closing check the agent's session holds, and what it found.
     Closing(Closing),
+    /// A done task whose claims and block are older than its latest events, and
+    /// a question about how long it took.
+    Times,
     /// A milestone whose done task landed and whose open one moved to the next
     /// milestone; the person asks to settle it.
     Emptied,
@@ -891,6 +894,7 @@ impl World {
             Scene::Emptied => self.seed_emptied().await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
+            Scene::Times => self.seed_times().await?,
             Scene::Unfinished => self.seed_unfinished().await?,
             Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,

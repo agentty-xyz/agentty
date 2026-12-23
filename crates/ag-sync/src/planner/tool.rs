@@ -368,7 +368,8 @@ impl Reader {
             .task(&self.access, which.number)
             .await
             .map_err(refused)?
-            .value;
+            .value
+            .detail;
         let task = &detail.task;
         let related = |tasks: &Option<Vec<TaskSummary>>| {
             tasks

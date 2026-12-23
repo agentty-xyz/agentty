@@ -32,6 +32,7 @@ use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
+use ag_sync_types::timing::TaskTiming;
 use ag_sync_types::usage::UsageReport;
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
@@ -358,6 +359,15 @@ pub struct Timed<T> {
     pub read_at_ms: u64,
     /// The value.
     pub value: T,
+}
+
+/// A task as an agent reads it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskRead {
+    /// The task with its latest [`TASK_EVENTS`] events.
+    pub detail: TaskDetail,
+    /// Its times over its whole history; an open task's run to the read.
+    pub timing: TaskTiming,
 }
 
 /// A milestone as an agent reads it.
@@ -3934,7 +3944,8 @@ impl SyncService {
         })
     }
 
-    /// Returns task `number` with its latest [`TASK_EVENTS`] events.
+    /// Returns task `number` with its latest [`TASK_EVENTS`] events and its
+    /// times over its whole history.
     ///
     /// # Errors
     ///
@@ -3944,11 +3955,17 @@ impl SyncService {
         &self,
         project: &ProjectAccess,
         number: u64,
-    ) -> Result<Timed<TaskDetail>, SyncError> {
+    ) -> Result<Timed<TaskRead>, SyncError> {
         let read_at_ms = self.clock.now_ms();
-        let value = self.read_detail(project, number, Some(TASK_EVENTS)).await?;
+        let view = self.store.task(project, number, Some(TASK_EVENTS)).await?;
+        let timing = view.timing(read_at_ms);
+        let detail = self.detail_of(project, view).await?;
+        let detail = self.with_usage(project, detail).await?;
 
-        Ok(Timed { read_at_ms, value })
+        Ok(Timed {
+            read_at_ms,
+            value: TaskRead { detail, timing },
+        })
     }
 
     /// Takes `report` of one source of task `number`'s usage from `caller`, in
@@ -4816,7 +4833,18 @@ impl SyncService {
         event_limit: Option<usize>,
     ) -> Result<TaskDetail, SyncError> {
         let detail = self.detail(project, number, event_limit).await?;
-        let usage = self.store.task_usage(project, number).await?;
+
+        self.with_usage(project, detail).await
+    }
+
+    /// Returns `detail`, read from `project`, with every report of the task's
+    /// usage.
+    async fn with_usage(
+        &self,
+        project: &ProjectAccess,
+        detail: TaskDetail,
+    ) -> Result<TaskDetail, SyncError> {
+        let usage = self.store.task_usage(project, detail.task.number).await?;
 
         Ok(TaskDetail {
             usage: Some(usage),
@@ -4832,7 +4860,18 @@ impl SyncService {
         number: u64,
         event_limit: Option<usize>,
     ) -> Result<TaskDetail, SyncError> {
-        let view: TaskView = self.store.task(project, number, event_limit).await?;
+        let view = self.store.task(project, number, event_limit).await?;
+
+        self.detail_of(project, view).await
+    }
+
+    /// Returns the task `view` holds, read from `project`, as readers see it,
+    /// without its usage.
+    async fn detail_of(
+        &self,
+        project: &ProjectAccess,
+        view: TaskView,
+    ) -> Result<TaskDetail, SyncError> {
         let staleness = self.staleness();
         let lanes: Vec<LaneMilestone> = self
             .store

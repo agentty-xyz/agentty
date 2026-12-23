@@ -417,7 +417,7 @@ async fn a_task_of_another_project_is_not_found_and_its_text_is_never_read() -> 
         .task(&other, fixture.others_task)
         .await
         .map_err(debug)?;
-    assert_eq!(own_view.value.task.number, fixture.others_task);
+    assert_eq!(own_view.value.detail.task.number, fixture.others_task);
     assert!(fixture.others_task > 3);
 
     // Act

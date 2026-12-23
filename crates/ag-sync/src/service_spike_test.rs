@@ -71,7 +71,7 @@ async fn a_spike_is_filed_with_its_experiment_alone_and_read_back() -> TestResul
     let called = service
         .create_tasks(project, &octocat(), &[in_a_call])
         .await?;
-    let read = service.task(project, 1).await?.value;
+    let read = service.task(project, 1).await?.value.detail;
     let administrated = service
         .create_task_as_administrator(
             project,
