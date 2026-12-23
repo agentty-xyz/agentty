@@ -41,6 +41,7 @@ the module docstrings directly.
 | `ag-sync-types`  | Sync values, limits, and pure rules for stores and front ends     |
 | `ag-telemetry`   | Content-free spans, async trace context, and opt-in OTLP export   |
 | `ag-tui-text`    | Markdown, forge HTML, terminal diagrams and text layout           |
+| `ag-usage`       | Reporter of Claude Code runs' usage to their Sync tasks           |
 | `ag-vision`      | Pull-request review core: prompt, tools, agent, body, GitHub API  |
 | `ag-worktree`    | Collector of landed agent worktrees under `.claude/worktrees/`    |
 | `agentty`        | Application composition and TUI                                   |
@@ -49,13 +50,13 @@ the module docstrings directly.
 | `testty`         | PTY assertions and visual recordings                              |
 
 Packages that ship binaries (`agentty`, `agentty-vision`, `ag-harness-cli`,
-`ag-release`, `sync-server`, `testty`, which also keeps its library) live under `apps/`
-and libraries under `crates/`, except that `ag-harness` keeps its sandbox helper binary
-under `crates/`; the layout check enforces that split. Logic more than one package uses
-belongs in a library, and an app keeps only logic nothing else uses. Repository
-maintenance checks are the root `xtask/` package; release planning, packaging, the
-release workflow, and the published-crate checks are the `ag-release` app under `apps/`.
-`ag-worker` re-exports what a host needs to compose execution, such as
+`ag-release`, `ag-usage`, `sync-server`, `testty`, which also keeps its library) live
+under `apps/` and libraries under `crates/`, except that `ag-harness` keeps its sandbox
+helper binary under `crates/`; the layout check enforces that split. Logic more than one
+package uses belongs in a library, and an app keeps only logic nothing else uses.
+Repository maintenance checks are the root `xtask/` package; release planning,
+packaging, the release workflow, and the published-crate checks are the `ag-release` app
+under `apps/`. `ag-worker` re-exports what a host needs to compose execution, such as
 `dispatch_sandbox_helper` and `HarnessCostCap`, so an application depends on neither
 `ag-runtime` nor `ag-agent`; see the
 [Execution Boundary](@/docs/core-components/execution-components/execution-boundary.md)
