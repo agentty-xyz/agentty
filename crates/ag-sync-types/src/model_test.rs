@@ -573,7 +573,7 @@ fn a_status_with_health_names_it_and_one_without_leaves_it_out() -> TestResult {
     assert!(quiet_json.get("health").is_none());
     assert_eq!(
         health_json["health"],
-        json!({"level": "ok", "longest_chain": 0, "stale_claims": 0, "unanswered_questions": 0})
+        serde_json::to_value(BoardHealth::default())?
     );
     assert_eq!(
         serde_json::from_value::<ProjectStatus>(health_json)?,

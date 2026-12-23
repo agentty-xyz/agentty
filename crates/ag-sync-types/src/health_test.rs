@@ -4,7 +4,8 @@ use crate::health::{
 use crate::limit::{
     HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
     HEALTH_DRIFT_ACT, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS, HEALTH_QUESTION_WATCH_MS,
-    HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
+    HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH, HEALTH_UNHELD_TASKS_ACT,
+    HEALTH_UNHELD_TASKS_WATCH,
 };
 use crate::model::{Blocked, Wait};
 
@@ -254,10 +255,16 @@ fn health_serializes_by_name_and_leaves_out_what_is_empty() {
         drifting_milestones: vec![2],
         level: HealthLevel::Act,
         longest_chain: 21,
+        milestones_without_open_tasks: 1,
         oldest_block_age_ms: Some(5),
         oldest_question_age_ms: Some(6),
+        oldest_started_milestone_age_ms: Some(8),
+        oldest_started_task_age_ms: Some(7),
         stale_claims: 3,
+        started_milestones: 2,
+        started_tasks: 5,
         unanswered_questions: 2,
+        unheld_started_tasks: 4,
     };
 
     // Act
@@ -270,8 +277,9 @@ fn health_serializes_by_name_and_leaves_out_what_is_empty() {
     // Assert
     assert_eq!(
         quiet_json,
-        serde_json::json!({"level": "ok", "longest_chain": 0, "stale_claims": 0,
-            "unanswered_questions": 0})
+        serde_json::json!({"level": "ok", "longest_chain": 0,
+            "milestones_without_open_tasks": 0, "stale_claims": 0, "started_milestones": 0,
+            "started_tasks": 0, "unanswered_questions": 0, "unheld_started_tasks": 0})
     );
     assert_eq!(busy_json["level"], "act");
     assert_eq!(busy_json["drifting_milestones"], serde_json::json!([2]));
@@ -291,4 +299,83 @@ fn levels_order_from_ok_to_act_and_name_themselves() {
 
     // Assert
     assert_eq!(names, ["ok", "watch", "act"]);
+}
+
+#[test]
+fn unheld_started_tasks_change_the_level_at_their_thresholds() {
+    // Arrange
+    let at = |unheld_started_tasks| Observed {
+        unheld_started_tasks,
+        ..Observed::default()
+    };
+
+    // Act
+    let levels = [
+        level_of(&at(HEALTH_UNHELD_TASKS_WATCH - 1)),
+        level_of(&at(HEALTH_UNHELD_TASKS_WATCH)),
+        level_of(&at(HEALTH_UNHELD_TASKS_ACT - 1)),
+        level_of(&at(HEALTH_UNHELD_TASKS_ACT)),
+    ];
+    let raised = board_health(&at(HEALTH_UNHELD_TASKS_ACT), NOW).raised();
+
+    // Assert
+    assert_eq!(
+        levels,
+        [
+            HealthLevel::Ok,
+            HealthLevel::Watch,
+            HealthLevel::Watch,
+            HealthLevel::Act
+        ]
+    );
+    assert_eq!(raised, [(Signal::UnheldTasks, HealthLevel::Act)]);
+}
+
+#[test]
+fn started_work_is_counted_with_the_age_of_the_oldest_and_raises_no_level() {
+    // Arrange
+    let observed = Observed {
+        milestones_without_open_tasks: 4,
+        started_milestones_since_ms: &[NOW - 9, NOW - 40],
+        started_tasks_since_ms: &[NOW - 5, NOW - 18, NOW + 1],
+        ..Observed::default()
+    };
+
+    // Act
+    let health = board_health(&observed, NOW);
+
+    // Assert
+    assert_eq!(health.started_tasks, 3);
+    assert_eq!(health.oldest_started_task_age_ms, Some(18));
+    assert_eq!(health.started_milestones, 2);
+    assert_eq!(health.oldest_started_milestone_age_ms, Some(40));
+    assert_eq!(health.milestones_without_open_tasks, 4);
+    assert_eq!(health.level, HealthLevel::Ok);
+}
+
+#[test]
+fn a_record_stored_without_the_started_work_reads_as_none() {
+    // Arrange
+    let stored = r#"{"chain_passes_checkpoint":true,"drifting_milestones":[2],"level":"act",
+        "longest_chain":21,"oldest_block_age_ms":5,"oldest_question_age_ms":6,"stale_claims":3,
+        "unanswered_questions":2}"#;
+
+    // Act
+    let read: BoardHealth = serde_json::from_str(stored).expect("a stored record reads");
+
+    // Assert
+    assert_eq!(
+        read,
+        BoardHealth {
+            chain_passes_checkpoint: true,
+            drifting_milestones: vec![2],
+            level: HealthLevel::Act,
+            longest_chain: 21,
+            oldest_block_age_ms: Some(5),
+            oldest_question_age_ms: Some(6),
+            stale_claims: 3,
+            unanswered_questions: 2,
+            ..BoardHealth::default()
+        }
+    );
 }

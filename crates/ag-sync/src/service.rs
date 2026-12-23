@@ -1205,8 +1205,9 @@ impl SyncService {
         let (_, parallel) = self
             .parallel_work(project, &overview, RoadmapLimits::ANSWER)
             .await?;
+        let schedules = self.store.review_schedules(project).await?;
 
-        Ok(health::of(&overview, staleness, &parallel))
+        Ok(health::of(&overview, staleness, &parallel, &schedules))
     }
 
     /// Returns the status of the project `project` names: its
@@ -1228,6 +1229,7 @@ impl SyncService {
         let (_, parallel) = self
             .parallel_work(project, &overview, RoadmapLimits::ANSWER)
             .await?;
+        let schedules = self.store.review_schedules(project).await?;
 
         Ok(ProjectStatus {
             active: summaries(&status.active, staleness),
@@ -1236,7 +1238,7 @@ impl SyncService {
             counts: counts_api(status.counts),
             open_bugs: Some(status.counts.open_bugs),
             forecast: Some(status.forecast),
-            health: Some(health::of(&overview, staleness, &parallel)),
+            health: Some(health::of(&overview, staleness, &parallel, &schedules)),
             finished: status.finished.iter().map(TaskEntry::to_finished).collect(),
             milestones: status
                 .milestones
@@ -3100,7 +3102,6 @@ impl SyncService {
             .ready_tasks(project, &overview, staleness, limits)
             .await?;
         sort_ready(&mut resume, &order, &positions);
-        let lanes = lane_milestones(&overview.milestones);
         let runway = queue_runway(&overview, &positions);
         let queue = owner_queue(
             &overview,
@@ -3114,13 +3115,14 @@ impl SyncService {
         let more_resume = cut_group(&mut resume);
         let more_unclaimed = cut_group(&mut unclaimed);
         let more_waiting = cut_group(&mut waiting);
-        let (milestones, more_milestones) = context_milestones(&overview, &lanes);
+        let (milestones, more_milestones) = context_milestones(&overview);
         let queue_creators = queue_creators(&overview, &queue.rows);
         let (spikes, more_spikes, spike_findings) =
             self.spike_groups(project, &overview, staleness).await?;
         let (waits_on_own, waits_on_others) = self
             .member_waits(project, login, &overview, staleness)
             .await?;
+        let schedules = self.store.review_schedules(project).await?;
 
         Ok(Context {
             board: Board {
@@ -3136,7 +3138,7 @@ impl SyncService {
             },
             blocked,
             decisions: self.store.decisions(project).await?,
-            health: health::of(&overview, staleness, &parallel),
+            health: health::of(&overview, staleness, &parallel, &schedules),
             milestone_statuses: milestone_statuses(&overview),
             more_blocked,
             more_in_progress,
@@ -3159,7 +3161,7 @@ impl SyncService {
             ready: order,
             release_not_before_ms: self.release_dates(project, &overview, staleness).await?,
             resume,
-            reviews: self.lens_health(project).await?,
+            reviews: self.lens_health(project, &schedules).await?,
             runway_what: soonest_question(&overview, &runway),
             runway,
             spike_findings,
@@ -3220,10 +3222,13 @@ impl SyncService {
     }
 
     /// Returns how each lens other than the board stands in `project`: the
-    /// lenses with an enabled schedule or a record, in the order of the
-    /// lenses.
-    async fn lens_health(&self, project: &ProjectAccess) -> Result<Vec<LensHealth>, SyncError> {
-        let schedules = self.store.review_schedules(project).await?;
+    /// lenses with an enabled schedule of `schedules` or a record, in the
+    /// order of the lenses.
+    async fn lens_health(
+        &self,
+        project: &ProjectAccess,
+        schedules: &[ReviewSchedule],
+    ) -> Result<Vec<LensHealth>, SyncError> {
         let mut standing = self.store.review_standing(project).await?;
 
         Ok(Lens::ALL
@@ -4955,11 +4960,9 @@ fn is_queued(entry: &TaskEntry) -> bool {
 
 /// Returns the open milestones of `overview` in work order, at most
 /// [`CONTEXT_MILESTONES`], and how many more there are.
-fn context_milestones(
-    overview: &Overview,
-    lanes: &[LaneMilestone],
-) -> (Vec<MilestoneSummary>, usize) {
-    let mut milestones: Vec<MilestoneSummary> = ag_sync_types::milestone::work_order(lanes)
+fn context_milestones(overview: &Overview) -> (Vec<MilestoneSummary>, usize) {
+    let lanes = lane_milestones(&overview.milestones);
+    let mut milestones: Vec<MilestoneSummary> = ag_sync_types::milestone::work_order(&lanes)
         .into_iter()
         .filter_map(|number| {
             overview

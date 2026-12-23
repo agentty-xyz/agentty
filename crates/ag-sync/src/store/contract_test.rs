@@ -94,6 +94,8 @@ pub(crate) mod support_test;
 pub(crate) mod task_test;
 #[path = "contract_test/token_test.rs"]
 pub(crate) mod token_test;
+#[path = "contract_test/unfinished_test.rs"]
+pub(crate) mod unfinished_test;
 #[path = "contract_test/usage_test.rs"]
 pub(crate) mod usage_test;
 #[path = "contract_test/wait_test.rs"]
@@ -257,6 +259,9 @@ macro_rules! scenarios {
             work_time_test::a_task_and_its_milestone_read_the_first_claim_from_the_log,
             work_time_test::a_milestone_follows_its_tasks_when_one_is_filed_elsewhere,
             work_time_test::a_task_read_by_its_earliest_claim_not_its_latest_entry_in_the_log,
+            unfinished_test::a_release_lowers_the_stale_count_and_keeps_the_task_unfinished_at_its_age,
+            unfinished_test::a_released_task_that_waits_is_unfinished_and_raises_no_signal,
+            unfinished_test::an_open_milestone_with_no_open_task_counts_unless_it_is_a_schedules_home,
             project_test::projects_are_created_once_per_key_and_listed_by_key,
             project_test::projects_are_seeded_with_their_onboarding,
             project_test::a_seeded_task_is_claimed_at_once_when_it_asks_for_a_claim,

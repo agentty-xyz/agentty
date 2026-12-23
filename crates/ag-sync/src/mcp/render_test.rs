@@ -281,6 +281,7 @@ fn the_health_line_names_each_raised_signal_with_its_level_and_figure() {
         oldest_question_age_ms: Some(4 * DAY_MS),
         stale_claims: 2,
         unanswered_questions: 2,
+        ..BoardHealth::default()
     };
 
     // Act
@@ -328,6 +329,92 @@ fn the_health_line_counts_in_singulars_whole_days_and_names_five_milestones() {
          for 14 days (act); a chain of 11 open tasks (watch)."
     );
     assert_eq!(blocked, "Health: act. a block unchecked for 7 days (act).");
+}
+
+#[test]
+fn the_health_line_counts_started_work_after_the_signals_and_leaves_out_zeros() {
+    // Arrange
+    let busy = BoardHealth {
+        level: HealthLevel::Act,
+        milestones_without_open_tasks: 2,
+        oldest_started_milestone_age_ms: Some(40 * DAY_MS + HOUR_MS),
+        oldest_started_task_age_ms: Some(18 * DAY_MS),
+        stale_claims: 1,
+        started_milestones: 6,
+        started_tasks: 9,
+        unheld_started_tasks: 3,
+        ..BoardHealth::default()
+    };
+    let held = BoardHealth {
+        milestones_without_open_tasks: 1,
+        oldest_started_milestone_age_ms: Some(DAY_MS),
+        oldest_started_task_age_ms: Some(HOUR_MS),
+        started_milestones: 1,
+        started_tasks: 1,
+        ..BoardHealth::default()
+    };
+
+    // Act
+    let line = health_line_of(busy);
+    let quiet = health_line_of(held);
+
+    // Assert
+    assert_eq!(
+        line,
+        "Health: act. 1 stale claim (watch); 9 tasks started and unfinished, the oldest 18 days \
+         ago, 3 of them held by nobody and free to start (act); 6 milestones started and \
+         unfinished, the oldest 40 days ago; 2 open milestones with no open task."
+    );
+    assert_eq!(
+        quiet,
+        "Health: ok. 1 task started and unfinished, the oldest under a day ago; 1 milestone \
+         started and unfinished, the oldest 1 day ago; 1 open milestone with no open task."
+    );
+}
+
+#[test]
+fn a_started_task_that_nobody_holds_says_since_when() {
+    // Arrange
+    let read = |state, first_claimed_at_ms, held: bool| {
+        task(
+            &TaskDetail {
+                dependencies: None,
+                dependents: None,
+                events: Vec::new(),
+                follow_ups: None,
+                follows_up: None,
+                holder: held.then(|| holder(None)),
+                milestone: oven_milestone(),
+                more_dependents: 0,
+                more_follow_ups: 0,
+                task: Task {
+                    first_claimed_at_ms,
+                    ..whole_task(state)
+                },
+            },
+            READ_AT_MS,
+        )
+    };
+
+    // Act
+    let released = read(TaskState::Unclaimed, Some(TEST_NOW_MS), false);
+    let others = [
+        read(TaskState::Unclaimed, None, false),
+        read(TaskState::InProgress, Some(TEST_NOW_MS), true),
+        read(TaskState::Done, Some(TEST_NOW_MS), false),
+    ];
+
+    // Assert
+    assert!(
+        released.contains(
+            "\nHolder: none\nStarted at 2026-11-24T10:00:00Z, its first claim, and \
+             unfinished\nCreated by"
+        ),
+        "{released}"
+    );
+    for other in others {
+        assert!(!other.contains("Started at"), "{other}");
+    }
 }
 
 #[test]
@@ -3252,6 +3339,7 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
             events: Vec::new(),
             milestone: Milestone {
                 closed_at_ms: Some(TEST_NOW_MS),
+                first_claimed_at_ms: Some(TEST_NOW_MS),
                 status: MilestoneStatus::Done,
                 ..oven_milestone()
             },
@@ -3283,7 +3371,8 @@ fn a_milestone_shows_its_goal_counts_tasks_and_events() {
     assert!(
         done_text.starts_with(
             "Read at 2026-11-24T10:01:30Z.\nM3 Oven reliability\nStatus: done\nCreated by octocat \
-             at 2026-11-24T10:00:00Z\nClosed at 2026-11-24T10:00:00Z\n"
+             at 2026-11-24T10:00:00Z\nStarted at 2026-11-24T10:00:00Z, the first claim of its \
+             tasks\nClosed at 2026-11-24T10:00:00Z\n"
         ),
         "{done_text}"
     );

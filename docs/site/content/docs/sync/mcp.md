@@ -208,11 +208,19 @@ repeated below.
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                       |
 
 `project_context` opens with one `Health:` line, derived by Sync from the board alone
-with no agent or model: `Health: ok` when nothing has stopped moving, and otherwise the
-level, `watch` or `act`, with each signal that reaches one and the figure behind it. The
-signals and their thresholds are in
-[Board health](@/docs/sync/model.md#sync-model-health). When a lens is scheduled or was
-reviewed, the line continues with `Reviews:` and how each lens stands, as
+with no agent or model: its level, `ok` when nothing has stopped moving, `watch`, or
+`act`, then each signal that reaches one with the figure behind it, then the work that
+was started and is still open. A figure that is zero is left out:
+
+```text
+Health: act. 1 stale claim (watch); 9 tasks started and unfinished, the oldest 18 days ago, 3 of them held by nobody and free to start (act); 6 milestones started and unfinished, the oldest 40 days ago; 2 open milestones with no open task.
+```
+
+The signals, their thresholds, and the figures are in
+[Board health](@/docs/sync/model.md#sync-model-health). `get_milestone` says since when
+a milestone is started, and `get_task` since when a started task that nobody holds is.
+When a lens is scheduled or was reviewed, the line continues with `Reviews:` and how
+each lens stands, as
 [Reading How Lenses Stand](@/docs/sync/reviews.md#sync-reviews-health) says.
 
 "Blocked" lists each blocked task with its reason, followed by what it waits on and its

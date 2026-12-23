@@ -383,6 +383,14 @@ pub const HEALTH_STALE_CLAIMS_WATCH: u64 = 1;
 /// Stale claims at which a project's board health reads `act`.
 pub const HEALTH_STALE_CLAIMS_ACT: u64 = 3;
 
+/// Started tasks that nobody holds and that could start now at which a
+/// project's board health reads `watch`.
+pub const HEALTH_UNHELD_TASKS_WATCH: u64 = 1;
+
+/// Started tasks that nobody holds and that could start now at which a
+/// project's board health reads `act`.
+pub const HEALTH_UNHELD_TASKS_ACT: u64 = 3;
+
 /// Days a task may stay blocked before a project's board health reads
 /// `watch`.
 pub const HEALTH_BLOCK_WATCH_DAYS: u64 = 2;

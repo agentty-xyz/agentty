@@ -384,9 +384,10 @@ const HEALTH_MILESTONES_NAMED: usize = 5;
 
 /// Returns the one line that says how the project reads: how the board
 /// reads, then how each lens stands. The board's part is its level, then each
-/// signal that reaches `watch` or `act` with the figure that raised it; a
-/// board that raises nothing reads `Health: ok`. The lenses' part, left out
-/// when no lens is scheduled or reviewed, follows as `Reviews:`.
+/// signal that reaches `watch` or `act` with the figure that raised it, then
+/// the work started and unfinished; a board with none of these reads
+/// `Health: ok`. The lenses' part, left out when no lens is scheduled or
+/// reviewed, follows as `Reviews:`.
 fn health_line(health: &BoardHealth, reviews: &[LensHealth], now_ms: u64) -> String {
     let board = board_health_text(health);
     if reviews.is_empty() {
@@ -440,16 +441,15 @@ fn lens_text(review: &LensHealth, now_ms: u64) -> String {
 }
 
 /// Returns how the board reads: its level, then each signal that reaches
-/// `watch` or `act` with the figure that raised it.
+/// `watch` or `act` with the figure that raised it, then the figures of the
+/// started work, which hold the figure of [`Signal::UnheldTasks`].
 fn board_health_text(health: &BoardHealth) -> String {
-    let raised = health.raised();
-    if raised.is_empty() {
-        return format!("Health: {}", health.level.as_str());
-    }
-    let parts: Vec<String> = raised
+    let mut parts: Vec<String> = health
+        .raised()
         .iter()
-        .map(|(signal, level)| {
+        .filter_map(|(signal, level)| {
             let figure = match signal {
+                Signal::UnheldTasks => return None,
                 Signal::StaleClaims => format!(
                     "{} stale claim{}",
                     health.stale_claims,
@@ -477,11 +477,74 @@ fn board_health_text(health: &BoardHealth) -> String {
                 ),
             };
 
-            format!("{figure} ({})", level.as_str())
+            Some(format!("{figure} ({})", level.as_str()))
         })
         .collect();
+    parts.extend(unfinished_parts(health));
+    if parts.is_empty() {
+        return format!("Health: {}", health.level.as_str());
+    }
 
     format!("Health: {}. {}.", health.level.as_str(), parts.join("; "))
+}
+
+/// Returns the figures of the work that was started and is unfinished, each
+/// left out when it is zero: the tasks, with how many nobody holds and could
+/// start now and the level that raises; the milestones; and the open
+/// milestones with no open task.
+fn unfinished_parts(health: &BoardHealth) -> Vec<String> {
+    let started = |count: u64, what: &str, oldest_age_ms: Option<u64>| {
+        format!(
+            "{} started and unfinished, the oldest {}",
+            counted(count, what),
+            days_ago(oldest_age_ms.unwrap_or_default())
+        )
+    };
+    let mut parts = Vec::new();
+    if health.started_tasks > 0 {
+        let mut tasks = started(
+            health.started_tasks,
+            "task",
+            health.oldest_started_task_age_ms,
+        );
+        if health.unheld_started_tasks > 0 {
+            let _ = write!(
+                tasks,
+                ", {} of them held by nobody and free to start ({})",
+                health.unheld_started_tasks,
+                health.signal_level(Signal::UnheldTasks).as_str()
+            );
+        }
+        parts.push(tasks);
+    }
+    if health.started_milestones > 0 {
+        parts.push(started(
+            health.started_milestones,
+            "milestone",
+            health.oldest_started_milestone_age_ms,
+        ));
+    }
+    if health.milestones_without_open_tasks > 0 {
+        parts.push(format!(
+            "{} with no open task",
+            counted(health.milestones_without_open_tasks, "open milestone")
+        ));
+    }
+
+    parts
+}
+
+/// Returns `count` of `what`, in the plural unless it is one.
+fn counted(count: u64, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Returns how long ago `age_ms` is, in whole days.
+fn days_ago(age_ms: u64) -> String {
+    match age_ms / (24 * 60 * 60 * 1_000) {
+        0 => "under a day ago".to_owned(),
+        days => format!("{} ago", counted(days, "day")),
+    }
 }
 
 /// Returns the text that names the drifting `milestones`: up to
@@ -506,8 +569,8 @@ fn drifting_text(milestones: &[u64]) -> String {
     )
 }
 
-/// Returns `age_ms` in whole days. Every age the health line names is at
-/// least two days.
+/// Returns `age_ms` in whole days. Every age of a raised signal is at least
+/// two days.
 fn age_text(age_ms: u64) -> String {
     format!("{} days", age_ms / (24 * 60 * 60 * 1_000))
 }
@@ -526,6 +589,13 @@ pub(crate) fn milestone(read: &MilestoneRead) -> String {
         milestone.created_by,
         rfc3339(milestone.created_at_ms)
     );
+    if let Some(first_claimed_at_ms) = milestone.first_claimed_at_ms {
+        let _ = writeln!(
+            text,
+            "Started at {}, the first claim of its tasks",
+            rfc3339(first_claimed_at_ms)
+        );
+    }
     if let Some(closed_at_ms) = milestone.closed_at_ms {
         let _ = writeln!(text, "Closed at {}", rfc3339(closed_at_ms));
     }
@@ -865,6 +935,15 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
             );
         }
         None => text.push_str("Holder: none\n"),
+    }
+    if let (TaskState::Unclaimed, Some(first_claimed_at_ms)) =
+        (task.state, task.first_claimed_at_ms)
+    {
+        let _ = writeln!(
+            text,
+            "Started at {}, its first claim, and unfinished",
+            rfc3339(first_claimed_at_ms)
+        );
     }
     if let Some(blocked) = &task.blocked {
         let _ = writeln!(
