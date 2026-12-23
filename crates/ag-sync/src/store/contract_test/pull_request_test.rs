@@ -22,7 +22,7 @@ use crate::service::test_support::{PROJECT_KEY, hubot, octocat};
 use crate::store::{NewTask, Seed, Store};
 
 /// The address of the pull request the scenarios close.
-const PULL: &str = "https://github.com/acme/app/pull/12";
+pub(super) const PULL: &str = "https://github.com/acme/app/pull/12";
 
 /// The same pull request as another session spells its address.
 const PULL_FILES: &str = "https://github.com/Acme/App/pull/12/files";
@@ -32,10 +32,10 @@ const FINISHED: &str =
     "Automatically finished: https://github.com/acme/app/pull/12 merged at 2026-11-24T10:00:00Z.";
 
 /// When the stores are told of the closed pull request.
-const TOLD_MS: u64 = TEST_NOW_MS + 60_000;
+pub(super) const TOLD_MS: u64 = TEST_NOW_MS + 60_000;
 
 /// Returns the pull request merged into the default branch.
-fn merge() -> ClosedPullRequest {
+pub(super) fn merge() -> ClosedPullRequest {
     ClosedPullRequest {
         closed_at_ms: TEST_NOW_MS,
         into_default_branch: true,
@@ -47,7 +47,7 @@ fn merge() -> ClosedPullRequest {
 
 /// Creates the project `access` names, listing `repositories`, with its open
 /// milestone M1.
-async fn seed_listing(
+pub(super) async fn seed_listing(
     store: &dyn Store,
     access: &ProjectAccess,
     repositories: &[&str],
@@ -69,7 +69,7 @@ async fn seed_listing(
 
 /// Returns `octocat`'s new task titled `title`, in [`LISTED`], that links
 /// `target`.
-fn linking(title: &str, target: &str) -> TestResult<NewTask> {
+pub(super) fn linking(title: &str, target: &str) -> TestResult<NewTask> {
     Ok(NewTask {
         links: vec![TaskLink {
             label: None,
@@ -94,7 +94,7 @@ async fn hold(store: &dyn Store, number: u64, account: Account) -> TestResult {
 }
 
 /// Applies `pull_request` to task `number` of the project [`key`].
-async fn apply(
+pub(super) async fn apply(
     store: &dyn Store,
     number: u64,
     pull_request: &ClosedPullRequest,

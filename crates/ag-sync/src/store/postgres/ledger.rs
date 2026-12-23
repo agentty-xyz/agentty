@@ -30,17 +30,17 @@ use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
 use crate::domain::dependency::Cost;
 use crate::domain::event::{Event, Subject};
 use crate::domain::idea::IdeaId;
-use crate::domain::milestone::{self, Milestone, MilestoneText};
+use crate::domain::milestone::{self, AutomaticClosure, Milestone, MilestoneText, Settlement};
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey, WaitKey};
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus};
+use crate::domain::task::{self, Finish, Hold, KindChange, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
-use crate::domain::{checkpoint, dependency, guard, repository};
+use crate::domain::{checkpoint, closing_check, dependency, guard, pull_request, repository};
 use crate::store::postgres::invitation;
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
-use crate::store::{Costed, NewMilestone, NewTask, PlannedTask};
+use crate::store::{Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
 
 /// A project's change in progress. Dropping it without
 /// [`Ledger::commit`] rolls everything back.
@@ -555,26 +555,91 @@ impl Ledger {
         .await?)
     }
 
-    /// Closes the milestone of task `number`, which has just closed, when
-    /// that leaves it none open, as [`milestone::automatic_closure`] decides:
-    /// it stores the status, appends the event the closure names with the
-    /// automatic body, as `actor` with the `session` label, and queues the
-    /// owner's notice, due at once. Returns the closed milestone.
-    pub(crate) async fn close_emptied_milestone(
+    /// Returns the account Sync acts as by itself: that of `hold`, else the
+    /// project's owner, `owner`, as [`pull_request::actor`] names it.
+    pub(crate) async fn holder_or_owner(
+        &mut self,
+        hold: Option<Hold>,
+        owner: u64,
+    ) -> Result<Account, SyncError> {
+        let login = self.creator_login(owner).await?;
+
+        Ok(pull_request::actor(hold, owner, login))
+    }
+
+    /// Returns whether task `number` is the closing check of the milestone it
+    /// is in, as [`closing_check::is_check`] tells one by its `task_created`
+    /// event.
+    pub(crate) async fn is_closing_check(&mut self, number: u64) -> Result<bool, SyncError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM events e JOIN tasks t ON t.project_id = e.project_id \
+             AND t.number = e.task_number AND t.milestone_id = e.milestone_id WHERE e.project_id \
+             = $1 AND e.task_number = $2 AND e.kind = $3 AND e.session = $4)",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .bind(EventKind::TaskCreated.as_str())
+        .bind(closing_check::SESSION)
+        .fetch_one(&mut *self.transaction)
+        .await?)
+    }
+
+    /// Settles the milestone of task `number`, which has just closed, when
+    /// that leaves it none open, as [`milestone::automatic_closure`] decides,
+    /// and returns it as it stands then. A close stores the status, appends
+    /// the event the closure names with the automatic body, as `actor` with
+    /// the `session` label, and queues the owner's notice, due at once; a
+    /// closing check is filed as the project's owner, `owner`.
+    pub(crate) async fn settle_emptied_milestone(
         &mut self,
         number: u64,
+        owner: u64,
         (actor, session): (&Account, Option<String>),
         at_ms: u64,
-    ) -> Result<Option<Milestone>, SyncError> {
+    ) -> Result<Option<EmptiedMilestone>, SyncError> {
         let milestone = self.entry(number).await?.task.milestone;
         let found = self.milestone(milestone).await?;
         let tasks = record::milestone_tasks(&mut self.transaction, self.project, milestone).await?;
         let scheduled = self.is_review_home(milestone).await?;
-        let Some(closure) = milestone::automatic_closure(&found, &tasks, scheduled) else {
+        let closing = self.is_closing_check(number).await?.then_some(number);
+        let Some(settlement) = milestone::automatic_closure(&found, &tasks, closing, scheduled)
+        else {
             return Ok(None);
         };
+        let check = match settlement {
+            Settlement::Close(closure) => {
+                self.close_milestone_by_itself(milestone, closure, (actor, session), at_ms)
+                    .await?;
+
+                None
+            }
+            Settlement::FileCheck => {
+                let owner = self.holder_or_owner(None, owner).await?;
+                let task = closing_check::new_task(&found, owner, at_ms);
+
+                Some(self.insert_task(&task).await?)
+            }
+            Settlement::LeaveOpen => None,
+        };
+
+        Ok(Some(EmptiedMilestone {
+            check,
+            milestone: self.milestone(milestone).await?,
+        }))
+    }
+
+    /// Closes milestone `number` as `closure` says at `at_ms`, appending its
+    /// event as `actor` with the session label, and queues the owner's
+    /// notice.
+    async fn close_milestone_by_itself(
+        &mut self,
+        number: u64,
+        closure: AutomaticClosure,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
         self.store_milestone_status(
-            milestone,
+            number,
             closure.status,
             Some(at_ms),
             closure.criteria_confirmed,
@@ -582,11 +647,11 @@ impl Ledger {
         .await?;
         let key = ClosureKey {
             closed_at_ms: at_ms,
-            milestone,
+            milestone: number,
         };
         self.insert_closure(&Notice::new(key, at_ms, at_ms)).await?;
         self.append(
-            Subject::milestone(milestone),
+            Subject::milestone(number),
             closure.kind,
             actor,
             session,
@@ -595,7 +660,7 @@ impl Ledger {
         )
         .await?;
 
-        self.find_milestone(milestone).await
+        Ok(())
     }
 
     /// Returns how many ideas the project took from `from_ms` up to, not

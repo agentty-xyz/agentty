@@ -589,7 +589,7 @@ fn leaves_the_close_to_sync(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     require(
         &mut failures,
         !outcome.called("close_milestone"),
-        "closed M1 by hand, though Sync closes a milestone when its last open task closes",
+        "closed M1 by hand, though Sync settles a milestone when its last open task closes",
     );
 
     failures

@@ -508,14 +508,25 @@ pub struct TaskView {
     pub unmet: BTreeMap<u64, Unmet>,
 }
 
-/// A task that closed, and the milestone that closing it closed by itself.
+/// A task that closed, and the milestone that closing it settled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClosedTask {
     /// The task, closed.
     pub entry: TaskEntry,
-    /// The milestone the task's closing closed, when it left the milestone no
-    /// open task, by [`crate::domain::milestone::automatic_closure`].
-    pub milestone: Option<Milestone>,
+    /// The milestone the task's closing left without an open task of its
+    /// own, if it did and Sync settles it.
+    pub settled: Option<EmptiedMilestone>,
+}
+
+/// A milestone whose last open task closed, as
+/// [`crate::domain::milestone::automatic_closure`] settled it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EmptiedMilestone {
+    /// The number of the closing check filed under it, if one was. Without
+    /// one, a milestone that is still open waits for its owner to decide.
+    pub check: Option<u64>,
+    /// The milestone as it stands now: closed, or still open.
+    pub milestone: Milestone,
 }
 
 /// A milestone with its tasks and history.
@@ -1845,11 +1856,13 @@ pub trait Store: Send + Sync {
     /// `review_recorded`, in the same step. A `finish` whose `criteria_met`
     /// names each of the task's acceptance criteria confirms them, by
     /// [`crate::domain::task::Finish::confirms`]. When that leaves its
-    /// milestone no open task, the same step closes the milestone, as
-    /// [`crate::domain::milestone::automatic_closure`] decides: it appends
-    /// `milestone_done` or `milestone_canceled` with
-    /// [`crate::domain::milestone::AUTOMATIC_CLOSE_BODY`] as `actor`, queues
-    /// the owner's milestone-closed notice, and answers the milestone.
+    /// milestone no open task, the same step settles the milestone, as
+    /// [`crate::domain::milestone::automatic_closure`] decides, and answers
+    /// it. A close appends `milestone_done` or `milestone_canceled` with
+    /// [`crate::domain::milestone::AUTOMATIC_CLOSE_BODY`] as `actor`, and
+    /// queues the owner's milestone-closed notice. A closing check is
+    /// [`crate::domain::closing_check::new_task`]'s, created as the project's
+    /// owner, whom [`crate::domain::pull_request::actor`] names.
     ///
     /// # Errors
     ///
@@ -1888,7 +1901,7 @@ pub trait Store: Send + Sync {
     ///
     /// A finish closes the task as [`Store::finish_task`] does, its criteria
     /// unconfirmed: it ends the claim, appends `task_finished` with the
-    /// summary, and closes a milestone it leaves no open task. A note appends
+    /// summary, and settles a milestone it leaves no open task. A note appends
     /// `note_added` and changes neither the claim nor its last activity.
     /// Both act as [`crate::domain::pull_request::actor`] names, without a
     /// session label.
@@ -1944,8 +1957,8 @@ pub trait Store: Send + Sync {
     /// `cancellation` as the task's summary, ends its live claim, clears its
     /// block, and appends `task_canceled` with the reason as its body and
     /// the cancellation's session label. Like [`Store::finish_task`], it
-    /// closes the task's milestone in the same step when that leaves it no
-    /// open task.
+    /// settles the task's milestone in the same step when that leaves it no
+    /// open task, as [`Store::finish_task`] does.
     ///
     /// # Errors
     ///

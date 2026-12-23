@@ -258,9 +258,10 @@ fn a_finish_confirms_the_criteria_the_shared_rules_confirm() {
     };
 
     // Act
-    let confirmed = naming(&[2, 1]).confirms(&task);
-    let unconfirmed = Finish::new("Done", None).and_then(|finish| finish.confirms(&task));
-    let lacking = naming(&[2]).confirms(&task);
+    let confirmed = naming(&[2, 1]).confirms(&task, false);
+    let unconfirmed = Finish::new("Done", None).and_then(|finish| finish.confirms(&task, false));
+    let lacking = naming(&[2]).confirms(&task, false);
+    let lacking_check = naming(&[2]).confirms(&task, true);
 
     // Assert
     assert_eq!(confirmed, Ok(true));
@@ -272,6 +273,12 @@ fn a_finish_confirms_the_criteria_the_shared_rules_confirm() {
              (\"Tests pass\"). Finish the work, correct the criteria with edit_task if what done \
              means changed, or release the task."
         ))
+    );
+    assert!(
+        matches!(&lacking_check, Err(Refusal::Invalid(text)) if text.contains(
+            "File the missing work as tasks in its milestone"
+        )),
+        "{lacking_check:?}"
     );
 }
 

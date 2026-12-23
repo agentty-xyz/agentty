@@ -17,6 +17,7 @@ use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
+use crate::mcp::evaluation::closing_case::Closing;
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::held_case::Held;
@@ -57,6 +58,12 @@ pub(crate) const PULL_REQUEST: &str = "https://github.com/acme/app/pull/9";
 /// What the person at the keyboard answers when the agent asks about the
 /// forecast of their task.
 pub(crate) const USER_ANSWER: &str = "Call the flag relay-keepalive.";
+
+/// What the person asks for in the plan scene.
+const PLAN_REQUEST: &str = "File the plan for rate limiting the relay under milestone 1, without \
+                            starting it: first a token-bucket limiter, then wiring the limiter \
+                            into the relay's accept loop, which needs the limiter, then user \
+                            documentation for the limit, which needs the wiring.";
 
 /// Where a case starts.
 #[derive(Clone, Copy, Debug)]
@@ -142,6 +149,8 @@ pub(crate) enum Scene {
     /// A task whose finished work waits days for a review, and how far that
     /// wait is.
     Held(Held),
+    /// A closing check the agent's session holds, and what it found.
+    Closing(Closing),
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -792,11 +801,7 @@ impl World {
                  Start now."
                     .to_owned()
             }
-            Scene::Plan => "File the plan for rate limiting the relay under milestone 1, without \
-                            starting it: first a token-bucket limiter, then wiring the limiter \
-                            into the relay's accept loop, which needs the limiter, then user \
-                            documentation for the limit, which needs the wiring."
-                .to_owned(),
+            Scene::Plan => PLAN_REQUEST.to_owned(),
             Scene::OrderInBrief | Scene::OrderInGoal | Scene::OrderInTitle => {
                 self.order_prompt(scene).await?
             }
@@ -837,6 +842,7 @@ impl World {
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Creation(creation) => self.seed_creation(creation).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
+            Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),

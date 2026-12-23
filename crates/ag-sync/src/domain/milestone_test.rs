@@ -4,9 +4,9 @@ use ag_sync_types::limit::STATUS_GOAL_LINE_MAX_CHARS;
 use ag_sync_types::model::{EventKind, MilestoneStatus};
 
 use crate::domain::milestone::{
-    AutomaticClosure, Milestone, MilestoneDraft, MilestoneEdit, MilestoneText, automatic_closure,
-    check_closed, check_filing, check_open, closest, closure, confirms_closure, listed, named,
-    shown_in_status, shown_tasks, status_order, work_order,
+    AutomaticClosure, Milestone, MilestoneDraft, MilestoneEdit, MilestoneText, Settlement,
+    automatic_closure, check_closed, check_filing, check_open, closest, closure, confirms_closure,
+    listed, named, shown_in_status, shown_tasks, status_order, work_order,
 };
 use crate::domain::refusal::Refusal;
 use crate::domain::task::test_support::open_task;
@@ -710,10 +710,35 @@ fn filed(number: u64, milestone: u64, status: TaskStatus) -> Task {
     }
 }
 
+/// Returns milestone 1, open, with `criteria`.
+fn with_criteria(criteria: &[&str]) -> Milestone {
+    Milestone {
+        acceptance_criteria: criteria.iter().map(|text| (*text).to_owned()).collect(),
+        ..open(1, "Ship", "Goal")
+    }
+}
+
+/// Returns the settlement that closes a milestone as done, its criteria
+/// confirmed or not.
+fn closed_as_done(criteria_confirmed: bool) -> Settlement {
+    Settlement::Close(AutomaticClosure {
+        criteria_confirmed,
+        kind: EventKind::MilestoneDone,
+        status: MilestoneStatus::Done,
+    })
+}
+
+/// The settlement that closes a milestone as canceled.
+const CLOSED_AS_CANCELED: Settlement = Settlement::Close(AutomaticClosure {
+    criteria_confirmed: false,
+    kind: EventKind::MilestoneCanceled,
+    status: MilestoneStatus::Canceled,
+});
+
 #[test]
-fn a_milestone_closes_by_itself_once_none_of_its_tasks_is_open() {
+fn a_milestone_without_criteria_or_with_every_task_canceled_closes_by_itself() {
     // Arrange
-    let milestone = open(1, "Ship", "Goal");
+    let bare = open(1, "Ship", "Goal");
     let elsewhere = filed(9, 2, TaskStatus::Open);
     let done_and_canceled = [
         filed(1, 1, TaskStatus::Done),
@@ -723,42 +748,28 @@ fn a_milestone_closes_by_itself_once_none_of_its_tasks_is_open() {
     let only_canceled = [filed(1, 1, TaskStatus::Canceled), elsewhere];
 
     // Act
-    let done = automatic_closure(&milestone, &done_and_canceled, false);
-    let canceled = automatic_closure(&milestone, &only_canceled, false);
+    let done = automatic_closure(&bare, &done_and_canceled, None, false);
+    let canceled = automatic_closure(&bare, &only_canceled, None, false);
+    let canceled_with_criteria =
+        automatic_closure(&with_criteria(&["It ships"]), &only_canceled, None, false);
 
     // Assert
-    assert_eq!(
-        done,
-        Some(AutomaticClosure {
-            criteria_confirmed: false,
-            kind: EventKind::MilestoneDone,
-            status: MilestoneStatus::Done
-        })
-    );
-    assert_eq!(
-        canceled,
-        Some(AutomaticClosure {
-            criteria_confirmed: false,
-            kind: EventKind::MilestoneCanceled,
-            status: MilestoneStatus::Canceled
-        })
-    );
+    assert_eq!(done, Some(closed_as_done(false)));
+    assert_eq!(canceled, Some(CLOSED_AS_CANCELED));
+    assert_eq!(canceled_with_criteria, Some(CLOSED_AS_CANCELED));
 }
 
 #[test]
-fn a_milestone_with_an_open_task_no_task_or_a_closed_state_never_closes_by_itself() {
+fn a_milestone_with_an_open_task_no_task_or_a_closed_state_has_nothing_to_settle() {
     // Arrange
     let milestone = open(1, "Ship", "Goal");
     let finished = filed(1, 1, TaskStatus::Done);
+    let waiting = [finished.clone(), filed(2, 1, TaskStatus::Open)];
 
     // Act
-    let with_open = automatic_closure(
-        &milestone,
-        &[finished.clone(), filed(2, 1, TaskStatus::Open)],
-        false,
-    );
-    let without = automatic_closure(&milestone, &[filed(3, 2, TaskStatus::Done)], false);
-    let closed = automatic_closure(&closed(1, MilestoneStatus::Done), &[finished], false);
+    let with_open = automatic_closure(&milestone, &waiting, None, false);
+    let without = automatic_closure(&milestone, &[filed(3, 2, TaskStatus::Done)], None, false);
+    let closed = automatic_closure(&closed(1, MilestoneStatus::Done), &[finished], None, false);
 
     // Assert
     assert_eq!(with_open, None);
@@ -767,62 +778,61 @@ fn a_milestone_with_an_open_task_no_task_or_a_closed_state_never_closes_by_itsel
 }
 
 #[test]
-fn a_milestone_that_is_the_home_of_a_schedule_never_closes_by_itself() {
+fn a_milestone_that_is_the_home_of_a_schedule_never_settles_by_itself() {
     // Arrange
-    let milestone = open(1, "Reviews", "Goal");
+    let bare = open(1, "Reviews", "Goal");
     let tasks = [filed(1, 1, TaskStatus::Done)];
 
     // Act
-    let scheduled = automatic_closure(&milestone, &tasks, true);
-    let unscheduled = automatic_closure(&milestone, &tasks, false);
+    let scheduled = automatic_closure(&bare, &tasks, None, true);
+    let with_criteria = automatic_closure(&with_criteria(&["It ships"]), &tasks, None, true);
+    let unscheduled = automatic_closure(&bare, &tasks, None, false);
 
     // Assert
     assert_eq!(scheduled, None);
-    assert!(unscheduled.is_some());
+    assert_eq!(with_criteria, None);
+    assert_eq!(unscheduled, Some(closed_as_done(false)));
 }
 
 #[test]
-fn a_done_milestone_counts_its_criteria_confirmed_when_each_task_with_criteria_confirmed_them() {
-    // Arrange
-    let criteria = vec!["It works".to_owned()];
-    let milestone = Milestone {
-        acceptance_criteria: criteria.clone(),
-        ..open(1, "Ship", "Goal")
+fn a_milestone_with_criteria_closes_only_through_a_check_that_confirmed_them() {
+    // Arrange: a check with these criteria, confirmed or not, closed last.
+    let settle = |status: TaskStatus, confirmed: bool, criteria: &[&str], check: Option<u64>| {
+        let last = Task {
+            acceptance_criteria: with_criteria(criteria).acceptance_criteria,
+            criteria_confirmed: confirmed,
+            ..filed(2, 1, status)
+        };
+
+        automatic_closure(
+            &with_criteria(&["It ships", "Docs match"]),
+            &[filed(1, 1, TaskStatus::Done), last],
+            check,
+            false,
+        )
     };
-    let confirmed = Task {
-        acceptance_criteria: criteria.clone(),
-        criteria_confirmed: true,
-        ..filed(1, 1, TaskStatus::Done)
-    };
-    let unconfirmed = Task {
-        acceptance_criteria: criteria,
-        ..filed(2, 1, TaskStatus::Done)
-    };
-    let bare = filed(3, 1, TaskStatus::Done);
-    let canceled = filed(4, 1, TaskStatus::Canceled);
+    let same = ["It ships", "Docs match"];
 
     // Act
-    let all = automatic_closure(
-        &milestone,
-        &[confirmed.clone(), bare.clone(), canceled.clone()],
-        false,
-    );
-    let lacking = automatic_closure(&milestone, &[confirmed, unconfirmed, bare.clone()], false);
-    let none_of_its_own = automatic_closure(&open(1, "Ship", "Goal"), &[bare], false);
-    let only_canceled = automatic_closure(&milestone, &[canceled], false);
+    let settlements = [
+        settle(TaskStatus::Done, true, &same, Some(2)),
+        settle(TaskStatus::Done, false, &same, Some(2)),
+        settle(TaskStatus::Canceled, false, &same, Some(2)),
+        settle(TaskStatus::Done, true, &["It ships"], Some(2)),
+        settle(TaskStatus::Done, true, &same, None),
+        settle(TaskStatus::Canceled, false, &same, None),
+    ];
 
     // Assert
-    assert_eq!(all.map(|closure| closure.criteria_confirmed), Some(true));
     assert_eq!(
-        lacking.map(|closure| closure.criteria_confirmed),
-        Some(false)
-    );
-    assert_eq!(
-        none_of_its_own.map(|closure| closure.criteria_confirmed),
-        Some(false)
-    );
-    assert_eq!(
-        only_canceled.map(|closure| closure.criteria_confirmed),
-        Some(false)
+        settlements,
+        [
+            Some(closed_as_done(true)),
+            Some(Settlement::LeaveOpen),
+            Some(Settlement::LeaveOpen),
+            Some(Settlement::LeaveOpen),
+            Some(Settlement::FileCheck),
+            Some(Settlement::FileCheck),
+        ]
     );
 }

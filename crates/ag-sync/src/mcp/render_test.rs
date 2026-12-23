@@ -23,8 +23,9 @@ use super::{
     INTERNAL_FAILURE, NO_SUCH_PROJECT, PROJECT_EXISTS, Unresolved, WORKER_NEEDS_ACCOUNT_TOKEN,
     blocked, canceled, changes, claimed, context, created, created_call, dependencies_edited,
     edited, finished, idea, idea_submitted, kind, links, milestone, milestone_closed,
-    milestone_created, milestone_edited, milestone_moved, milestone_reopened, noted, reach,
-    refusal, released, search, task, task_milestone, unblocked, unresolved, worker_reported,
+    milestone_created, milestone_edited, milestone_moved, milestone_reopened, noted,
+    push_settled_milestone, reach, refusal, released, search, task, task_milestone, unblocked,
+    unresolved, worker_reported,
 };
 use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
@@ -41,7 +42,7 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FiledFrom, FinishedWork,
     GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
-    SearchAnswer, SearchHit, SpikeFinding, WaitRow, WaitRows,
+    SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -2643,7 +2644,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
 fn notes_finishes_and_releases_confirm_what_changed() {
     // Arrange
     let finished_task = FinishedWork {
-        closed_milestone: None,
+        settled: None,
         review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
@@ -3289,7 +3290,7 @@ fn a_finish_or_close_that_confirmed_its_criteria_says_so_and_one_without_says_no
             .collect::<Vec<String>>()
     };
     let work = |task: Task| FinishedWork {
-        closed_milestone: None,
+        settled: None,
         review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
@@ -3363,7 +3364,10 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
         ..oven_milestone()
     };
     let finished_task = |milestone: Option<Milestone>| FinishedWork {
-        closed_milestone: milestone,
+        settled: milestone.map(|milestone| SettledMilestone {
+            check: None,
+            milestone,
+        }),
         review: None,
         dependents: Vec::new(),
         produced: Vec::new(),
@@ -3394,7 +3398,13 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
         0,
     ))));
     let confirmed = finished(&finished_task(Some(closed(MilestoneStatus::Done, true, 2))));
-    let canceled_milestone = canceled(&detail, Some(&closed(MilestoneStatus::Canceled, false, 1)));
+    let canceled_milestone = canceled(
+        &detail,
+        Some(&SettledMilestone {
+            check: None,
+            milestone: closed(MilestoneStatus::Canceled, false, 1),
+        }),
+    );
 
     // Assert
     assert_eq!(
@@ -3410,6 +3420,38 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
     assert!(
         canceled_milestone.contains("\nM3 Oven reliability is closed as canceled: no task"),
         "{canceled_milestone}"
+    );
+}
+
+#[test]
+fn a_finish_or_a_cancel_that_leaves_a_milestone_open_names_its_check_or_who_decides() {
+    // Arrange
+    let settled = |check: Option<u64>| {
+        Some(SettledMilestone {
+            check,
+            milestone: oven_milestone(),
+        })
+    };
+    let mut text = [String::new(), String::new(), String::new()];
+
+    // Act
+    push_settled_milestone(&mut text[0], settled(Some(14)).as_ref());
+    push_settled_milestone(&mut text[1], settled(None).as_ref());
+    push_settled_milestone(&mut text[2], None);
+
+    // Assert
+    assert_eq!(
+        text,
+        [
+            "\nNo other task of M3 Oven reliability is open, so Sync filed #14, its closing \
+             check. M3 stays open until #14 is finished with every one of its criteria met: do \
+             not call close_milestone for it. Claim #14 as any task, or leave it for another \
+             session.",
+            "\nM3 Oven reliability stays open with no open task: its closing check did not \
+             confirm the milestone's criteria, and Sync files no other. Tell your user: \
+             close_milestone decides it, or new tasks under it.",
+            "",
+        ]
     );
 }
 
@@ -3719,7 +3761,7 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
         task: checkpoint.clone(),
     };
     let finished_work = FinishedWork {
-        closed_milestone: None,
+        settled: None,
         review: None,
         dependents: vec![TaskSummary {
             waits_on: Some(vec![21]),
@@ -5235,7 +5277,7 @@ fn the_health_line_reads_how_each_lens_stands_after_the_board() {
 fn a_finished_review_says_what_it_recorded_what_stays_open_and_what_waits_for_the_owner() {
     // Arrange
     let work = |review: ReviewRecord| FinishedWork {
-        closed_milestone: None,
+        settled: None,
         review: Some(review),
         dependents: Vec::new(),
         produced: Vec::new(),

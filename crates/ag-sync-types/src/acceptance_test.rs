@@ -226,3 +226,24 @@ fn a_task_or_bug_needs_criteria_and_a_checkpoint_spike_or_review_does_not() {
     assert_eq!(review, Ok(()));
     assert_eq!(listed, Ok(()));
 }
+
+#[test]
+fn a_closing_check_with_a_gap_is_told_to_file_the_missing_work() {
+    // Act
+    let gap = confirm(Work::ClosingCheck(12), &three(), Some(&[1, 3]));
+    let whole = confirm(Work::ClosingCheck(12), &three(), Some(&[1, 2, 3]));
+
+    // Assert
+    assert_eq!(
+        gap,
+        Err(
+            "#12 is finished only once every acceptance criterion is met: criteria_met lacks 2 \
+             (\"Docs match\"). File the missing work as tasks in its milestone, make this task \
+             depend on them with edit_task_dependencies, and release it: it is ready again once \
+             they close. Do not edit its criteria or cancel it to get past the gap; if the \
+             milestone's criteria are wrong, tell the user."
+                .to_owned()
+        )
+    );
+    assert_eq!(whole, Ok(true));
+}

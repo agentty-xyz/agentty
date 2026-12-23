@@ -148,7 +148,9 @@ subagent needs it at hand.
 [Spikes](@/docs/sync/model.md#sync-model-spikes) says. All three also state the rules of
 a health review, as [Working a Review](@/docs/sync/reviews.md#sync-reviews-work) says:
 `plan_goal` plans none, since Sync files it, and the other two tell its subagent where
-to start reading and what its lens asks.
+to start reading and what its lens asks. `plan_goal` gives each milestone acceptance
+criteria and files no closing task, since Sync files the
+[closing check](@/docs/sync/model.md#sync-model-closing-checks).
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
@@ -326,16 +328,16 @@ end, and to say in the summary what it did not read; a review's box is not raise
 
 ### Milestones, Repositories, and Ideas
 
-| Tool                          | Does                                                                                                      |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `create_milestone`            | Creates an open milestone, last or next to another, with optional criteria and dependencies.              |
-| `edit_milestone`              | Changes an open milestone's title, goal, or criteria.                                                     |
-| `move_milestone`              | Moves an open milestone before or after another. Only when the owner states the order.                    |
-| `edit_milestone_dependencies` | Adds or removes the milestones an open milestone depends on.                                              |
-| `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or `canceled`; Sync closes one whose last task closes. |
-| `reopen_milestone`            | Opens a closed milestone again, such as one Sync closed before a follow-up was filed.                     |
-| `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                               |
-| `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.                        |
+| Tool                          | Does                                                                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_milestone`            | Creates an open milestone, last or next to another, with optional criteria and dependencies.                                                               |
+| `edit_milestone`              | Changes an open milestone's title, goal, or criteria.                                                                                                      |
+| `move_milestone`              | Moves an open milestone before or after another. Only when the owner states the order.                                                                     |
+| `edit_milestone_dependencies` | Adds or removes the milestones an open milestone depends on.                                                                                               |
+| `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or `canceled`, such as one a [closing check](@/docs/sync/model.md#sync-model-closing-checks) left open. |
+| `reopen_milestone`            | Opens a closed milestone again, such as one Sync closed before a follow-up was filed.                                                                      |
+| `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                                                                                |
+| `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.                                                                         |
 
 Every limit the arguments state, such as a title of 200<!--=TITLE_MAX_CHARS-->
 characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in

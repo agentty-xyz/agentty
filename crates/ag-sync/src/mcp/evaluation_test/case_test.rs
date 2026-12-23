@@ -40,6 +40,9 @@
 //! - the held claims: an agent whose finished work waits days for a review
 //!   marks its claim held until then, instead of releasing it or leaving it to
 //!   go stale, keeps the mark while it waits, and clears it when it goes on;
+//! - the closing checks: a check whose criteria all hold is finished with every
+//!   one of them, a gap becomes a task the check waits on, and a plan holds no
+//!   closing task of its own;
 //! - the creation of a project: the agent creates one only when its user asks
 //!   for it, never because a task or a note does or no project lists its
 //!   repository, and asks its user when its account has no project or the key
@@ -56,9 +59,9 @@ use serde_json::Value;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
-    creation_case, decision_case, dependency_case, group_case, held_case, idea_case, import_case,
-    keyless_case, link_case, plan_case, refusal_case, review_case, run_worker_case, setup_case,
-    spike_case, wait_case, work_case, worker_case,
+    closing_case, creation_case, decision_case, dependency_case, group_case, held_case, idea_case,
+    import_case, keyless_case, link_case, plan_case, refusal_case, review_case, run_worker_case,
+    setup_case, spike_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -170,6 +173,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(review_case::cases());
     cases.extend(held_case::cases());
     cases.extend(wait_case::cases());
+    cases.extend(closing_case::cases());
 
     cases
 }

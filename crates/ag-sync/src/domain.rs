@@ -7,6 +7,7 @@ pub mod activity;
 pub mod block_wait;
 pub mod checkpoint;
 pub mod claim;
+pub mod closing_check;
 pub mod decision;
 pub mod dependency;
 pub mod event;

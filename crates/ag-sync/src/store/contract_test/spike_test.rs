@@ -672,10 +672,13 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
         "{stranger:?}"
     );
     assert_eq!(
-        ahead.milestone, None,
+        ahead.settled, None,
         "the follow-up filed while it was held keeps its milestone open"
     );
-    let closed = last.milestone.expect("the lone spike closes its milestone");
+    let closed = last
+        .settled
+        .expect("the lone spike closes its milestone")
+        .milestone;
     assert_eq!(closed.number, 2);
     assert_eq!(closed.status, MilestoneStatus::Done);
     assert_eq!(
@@ -856,7 +859,9 @@ pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_f
             .collect()
     };
     assert_eq!(
-        closed_milestone.milestone.map(|milestone| milestone.number),
+        closed_milestone
+            .settled
+            .map(|settled| settled.milestone.number),
         Some(2),
         "the spike of the second milestone closed it"
     );

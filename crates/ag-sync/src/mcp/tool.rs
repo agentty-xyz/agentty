@@ -1454,6 +1454,7 @@ pub(crate) fn tools(model: &str) -> Vec<Tool> {
     tools.extend(following_tools());
     tools.extend(planning_tools(model));
     tools.extend(correcting_tools());
+    tools.extend(moving_tools());
 
     let mut tools: Vec<Tool> = tools.into_iter().map(with_project_arguments).collect();
     tools.extend(account_tools());
@@ -1721,9 +1722,13 @@ fn holding_tools() -> Vec<Tool> {
              `Automatically noted:` and says that the pull request merged, settle the reason it \
              gives, check the criteria, then finish the task. Without either, finish it yourself \
              after the merge, or, when the merge is left to a person, once the pull request's \
-             checks are green. When the finished task is the last open one of its milestone, Sync \
-             closes the milestone by itself, as done, and the answer says so: do not call \
-             close_milestone for it.",
+             checks are green. When the finished task is the last open task of its milestone, the \
+             answer says what Sync did: it closed a milestone without criteria as done, or filed \
+             a closing check for one with criteria; do not call close_milestone for either. A \
+             closing check is a task with the milestone's criteria: compare each with what \
+             landed, and finish it with criteria_met, which closes the milestone. For a gap, file \
+             the missing tasks in the milestone, make the check depend on them with \
+             edit_task_dependencies, and release it; do not edit its criteria or cancel it.",
             schema_for_type::<FinishArguments>(),
         ),
         writing(
@@ -1801,9 +1806,11 @@ fn planning_tools(model: &str) -> Vec<Tool> {
             CLOSE_MILESTONE,
             "Close an open milestone as done when its goal is achieved, or as canceled when it is \
              abandoned. Its tasks stay as they are. A milestone with acceptance criteria is \
-             closed as done only with criteria_met naming every one of them. Sync closes a \
-             milestone by itself when its last open task is finished or canceled, so call this \
-             for any other close, such as a milestone that has no task.",
+             closed as done only with criteria_met naming every one of them. When its last open \
+             task closes, Sync closes a milestone without criteria by itself and files a closing \
+             check for one with criteria, whose finish closes it: call this for any other close, \
+             such as a milestone that has no task, or one its closing check left open once your \
+             user decides.",
             schema_for_type::<CloseMilestoneArguments>(),
         ),
         writing(
@@ -1839,8 +1846,7 @@ fn planning_tools(model: &str) -> Vec<Tool> {
 }
 
 /// Returns the tools that correct what a task records: where it is filed,
-/// where its work is done, its links, dependencies, texts, kind, and
-/// whether it can move.
+/// where its work is done, its links, dependencies, texts, and kind.
 fn correcting_tools() -> Vec<Tool> {
     vec![
         writing(
@@ -1895,6 +1901,13 @@ fn correcting_tools() -> Vec<Tool> {
              Works on an open task, with or without a claim.",
             schema_for_type::<EditKindArguments>(),
         ),
+    ]
+}
+
+/// Returns the tools that change whether a task can move: its block, its
+/// person's answer, and its cancellation.
+fn moving_tools() -> Vec<Tool> {
+    vec![
         writing(
             BLOCK_TASK,
             "Block an open task that cannot move until something outside Sync happens, such as a \
@@ -1937,8 +1950,9 @@ fn correcting_tools() -> Vec<Tool> {
              with a broken dependency. Cancel only work that will not be done: finish_task for \
              work that is done, release_task to stop without abandoning it. Ends the claim and \
              clears the block. Works with or without a claim. When it is the last open task of \
-             its milestone, Sync closes the milestone by itself, as done if any of its tasks is \
-             done and otherwise as canceled, and the answer says so.",
+             its milestone, the answer says what Sync did with the milestone: it closed it, as \
+             canceled when no task of it is done, or filed a closing check for its criteria. Do \
+             not cancel a closing check to get past a gap: the milestone then stays open.",
             schema_for_type::<CancelArguments>(),
         ),
     ]

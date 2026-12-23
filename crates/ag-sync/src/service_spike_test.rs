@@ -373,7 +373,7 @@ async fn a_spike_is_finished_with_its_outcome_and_findings_after_its_follow_ups(
         [2]
     );
     assert_eq!(
-        finished.closed_milestone, None,
+        finished.settled, None,
         "the follow-up it filed keeps the milestone open"
     );
     assert_eq!(

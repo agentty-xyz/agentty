@@ -496,25 +496,52 @@ pub struct AutomaticClosure {
     /// The event that records the closure: `milestone_done` or
     /// `milestone_canceled`, as [`closure`] names it for `status`.
     pub kind: EventKind,
-    /// `done` when any of its tasks is done, `canceled` when all were
-    /// canceled.
+    /// `canceled` when all of its tasks were canceled, `done` otherwise.
     pub status: MilestoneStatus,
 }
 
-/// Returns how `milestone` closes by itself once `tasks`, every task of the
-/// project as it stands after a task closed, leave none of its own open:
-/// `done` if any of them is done, `canceled` if all were canceled. A milestone
-/// that is closed already, has no task, or still has an open one closes by
-/// itself never, and neither does one that is the home of an enabled review
-/// schedule (`scheduled`), which keeps taking review tasks.
+impl AutomaticClosure {
+    /// Returns the closure as done, its criteria confirmed or not.
+    fn done(criteria_confirmed: bool) -> Self {
+        Self {
+            criteria_confirmed,
+            kind: EventKind::MilestoneDone,
+            status: MilestoneStatus::Done,
+        }
+    }
+}
+
+/// What Sync does by itself with a milestone that a closing task leaves
+/// without an open one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Settlement {
+    /// It closes the milestone.
+    Close(AutomaticClosure),
+    /// It files a [`closing_check`](crate::domain::closing_check) and keeps
+    /// the milestone open.
+    FileCheck,
+    /// It keeps the milestone open and files nothing: the owner decides.
+    LeaveOpen,
+}
+
+/// Returns what becomes of `milestone` once `tasks`, every task of the
+/// project as it stands after a task closed, leave none of its own open.
+/// `check` is the number of the task that closed when it is a closing check.
+/// A milestone that is closed already, has no task, or still has an open one
+/// has nothing to settle, and neither does one that is the home of an enabled
+/// review schedule (`scheduled`), which keeps taking review tasks.
 ///
-/// A done milestone counts its criteria as confirmed when it has some and
-/// each of its done tasks that has criteria of its own confirmed them.
+/// A milestone whose tasks were all canceled closes as canceled, and one
+/// without criteria as done. For one with criteria, its closing check
+/// decides: it closes as done only when the check is done, confirmed its
+/// criteria, and holds the milestone's, and stays open otherwise. Any other
+/// task that closes last gets the milestone a closing check.
 pub fn automatic_closure(
     milestone: &Milestone,
     tasks: &[Task],
+    check: Option<u64>,
     scheduled: bool,
-) -> Option<AutomaticClosure> {
+) -> Option<Settlement> {
     if scheduled || !milestone.is_open() {
         return None;
     }
@@ -525,21 +552,30 @@ pub fn automatic_closure(
     if own.is_empty() || own.iter().any(|task| task.status == TaskStatus::Open) {
         return None;
     }
-    let mut finished = own.iter().filter(|task| task.status == TaskStatus::Done);
-    let done = finished.clone().next().is_some();
-    let (status, kind) = if done {
-        (MilestoneStatus::Done, EventKind::MilestoneDone)
-    } else {
-        (MilestoneStatus::Canceled, EventKind::MilestoneCanceled)
+    if own.iter().all(|task| task.status == TaskStatus::Canceled) {
+        return Some(Settlement::Close(AutomaticClosure {
+            criteria_confirmed: false,
+            kind: EventKind::MilestoneCanceled,
+            status: MilestoneStatus::Canceled,
+        }));
+    }
+    if milestone.acceptance_criteria.is_empty() {
+        return Some(Settlement::Close(AutomaticClosure::done(false)));
+    }
+    let Some(check) = check else {
+        return Some(Settlement::FileCheck);
     };
-    let criteria_confirmed = done
-        && !milestone.acceptance_criteria.is_empty()
-        && finished.all(|task| task.acceptance_criteria.is_empty() || task.criteria_confirmed);
+    let confirmed = own.iter().any(|task| {
+        task.number == check
+            && task.status == TaskStatus::Done
+            && task.criteria_confirmed
+            && task.acceptance_criteria == milestone.acceptance_criteria
+    });
 
-    Some(AutomaticClosure {
-        criteria_confirmed,
-        kind,
-        status,
+    Some(if confirmed {
+        Settlement::Close(AutomaticClosure::done(true))
+    } else {
+        Settlement::LeaveOpen
     })
 }
 

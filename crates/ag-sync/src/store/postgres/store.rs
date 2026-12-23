@@ -44,7 +44,7 @@ use crate::domain::notice::{
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{
-    self, Applied, ClosedPullRequest, LinkedTask, Outcome as PullRequestOutcome,
+    Applied, ClosedPullRequest, LinkedTask, Outcome as PullRequestOutcome,
 };
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
@@ -2394,7 +2394,7 @@ impl Store for PostgresStore {
             }
             None => None,
         };
-        let confirmed = finish.confirms(&task)?;
+        let confirmed = finish.confirms(&task, ledger.is_closing_check(number).await?)?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             let links = ledger.links(number).await?;
             link::check_result(&links, finish.result_url.as_deref())?;
@@ -2458,13 +2458,13 @@ impl Store for PostgresStore {
                 )
                 .await?;
         }
-        let milestone = ledger
-            .close_emptied_milestone(number, (actor, session), at_ms)
+        let settled = ledger
+            .settle_emptied_milestone(number, project.project.owner, (actor, session), at_ms)
             .await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(ClosedTask { entry, milestone })
+        Ok(ClosedTask { entry, settled })
     }
 
     async fn linked_tasks(
@@ -2513,7 +2513,7 @@ impl Store for PostgresStore {
         let links = ledger.links(number).await?;
         let outcome = pull_request.decide(&task, &links, &ledger.notes(number).await?);
         let owner = project.project.owner;
-        let actor = pull_request::actor(hold, owner, ledger.creator_login(owner).await?);
+        let actor = ledger.holder_or_owner(hold, owner).await?;
         let (applied, kind, body) = match outcome {
             PullRequestOutcome::Nothing => return Ok(Applied::Unchanged),
             PullRequestOutcome::Note(body) => (Applied::Noted, EventKind::NoteAdded, body),
@@ -2531,7 +2531,7 @@ impl Store for PostgresStore {
             .await?;
         if applied == Applied::Finished {
             ledger
-                .close_emptied_milestone(number, (&actor, None), at_ms)
+                .settle_emptied_milestone(number, owner, (&actor, None), at_ms)
                 .await?;
         }
         ledger.commit().await?;
@@ -2618,13 +2618,18 @@ impl Store for PostgresStore {
                 at_ms,
             )
             .await?;
-        let milestone = ledger
-            .close_emptied_milestone(number, (actor, cancellation.session.clone()), at_ms)
+        let settled = ledger
+            .settle_emptied_milestone(
+                number,
+                project.project.owner,
+                (actor, cancellation.session.clone()),
+                at_ms,
+            )
             .await?;
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(ClosedTask { entry, milestone })
+        Ok(ClosedTask { entry, settled })
     }
 
     async fn start_work(
