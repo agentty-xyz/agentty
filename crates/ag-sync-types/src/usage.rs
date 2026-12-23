@@ -236,7 +236,7 @@ pub fn check_as_of(
     if let Some(earlier_ms) = earlier_ms.filter(|earlier_ms| as_of_ms < *earlier_ms) {
         return Err(format!(
             "as_of_ms must not be before {earlier_ms}, the as_of_ms of the report this source \
-             already has"
+             already has; that report stays, so send only newer figures"
         ));
     }
 

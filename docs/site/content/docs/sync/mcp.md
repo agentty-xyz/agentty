@@ -189,13 +189,13 @@ session works the tasks one at a time.
 
 <a id="sync-mcp-tools"></a>
 
-A tool that only reads is marked read-only, and none is marked destructive: every change
-to a project is an event appended to its log. A tool answers in Markdown text for the
-agent, and a refusal comes back as a tool error that names the field or rule and what to
-do next, so an agent can correct the call and repeat it. `project` and
-`working_repository` are optional arguments of every tool but `report_worker` and
-`create_project`, which work on the caller's account and no project, and are not
-repeated below.
+A tool that only reads is marked read-only. Only `report_usage` is marked destructive: a
+report it replaces or removes is gone, while every other change to a project is an event
+appended to its log. A tool answers in Markdown text for the agent, and a refusal comes
+back as a tool error that names the field or rule and what to do next, so an agent can
+correct the call and repeat it. `project` and `working_repository` are optional
+arguments of every tool but `report_worker` and `create_project`, which work on the
+caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
@@ -203,7 +203,7 @@ repeated below.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
 | `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                        |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                 |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.            |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                             |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                       |
@@ -408,6 +408,94 @@ characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in
 | `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it or the old claims to settle first, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
 `report_worker` works on every address.
+
+### Reporting Usage
+
+<a id="sync-mcp-usage"></a>
+
+| Tool           | Does                                                                                                                                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `report_usage` | Takes what one run used on a task so far, from a program that counted it, and answers the figures before and after and the task's totals. `remove=true` withdraws a report. |
+
+The fields, their limits, and how reports add up are in
+[Usage](@/docs/sync/model.md#sync-model-usage). The tool needs membership of the project
+and no `claim_id`, and takes a report of an open, done, or canceled task.
+
+- The answer says `new source` or `replaced an earlier report`, then the figures of that
+  source before and now, then the task's totals.
+- `remove=true` takes only `number`, `source`, and `reporter`. It withdraws the caller's
+  own report of the source, whose figures then read "not reported" again. The project's
+  owner may give another account's login as `reporter`, as `get_task` shows it, to
+  withdraw that account's report; anyone else is refused. Removing a report that is not
+  there changes nothing.
+- `get_task` shows each total with the number of sources behind it and their basis, and
+  names the figures that nobody reported. It also lists the
+  10<!--=USAGE_SOURCES_SHOWN--> sources that reported last, each with its reporter's
+  login, and counts the rest.
+
+#### From a Script
+
+A script on a member's machine needs no agent and no MCP library: one HTTP request is
+one call. The `Accept` header must name both types, or the server refuses the request.
+
+```bash
+answer=$(
+  curl --silent --show-error --fail-with-body http://127.0.0.1:8788/mcp/acme \
+    --header "Authorization: Bearer $AGENTTY_SYNC_TOKEN" \
+    --header "Content-Type: application/json" \
+    --header "Accept: application/json, text/event-stream" \
+    --data '{
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "tools/call",
+      "params": {
+        "name": "report_usage",
+        "arguments": {
+          "number": 12,
+          "source": "build-1",
+          "input_tokens": 10000,
+          "cached_input_tokens": 9000,
+          "output_tokens": 800,
+          "label": "build",
+          "basis": "measured"
+        }
+      }
+    }'
+) || {
+  printf '%s\n' "$answer" >&2
+  exit 1
+}
+
+jq --raw-output '.result.content[0].text // .error.message' <<<"$answer"
+jq --exit-status '.result and (.result.isError | not)' <<<"$answer" >/dev/null
+```
+
+The last line decides whether the report was taken: a refusal, such as a task that does
+not exist, comes back with the HTTP status `200` and `"isError": true`.
+
+A member's [token](@/docs/sync/administration.md#sync-admin-tokens) can do all of the
+project's work, not only report usage: it can claim, edit, finish, and cancel any task.
+Keep it on the member's own machine, and never put it in CI or anywhere others can read
+it.
+
+#### Records That Split Tokens
+
+Programs keep token counts in different ways, and Sync takes one: `input_tokens` holds
+the cached part, and `output_tokens` holds the reasoning. Read how your own records
+count before you send them. Each row is one way, with what to report for it:
+
+| The records keep                           | For example                             | Report                                                                     |
+| ------------------------------------------ | --------------------------------------- | -------------------------------------------------------------------------- |
+| Cached input inside the input              | input 10,000, of which cached 9,000     | `input_tokens` 10000, `cached_input_tokens` 9000                           |
+| Cached input beside the input              | input 1,000, read from the cache 9,000  | `input_tokens` 10000, `cached_input_tokens` 9000                           |
+| Input written to a cache, beside the input | input 1,000, written to the cache 4,000 | `input_tokens` 5000; the written part was not served from the cache        |
+| Reasoning inside the output                | output 800, of which reasoning 500      | `output_tokens` 800                                                        |
+| Reasoning beside the output                | output 300, reasoning 500               | `output_tokens` 800                                                        |
+| Tool tokens apart                          | input 10,000, tool results read 200     | `input_tokens` 10200; tool calls the model wrote belong to `output_tokens` |
+
+Leave out a figure the records do not hold, or that they do not let you work out. Do not
+send 0 for it: a 0 says that none was used. When you had to guess any figure, set
+`basis` to `estimated`.
 
 ### Creating a Project
 

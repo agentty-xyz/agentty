@@ -590,12 +590,12 @@ An event that arrives twice changes nothing the second time.
 
 <a id="sync-model-usage"></a>
 
-These are the shared rules for usage; no tool reports it.
-
 Usage is what the work on a task took: tokens, working time, processor time, and memory.
 Sync measures none of it and checks no figure against anything else. Any program that
 counted some of it may report what it has, and every member of the project sees each
-report with the account that sent it. A report is always optional.
+report with the account that sent it. A report is always optional. A program sends it
+with the `report_usage` tool, as [Reporting Usage](@/docs/sync/mcp.md#sync-mcp-usage)
+shows, and `get_task` shows a task's totals.
 
 A figure that nobody reported is unknown. It is never 0, and no answer shows it as 0. A
 reported 0 is a figure like any other.

@@ -165,6 +165,10 @@ fn every_tool() -> Vec<(&'static str, Value)> {
         ),
         ("release_task", json!({ "number": 1, "claim_id": "clm_x" })),
         (
+            "report_usage",
+            json!({ "number": 1, "source": "run-1", "input_tokens": 5 }),
+        ),
+        (
             "request_review",
             json!({ "lens": "security", "reason": "A new crate" }),
         ),
@@ -274,6 +278,11 @@ fn task_steps() -> Vec<(&'static str, Value, &'static str)> {
             "release_task",
             json!({ "number": 2, "claim_id": "CLAIM_2" }),
             "#2",
+        ),
+        (
+            "report_usage",
+            json!({ "number": 1, "source": "run-1", "input_tokens": 5 }),
+            "Usage of #1, source run-1 by octocat: new source.",
         ),
         (
             "request_review",

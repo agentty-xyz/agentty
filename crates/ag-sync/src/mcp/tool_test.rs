@@ -30,6 +30,7 @@ fn the_tools_follow_the_workflow_order() {
             "add_note",
             "finish_task",
             "release_task",
+            "report_usage",
             "request_review",
             "list_changes",
             "create_milestone",
@@ -242,7 +243,7 @@ fn the_text_arguments_say_that_the_text_is_concise_markdown_read_on_the_web() {
 }
 
 #[test]
-fn reading_tools_are_read_only_and_writing_tools_never_destroy() {
+fn reading_tools_are_read_only_and_only_a_usage_report_can_destroy() {
     // Arrange
     let tools = tools(DEFAULT_PLANNER_MODEL);
 
@@ -275,7 +276,7 @@ fn reading_tools_are_read_only_and_writing_tools_never_destroy() {
         assert_eq!(read_only, Some(reads), "{name}");
         assert_eq!(
             destructive,
-            if reads { None } else { Some(false) },
+            (!reads).then_some(name == "report_usage"),
             "{name}"
         );
         assert_eq!(open_world, Some(false), "{name}");
@@ -324,6 +325,7 @@ fn schemas_require_what_each_tool_needs() {
             ("add_note", json!(["claim_id", "note", "number"])),
             ("finish_task", json!(["claim_id", "number", "summary"])),
             ("release_task", json!(["claim_id", "number"])),
+            ("report_usage", json!(["number", "source"])),
             ("request_review", json!(["lens", "reason"])),
             ("list_changes", json!([])),
             ("create_milestone", json!(["title"])),
@@ -363,7 +365,7 @@ fn schemas_require_what_each_tool_needs() {
             ("create_project", json!(["key", "name"])),
         ]
     );
-    let close = Value::Object((*tools[16].input_schema).clone());
+    let close = Value::Object((*tools[17].input_schema).clone());
     assert!(
         close.to_string().contains("\"done\"") && close.to_string().contains("\"canceled\""),
         "{close}"
@@ -498,7 +500,7 @@ fn every_tool_takes_another_project_by_its_key() {
         .collect();
 
     // Assert
-    assert_eq!(projects.len(), 31);
+    assert_eq!(projects.len(), 32);
     for (tool, project) in tools.iter().zip(projects) {
         let project = project.cloned().unwrap_or_default();
         assert_eq!(project["type"], json!("string"), "{}", tool.name);
@@ -545,7 +547,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
         .collect();
 
     // Assert
-    assert_eq!(working.len(), 31);
+    assert_eq!(working.len(), 32);
     for (tool, argument) in working {
         let argument = argument.unwrap_or_default();
         assert_eq!(argument["type"], json!("string"), "{tool}");

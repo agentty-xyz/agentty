@@ -23,9 +23,10 @@ use super::tool::{
     EditLinksArguments, EditMilestoneArguments, EditMilestoneDependenciesArguments,
     EditRepositoriesArguments, FinishArguments, GetIdeaArguments, HumanInputArgument, KindArgument,
     LinkArgument, MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument,
-    RecordInputArguments, ReleaseArguments, ReportWorkerArguments, RequestReviewArguments,
-    ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments, SetRepositoryArguments,
-    SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments, UnblockArguments,
+    RecordInputArguments, ReleaseArguments, ReportUsageArguments, ReportWorkerArguments,
+    RequestReviewArguments, ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments,
+    SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
+    UnblockArguments, UsageRequest,
 };
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
@@ -212,6 +213,12 @@ impl SyncMcp {
             tool::RELEASE_TASK => {
                 self.with(caller, name, arguments, |on, arguments| async move {
                     self.release_task(&on, arguments).await
+                })
+                .await
+            }
+            tool::REPORT_USAGE => {
+                self.with(caller, name, arguments, |on, arguments| async move {
+                    self.report_usage(&on, arguments).await
                 })
                 .await
             }
@@ -678,6 +685,36 @@ impl SyncMcp {
         let detail = self.service.task(&caller.project, arguments.number).await;
 
         self.reply(detail.map(|detail| render::task(&detail.value, detail.read_at_ms)))
+    }
+
+    async fn report_usage(&self, caller: &On, arguments: ReportUsageArguments) -> Reply {
+        let number = arguments.number;
+        let request = match arguments.request() {
+            Ok(request) => request,
+            Err(refusal) => return self.reply(Err(refusal.into())),
+        };
+        let answered = match request {
+            UsageRequest::Report(report) => self
+                .service
+                .report_usage(&caller.project, &caller.account, number, report)
+                .await
+                .map(|change| render::usage_reported(number, &change)),
+            UsageRequest::Remove { reporter, source } => {
+                let reporter = reporter.as_deref().unwrap_or(&caller.account.github_login);
+
+                self.service
+                    .remove_usage(
+                        &caller.project,
+                        &caller.account,
+                        number,
+                        (reporter, &source),
+                    )
+                    .await
+                    .map(|change| render::usage_removed(number, &change))
+            }
+        };
+
+        self.reply(answered)
     }
 
     async fn create_task(&self, caller: &On, arguments: CreateArguments) -> Reply {

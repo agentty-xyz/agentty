@@ -336,7 +336,7 @@ fn a_report_older_than_the_earlier_one_is_refused() {
         before,
         Err(
             "as_of_ms must not be before 1797811199000, the as_of_ms of the report this source \
-             already has"
+             already has; that report stays, so send only newer figures"
                 .to_owned()
         )
     );

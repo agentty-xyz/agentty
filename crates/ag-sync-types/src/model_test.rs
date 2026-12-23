@@ -807,6 +807,7 @@ fn task_detail_has_stable_json() -> TestResult {
         more_dependents: 7,
         more_follow_ups: 2,
         task: done_task(),
+        usage: None,
     };
 
     // Act

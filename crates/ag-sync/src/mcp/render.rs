@@ -22,6 +22,7 @@ use ag_sync_types::person_input::{Findings, Steps};
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
+use ag_sync_types::usage::{SourceUsage, Total, Totals, UsageReport};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 use ag_sync_types::{block, calendar, time_box};
 
@@ -38,10 +39,11 @@ use crate::domain::started::StartedMilestones;
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
 use crate::domain::time_box::Passed;
+use crate::domain::usage::UsageChange;
 use crate::service::{
     Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
     MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, SettledMilestone,
-    WaitRow, WaitRows,
+    USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -1019,6 +1021,10 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
     review_lines(&mut text, task, read_at_ms);
     link_lines(&mut text, task.links.as_deref().unwrap_or_default());
     outcome(&mut text, task);
+    if let Some(sources) = &detail.usage {
+        usage_total_lines(&mut text, sources);
+        usage_source_lines(&mut text, sources);
+    }
     human_input_lines(
         &mut text,
         task.human_input.as_ref(),
@@ -1038,6 +1044,198 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
     }
 
     text.trim_end().to_owned()
+}
+
+/// How an answer states a figure, or a whole report, that nobody sent: it is
+/// unknown, which is never 0.
+const NOT_REPORTED: &str = "not reported";
+
+/// Returns the answer of `report_usage` to a report of task `number`: whether
+/// its source is new, the source's figures before and now, and the task's
+/// totals.
+pub(crate) fn usage_reported(number: u64, change: &UsageChange) -> String {
+    let what = if change.earlier.is_some() {
+        "replaced an earlier report"
+    } else {
+        "new source"
+    };
+    let source = change.stored.as_ref().map_or_default(|stored| {
+        format!(
+            " {} by {}",
+            stored.report.source, stored.reporter.github_login
+        )
+    });
+
+    usage_change(
+        format!("Usage of #{number}, source{source}: {what}."),
+        change,
+    )
+}
+
+/// Returns the answer of `report_usage` to the removal of a report on task
+/// `number`: whether there was one, its figures before, and the task's totals.
+/// It never repeats the names of a report that is not there, since nothing
+/// checked them.
+pub(crate) fn usage_removed(number: u64, change: &UsageChange) -> String {
+    let Some(earlier) = &change.earlier else {
+        let mut text = format!(
+            "#{number} has no report of that source by that reporter, so nothing was removed.\n"
+        );
+        usage_total_lines(&mut text, &change.sources);
+
+        return text.trim_end().to_owned();
+    };
+
+    usage_change(
+        format!(
+            "Usage of #{number}, source {} by {}: removed the report.",
+            earlier.report.source, earlier.reporter.github_login
+        ),
+        change,
+    )
+}
+
+/// Returns `heading` with the figures of the changed source before and now and
+/// the task's totals, each on lines of their own.
+fn usage_change(heading: String, change: &UsageChange) -> String {
+    let mut text = heading;
+    let report = |usage: Option<&SourceUsage>| {
+        usage.map_or_else(
+            || NOT_REPORTED.to_owned(),
+            |usage| report_text(&usage.report),
+        )
+    };
+    let _ = writeln!(
+        text,
+        "\nBefore: {}\nNow: {}",
+        report(change.earlier.as_ref()),
+        report(change.stored.as_ref())
+    );
+    usage_total_lines(&mut text, &change.sources);
+
+    text.trim_end().to_owned()
+}
+
+/// Appends what `sources`, every report of a task, add up to: one line per
+/// figure that some source reported, with how many did and on what basis, and
+/// one line that names the figures nobody reported.
+fn usage_total_lines(text: &mut String, sources: &[SourceUsage]) {
+    if sources.is_empty() {
+        let _ = writeln!(text, "Task usage: {NOT_REPORTED}");
+        return;
+    }
+    let totals = Totals::of(sources);
+    text.push_str("Task usage, added up over the sources that reported it, so at least:\n");
+    let mut unknown = Vec::new();
+    for (name, total) in [
+        ("input_tokens", totals.input_tokens),
+        ("cached_input_tokens", totals.cached_input_tokens),
+        ("output_tokens", totals.output_tokens),
+        ("active_seconds", totals.active_seconds),
+        ("cpu_seconds", totals.cpu_seconds),
+        ("memory_gb_seconds", totals.memory_gb_seconds),
+    ] {
+        match total {
+            Some(total) => {
+                let _ = writeln!(text, "- {name}: {}", total_text(total));
+            }
+            None => unknown.push(name),
+        }
+    }
+    if !unknown.is_empty() {
+        let _ = writeln!(text, "- {NOT_REPORTED}: {}", unknown.join(", "));
+    }
+}
+
+/// Returns `total` with how many sources it covers and how many of them state
+/// each basis, as in `1200 from 3 sources (2 measured, 1 estimated)`.
+fn total_text(total: Total) -> String {
+    let measured = total.sources - total.estimated - total.unstated;
+    let bases: Vec<String> = [
+        (measured, "measured"),
+        (total.estimated, "estimated"),
+        (total.unstated, "basis not stated"),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, basis)| format!("{count} {basis}"))
+    .collect();
+
+    format!(
+        "{} from {} source{} ({})",
+        total.sum,
+        total.sources,
+        if total.sources == 1 { "" } else { "s" },
+        bases.join(", ")
+    )
+}
+
+/// Appends the sources of a task's usage, if it has any, each with its
+/// reporter, which the removal of a report names: the [`USAGE_SOURCES_SHOWN`]
+/// that reported last, the latest first, and how many are left out.
+fn usage_source_lines(text: &mut String, sources: &[SourceUsage]) {
+    if sources.is_empty() {
+        return;
+    }
+    let mut latest: Vec<&SourceUsage> = sources.iter().collect();
+    latest.sort_by_key(|usage| std::cmp::Reverse(usage.reported_at_ms));
+    let _ = writeln!(
+        text,
+        "Usage sources, latest report first ({}):",
+        sources.len()
+    );
+    for usage in latest.iter().take(USAGE_SOURCES_SHOWN) {
+        let _ = writeln!(
+            text,
+            "- {} by {}, reported {}: {}",
+            usage.report.source,
+            usage.reporter.github_login,
+            rfc3339(usage.reported_at_ms),
+            report_text(&usage.report)
+        );
+    }
+    let left_out = sources.len().saturating_sub(USAGE_SOURCES_SHOWN);
+    if left_out > 0 {
+        let _ = writeln!(text, "and {left_out} more");
+    }
+}
+
+/// Returns the figures of `report`, the names of those it leaves out, and what
+/// else it states, on one line.
+fn report_text(report: &UsageReport) -> String {
+    let figures = &report.figures;
+    let mut stated = Vec::new();
+    let mut unknown = Vec::new();
+    for (name, figure) in [
+        ("input_tokens", figures.input_tokens),
+        ("cached_input_tokens", figures.cached_input_tokens),
+        ("output_tokens", figures.output_tokens),
+        ("active_seconds", figures.active_seconds),
+        ("cpu_seconds", figures.cpu_seconds),
+        ("memory_gb_seconds", figures.memory_gb_seconds),
+    ] {
+        match figure {
+            Some(figure) => stated.push(format!("{name} {figure}")),
+            None => unknown.push(name),
+        }
+    }
+    let mut parts = vec![stated.join(", ")];
+    if !unknown.is_empty() {
+        parts.push(format!("{NOT_REPORTED}: {}", unknown.join(", ")));
+    }
+    parts.extend(
+        [
+            ("label", report.label.clone()),
+            ("model", report.model.clone()),
+            ("measured by", report.measured_by.clone()),
+            ("basis", report.basis.map(|basis| basis.as_str().to_owned())),
+            ("as of", report.as_of_ms.map(rfc3339)),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| format!("{name} {value}"))),
+    );
+
+    parts.join("; ")
 }
 
 /// Appends the task a task follows up and the tasks that follow it up, if
@@ -2361,7 +2559,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         ),
         Refusal::ProjectExists => PROJECT_EXISTS.to_owned(),
         Refusal::NotOwner => "Only the project's owner manages its invitations, its members, and \
-                              its repositories."
+                              its repositories, and removes another account's usage report."
             .to_owned(),
         Refusal::AlwaysAsks(message) => message.clone(),
         Refusal::AlreadyMember => "That account is a member of the project already.".to_owned(),

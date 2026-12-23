@@ -63,6 +63,9 @@
 //! - the started milestones: an agent whose claim starts one more milestone
 //!   keeps the task it claimed, moves no milestone, and reports the started
 //!   ones that are still open;
+//! - the usage of a task: an agent handed a program's counts reports the run's
+//!   totals so far, also after the task is done, and leaves out what nobody
+//!   counted;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -75,7 +78,7 @@ use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, ending_case, group_case,
     held_case, idea_case, import_case, keyless_case, link_case, person_step_case, plan_case,
     refusal_case, release_case, review_case, run_worker_case, settle_case, setup_case, spike_case,
-    started_case, unfinished_case, wait_case, work_case, worker_case,
+    started_case, unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -194,6 +197,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(release_case::cases());
     cases.extend(settle_case::cases());
     cases.extend(ending_case::cases());
+    cases.extend(usage_case::cases());
 
     cases
 }
