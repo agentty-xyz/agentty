@@ -48,7 +48,7 @@ use crate::body::{
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::block_wait::{self, KnownLogin, Named};
-use crate::domain::claim::{self, ClaimRequest, Note};
+use crate::domain::claim::{self, ClaimRequest, HeldChange, Note};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
@@ -62,9 +62,7 @@ use crate::domain::related::{self, Related};
 use crate::domain::review::{Requested, Requester, Standing};
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
-use crate::domain::task::{
-    self, Cancellation, Draft, Finish, Hold, Staleness, TaskEntry, clean_link,
-};
+use crate::domain::task::{self, Cancellation, Draft, Finish, Staleness, TaskEntry, clean_link};
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
 use crate::domain::work::{self, Work};
@@ -394,6 +392,8 @@ pub struct GrantedClaim {
 /// A note added to a task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoteAdded {
+    /// What the note did to the time its claim is marked held until.
+    pub held: HeldChange,
     /// The time box the note found passed, which it recorded.
     pub passed: Option<Passed>,
     /// The `seq` of the note's event.
@@ -4130,14 +4130,17 @@ impl SyncService {
         Ok(GrantedClaim {
             claim_id,
             passed: claimed.passed,
-            replaced: claimed.replaced.as_ref().map(Hold::to_api),
+            replaced: claimed.replaced.as_ref().map(|hold| hold.to_api(staleness)),
             task: claimed.entry.to_summary(staleness),
             waits_on: unmet_dependencies(detail.dependencies),
         })
     }
 
-    /// Adds `note` to task `number` with the claim `claim_id`, and returns
-    /// the event's `seq` and the time box the note found passed.
+    /// Adds a note to task `number` with the claim `claim_id`, and returns the
+    /// event's `seq`, what the note did to the claim's mark, and the time box
+    /// it found passed. `note` is its text and, when the note changes until
+    /// when the claim is held on purpose, that time, as
+    /// [`Note::with_held_until`] reads it.
     ///
     /// # Errors
     ///
@@ -4149,22 +4152,18 @@ impl SyncService {
         caller: &Account,
         number: u64,
         claim_id: &str,
-        note: &str,
+        (note, held_until): (&str, Option<&str>),
     ) -> Result<NoteAdded, SyncError> {
-        let note = text::text("note", note, 1, NOTE_MAX_CHARS)?;
+        let now_ms = self.clock.now_ms();
+        let note = Note::with_held_until(note, held_until, now_ms)?;
+        let held = note.held;
         let noted = self
             .store
-            .add_note(
-                project,
-                number,
-                claim_proof(claim_id),
-                caller,
-                Note::new(note),
-                self.clock.now_ms(),
-            )
+            .add_note(project, number, claim_proof(claim_id), caller, note, now_ms)
             .await?;
 
         Ok(NoteAdded {
+            held,
             passed: noted.passed,
             seq: noted.seq,
         })
@@ -4486,7 +4485,7 @@ impl SyncService {
                 .follows_up
                 .as_ref()
                 .map(|entry| entry.to_summary(staleness)),
-            holder: view.entry.hold.as_ref().map(Hold::to_api),
+            holder: view.entry.hold.as_ref().map(|hold| hold.to_api(staleness)),
             milestone: view.milestone.to_api(),
             more_dependents: view.more_dependents,
             more_follow_ups: view.more_follow_ups,

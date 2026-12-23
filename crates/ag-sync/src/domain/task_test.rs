@@ -1113,8 +1113,8 @@ fn a_claim_held_until_a_future_time_is_not_stale_and_is_stale_again_once_it_pass
         assert_eq!(summary.state, expected, "{held_until_ms:?}");
         assert_eq!(
             summary.holder.map(|holder| holder.held_until_ms),
-            Some(held_until_ms),
-            "{held_until_ms:?}"
+            Some(held_until_ms.filter(|_| expected == TaskState::InProgress)),
+            "a reader sees the mark until its time passes: {held_until_ms:?}"
         );
     }
 }

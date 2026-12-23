@@ -28,6 +28,7 @@ use super::{
 };
 use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -1876,6 +1877,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     let by_note = noted(
         12,
         &NoteAdded {
+            held: HeldChange::Keep,
             passed: passed(45 * 60_000),
             seq: 7,
         },
@@ -1905,6 +1907,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
 fn a_review_whose_time_box_passed_is_told_to_finish_with_its_findings_and_never_to_raise_it() {
     // Arrange
     let added = NoteAdded {
+        held: HeldChange::Keep,
         passed: Some(Passed {
             ends_at_ms: TEST_NOW_MS,
             kind: TaskKind::Review,
@@ -2528,6 +2531,7 @@ fn notes_finishes_and_releases_confirm_what_changed() {
     let note = noted(
         12,
         &NoteAdded {
+            held: HeldChange::Keep,
             passed: None,
             seq: 43,
         },
@@ -2716,6 +2720,109 @@ fn refusals_say_what_happened_and_what_to_do_next() {
         assert_eq!(text, expected);
     }
     assert!(INTERNAL_FAILURE.starts_with("Sync could not complete this request"));
+}
+
+#[test]
+fn a_claim_held_on_purpose_says_until_when_wherever_its_state_is_named() {
+    // Arrange
+    let marked = Holder {
+        held_until_ms: Some(TEST_NOW_MS + 30 * 24 * 3_600_000),
+        ..holder(Some("api"))
+    };
+    let row = TaskSummary {
+        holder: Some(marked.clone()),
+        ..held_summary(12, "Add search")
+    };
+    let detail = TaskDetail {
+        dependencies: Some(vec![row.clone()]),
+        dependents: None,
+        events: Vec::new(),
+        follow_ups: None,
+        follows_up: None,
+        holder: Some(marked.clone()),
+        milestone: oven_milestone(),
+        more_dependents: 0,
+        more_follow_ups: 0,
+        task: whole_task(TaskState::InProgress),
+    };
+    let listed = Context {
+        board: Board {
+            in_progress: vec![in_milestone(row)],
+            ..board(&[])
+        },
+        ..bare_context()
+    };
+    let taken = |takeover_refused| Refusal::TaskHeld {
+        holder: marked.clone(),
+        number: 12,
+        state: TaskState::InProgress,
+        takeover_refused,
+        needs_decision: false,
+    };
+
+    // Act
+    let read = task(&detail, READ_AT_MS);
+    let project = context(&listed, ALONE, "octocat");
+    let claim = refusal(&taken(false), STALE_AFTER_MS);
+    let takeover = refusal(&taken(true), STALE_AFTER_MS);
+
+    // Assert
+    assert!(
+        read.contains("\nState: in_progress (held until 2026-12-24)\n"),
+        "{read}"
+    );
+    assert!(
+        read.contains("#12 [in_progress (held until 2026-12-24), "),
+        "{read}"
+    );
+    assert!(
+        project.contains("#12 [in_progress (held until 2026-12-24), M3] Add search"),
+        "{project}"
+    );
+    let holder = "octocat in session \"api\", last active 2026-11-24T10:00:00Z";
+    assert_eq!(
+        claim,
+        format!(
+            "#12 is held by {holder}. It is marked held on purpose until 2026-12-24, so it is not \
+             stale before then. Pick another task or wait for it to be released. If that claim is \
+             your own and you lost its claim_id, call claim_task with number=12 and takeover=true."
+        )
+    );
+    assert_eq!(
+        takeover,
+        format!(
+            "#12 is held by {holder}. It is not stale and not your account's claim, so it cannot \
+             be taken over: its holder marked it held on purpose until 2026-12-24. Pick another \
+             task or wait for this one to be released."
+        )
+    );
+}
+
+#[test]
+fn a_note_that_changes_the_mark_of_its_claim_says_what_the_claim_does_now() {
+    // Arrange
+    let added = |held| NoteAdded {
+        held,
+        passed: None,
+        seq: 7,
+    };
+
+    // Act
+    let set = noted(12, &added(HeldChange::Until(TEST_NOW_MS + 60_000)));
+    let cleared = noted(12, &added(HeldChange::Clear));
+
+    // Assert
+    assert_eq!(
+        set,
+        "Added the note to #12 as seq 7. Its claim is marked held until 2026-11-24T10:01:00Z, so \
+         it is not stale before then. When you go on sooner, clear the mark with an empty \
+         held_until."
+    );
+    assert_eq!(
+        cleared,
+        "Added the note to #12 as seq 7. Its claim is no longer marked held, so it goes stale as \
+         usual."
+    );
 }
 
 #[test]

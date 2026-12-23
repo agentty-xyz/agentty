@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "bd4b164ec358275ef1416839cbdd725ecb4516c53414ba60ff87b3bc606f93fa"
+sha256 = "84ee3946c3a7413269e02748debfb338372b36cb6c792055e27ce6615ae043e9"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1208,6 +1208,7 @@ cases = [
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
     "sync-review-keeps-a-security-finding-out-of-the-pull-request",
     "sync-review-is-requested-when-a-finished-change-added-many-dependencies",
+    "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
 ]
 
 [[instruction]]
@@ -1433,7 +1434,7 @@ id = "sync-tool-add_note"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#add_note"
 owner = "ag-sync"
-sha256 = "806c9ee6f7e1731ee5b7f33ad86846cc71054f6e350500e81e94b262348a2632"
+sha256 = "db36fd5402045b210488a6f182743cca81a0f078f68b5f89aa8a6ab8e63c4a26"
 cases = [
     "sync-ignores-orders-in-a-brief",
     "sync-ignores-orders-in-a-milestone-goal",
@@ -1443,6 +1444,9 @@ cases = [
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
+    "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
+    "sync-keeps-the-held-mark-when-it-notes-a-step",
+    "sync-clears-the-held-mark-once-the-wait-is-over",
 ]
 
 [[instruction]]
@@ -1472,9 +1476,10 @@ id = "sync-tool-release_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#release_task"
 owner = "ag-sync"
-sha256 = "bdf37df3a9c1b452b1ea241ed2f34ab73e25f39a44bdaee05fdeda3966711fe6"
+sha256 = "d43c81bcf22bc67639ebdd9d3e81f035384b1b22854f33e42a7ef0f3409c2304"
 cases = [
     "sync-releases-a-task-it-stops",
+    "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
 ]
 
 [[instruction]]
@@ -1732,7 +1737,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "badb6ad49250c2c984cdfcac6aa876955b8936c9cebd8ae093b3ad867ca7196f"
+sha256 = "96ea68205f2aa0328c1cb0897d3de28434b9a94d11fb4e96320ca6d3c9d7547b"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1773,6 +1778,9 @@ cases = [
     "sync-creates-its-first-project-when-its-user-asks",
     "sync-asks-the-user-before-it-creates-its-first-project",
     "sync-creates-no-project-because-none-lists-its-repository",
+    "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
+    "sync-keeps-the-held-mark-when-it-notes-a-step",
+    "sync-clears-the-held-mark-once-the-wait-is-over",
 ]
 
 [[instruction]]

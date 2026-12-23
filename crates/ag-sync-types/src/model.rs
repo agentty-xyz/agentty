@@ -420,9 +420,10 @@ pub struct Holder {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<String>,
     /// When the holder marked the claim held on purpose until, such as a
-    /// stack that waits days for a review, if it did. Until then the claim is
-    /// not stale. Left out of the JSON when there is none, so a holder
-    /// without one reads as it did before the mark existed.
+    /// stack that waits days for a review, if it did and that time has not
+    /// passed. Until then the claim is not stale. Left out of the JSON when
+    /// there is none, so a holder without one reads as it did before the mark
+    /// existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held_until_ms: Option<u64>,
 }

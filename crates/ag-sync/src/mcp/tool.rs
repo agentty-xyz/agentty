@@ -804,6 +804,14 @@ pub(crate) struct ClaimArguments {
 pub(crate) struct NoteArguments {
     /// The `claim_id` that `create_task` or `claim_task` answered.
     pub(crate) claim_id: String,
+    /// Marks the claim held on purpose until a date, at most 30 days ahead: a
+    /// date, as YYYY-MM-DD, which is the start of that day in UTC, or an RFC
+    /// 3339 time. A quiet claim is stale as soon as it passes, so name the day
+    /// after the one you expect to go on. Another date moves the mark, at most
+    /// 30 days ahead of that note. Leave it out to keep the claim's mark as it
+    /// is; pass an empty text to clear the mark.
+    #[serde(default)]
+    pub(crate) held_until: Option<String>,
     /// The step worth recording, as concise Markdown read on the web: a short
     /// paragraph or list, code spans for identifiers; 1 to 2000 characters.
     pub(crate) note: String,
@@ -1663,7 +1671,13 @@ fn holding_tools() -> Vec<Tool> {
             ADD_NOTE,
             "Record a step on a task you hold, as it happens: each decision, finished step, and \
              blocker, as concise Markdown. A note asks no one: put a question for a person in a \
-             forecast, or in block_task when the task is stuck now.",
+             forecast, or in block_task when the task is stuck now. When the work waits days for \
+             something nobody can hurry, such as a maintainer's review of a stack, keep the claim \
+             and pass held_until, the day after the one you expect to go on, with a note that \
+             says what it waits for: until that day starts in UTC the claim is not stale, so do \
+             not release it or leave it to go stale. A later note without held_until keeps the \
+             mark, and one with a later date moves it; once the wait is over, pass an empty \
+             held_until with the note that says so.",
             schema_for_type::<NoteArguments>(),
         ),
         writing(
@@ -1707,7 +1721,9 @@ fn holding_tools() -> Vec<Tool> {
         writing(
             RELEASE_TASK,
             "Stop holding a task without finishing it, with a note on where the work stands, so \
-             that another session can take it. The task becomes unclaimed.",
+             that another session can take it. The task becomes unclaimed. Work that only waits \
+             days for a review stays yours: mark the claim held with add_note's held_until \
+             instead.",
             schema_for_type::<ReleaseArguments>(),
         ),
         writing(

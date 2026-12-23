@@ -518,6 +518,51 @@ pub(crate) async fn a_note_marks_its_claim_held_and_a_later_one_keeps_moves_or_c
     Ok(())
 }
 
+pub(crate) async fn a_held_claim_is_neither_stale_nor_taken_over_until_its_date_passes(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a project that allows taking over another account's stale
+    // claim, and a claim quiet for far longer than the threshold.
+    hold_first_task(store).await?;
+    store
+        .set_decision(
+            &key()?,
+            (Topic::Takeover, "Agents may take over"),
+            &octocat(),
+            5,
+        )
+        .await?;
+    let held_ms = 5 * STALE_AFTER_MS;
+    mark(store, "clm_1", HeldChange::Until(TEST_NOW_MS + held_ms), 1).await?;
+    let (ahead, passed) = (at(held_ms - 1), at(held_ms));
+
+    // Act
+    let refused = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", ahead, true)?)
+        .await;
+    let while_held = store.status(&key()?, StatusLimits::ANSWER, ahead).await?;
+    let once_passed = store.status(&key()?, StatusLimits::ANSWER, passed).await?;
+    let taken = store
+        .claim_task(&key()?, 1, claim(hubot(), "clm_h", passed, true)?)
+        .await?;
+
+    // Assert
+    assert!(matches!(
+        refused,
+        Err(SyncError::Refused(Refusal::TaskHeld {
+            state: TaskState::InProgress,
+            takeover_refused: true,
+            needs_decision: false,
+            ..
+        }))
+    ));
+    assert_eq!((while_held.stale.len(), while_held.active.len()), (0, 1));
+    assert_eq!((once_passed.stale.len(), once_passed.active.len()), (1, 0));
+    assert_eq!(taken.replaced.map(|hold| hold.account), Some(octocat()));
+
+    Ok(())
+}
+
 pub(crate) async fn a_release_and_a_takeover_drop_the_time_a_claim_was_held_until(
     store: &dyn Store,
 ) -> TestResult {

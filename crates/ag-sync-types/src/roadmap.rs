@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::claim;
 use crate::dependency::{Edge, Status};
 use crate::limit::{
     ROADMAP_CHAIN, ROADMAP_CHAIN_TRIES, ROADMAP_LANES, ROADMAP_MOST_WAITED_ON, ROADMAP_OPEN_TASKS,
@@ -326,7 +327,8 @@ impl RoadmapLimits {
 pub struct ReadTime {
     /// When the store read it.
     pub read_at_ms: u64,
-    /// A held task quiet for longer reads as stale.
+    /// A held task quiet for longer reads as stale, unless its holder marked
+    /// the claim held until a later time.
     pub stale_after_ms: u64,
 }
 
@@ -336,8 +338,12 @@ impl ReadTime {
         match holder {
             None => TaskState::Unclaimed,
             Some(holder)
-                if self.read_at_ms.saturating_sub(holder.last_activity_at_ms)
-                    > self.stale_after_ms =>
+                if self.read_at_ms
+                    >= claim::stale_at_ms(
+                        holder.last_activity_at_ms,
+                        holder.held_until_ms,
+                        self.stale_after_ms,
+                    ) =>
             {
                 TaskState::Stale
             }

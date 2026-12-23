@@ -1,9 +1,11 @@
 use ag_sync_types::human_input::{Kind, Level, When};
+use ag_sync_types::limit::HELD_UNTIL_MAX_DAYS;
 use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskState};
 
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::claim::{
-    ClaimDecision, ClaimRequest, check_held, check_proof, check_worker, check_worker_claims, decide,
+    ClaimDecision, ClaimRequest, HeldChange, Note, check_held, check_proof, check_worker,
+    check_worker_claims, decide,
 };
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{Gated, Refusal};
@@ -11,6 +13,9 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::test_support::{held, held_by_worker, now, open_task, unheld};
 use crate::domain::task::{Hold, TaskStatus};
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
+
+/// One hour, in milliseconds.
+const HOUR_MS: u64 = 60 * 60 * 1_000;
 
 fn key() -> Result<ProjectKey, Refusal> {
     ProjectKey::parse("acme")
@@ -260,6 +265,140 @@ fn the_holding_accounts_claims_stay_takeable_without_the_decision() -> Result<()
 }
 
 #[test]
+fn a_claim_held_on_purpose_is_not_taken_over_as_stale_until_its_date_passes() -> Result<(), Refusal>
+{
+    // Arrange: the claim is another account's and quiet past the threshold.
+    let quiet = TEST_NOW_MS - STALE_AFTER_MS - 1;
+    let marked = |held_until_ms| {
+        let mut entry = held(open_task(1, "Waits for review"), octocat(), quiet);
+        entry.hold = entry.hold.map(|hold| Hold {
+            held_until_ms: Some(held_until_ms),
+            ..hold
+        });
+
+        entry
+    };
+    let request = ClaimRequest {
+        takeover_decision: true,
+        ..request(true)?
+    };
+
+    // Act
+    let ahead = decide(&marked(TEST_NOW_MS + 1), &request, &key()?);
+    let passed = decide(&marked(TEST_NOW_MS), &request, &key()?);
+
+    // Assert
+    assert!(
+        matches!(
+            &ahead,
+            Err(Refusal::TaskHeld {
+                holder,
+                state: TaskState::InProgress,
+                takeover_refused: true,
+                needs_decision: false,
+                ..
+            }) if holder.held_until_ms == Some(TEST_NOW_MS + 1)
+        ),
+        "{ahead:?}"
+    );
+    assert_eq!(passed, Ok(ClaimDecision::TakeOver));
+
+    Ok(())
+}
+
+#[test]
+fn a_note_keeps_sets_or_clears_the_mark_and_records_a_change_after_its_text() {
+    // Arrange
+    let cases = [
+        (None, HeldChange::Keep, "Waits for review"),
+        (
+            Some(" "),
+            HeldChange::Clear,
+            "Waits for review\n\nNo longer held on purpose",
+        ),
+        (
+            Some("2026-11-25"),
+            HeldChange::Until(TEST_NOW_MS + 14 * HOUR_MS),
+            "Waits for review\n\nHeld until 2026-11-25T00:00:00Z",
+        ),
+        (
+            Some(" 2026-11-24T12:00:00+01:00 "),
+            HeldChange::Until(TEST_NOW_MS + HOUR_MS),
+            "Waits for review\n\nHeld until 2026-11-24T11:00:00Z",
+        ),
+    ];
+
+    for (held_until, held, text) in cases {
+        // Act
+        let note = Note::with_held_until(" Waits for review ", held_until, TEST_NOW_MS);
+
+        // Assert
+        let text = text.to_owned();
+        assert_eq!(note, Ok(Note { held, text }), "{held_until:?}");
+    }
+}
+
+#[test]
+fn a_claim_is_held_until_a_future_time_at_most_thirty_days_ahead() {
+    // Arrange: now is 2026-11-24T10:00:00Z.
+    let until = |held_until| {
+        Note::with_held_until("Waits", Some(held_until), TEST_NOW_MS).map(|note| note.held)
+    };
+    let refused = |message: &str| Err(Refusal::Invalid(message.to_owned()));
+    let past = "held_until must be in the future: a date is the start of that day in UTC, so name \
+                a later one, or an RFC 3339 time";
+    let unread = "held_until must be a date, as YYYY-MM-DD, or an RFC 3339 time, such as \
+                  2026-12-24T09:00:00Z, or empty to clear the mark";
+
+    // Act
+    let last = until("2026-12-24T10:00:00Z");
+    let beyond = until("2026-12-24T10:00:01Z");
+    let first = until("2026-11-24T10:00:01Z");
+    let present = until("2026-11-24T10:00:00Z");
+    let today = until("2026-11-24");
+    let words = until("next week");
+
+    // Assert
+    assert_eq!(HELD_UNTIL_MAX_DAYS, 30);
+    assert_eq!(last, Ok(HeldChange::Until(TEST_NOW_MS + 30 * 24 * HOUR_MS)));
+    assert_eq!(beyond, refused("held_until must be at most 30 days ahead"));
+    assert_eq!(first, Ok(HeldChange::Until(TEST_NOW_MS + 1_000)));
+    assert_eq!(present, refused(past));
+    assert_eq!(today, refused(past));
+    assert_eq!(words, refused(unread));
+}
+
+#[test]
+fn a_note_and_the_line_of_its_mark_share_the_limit_of_a_note() {
+    // Arrange: the line and the two breaks before it take 33 characters.
+    let marked = |length: usize| {
+        Note::with_held_until(&"n".repeat(length), Some("2026-11-25"), TEST_NOW_MS)
+            .map(|note| note.text.chars().count())
+    };
+    let invalid = |message: &str| Err(Refusal::Invalid(message.to_owned()));
+
+    // Act
+    let fits = marked(1_967);
+    let over = marked(1_970);
+    let unmarked = Note::with_held_until(&"n".repeat(2_000), None, TEST_NOW_MS);
+    let long = marked(2_001);
+    let empty = marked(0);
+
+    // Assert
+    assert_eq!(fits, Ok(2_000));
+    assert_eq!(
+        over,
+        invalid(
+            "note must be 3 characters shorter: with held_until, Sync records the claim's mark \
+             after it, within the same 2000 characters"
+        )
+    );
+    assert!(unmarked.is_ok());
+    assert_eq!(long, invalid("note must be 1 to 2000 characters"));
+    assert_eq!(empty, invalid("note must be 1 to 2000 characters"));
+}
+
+#[test]
 fn a_request_names_its_worker_and_the_hold_records_it() -> Result<(), Refusal> {
     // Arrange
     let named = request(false)?.for_worker(Some(" studio "));
@@ -271,7 +410,7 @@ fn a_request_names_its_worker_and_the_hold_records_it() -> Result<(), Refusal> {
 
     // Assert
     assert_eq!(hold.worker.as_deref(), Some("studio"));
-    assert_eq!(hold.to_api().worker.as_deref(), Some("studio"));
+    assert_eq!(hold.to_api(now()).worker.as_deref(), Some("studio"));
     assert_eq!(blank.worker, None);
     assert_eq!(none.worker, None);
 

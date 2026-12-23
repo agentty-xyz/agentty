@@ -10,7 +10,7 @@ use ag_sync_types::text as clean;
 
 use crate::domain::milestone::Milestone;
 use crate::domain::refusal::Refusal;
-use crate::domain::task::{self, Hold, Staleness, TaskEntry};
+use crate::domain::task::{self, Staleness, TaskEntry};
 
 /// What a roadmap's query asks for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,11 +77,12 @@ pub fn done_task(entry: &TaskEntry, mut depends_on: Vec<u64>) -> DoneTask {
 }
 
 /// Returns `entry`, an open task, as a roadmap reads it, its text cleaned:
-/// with its block, and with its latest link when the store gave it one.
-pub fn open_task(entry: &TaskEntry) -> OpenTask {
+/// with its block, with its holder at `staleness`, and with its latest link
+/// when the store gave it one.
+pub fn open_task(entry: &TaskEntry, staleness: Staleness) -> OpenTask {
     OpenTask {
         blocked: entry.blocked(),
-        holder: entry.hold.as_ref().map(Hold::to_api),
+        holder: entry.hold.as_ref().map(|hold| hold.to_api(staleness)),
         kind: entry.task.kind,
         link: entry.link.as_ref().map(task::clean_link),
         milestone: entry.task.milestone,

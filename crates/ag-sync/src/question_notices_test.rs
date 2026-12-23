@@ -1150,7 +1150,13 @@ async fn activity_before_a_claim_is_stale_postpones_its_notice_and_before_the_re
     harness.clock.advance(STALE_AFTER_MS);
     harness
         .service
-        .add_note(&harness.project, &octocat(), task, &claim_id, "Still going")
+        .add_note(
+            &harness.project,
+            &octocat(),
+            task,
+            &claim_id,
+            ("Still going", None),
+        )
         .await?;
     let noted_at_ms = harness.clock.now_ms();
     let recorded = worker.round().await;
@@ -1163,7 +1169,13 @@ async fn activity_before_a_claim_is_stale_postpones_its_notice_and_before_the_re
     harness.clock.advance(STALE_CLAIM_REMINDER_MS - 1_000);
     harness
         .service
-        .add_note(&harness.project, &octocat(), task, &claim_id, "Back")
+        .add_note(
+            &harness.project,
+            &octocat(),
+            task,
+            &claim_id,
+            ("Back", None),
+        )
         .await?;
     let second_noted_at_ms = harness.clock.now_ms();
     let after_note = worker.round().await;

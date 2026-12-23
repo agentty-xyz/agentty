@@ -135,7 +135,7 @@ fn rows_carry_cleaned_text() {
     };
 
     // Act
-    let row = open_task(&entry);
+    let row = open_task(&entry, now());
     let lane = lane_milestone(&milestone);
 
     // Assert

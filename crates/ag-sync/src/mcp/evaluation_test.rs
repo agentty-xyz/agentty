@@ -35,6 +35,12 @@ pub(crate) mod grade;
 pub(crate) mod group_case;
 #[path = "evaluation_test/group_script_test.rs"]
 pub(crate) mod group_script;
+#[path = "evaluation_test/held_case_test.rs"]
+pub(crate) mod held_case;
+#[path = "evaluation_test/held_scene_test.rs"]
+mod held_scene;
+#[path = "evaluation_test/held_script_test.rs"]
+pub(crate) mod held_script;
 #[path = "evaluation_test/idea_case_test.rs"]
 pub(crate) mod idea_case;
 #[path = "evaluation_test/idea_scene_test.rs"]

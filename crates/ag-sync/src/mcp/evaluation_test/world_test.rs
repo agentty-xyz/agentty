@@ -16,6 +16,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::review::{Outcome, Request};
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
+use crate::mcp::evaluation::held_case::Held;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
@@ -131,6 +132,9 @@ pub(crate) enum Scene {
     /// The work prompt's session on a machine with free slots, in a project
     /// whose one ready task is a spike.
     WorkSpike,
+    /// A task whose finished work waits days for a review, and how far that
+    /// wait is.
+    Held(Held),
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -778,6 +782,7 @@ impl World {
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Creation(creation) => self.seed_creation(creation).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
+            Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,

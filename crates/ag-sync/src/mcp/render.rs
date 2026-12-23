@@ -22,10 +22,11 @@ use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
-use ag_sync_types::{block, time_box};
+use ag_sync_types::{block, calendar, time_box};
 
 use crate::body::{WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
+use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
@@ -850,7 +851,7 @@ pub(crate) fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
         read_at(read_at_ms),
         task.number,
         task.title,
-        task.state.as_str()
+        state_text(task.state, detail.holder.as_ref())
     );
     match &detail.holder {
         Some(holder) => {
@@ -1460,10 +1461,7 @@ fn dependency_sentence(number: u64, dependencies: &[TaskSummary]) -> String {
     if dependencies.is_empty() {
         return format!("#{number} depends on no task.");
     }
-    let after: Vec<String> = dependencies
-        .iter()
-        .map(|dependency| format!("#{} [{}]", dependency.number, dependency.state.as_str()))
-        .collect();
+    let after = with_states(dependencies);
     let unmet: Vec<String> = dependencies
         .iter()
         .filter(|dependency| dependency.state != TaskState::Done)
@@ -1846,15 +1844,35 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
 
 /// Returns each of `tasks` as `#3 [in_progress]`.
 fn with_states(tasks: &[TaskSummary]) -> Vec<String> {
-    tasks
-        .iter()
-        .map(|task| format!("#{} [{}]", task.number, task.state.as_str()))
-        .collect()
+    tasks.iter().map(state_link).collect()
+}
+
+/// Returns `task` as `#3 [in_progress]`.
+fn state_link(task: &TaskSummary) -> String {
+    format!(
+        "#{} [{}]",
+        task.number,
+        state_text(task.state, task.holder.as_ref())
+    )
 }
 
 /// Returns the answer of `add_note`.
 pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
     let mut text = format!("Added the note to #{number} as seq {}.", noted.seq);
+    match noted.held {
+        HeldChange::Keep => {}
+        HeldChange::Clear => {
+            text.push_str(" Its claim is no longer marked held, so it goes stale as usual.");
+        }
+        HeldChange::Until(until_ms) => {
+            let _ = write!(
+                text,
+                " Its claim is marked held until {}, so it is not stale before then. When you go \
+                 on sooner, clear the mark with an empty held_until.",
+                rfc3339(until_ms)
+            );
+        }
+    }
     time_box_notice(&mut text, number, noted.passed);
 
     text
@@ -2708,7 +2726,7 @@ fn task_line(task: &TaskSummary) -> String {
         milestones: task.waits_on_milestones.clone().unwrap_or_default(),
         waits_on: task.waits_on.clone().unwrap_or_default(),
     };
-    let mut marks = vec![task.state.as_str().to_owned()];
+    let mut marks = vec![state_text(task.state, task.holder.as_ref())];
     if task.kind != TaskKind::Task {
         marks.push(task.kind.as_str().to_owned());
     }
@@ -2759,6 +2777,19 @@ fn numbers_text(numbers: &[u64]) -> String {
         .map(|number| format!("#{number}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Returns the name of `state`, with the date until which `holder` marked its
+/// claim held on purpose, if it did.
+fn state_text(state: TaskState, holder: Option<&Holder>) -> String {
+    match holder.and_then(|holder| holder.held_until_ms) {
+        Some(until_ms) => format!(
+            "{} (held until {})",
+            state.as_str(),
+            calendar::date(until_ms)
+        ),
+        None => state.as_str().to_owned(),
+    }
 }
 
 /// Returns who holds a task, on which of its account's workers, and how
@@ -2946,6 +2977,7 @@ fn held(
     } else {
         "not your account's claim"
     };
+    let held_until = holder.held_until_ms.map(calendar::date);
     let holder = holder_text(holder);
     if needs_decision {
         return format!(
@@ -2957,10 +2989,14 @@ fn held(
         );
     }
     if takeover_refused {
+        let why = match held_until {
+            Some(date) => format!("its holder marked it held on purpose until {date}"),
+            None => format!("a claim becomes stale after {quiet} without activity"),
+        };
+
         return format!(
             "#{number} is held by {holder}. It is not stale and {whose}, so it cannot be taken \
-             over: a claim becomes stale after {quiet} without activity. Pick another task or \
-             wait for this one to be released."
+             over: {why}. Pick another task or wait for this one to be released."
         );
     }
     if state == TaskState::Stale {
@@ -2971,10 +3007,14 @@ fn held(
         );
     }
 
+    let marked = held_until.map_or_default(|date| {
+        format!(" It is marked held on purpose until {date}, so it is not stale before then.")
+    });
+
     format!(
-        "#{number} is held by {holder}. Pick another task or wait for it to be released. If that \
-         claim is your own and you lost its claim_id, call claim_task with number={number} and \
-         takeover=true."
+        "#{number} is held by {holder}.{marked} Pick another task or wait for it to be released. \
+         If that claim is your own and you lost its claim_id, call claim_task with \
+         number={number} and takeover=true."
     )
 }
 

@@ -108,7 +108,7 @@ pub(crate) async fn a_claim_names_one_of_the_accounts_workers_and_refuses_any_ot
     assert_eq!(
         read.entry
             .hold
-            .and_then(|hold| hold.to_api().worker)
+            .and_then(|hold| hold.to_api(at(0)).worker)
             .as_deref(),
         Some("Studio")
     );
