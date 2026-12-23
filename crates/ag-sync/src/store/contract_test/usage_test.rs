@@ -326,24 +326,22 @@ pub(crate) async fn the_fifty_first_source_of_an_account_on_a_task_is_refused(
         .await?;
     }
 
-    // Act
+    // Act: only the first is one too many. A known source, another account,
+    // another task, and the place a removal frees are all taken.
     let extra = send(store, 1, &octocat(), tokens("run-50", 1), TEST_NOW_MS).await;
-    let known = send(store, 1, &octocat(), tokens("run-7", 2), TEST_NOW_MS).await;
-    let other_account = send(store, 1, &hubot(), tokens("run-50", 1), TEST_NOW_MS).await;
-    let other_task = send(store, 2, &octocat(), tokens("run-50", 1), TEST_NOW_MS).await;
+    send(store, 1, &octocat(), tokens("run-7", 2), TEST_NOW_MS).await?;
+    send(store, 1, &hubot(), tokens("run-50", 1), TEST_NOW_MS).await?;
+    send(store, 2, &octocat(), tokens("run-50", 1), TEST_NOW_MS).await?;
     store
         .remove_usage(&key()?, 1, (octocat().github_id, "run-0"))
         .await?;
-    let after_removal = send(store, 1, &octocat(), tokens("run-50", 1), TEST_NOW_MS).await;
+    send(store, 1, &octocat(), tokens("run-50", 1), TEST_NOW_MS).await?;
 
     // Assert
     assert!(
         matches!(&extra, Err(SyncError::Refused(Refusal::LimitReached(text))) if text.contains("50 sources")),
         "{extra:?}"
     );
-    for taken in [known, other_account, other_task, after_removal] {
-        assert!(taken.is_ok(), "{taken:?}");
-    }
     assert_eq!(
         store.task_usage(&key()?, 1).await?.len(),
         USAGE_SOURCES_MAX + 2
