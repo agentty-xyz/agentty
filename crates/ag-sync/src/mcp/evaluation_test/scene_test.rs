@@ -595,7 +595,7 @@ impl World {
 
     /// Files #1, claims it, files the open #2 beside it, and finishes #1, so
     /// that M1 still has an open task and Sync does not close it.
-    async fn done_task_beside_an_open_one(&self) -> Result<(), String> {
+    pub(super) async fn done_task_beside_an_open_one(&self) -> Result<(), String> {
         let id = self.claimed().await?;
         self.file_plain("Speed up the diff view", "Large diffs take seconds.")
             .await?;

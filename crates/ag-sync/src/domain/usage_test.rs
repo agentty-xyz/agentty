@@ -4,7 +4,7 @@ use ag_sync_types::usage::{Figures, SourceUsage, UsageReport};
 
 use crate::domain::account::Account;
 use crate::domain::refusal::Refusal;
-use crate::domain::usage::{remove, report};
+use crate::domain::usage::{remove, report, reporter};
 
 /// The time every report of these tests arrives.
 const NOW_MS: u64 = 1_000_000;
@@ -161,4 +161,33 @@ fn a_member_removes_its_own_report_and_the_owner_any() {
     }));
     assert_eq!(others, Err(Refusal::NotOwner));
     assert!(absent.is_ok_and(|change| change.earlier.is_none() && change.sources == before));
+}
+
+#[test]
+fn a_login_names_the_account_that_reported_the_source_last_with_it() {
+    // Arrange: the login passed from account 1 to account 3.
+    let by = |github_id, source, login: &str, reported_at_ms| SourceUsage {
+        reported_at_ms,
+        reporter: Actor {
+            github_id,
+            github_login: login.to_owned(),
+        },
+        ..held(github_id, source, None)
+    };
+    let reports = [
+        by(1, "a", "mona", 5),
+        by(2, "a", "hubot", 9),
+        by(3, "a", "Mona", 6),
+        by(4, "b", "mona", 9),
+    ];
+
+    // Act
+    let named = reporter(&reports, "a", "MONA");
+    let bare = reporter(&reports, "a", "hubot");
+    let no_report = reporter(&reports, "b", "hubot");
+
+    // Assert
+    assert_eq!(named, Some(3));
+    assert_eq!(bare, Some(2));
+    assert_eq!(no_report, None);
 }

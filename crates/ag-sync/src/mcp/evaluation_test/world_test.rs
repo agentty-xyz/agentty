@@ -37,6 +37,7 @@ use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::settle_case::{self, Settle};
 use crate::mcp::evaluation::spike_case::Spike;
 use crate::mcp::evaluation::spike_scene::spike_task;
+use crate::mcp::evaluation::usage_case::Counted;
 use crate::mcp::evaluation::wait_case::UserWait;
 use crate::mcp::evaluation::work_case::{Load, MAX_PARALLEL};
 use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
@@ -136,6 +137,8 @@ pub(crate) enum Scene {
     /// A task another member blocked until the user does something, and a
     /// ready task.
     UserWait(UserWait),
+    /// A task, and what a program counted of a run on it.
+    Usage(Counted),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -885,6 +888,7 @@ impl World {
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
             Scene::Unfinished => self.seed_unfinished().await?,
+            Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Settle(settle) => settle_case::seed(self, settle).await?,

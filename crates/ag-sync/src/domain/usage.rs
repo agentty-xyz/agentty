@@ -11,6 +11,7 @@ use ag_sync_types::usage::{self, SourceUsage, UsageReport};
 
 use crate::domain::account::Account;
 use crate::domain::refusal::Refusal;
+use crate::domain::roster::same_login;
 
 /// What a report of a task's usage, or the removal of one, did.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -97,6 +98,19 @@ pub fn remove(
         sources,
         stored: None,
     })
+}
+
+/// Returns the account that `login` names among the reporters of `source` in
+/// `held`, the reports of a task: the one that reported last, since a login
+/// can pass from one account to another.
+/// Reports outlive a membership, so it may be no member any more.
+pub fn reporter(held: &[SourceUsage], source: &str, login: &str) -> Option<u64> {
+    held.iter()
+        .filter(|usage| {
+            usage.report.source == source && same_login(&usage.reporter.github_login, login)
+        })
+        .max_by_key(|usage| usage.reported_at_ms)
+        .map(|usage| usage.reporter.github_id)
 }
 
 /// Returns what names a report among those of its task, and orders it.

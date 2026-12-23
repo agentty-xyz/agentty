@@ -392,6 +392,7 @@ fn a_started_task_that_nobody_holds_says_since_when() {
                     first_claimed_at_ms,
                     ..whole_task(state)
                 },
+                usage: None,
             },
             READ_AT_MS,
         )
@@ -1873,6 +1874,7 @@ fn a_task_shows_everything_but_its_claim_id() {
             repository: Some("acme/app".to_owned()),
             ..whole_task(TaskState::InProgress)
         },
+        usage: None,
     };
 
     // Act
@@ -1917,6 +1919,7 @@ fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
             }),
             ..whole_task(TaskState::InProgress)
         },
+        usage: None,
     };
 
     // Act
@@ -1966,6 +1969,7 @@ fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_no
             }),
             ..whole_task(state)
         },
+        usage: None,
     };
     let hour_ms = 3_600_000;
     let ended_at_ms = TEST_NOW_MS + 4 * hour_ms;
@@ -2014,6 +2018,7 @@ fn a_review_shows_its_lens_its_point_and_when_its_time_box_ends() {
             }),
             ..whole_task(state)
         },
+        usage: None,
     };
     let hour_ms = 3_600_000;
 
@@ -2163,6 +2168,7 @@ fn a_finished_task_shows_its_outcome_and_an_empty_brief() {
             summary: Some("Added search".to_owned()),
             ..whole_task(TaskState::Done)
         },
+        usage: None,
     };
 
     // Act
@@ -2211,6 +2217,7 @@ fn a_task_names_what_it_follows_up_and_what_follows_it_up() {
             follows_up: Some(9),
             ..whole_task(TaskState::Done)
         },
+        usage: None,
     };
     let none = TaskDetail {
         follow_ups: Some(Vec::new()),
@@ -2255,6 +2262,7 @@ fn links_show_each_target_beside_its_label_the_latest_last() {
             links: Some(links),
             ..whole_task(TaskState::Unclaimed)
         },
+        usage: None,
     };
     let linked = with_links(vec![
         TaskLink {
@@ -2310,6 +2318,7 @@ fn a_task_lists_what_it_depends_on_and_what_needs_it() {
             brief: String::new(),
             ..whole_task(TaskState::Unclaimed)
         },
+        usage: None,
     };
     let alone = TaskDetail {
         dependencies: Some(Vec::new()),
@@ -2370,6 +2379,7 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
                 number: 15,
                 ..whole_task(TaskState::Unclaimed)
             },
+            usage: None,
         },
     };
     let many: Vec<TaskSummary> = (1..=5)
@@ -2460,6 +2470,7 @@ fn a_new_dependency_says_what_it_costs_after_what_the_task_waits_on() {
                 number: 52,
                 ..whole_task(TaskState::Unclaimed)
             },
+            usage: None,
         },
     };
 
@@ -2505,6 +2516,7 @@ fn a_bug_says_so_on_its_line_and_where_it_was_found() {
             kind: TaskKind::Bug,
             ..whole_task(TaskState::Unclaimed)
         },
+        usage: None,
     };
     let found = bug(Some(TaskLink {
         label: None,
@@ -2582,6 +2594,7 @@ fn a_block_says_why_since_when_and_how_it_clears() {
             blocked: Some(block.clone()),
             ..whole_task(TaskState::Unclaimed)
         },
+        usage: None,
     };
     let line = TaskSummary {
         blocked: Some(block),
@@ -2920,7 +2933,8 @@ fn refusals_say_what_happened_and_what_to_do_next() {
         ),
         (
             Refusal::NotOwner,
-            "Only the project's owner manages its invitations, its members, and its repositories.",
+            "Only the project's owner manages its invitations, its members, and its repositories, \
+             and removes another account's usage report.",
         ),
         (
             Refusal::AlreadyMember,
@@ -3024,6 +3038,7 @@ fn a_claim_held_on_purpose_says_until_when_wherever_its_state_is_named() {
         more_dependents: 0,
         more_follow_ups: 0,
         task: whole_task(TaskState::InProgress),
+        usage: None,
     };
     let listed = Context {
         board: Board {
@@ -3498,6 +3513,7 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
             summary: Some("Dropped".to_owned()),
             ..whole_task(TaskState::Canceled)
         },
+        usage: None,
     };
 
     // Act
@@ -3583,6 +3599,7 @@ fn milestone_changes_confirm_what_changed() {
         more_dependents: 0,
         more_follow_ups: 0,
         task: whole_task(TaskState::Unclaimed),
+        usage: None,
     };
 
     // Act
@@ -3875,6 +3892,7 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
         more_dependents: 0,
         more_follow_ups: 0,
         task: checkpoint.clone(),
+        usage: None,
     };
     let finished_work = FinishedWork {
         settled: None,
@@ -3929,6 +3947,7 @@ fn a_cancellation_names_the_open_dependents_and_counts_the_ones_it_cannot_list()
             summary: Some("Dropped".to_owned()),
             ..whole_task(TaskState::Canceled)
         },
+        usage: None,
     };
     let number = whole_task(TaskState::Canceled).number;
     let open = summary(30, TaskState::Unclaimed, "Open");
@@ -4131,6 +4150,7 @@ fn criteria_of(task_read: &Task) -> String {
         more_dependents: 0,
         more_follow_ups: 0,
         task: task_read.clone(),
+        usage: None,
     };
     let text = task(&detail, READ_AT_MS);
     let from = text.find("Brief:\n").unwrap_or_default();
@@ -4278,6 +4298,7 @@ fn a_task_shows_its_forecast_and_the_answer_a_person_recorded() {
         more_dependents: 0,
         more_follow_ups: 0,
         task,
+        usage: None,
     };
     let answered = Task {
         human_input: Some(forecast(Level::Required)),
@@ -4370,6 +4391,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
             human_input_recorded: Some(recorded),
             ..whole_task(TaskState::Unclaimed)
         },
+        usage: None,
     };
     let granted = GrantedClaim {
         claim_id: "clm_0123".to_owned(),

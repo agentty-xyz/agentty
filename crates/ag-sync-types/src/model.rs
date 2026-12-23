@@ -8,6 +8,7 @@ use crate::health::BoardHealth;
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::review::ReviewTask;
 use crate::roadmap::RoadmapState;
+use crate::usage::SourceUsage;
 
 /// The person a request acts for, as the server vouches for them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1558,6 +1559,13 @@ pub struct TaskDetail {
     pub more_follow_ups: u64,
     /// The task.
     pub task: Task,
+    /// Every source's report of its usage, ordered by the reporting account's
+    /// identifier and then by source, which
+    /// [`Totals::of`](crate::usage::Totals::of) adds up: empty when nobody
+    /// reported any. Only a read of the task states it, so the answer to a
+    /// change leaves it out, and so does a Sync older than the field.
+    #[serde(default)]
+    pub usage: Option<Vec<SourceUsage>>,
 }
 
 /// A standing decision: the owner's answer to every question of one topic

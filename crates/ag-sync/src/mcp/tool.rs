@@ -12,6 +12,7 @@ use ag_sync_types::limit::{
 use ag_sync_types::model::{SpikeOutcome, TaskKind, TaskLink};
 use ag_sync_types::review::{Commit, Finding, Outcome, Proposal, ProposalKind, Report, Severity};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
+use ag_sync_types::usage::{Basis, Figures, UsageReport};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
@@ -20,6 +21,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 
 use super::render;
+use crate::domain::refusal::Refusal;
 
 /// Reads the project's state.
 pub(crate) const PROJECT_CONTEXT: &str = "project_context";
@@ -47,6 +49,9 @@ pub(crate) const FINISH_TASK: &str = "finish_task";
 
 /// Ends a claim without finishing.
 pub(crate) const RELEASE_TASK: &str = "release_task";
+
+/// Takes or withdraws a program's report of a task's usage.
+pub(crate) const REPORT_USAGE: &str = "report_usage";
 
 /// Asks for a lens's review before its schedule files it.
 pub(crate) const REQUEST_REVIEW: &str = "request_review";
@@ -1428,6 +1433,156 @@ impl ReportWorkerArguments {
     }
 }
 
+/// How a report's figures came about, as `report_usage` names it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BasisArgument {
+    /// A program counted every figure.
+    Measured,
+    /// At least one figure is an estimate.
+    Estimated,
+}
+
+impl BasisArgument {
+    /// Returns the basis it names.
+    fn basis(self) -> Basis {
+        match self {
+            Self::Measured => Basis::Measured,
+            Self::Estimated => Basis::Estimated,
+        }
+    }
+}
+
+/// Arguments of `report_usage`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct ReportUsageArguments {
+    /// Whole seconds the run was working, its tools included, without the
+    /// time it waited for a person.
+    #[serde(default)]
+    pub(crate) active_seconds: Option<u64>,
+    /// The time up to which the figures count, in Unix epoch milliseconds. A
+    /// report with an earlier time than the one it would replace is refused.
+    #[serde(default)]
+    pub(crate) as_of_ms: Option<u64>,
+    /// `measured` when every figure was counted, `estimated` when any is an
+    /// estimate.
+    #[serde(default)]
+    pub(crate) basis: Option<BasisArgument>,
+    /// The part of `input_tokens` that was served from a cache.
+    #[serde(default)]
+    pub(crate) cached_input_tokens: Option<u64>,
+    /// Processor time of the commands the run started, in whole seconds
+    /// added up over all cores.
+    #[serde(default)]
+    pub(crate) cpu_seconds: Option<u64>,
+    /// All input tokens. Add the cached part when your records keep it
+    /// apart.
+    #[serde(default)]
+    pub(crate) input_tokens: Option<u64>,
+    /// What the run was for, such as `build` or `review`, spelled as a source
+    /// is.
+    #[serde(default)]
+    pub(crate) label: Option<String>,
+    /// The program that counted, spelled as a source is.
+    #[serde(default)]
+    pub(crate) measured_by: Option<String>,
+    /// The average memory those commands held, in gigabytes, times the
+    /// seconds they held it, as a whole number.
+    #[serde(default)]
+    pub(crate) memory_gb_seconds: Option<u64>,
+    /// The model the run used, 1 to 100 of a source's characters and `/`,
+    /// `:`, `@`, `[`, and `]`. Report a run that used two as two sources.
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    /// The task's number.
+    pub(crate) number: u64,
+    /// All output tokens. Add the reasoning when your records keep it apart.
+    #[serde(default)]
+    pub(crate) output_tokens: Option<u64>,
+    /// Withdraw the report of `source` instead of sending one; give only
+    /// `number`, `source`, and `reporter` with it.
+    #[serde(default)]
+    pub(crate) remove: bool,
+    /// Only with `remove`, and only from the project's owner: the login of
+    /// the account whose report to withdraw. Leave it out for your own.
+    #[serde(default)]
+    pub(crate) reporter: Option<String>,
+    /// An ID you make up for the run and send each time, such as `build-1`:
+    /// 1 to 64 ASCII letters, digits, `.`, `_`, and `-`, starting with a
+    /// letter or a digit; letter case counts.
+    pub(crate) source: String,
+}
+
+/// What a call of `report_usage` asks for.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum UsageRequest {
+    /// To take a report.
+    Report(UsageReport),
+    /// To withdraw one.
+    Remove {
+        /// The login of the account that sent it; none for the caller's own.
+        reporter: Option<String>,
+        /// The source it is of.
+        source: String,
+    },
+}
+
+impl ReportUsageArguments {
+    /// Returns what they ask for.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with [`Refusal::Invalid`] a removal that also carries a field
+    /// of a report, and a report that names a `reporter`.
+    pub(crate) fn request(self) -> Result<UsageRequest, Refusal> {
+        let report = UsageReport {
+            as_of_ms: self.as_of_ms,
+            basis: self.basis.map(BasisArgument::basis),
+            figures: Figures {
+                active_seconds: self.active_seconds,
+                cached_input_tokens: self.cached_input_tokens,
+                cpu_seconds: self.cpu_seconds,
+                input_tokens: self.input_tokens,
+                memory_gb_seconds: self.memory_gb_seconds,
+                output_tokens: self.output_tokens,
+            },
+            label: self.label,
+            measured_by: self.measured_by,
+            model: self.model,
+            source: self.source,
+        };
+        if !self.remove {
+            return if self.reporter.is_none() {
+                Ok(UsageRequest::Report(report))
+            } else {
+                Err(Refusal::invalid(
+                    "reporter goes only with remove=true, since a report is always your own",
+                ))
+            };
+        }
+        let source = report.source.clone();
+        let bare = UsageReport {
+            as_of_ms: None,
+            basis: None,
+            figures: Figures::default(),
+            label: None,
+            measured_by: None,
+            model: None,
+            source: source.clone(),
+        };
+        if report != bare {
+            return Err(Refusal::invalid(
+                "remove=true takes only number, source, and reporter",
+            ));
+        }
+
+        Ok(UsageRequest::Remove {
+            reporter: self.reporter,
+            source,
+        })
+    }
+}
+
 /// Arguments of `create_project`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateProjectArguments {
@@ -1617,8 +1772,9 @@ fn work_tools() -> Vec<Tool> {
         reading(
             GET_TASK,
             "Read one task: its brief, acceptance criteria, human input, state, milestone, \
-             repository, holder, outcome, what it depends on and what depends on it, and latest \
-             20 events. A spike also shows its hypothesis, signal, time box, and exclusions.",
+             repository, holder, outcome, reported usage, what it depends on and what depends on \
+             it, and latest 20 events. A spike also shows its hypothesis, signal, time box, and \
+             exclusions.",
             schema_for_type::<TaskArguments>(),
         ),
     ];
@@ -1760,10 +1916,34 @@ fn holding_tools() -> Vec<Tool> {
     ]
 }
 
-/// Returns the tools that follow the work of others: ask for a review of what
-/// changed, and read what other sessions did.
+/// Returns the tool a program reports a task's usage with. A report it
+/// replaces or withdraws is gone, so it is the one tool marked destructive.
+fn report_usage_tool() -> Tool {
+    writing(
+        REPORT_USAGE,
+        "For programs that counted usage: report the tokens, time, or memory one run has used on \
+         a task so far. It is optional, and an agent without such counts leaves it alone. Any \
+         member may call it, with no claim_id, while the task is open and after it is done or \
+         canceled. Give at least one figure, and leave out each one you do not know: never send 0 \
+         for it. Send the run's totals, not what was added since: a report replaces the whole \
+         earlier report of the same source. Report only what no other source of the task reports. \
+         Every member reads the names you send, so never put a path, a host name, an account, or \
+         a session ID in them. remove=true withdraws your report of source.",
+        schema_for_type::<ReportUsageArguments>(),
+    )
+    .with_annotations(
+        ToolAnnotations::new()
+            .read_only(false)
+            .destructive(true)
+            .open_world(false),
+    )
+}
+
+/// Returns the tools that follow the work on a task: report its usage, ask for
+/// a review of what changed, and read what other sessions did.
 fn following_tools() -> Vec<Tool> {
     vec![
+        report_usage_tool(),
         writing(
             REQUEST_REVIEW,
             "Ask for the review of a lens now, when the project's state calls for it before its \

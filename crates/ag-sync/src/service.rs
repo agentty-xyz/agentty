@@ -32,6 +32,7 @@ use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
+use ag_sync_types::usage::UsageReport;
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
 use tokio::sync::Notify;
 
@@ -63,12 +64,14 @@ use crate::domain::pull_request::{Applied, AppliedCounts, ClosedPullRequest, Lin
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
 use crate::domain::review::{Requested, Requester, Standing};
+use crate::domain::roster::same_login;
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
 use crate::domain::secret::{self, SecretHash};
 use crate::domain::started::{self, StartedMilestones};
 use crate::domain::task::{self, Cancellation, Draft, Finish, Staleness, TaskEntry, clean_link};
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::{self, UsageChange};
 use crate::domain::wait::PersonWaits;
 use crate::domain::work::{self, Work};
 use crate::domain::{
@@ -99,6 +102,14 @@ pub const CONTEXT_CLOSED_TASKS: usize = 10;
 
 /// Events a task or a milestone answers over MCP: the latest ones.
 pub const TASK_EVENTS: usize = 20;
+
+/// Most sources of a task's usage that `get_task` lists, the latest reports
+/// first.
+pub const USAGE_SOURCES_SHOWN: usize = 10;
+
+/// An identifier that no GitHub account has: the reporter of a report that is
+/// not there, so that the store still decides who may ask for its removal.
+const NO_ACCOUNT: u64 = 0;
 
 /// Open milestones a project's context answers.
 pub const CONTEXT_MILESTONES: usize = 50;
@@ -2358,7 +2369,7 @@ impl SyncService {
         project: &ProjectAccess,
         number: u64,
     ) -> Result<TaskDetail, SyncError> {
-        self.detail(project, number, None).await
+        self.read_detail(project, number, None).await
     }
 
     /// Cancels task `number` of the project `project` names for `request`'s
@@ -3881,9 +3892,60 @@ impl SyncService {
         number: u64,
     ) -> Result<Timed<TaskDetail>, SyncError> {
         let read_at_ms = self.clock.now_ms();
-        let value = self.detail(project, number, Some(TASK_EVENTS)).await?;
+        let value = self.read_detail(project, number, Some(TASK_EVENTS)).await?;
 
         Ok(Timed { read_at_ms, value })
+    }
+
+    /// Takes `report` of one source of task `number`'s usage from `caller`, in
+    /// place of the source's earlier one, whatever the task's state and
+    /// whoever holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn report_usage(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        report: UsageReport,
+    ) -> Result<UsageChange, SyncError> {
+        self.store
+            .report_usage(project, number, report, caller, self.clock.now_ms())
+            .await
+    }
+
+    /// Removes the report of `source` on task `number` as `caller`: its own,
+    /// or, for the project's owner, the one of the account whose login is
+    /// `reporter`, with or without a leading `@`. Removing a report that is not
+    /// there changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: `NotOwner` for another account's `reporter`
+    /// unless the owner asks, whether or not it reported, another refusal by
+    /// the store, or an internal failure of the store.
+    pub async fn remove_usage(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        (reporter, source): (&str, &str),
+    ) -> Result<UsageChange, SyncError> {
+        let reporter = reporter.strip_prefix('@').unwrap_or(reporter);
+        let account = if same_login(reporter, &caller.github_login) {
+            caller.github_id
+        } else {
+            let held = self.store.task_usage(project, number).await?;
+
+            usage::reporter(&held, source, reporter).unwrap_or(NO_ACCOUNT)
+        };
+
+        self.store
+            .remove_usage(project, number, (account, source))
+            .await
     }
 
     /// Creates the task `request` asks for as `caller`, behind the duplicate
@@ -4691,8 +4753,25 @@ impl SyncService {
         Ok((request, claim_id))
     }
 
+    /// Returns what [`SyncService::detail`] does, with every report of the
+    /// task's usage.
+    async fn read_detail(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        event_limit: Option<usize>,
+    ) -> Result<TaskDetail, SyncError> {
+        let detail = self.detail(project, number, event_limit).await?;
+        let usage = self.store.task_usage(project, number).await?;
+
+        Ok(TaskDetail {
+            usage: Some(usage),
+            ..detail
+        })
+    }
+
     /// Returns task `number` of `project` as readers see it, with its
-    /// latest `event_limit` events or all of them.
+    /// latest `event_limit` events or all of them, and without its usage.
     async fn detail(
         &self,
         project: &ProjectAccess,
@@ -4737,6 +4816,7 @@ impl SyncService {
                 },
                 &waits,
             ),
+            usage: None,
         })
     }
 

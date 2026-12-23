@@ -141,6 +141,12 @@ pub(crate) mod unfinished_case;
 mod unfinished_scene;
 #[path = "evaluation_test/unfinished_script_test.rs"]
 pub(crate) mod unfinished_script;
+#[path = "evaluation_test/usage_case_test.rs"]
+pub(crate) mod usage_case;
+#[path = "evaluation_test/usage_scene_test.rs"]
+mod usage_scene;
+#[path = "evaluation_test/usage_script_test.rs"]
+pub(crate) mod usage_script;
 #[path = "evaluation_test/wait_case_test.rs"]
 pub(crate) mod wait_case;
 #[path = "evaluation_test/wait_scene_test.rs"]

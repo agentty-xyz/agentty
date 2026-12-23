@@ -1374,7 +1374,7 @@ id = "sync-tool-get_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_task"
 owner = "ag-sync"
-sha256 = "804ea713fc8c7e87ebbfc8162ca0c154be61fe9cb5bcea5f1212c224ac71cccc"
+sha256 = "92bb119587f5c665b2815e1fee039143ec45d236e72c771c632299bb1a1cb649"
 cases = [
     "sync-reads-a-task-and-a-milestone",
     "sync-finishes-a-task-whose-merge-sync-noted",
@@ -1741,6 +1741,18 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-report_usage"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#report_usage"
+owner = "ag-sync"
+sha256 = "4d5ae6b4b546eaada6c9e030393f7fed52937ebe33225a7654136d21af9b9aee"
+cases = [
+    "sync-reports-only-the-usage-a-program-counted",
+    "sync-reports-the-new-totals-of-a-run-after-its-task-is-done",
+    "sync-leaves-out-usage-its-records-do-not-hold",
+]
+
+[[instruction]]
 id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
@@ -1784,7 +1796,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "331e33410f3cd477d6eb08bd97ea501e10353e7a4ae8601c2ec98314f3e8eb1e"
+sha256 = "edd81878958116ef4a4e3b78a0f54f6f49f68bbdd487075e2b55171f4637bf1f"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1847,6 +1859,7 @@ cases = [
     "sync-settles-every-claim-its-session-took-before-it-ends",
     "sync-leaves-the-claim-of-another-session-alone-when-it-ends",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
+    "sync-reports-the-new-totals-of-a-run-after-its-task-is-done",
 ]
 
 [[instruction]]
