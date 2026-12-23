@@ -47,6 +47,9 @@ use crate::domain::notice::{
     ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::pull_request::{
+    self, Applied, ClosedPullRequest, LinkedTask, Outcome as PullRequestOutcome,
+};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
 use crate::domain::review::{
@@ -2008,6 +2011,86 @@ impl Store for MemoryStore {
             entry: ledger.entry(number)?,
             milestone,
         })
+    }
+
+    async fn linked_tasks(
+        &self,
+        pull_request: &ClosedPullRequest,
+        owners: &[u64],
+    ) -> Result<Vec<LinkedTask>, SyncError> {
+        let state = self.state();
+        let mut linked: Vec<LinkedTask> = state
+            .projects
+            .iter()
+            .filter(|(project, ledger)| {
+                owners.contains(&project.owner) && pull_request.is_of(&ledger.project.repositories)
+            })
+            .flat_map(|(project, ledger)| {
+                ledger
+                    .tasks
+                    .iter()
+                    .filter(|task| {
+                        task.status == TaskStatus::Open
+                            && ledger
+                                .links_of(task.number)
+                                .iter()
+                                .any(|link| pull_request.is_at(&link.target))
+                    })
+                    .map(|task| LinkedTask {
+                        number: task.number,
+                        project: project.clone(),
+                    })
+            })
+            .collect();
+        linked.sort_by(|left, right| {
+            (&left.project.key, left.number).cmp(&(&right.project.key, right.number))
+        });
+
+        Ok(linked)
+    }
+
+    async fn apply_pull_request(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        pull_request: &ClosedPullRequest,
+        at_ms: u64,
+    ) -> Result<Applied, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let TaskEntry { hold, task, .. } = ledger.entry(number)?;
+        if !pull_request.is_of(&ledger.project.repositories) {
+            return Ok(Applied::Unchanged);
+        }
+        let events: Vec<Event> = ledger
+            .events
+            .iter()
+            .filter(|event| event.task == Some(number))
+            .cloned()
+            .collect();
+        let outcome = pull_request.decide(&task, &ledger.links_of(number), &events);
+        let owner = project.project.owner;
+        let login = ledger
+            .tasks
+            .iter()
+            .rfind(|created| created.created_by_github_id == Some(owner))
+            .map(|created| created.created_by.clone());
+        let actor = pull_request::actor(hold, owner, login);
+        let (applied, kind, body) = match outcome {
+            PullRequestOutcome::Nothing => return Ok(Applied::Unchanged),
+            PullRequestOutcome::Note(body) => (Applied::Noted, EventKind::NoteAdded, body),
+            PullRequestOutcome::Finish(finish) => {
+                ledger.close(number, TaskStatus::Done, &finish, false, at_ms);
+
+                (Applied::Finished, EventKind::TaskFinished, finish.summary)
+            }
+        };
+        ledger.append(Subject::task(number), kind, &actor, None, Some(body), at_ms);
+        if applied == Applied::Finished {
+            ledger.close_emptied_milestone(number, &actor, None, at_ms);
+        }
+
+        Ok(applied)
     }
 
     async fn report_activity(

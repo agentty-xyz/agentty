@@ -3,11 +3,13 @@ use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, TaskKind, TaskLink, Wait,
 };
 
-use super::{ClosedPullRequest, Outcome};
+use super::{Applied, AppliedCounts, ClosedPullRequest, Outcome, actor};
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::account::Account;
 use crate::domain::event::Event;
-use crate::domain::task::test_support::open_task;
+use crate::domain::task::test_support::{held, open_task};
 use crate::domain::task::{Finish, Task, TaskStatus};
+use crate::service::test_support::{OWNER, hubot, octocat};
 
 /// The address of the pull request every event here is about.
 const PULL: &str = "https://github.com/acme/app/pull/12";
@@ -462,4 +464,65 @@ fn an_event_of_a_pull_request_the_task_does_not_link_does_nothing() {
         // Assert
         assert_eq!(outcome, Outcome::Nothing, "{links:?}");
     }
+}
+
+#[test]
+fn a_pull_request_is_of_the_projects_that_list_its_repository_in_any_case() {
+    // Arrange
+    let listed = ["acme/web", "Acme/App"].map(str::to_owned);
+
+    // Act
+    let answers = [&listed[..], &listed[..1], &[]].map(|repositories| merge().is_of(repositories));
+
+    // Assert
+    assert_eq!(answers, [true, false, false]);
+}
+
+#[test]
+fn a_change_is_recorded_as_the_holder_or_the_owner_by_login_or_identifier() {
+    // Arrange
+    let hold = held(task(), hubot(), TEST_NOW_MS).hold;
+    let login = || Some("octocat".to_owned());
+
+    // Act
+    let actors = [
+        actor(hold, OWNER, login()),
+        actor(None, OWNER, login()),
+        actor(None, OWNER, None),
+    ];
+
+    // Assert
+    let nameless = Account {
+        github_id: OWNER,
+        github_login: format!("account {OWNER}"),
+    };
+    assert_eq!(actors, [hubot(), octocat(), nameless]);
+}
+
+#[test]
+fn the_counts_hold_each_task_under_what_was_done_to_it() {
+    // Arrange
+    let mut counts = AppliedCounts::default();
+
+    // Act
+    for applied in [
+        Applied::Finished,
+        Applied::Noted,
+        Applied::Noted,
+        Applied::Unchanged,
+        Applied::Unchanged,
+        Applied::Unchanged,
+    ] {
+        counts.count(applied);
+    }
+
+    // Assert
+    assert_eq!(
+        counts,
+        AppliedCounts {
+            finished: 1,
+            noted: 2,
+            unchanged: 3
+        }
+    );
 }

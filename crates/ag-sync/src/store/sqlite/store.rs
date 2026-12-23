@@ -37,6 +37,7 @@ use crate::domain::notice::{
     ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
@@ -983,6 +984,34 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             finish_task(project, number, proof, actor, finish, at_ms)
+        )
+    }
+
+    async fn linked_tasks(
+        &self,
+        pull_request: &ClosedPullRequest,
+        owners: &[u64],
+    ) -> Result<Vec<LinkedTask>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            linked_tasks(pull_request, owners)
+        )
+    }
+
+    async fn apply_pull_request(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        pull_request: &ClosedPullRequest,
+        at_ms: u64,
+    ) -> Result<Applied, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            apply_pull_request(project, number, pull_request, at_ms)
         )
     }
 

@@ -56,6 +56,7 @@ use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Invitation, InvitationId};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::pull_request::{Applied, AppliedCounts, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
 use crate::domain::review::{Requested, Requester, Standing};
@@ -4285,6 +4286,66 @@ impl SyncService {
         })
     }
 
+    /// Finishes, or leaves a note on, each open task that links
+    /// `pull_request`, as [`ClosedPullRequest::decide`] says, and counts what
+    /// it did. It is for a host that receives the events of pull requests:
+    /// without one, nothing calls it and an agent finishes its own tasks.
+    ///
+    /// It reaches only the projects that list the pull request's repository
+    /// and whose owner is one of `accounts`, so the host names there the
+    /// accounts the event speaks for. The event may come more than once, and
+    /// may be sent again after a failure: a task already finished or noted
+    /// is left alone. It wakes the workers its changes concern, so the host
+    /// need not call [`Self::wake_notices`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the internal failure of the store, with the tasks before it
+    /// already changed.
+    pub async fn pull_request_closed(
+        &self,
+        pull_request: &ClosedPullRequest,
+        accounts: &[u64],
+    ) -> Result<AppliedCounts, SyncError> {
+        let linked = self.store.linked_tasks(pull_request, accounts).await?;
+
+        self.apply_pull_request(pull_request, linked).await
+    }
+
+    /// Applies `pull_request` to each task of `linked`, waking the embedder
+    /// after a finish and the notice workers after any change. A project
+    /// handed to another owner since the read counts its task as unchanged.
+    async fn apply_pull_request(
+        &self,
+        pull_request: &ClosedPullRequest,
+        linked: Vec<LinkedTask>,
+    ) -> Result<AppliedCounts, SyncError> {
+        let mut counts = AppliedCounts::default();
+        for LinkedTask { number, project } in linked {
+            let access = ProjectAccess {
+                member: project.owner,
+                project,
+            };
+            let applied = match self
+                .store
+                .apply_pull_request(&access, number, pull_request, self.clock.now_ms())
+                .await
+            {
+                Err(SyncError::Refused(Refusal::ProjectNotFound)) => Applied::Unchanged,
+                answered => answered?,
+            };
+            counts.count(applied);
+            if applied == Applied::Finished {
+                self.embedding_wake.notify_one();
+            }
+            if applied != Applied::Unchanged {
+                self.wake_notices();
+            }
+        }
+
+        Ok(counts)
+    }
+
     /// Ends the claim `claim_id` on task `number` without finishing, with
     /// an optional `note` on where the work stopped.
     ///
@@ -5071,6 +5132,10 @@ mod tests;
 #[cfg(test)]
 #[path = "service_edit_test.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "service_pull_request_test.rs"]
+mod pull_request_tests;
 
 #[cfg(test)]
 #[path = "service_review_test.rs"]

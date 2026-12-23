@@ -43,6 +43,9 @@ use crate::domain::notice::{
     WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::pull_request::{
+    self, Applied, ClosedPullRequest, LinkedTask, Outcome as PullRequestOutcome,
+};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
 use crate::domain::review::{Due, Facts, Outcome, Request, Requested, Requester, Standing};
@@ -2458,6 +2461,78 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(ClosedTask { entry, milestone })
+    }
+
+    async fn linked_tasks(
+        &self,
+        pull_request: &ClosedPullRequest,
+        owners: &[u64],
+    ) -> Result<Vec<LinkedTask>, SyncError> {
+        let owners: Vec<i64> = owners.iter().copied().map(record::bound).collect();
+        let rows = sqlx::query(
+            "SELECT p.key, p.owner_github_id, p.repositories, t.number, l.target FROM task_links \
+             l JOIN tasks t ON t.project_id = l.project_id AND t.number = l.task_number JOIN \
+             projects p ON p.id = t.project_id WHERE p.owner_github_id = ANY($1) AND t.status = \
+             'open' AND l.target LIKE '%/pull/%' ORDER BY p.key, t.number",
+        )
+        .bind(owners)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut linked = Vec::new();
+        for row in &rows {
+            let repositories: Vec<String> = record::column(row, "repositories")?;
+            let target: String = record::column(row, "target")?;
+            if pull_request.is_of(&repositories) && pull_request.is_at(&target) {
+                let number: i64 = record::column(row, "number")?;
+                linked.push(LinkedTask {
+                    number: number.cast_unsigned(),
+                    project: record::project_id_of(row)?,
+                });
+            }
+        }
+
+        Ok(linked)
+    }
+
+    async fn apply_pull_request(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        pull_request: &ClosedPullRequest,
+        at_ms: u64,
+    ) -> Result<Applied, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let TaskEntry { hold, task, .. } = ledger.entry(number).await?;
+        if !pull_request.is_of(&ledger.project().await?.repositories) {
+            return Ok(Applied::Unchanged);
+        }
+        let links = ledger.links(number).await?;
+        let outcome = pull_request.decide(&task, &links, &ledger.notes(number).await?);
+        let owner = project.project.owner;
+        let actor = pull_request::actor(hold, owner, ledger.creator_login(owner).await?);
+        let (applied, kind, body) = match outcome {
+            PullRequestOutcome::Nothing => return Ok(Applied::Unchanged),
+            PullRequestOutcome::Note(body) => (Applied::Noted, EventKind::NoteAdded, body),
+            PullRequestOutcome::Finish(finish) => {
+                let summary = finish.summary.clone();
+                ledger
+                    .close(number, TaskStatus::Done, finish, false, at_ms)
+                    .await?;
+
+                (Applied::Finished, EventKind::TaskFinished, summary)
+            }
+        };
+        ledger
+            .append(Subject::task(number), kind, &actor, None, Some(body), at_ms)
+            .await?;
+        if applied == Applied::Finished {
+            ledger
+                .close_emptied_milestone(number, (&actor, None), at_ms)
+                .await?;
+        }
+        ledger.commit().await?;
+
+        Ok(applied)
     }
 
     async fn report_activity(

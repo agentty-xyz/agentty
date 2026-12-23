@@ -28,7 +28,7 @@ use crate::domain::account::Account;
 use crate::domain::block_wait::{self, Standing};
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
 use crate::domain::dependency::Cost;
-use crate::domain::event::Subject;
+use crate::domain::event::{Event, Subject};
 use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, Milestone, MilestoneText};
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey, WaitKey};
@@ -39,7 +39,7 @@ use crate::domain::task::{self, Finish, KindChange, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
 use crate::domain::{checkpoint, dependency, guard, repository};
 use crate::store::postgres::invitation;
-use crate::store::postgres::record::{self, bound, column, decision_columns};
+use crate::store::postgres::record::{self, bound, column, decision_columns, events};
 use crate::store::{Costed, NewMilestone, NewTask, PlannedTask};
 
 /// A project's change in progress. Dropping it without
@@ -520,6 +520,37 @@ impl Ledger {
         )
         .bind(self.project)
         .bind(bound(number))
+        .fetch_optional(&mut *self.transaction)
+        .await?)
+    }
+
+    /// Returns the notes of task `number`, oldest first.
+    pub(crate) async fn notes(&mut self, number: u64) -> Result<Vec<Event>, SyncError> {
+        record::latest_events(
+            &mut self.transaction,
+            events!(
+                "WHERE project_id = $1 AND task_number = $2 AND kind = 'note_added' ORDER BY seq \
+                 DESC LIMIT $3"
+            ),
+            self.project,
+            Some(number),
+            i64::MAX,
+        )
+        .await
+    }
+
+    /// Returns the login of the creator of the project's latest task that is
+    /// stored with `github_id` as its creator's identifier, if there is one.
+    pub(crate) async fn creator_login(
+        &mut self,
+        github_id: u64,
+    ) -> Result<Option<String>, SyncError> {
+        Ok(sqlx::query_scalar(
+            "SELECT created_by FROM tasks WHERE project_id = $1 AND created_by_github_id = $2 \
+             ORDER BY number DESC LIMIT 1",
+        )
+        .bind(self.project)
+        .bind(bound(github_id))
         .fetch_optional(&mut *self.transaction)
         .await?)
     }

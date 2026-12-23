@@ -60,6 +60,8 @@ pub(crate) mod notice_test;
 pub(crate) mod ownership_test;
 #[path = "contract_test/project_test.rs"]
 pub(crate) mod project_test;
+#[path = "contract_test/pull_request_test.rs"]
+pub(crate) mod pull_request_test;
 #[path = "contract_test/quota_test.rs"]
 pub(crate) mod quota_test;
 #[path = "contract_test/repository_test.rs"]
@@ -247,6 +249,12 @@ macro_rules! scenarios {
             project_test::changes_answer_the_events_after_a_seq_up_to_a_limit,
             project_test::search_ranks_matched_words_then_title_words_then_newer_within_its_scope,
             project_test::search_does_not_count_the_words_the_projects_open_titles_share,
+            pull_request_test::a_merge_finishes_each_task_that_links_it_once_as_its_holder_or_the_owner,
+            pull_request_test::a_merge_that_may_not_finish_leaves_one_note_and_the_claim_as_it_was,
+            pull_request_test::a_close_without_merging_leaves_a_note_and_a_later_merge_still_finishes,
+            pull_request_test::only_open_tasks_of_the_accounts_projects_that_list_the_repository_are_matched,
+            pull_request_test::a_project_that_does_not_list_the_repository_is_never_changed,
+            pull_request_test::a_finish_that_empties_a_milestone_closes_it_and_queues_its_notice,
             quota_test::the_eleventh_owned_project_is_refused_until_one_is_handed_away,
             quota_test::the_fourth_creation_of_a_utc_day_is_refused_until_the_next_day,
             quota_test::creations_outside_the_quota_count_that_day_and_handing_them_away_resets_nothing,
@@ -373,6 +381,7 @@ macro_rules! joinable_scenarios {
             member_test::no_account_creates_a_project_under_a_taken_key,
             member_test::an_owner_without_its_row_creates_its_project_again_nowhere,
             member_test::a_member_starts_work_in_a_joined_project,
+            pull_request_test::an_owner_who_created_no_task_is_named_by_its_identifier,
             repository_test::only_the_owner_changes_the_repositories,
             decision_test::only_the_owner_changes_the_decisions_and_every_member_lists_them,
             review_schedule_test::only_the_owner_changes_the_review_schedules_and_every_member_lists_them,
