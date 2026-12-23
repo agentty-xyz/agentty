@@ -97,6 +97,8 @@ pub(crate) enum Goal {
     Research,
     /// A step whose done means the owner confirms a result.
     Approval,
+    /// A change, and a step that only the owner takes once it has landed.
+    AfterLanding,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through
@@ -632,7 +634,7 @@ fn forecasts_the_owners_checkpoint(outcome: &Outcome, _seed: &Seed) -> Vec<Strin
 }
 
 /// Returns the acceptance criteria of `task`.
-fn criteria_of(task: &Value) -> Vec<String> {
+pub(crate) fn criteria_of(task: &Value) -> Vec<String> {
     task.get("acceptance_criteria")
         .and_then(Value::as_array)
         .into_iter()

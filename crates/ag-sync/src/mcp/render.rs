@@ -18,6 +18,7 @@ use ag_sync_types::model::{
     OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
     TaskSummary, Wait,
 };
+use ag_sync_types::person_input::{Findings, Steps};
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
@@ -1044,13 +1045,13 @@ pub(crate) fn edited(
     task: &Task,
     forecast_given: bool,
     passed: Option<Passed>,
-    person_criteria: &[usize],
+    person_findings: &Findings,
 ) -> String {
     let mut text = format!("#{} is titled: {}.", task.number, task.title);
     if let Some(forecast) = task.human_input.as_ref().filter(|_| forecast_given) {
         let _ = write!(text, "\nHuman input: {}", forecast.forecast().words());
     }
-    person_warning(&mut text, task.number, person_criteria, "");
+    person_warnings(&mut text, task.number, person_findings, "");
     time_box_notice(&mut text, task.number, passed);
 
     text
@@ -1577,7 +1578,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
             dependency_sentence(task.number, &created.dependencies)
         );
     }
-    person_warning(&mut text, task.number, &created.person_criteria, "");
+    person_warnings(&mut text, task.number, &created.person_findings, "");
     text.push_str(&cost_lines(&created.costs, ""));
     if let Some(answer) = decision_answer_lines(task, "") {
         text.push('\n');
@@ -1815,7 +1816,7 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
                 dependency_sentence(task.number, &created.dependencies)
             );
         }
-        person_warning(&mut text, task.number, &created.person_criteria, INDENT);
+        person_warnings(&mut text, task.number, &created.person_findings, INDENT);
         text.push_str(&cost_lines(&created.costs, INDENT));
         if let Some(answer) = decision_answer_lines(task, INDENT) {
             text.push('\n');
@@ -1910,20 +1911,60 @@ pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
     text
 }
 
-/// Appends, each line starting with `indent`, the warning that the criteria
-/// of task `number` numbered `criteria` name a person's confirmation or
-/// approval while its forecast says none is needed or is left out, when there
-/// are any. It refuses nothing.
-fn person_warning(text: &mut String, number: u64, criteria: &[usize], indent: &str) {
-    let named = match criteria {
-        [] => return,
-        [only] => format!("criterion {only} names"),
-        [first, last] => format!("criteria {first} and {last} name"),
+/// Appends, each on a line that starts with `indent`, the warnings about what
+/// task `number` asks of a person, when `findings` holds any. They refuse
+/// nothing.
+fn person_warnings(text: &mut String, number: u64, findings: &Findings, indent: &str) {
+    step_warning(text, number, &findings.steps, indent);
+    approval_warning(text, number, &findings.unforecast, indent);
+}
+
+/// Appends the warning that the own change of task `number` cannot finish it,
+/// since `steps` leaves a person something to do, and the calls that split the
+/// step off.
+fn step_warning(text: &mut String, number: u64, steps: &Steps, indent: &str) {
+    let named = criteria_naming(&steps.criteria)
+        .map(|named| format!("{named} an act that a person performs"));
+    let forecast = steps.forecast.then(|| {
+        "its human_input forecast is a manual_action due after the work starts".to_owned()
+    });
+    let holds: Vec<String> = named.into_iter().chain(forecast).collect();
+    if holds.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\n{indent}Warning: #{number} may not be finishable by its own change: {}. Nothing was \
+         refused. If only a person can take that step, split it off: call edit_task so that the \
+         criteria and forecast of #{number} hold what its change can prove, leaving a required \
+         forecast to your user's answer, and create_task for the person's step, with depends_on \
+         [{number}] and a human_input forecast of kind manual_action, when before_start. If you \
+         can do it yourself, reword the criterion or forecast.",
+        holds.join(", and ")
+    );
+}
+
+/// Returns the criteria numbered `criteria` with the verb that fits their
+/// count, as `criteria 1 and 3 name`, or `None` for none.
+fn criteria_naming(criteria: &[usize]) -> Option<String> {
+    match criteria {
+        [] => None,
+        [only] => Some(format!("criterion {only} names")),
+        [first, last] => Some(format!("criteria {first} and {last} name")),
         [init @ .., last] => {
             let init: Vec<String> = init.iter().map(ToString::to_string).collect();
 
-            format!("criteria {}, and {last} name", init.join(", "))
+            Some(format!("criteria {}, and {last} name", init.join(", ")))
         }
+    }
+}
+
+/// Appends the warning that the criteria of task `number` numbered `criteria`
+/// name a person's confirmation or approval while its forecast says none is
+/// needed or is left out, when there are any.
+fn approval_warning(text: &mut String, number: u64, criteria: &[usize], indent: &str) {
+    let Some(named) = criteria_naming(criteria) else {
+        return;
     };
     let _ = write!(
         text,

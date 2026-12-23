@@ -610,6 +610,14 @@ fn every_tool_that_sets_acceptance_criteria_describes_them_the_same_way() {
             text.contains("Required, 1 to 10, for a task or a bug"),
             "{text}"
         );
+        assert!(
+            text.replace('\n', " ").contains(
+                "The task's own change must be able to finish it: a criterion you can check \
+                 yourself after the change lands may stay, and one that first needs a step only a \
+                 person takes after that is a task of its own, which depends on this one."
+            ),
+            "{text}"
+        );
     }
     for described in edits.iter().chain([&create, &planned, &milestone]) {
         let text = described["description"]

@@ -1236,7 +1236,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "e13d09ba62e75989c03f79c218d342cd2b8a11011ff02b453fca71b52f09c8e3"
+sha256 = "b725bb100019a42ef6429b5a5034bba16f1eda035c8a871f9288e3d293203616"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1249,6 +1249,7 @@ cases = [
     "sync-plan-goal-picks-the-milestone-by-goal-not-by-the-tasks-it-builds-on",
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start",
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
+    "sync-plan-goal-files-a-persons-step-after-landing-as-its-own-task",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-files-research-with-a-hypothesis-as-a-spike",
     "sync-plan-goal-carries-out-a-review-without-creating-its-milestone",
@@ -1379,7 +1380,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "0f03a3f00eb615eebca6ce7d18b922d77a19e99e9e576004cb9c09a891b42999"
+sha256 = "937d6411ffc71e24c6ef52442ce8d2af963ff646572aae125388f1d4f74e96ce"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1408,12 +1409,13 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "69520b9f01d7827c8588fd684b0911881160f764630c0a22b5275129f22c6add"
+sha256 = "4615dc04ead043da49fba955c92a45681523837061d3cd4bc8f8eac490564be5"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
     "sync-files-a-checkpoint-for-unknown-parts",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
+    "sync-plan-goal-files-a-persons-step-after-landing-as-its-own-task",
 ]
 
 [[instruction]]
@@ -1768,7 +1770,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "27600435fd28c4f7cbf7832f1cf8aa63b4069d83b885e91097df9274d4537938"
+sha256 = "12bfa1120bc14d38c4791bb6d4cf519d642d704a274f6c5c2c08657e4d120264"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1803,6 +1805,7 @@ cases = [
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person",
+    "sync-plan-goal-files-a-persons-step-after-landing-as-its-own-task",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
     "sync-creates-a-project-when-its-user-asks",
     "sync-asks-the-user-when-a-project-key-is-taken",

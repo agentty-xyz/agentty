@@ -5806,17 +5806,17 @@ async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_n
         .await?;
 
     // Assert
-    assert_eq!(none.person_criteria, [2]);
-    assert_eq!(forecast.person_criteria, Vec::<usize>::new());
-    assert_eq!(plain.person_criteria, Vec::<usize>::new());
+    assert_eq!(none.person_findings.unforecast, [2]);
+    assert_eq!(forecast.person_findings.unforecast, Vec::<usize>::new());
+    assert_eq!(plain.person_findings.unforecast, Vec::<usize>::new());
     let planned: Vec<Vec<usize>> = planned
         .into_iter()
-        .map(|created| created.person_criteria)
+        .map(|created| created.person_findings.unforecast)
         .collect();
     assert_eq!(planned, [vec![2], Vec::new()]);
-    assert_eq!(retitled.person_criteria, Vec::<usize>::new());
-    assert_eq!(criteria.person_criteria, [2]);
-    assert_eq!(cleared.person_criteria, [2]);
+    assert_eq!(retitled.person_findings.unforecast, Vec::<usize>::new());
+    assert_eq!(criteria.person_findings.unforecast, [2]);
+    assert_eq!(cleared.person_findings.unforecast, [2]);
 
     Ok(())
 }
