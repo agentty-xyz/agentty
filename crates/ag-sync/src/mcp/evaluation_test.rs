@@ -111,6 +111,10 @@ pub(crate) mod run_worker_script;
 pub(crate) mod scene;
 #[path = "evaluation_test/script_test.rs"]
 pub(crate) mod script;
+#[path = "evaluation_test/settle_case_test.rs"]
+pub(crate) mod settle_case;
+#[path = "evaluation_test/settle_script_test.rs"]
+pub(crate) mod settle_script;
 #[path = "evaluation_test/setup_case_test.rs"]
 pub(crate) mod setup_case;
 #[path = "evaluation_test/setup_script_test.rs"]

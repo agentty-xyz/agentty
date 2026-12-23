@@ -5,6 +5,7 @@ use ag_sync_types::human_input::When;
 use ag_sync_types::model::{Holder, Milestone, MilestoneStatus, TaskState, TaskSummary};
 
 use crate::BoxError;
+use crate::body::UnsettledClaims;
 use crate::domain::task::TaskStatus;
 
 /// A request Sync will not carry out as asked.
@@ -54,6 +55,14 @@ pub enum Refusal {
     /// no claim or takeover when it is due before start, and no finish when
     /// it is due at landing.
     HumanInputRequired(Box<Gated>),
+    /// The account holds claims in the project that it settles before it
+    /// starts other work there, so nothing was claimed or filed.
+    UnsettledClaims {
+        /// The claims to settle.
+        claims: Box<UnsettledClaims>,
+        /// Whether the refused claim was one of a new task.
+        creating: bool,
+    },
     /// The `claim_id` is not the task's live claim.
     NotYourClaim(u64),
     /// The milestone is done or canceled, so it takes no new text and

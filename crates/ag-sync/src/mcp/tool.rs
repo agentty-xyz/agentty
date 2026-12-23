@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use ag_sync_types::limit::{
-    AGENT_PROJECTS_OWNED_MAX, AGENT_PROJECTS_PER_DAY, DISK_FLOOR_GB, WORKER_OFFLINE_AFTER_MS,
-    WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
+    AGENT_PROJECTS_OWNED_MAX, AGENT_PROJECTS_PER_DAY, DISK_FLOOR_GB, UNSETTLED_CLAIM_HOURS,
+    WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
 };
 use ag_sync_types::model::{SpikeOutcome, TaskKind, TaskLink};
 use ag_sync_types::review::{Commit, Finding, Outcome, Proposal, ProposalKind, Report, Severity};
@@ -175,8 +175,9 @@ const CREATE_TASK_DESCRIPTION: &str =
      Sync alone files a review: ask for one with request_review. A done or canceled task never \
      reopens: file a follow-up with follows_up naming it, under an open milestone: \
      reopen_milestone the task's first if Sync closed it. It is refused while open tasks look \
-     similar: read them, then claim one, or call again with their numbers in not_duplicates. A \
-     created task's answer may add `Possibly related`: at most 3 open tasks that no task \
+     similar: read them, then claim one, or call again with their numbers in not_duplicates. With \
+     claim=true it is also refused while your account has old claims to settle, as claim_task \
+     says. A created task's answer may add `Possibly related`: at most 3 open tasks that no task \
      dependency orders with it, each close in meaning or sharing uncommon title words. It never \
      refuses a task: depend on, link, or follow up one that is the same work, depend on or \
      reconcile one whose idea this task's needs or conflicts with, and leave one that only \
@@ -1555,11 +1556,14 @@ fn report_worker_tool() -> Tool {
              before it starts or while it runs, with the claim_task call that takes it. Make that \
              call and start one session on the task; if the claim is refused because another \
              session took the task first, report again for another and never take it over with \
-             `takeover=true`, even when that session is your own account's. Report when you \
-             start, again when a task starts or ends on the machine, and otherwise every {} \
-             minutes; retry once if a report times out. A worker that stays silent for {} minutes \
-             reads offline and takes no work. It works with any token that is not limited to one \
-             project, takes no project argument, and works on the address that names no project.",
+             `takeover=true`, even when that session is your own account's. A report answers no \
+             task of a project where the worker's own claims have been stale for over \
+             {UNSETTLED_CLAIM_HOURS} hours; when nothing else is ready it names them and how to \
+             settle them: do that, then report again. Report when you start, again when a task \
+             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
+             report times out. A worker that stays silent for {} minutes reads offline and takes \
+             no work. It works with any token that is not limited to one project, takes no \
+             project argument, and works on the address that names no project.",
             free_slot_rule(&format!(
                 "`disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it"
             )),
@@ -1662,18 +1666,24 @@ fn holding_tools() -> Vec<Tool> {
     vec![
         writing(
             CLAIM_TASK,
-            "Hold an open task before you work on it; read the recorded answer to its human_input \
-             that the answer shows, and follow it. The answer carries the claim_id that add_note, \
-             finish_task, and release_task need: keep it. A session may hold several claims, and \
-             each claim_id belongs to the agent doing that task: claim ready tasks that do not \
-             depend on one another, even when they touch the same files, and hand each claim_id \
-             to its own subagent or session, each in a checkout of its own. Claiming a checkpoint \
-             means planning it: file its tasks with follows_up naming it while you hold it, ask \
-             your user their forecast questions, and finish it. When a machine you reported with \
-             report_worker runs the task, name it as worker. It is refused while another session \
-             holds the task; takeover=true takes over your own account's claim, stale or with a \
-             lost claim_id unless another of your workers holds it live, and another account's \
-             stale claim only while the project keeps a `takeover` standing decision.",
+            format!(
+                "Hold an open task before you work on it; read the recorded answer to its \
+                 human_input that the answer shows, and follow it. The answer carries the \
+                 claim_id that add_note, finish_task, and release_task need: keep it. A session \
+                 may hold several claims, and each claim_id belongs to the agent doing that task: \
+                 claim ready tasks that do not depend on one another, even when they touch the \
+                 same files, and hand each claim_id to its own subagent or session, each in a \
+                 checkout of its own. Claiming a checkpoint means planning it: file its tasks \
+                 with follows_up naming it while you hold it, ask your user their forecast \
+                 questions, and finish it. When a machine you reported with report_worker runs \
+                 the task, name it as worker. It is refused while another session holds the task; \
+                 takeover=true takes over your own account's claim, stale or with a lost claim_id \
+                 unless another of your workers holds it live, and another account's stale claim \
+                 only while the project keeps a `takeover` standing decision. Other work is \
+                 refused while your account's own claims, of the same worker or of none, have \
+                 been stale for over {UNSETTLED_CLAIM_HOURS} hours: settle each the way the \
+                 refusal says, then claim again."
+            ),
             schema_for_type::<ClaimArguments>(),
         ),
         writing(

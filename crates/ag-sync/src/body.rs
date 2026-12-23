@@ -647,6 +647,41 @@ pub enum WorkerNext {
     /// A slot is free, and no project the worker serves has a ready task
     /// it takes.
     NothingReady,
+    /// A slot is free, and no project the worker serves has a ready task it
+    /// takes, but in these projects its claim would be refused until it
+    /// settles its old claims.
+    Settle(Vec<WorkerUnsettled>),
+}
+
+/// The claims a worker settles in one project before it starts more work
+/// there.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorkerUnsettled {
+    /// The key of the project.
+    pub project: String,
+    /// The claims.
+    pub unsettled: UnsettledClaims,
+}
+
+/// The claims an account settles before it starts other work in their
+/// project, as [`unsettled`](crate::domain::claim::unsettled) picks them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UnsettledClaims {
+    /// The claims, the longest quiet first, at most
+    /// [`UNSETTLED_CLAIMS_LISTED`](ag_sync_types::limit::UNSETTLED_CLAIMS_LISTED).
+    pub claims: Vec<UnsettledClaim>,
+    /// How many more there are.
+    pub more: usize,
+}
+
+/// One claim to settle.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UnsettledClaim {
+    /// Whether a `required` input due before start has no answer, which
+    /// refuses a takeover of the claim.
+    pub awaits_input: bool,
+    /// The task it holds, with its holder and its latest link.
+    pub task: TaskSummary,
 }
 
 /// A task a worker's report answers it to take.

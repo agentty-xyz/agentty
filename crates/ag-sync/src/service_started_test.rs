@@ -125,7 +125,7 @@ async fn ready(harness: &Harness) -> Result<(Vec<u64>, Option<u64>), SyncError> 
     };
     let next = match harness.service.report_worker(OWNER, report).await?.next {
         WorkerNext::Take(task) => Some(task.number),
-        WorkerNext::NoSlots(_) | WorkerNext::NothingReady => None,
+        WorkerNext::NoSlots(_) | WorkerNext::NothingReady | WorkerNext::Settle(_) => None,
     };
     let numbers = context
         .board

@@ -565,13 +565,15 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          request; and to release the claim when it cannot go on. {SPIKE_RULES} {REVIEW_RULES}\n4. \
          Measure anew and report again whenever the answer says to. An answer with no task, \
          because no slot is free or nothing is ready, is no reason to stop: wait for the next \
-         report.\n5. Keep this loop running with your harness's recurring facility, such as \
-         Claude Code's /loop, self-paced, or a scheduled wake-up, and set it up before you wait. \
-         When your harness has none, say so: then the worker reads offline {offline} minutes \
-         after its last report and takes no work until someone runs this again.\n6. Run \
-         `{worker}` on this machine alone and give every other machine a name of its own, because \
-         the members of every project the worker takes a task in see its name.\n7. Each time you \
-         wait, say what the worker runs, its free slots, and when it reports next."
+         report. When it names old claims of `{worker}` to settle first, settle each the way it \
+         says, then report again.\n5. Keep this loop running with your harness's recurring \
+         facility, such as Claude Code's /loop, self-paced, or a scheduled wake-up, and set it up \
+         before you wait. When your harness has none, say so: then the worker reads offline \
+         {offline} minutes after its last report and takes no work until someone runs this \
+         again.\n6. Run `{worker}` on this machine alone and give every other machine a name of \
+         its own, because the members of every project the worker takes a task in see its \
+         name.\n7. Each time you wait, say what the worker runs, its free slots, and when it \
+         reports next."
     )
 }
 

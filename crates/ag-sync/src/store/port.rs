@@ -1057,7 +1057,10 @@ pub trait Store: Send + Sync {
     /// `not_duplicates`, `follows_up`, or `depends_on` by
     /// [`crate::domain::guard::check_named`],
     /// [`crate::domain::task::check_follow_up`], and
-    /// [`crate::domain::dependency::plan_new`], or `PossibleDuplicates`. The
+    /// [`crate::domain::dependency::plan_new`], `PossibleDuplicates`, or,
+    /// with a claim, `UnsettledClaims` by
+    /// [`crate::domain::claim::check_settled`] over the project's held tasks
+    /// read in the same step. The
     /// task's dependencies are stored in the same step and append no event
     /// of their own. It answers what they cost, by
     /// [`crate::domain::dependency::costs`] over the open tasks read under
@@ -1807,7 +1810,9 @@ pub trait Store: Send + Sync {
     ) -> Result<Milestone, SyncError>;
 
     /// Gives task `number` the claim `request` asks for, as
-    /// [`crate::domain::claim::decide`] allows, ending a live claim on a
+    /// [`crate::domain::claim::decide`] and then
+    /// [`crate::domain::claim::check_settled`] allow, the latter over the
+    /// project's held tasks read in the same step, ending a live claim on a
     /// takeover, and appends `task_claimed` or `claim_taken_over`. A request
     /// that names a worker is first checked by
     /// [`crate::domain::claim::check_worker`] against the names of the
@@ -1819,7 +1824,8 @@ pub trait Store: Send + Sync {
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`, `Invalid` naming `worker`,
-    /// `TaskNotFound`, `TaskClosed`, or `TaskHeld`.
+    /// `TaskNotFound`, `TaskClosed`, `TaskHeld`, `HumanInputRequired`, or
+    /// `UnsettledClaims`.
     async fn claim_task(
         &self,
         project: &ProjectAccess,
@@ -1984,7 +1990,8 @@ pub trait Store: Send + Sync {
     /// in the project's list: a created task names it, and a claimed one
     /// that names none comes to name it, appending `task_repository_set`. A
     /// takeover is decided with whether the project keeps a `takeover`
-    /// standing decision, read in the same step.
+    /// standing decision, read in the same step. The account's claims to
+    /// settle never refuse it.
     ///
     /// # Errors
     ///

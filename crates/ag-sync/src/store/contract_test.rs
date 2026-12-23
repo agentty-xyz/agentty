@@ -82,6 +82,8 @@ pub(crate) mod review_schedule_test;
 pub(crate) mod roadmap_test;
 #[path = "contract_test/roster_test.rs"]
 pub(crate) mod roster_test;
+#[path = "contract_test/settle_test.rs"]
+pub(crate) mod settle_test;
 #[path = "contract_test/spike_test.rs"]
 pub(crate) mod spike_test;
 #[path = "contract_test/stale_notice_test.rs"]
@@ -319,6 +321,12 @@ macro_rules! scenarios {
             usage_test::an_account_removes_its_own_report_and_the_owner_anyones,
             usage_test::a_refused_report_changes_nothing,
             usage_test::usage_needs_a_task_of_the_project_and_a_member_asking,
+            settle_test::an_own_claim_stale_for_a_day_refuses_a_new_claim_and_writes_nothing,
+            settle_test::the_claims_to_settle_carry_the_latest_link_and_are_capped,
+            settle_test::settling_calls_pass_and_let_the_account_claim_again,
+            settle_test::a_held_a_blocked_and_another_accounts_claim_never_refuse,
+            settle_test::a_claim_counts_only_for_its_own_worker,
+            settle_test::taking_over_another_accounts_claim_is_checked_and_a_start_of_work_is_not,
             claim_worker_test::a_claim_names_one_of_the_accounts_workers_and_refuses_any_other,
             claim_worker_test::one_worker_never_takes_over_another_workers_live_claim,
             claim_worker_test::an_accounts_worker_claims_are_its_live_claims_that_name_a_worker,

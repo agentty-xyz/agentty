@@ -1,7 +1,9 @@
 //! The use cases of workers over the in-memory store and a manual clock.
 
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
-use ag_sync_types::limit::{WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKERS_MAX};
+use ag_sync_types::limit::{
+    UNSETTLED_CLAIM_MS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX, WORKERS_MAX,
+};
 use ag_sync_types::model::TaskKind;
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, WorkerReport};
 
@@ -302,7 +304,7 @@ async fn list(harness: &Harness, repositories: &[&str]) -> TestResult {
 fn taken(next: &WorkerNext) -> Option<(&str, u64)> {
     match next {
         WorkerNext::Take(task) => Some((task.project.as_str(), task.number)),
-        WorkerNext::NoSlots(_) | WorkerNext::NothingReady => None,
+        WorkerNext::NoSlots(_) | WorkerNext::NothingReady | WorkerNext::Settle(_) => None,
     }
 }
 
@@ -728,6 +730,54 @@ async fn a_claim_or_creation_naming_a_worker_the_account_lacks_is_refused() -> T
     assert!(names_worker(&claimed.map(|_| ())));
     assert!(names_worker(&created.map(|_| ())));
     assert!(names_worker(&unclaimed.map(|_| ())));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_with_old_claims_in_one_project_is_answered_the_task_of_another() -> TestResult {
+    // Arrange: `studio` left a claim in the harness's project, which has a
+    // ready task, as has a project after it by key.
+    let harness = Harness::new().await?;
+    let account = octocat().github_id;
+    list(&harness, &[WIDGETS]).await?;
+    let other = project(&harness, "zebra", &[WIDGETS]).await?;
+    harness
+        .service
+        .report_worker(account, report("studio", "home"))
+        .await?;
+    file(
+        &harness,
+        &harness.project,
+        TaskRequest {
+            repository: Some(WIDGETS.to_owned()),
+            ..held("Left behind", "studio")
+        },
+    )
+    .await?;
+    file(&harness, &harness.project, task("Ready", Some(WIDGETS))).await?;
+    let elsewhere = file(&harness, &other, task("Elsewhere", Some(WIDGETS))).await?;
+    harness
+        .clock
+        .advance(STALE_AFTER_MS + 1 + UNSETTLED_CLAIM_MS);
+
+    // Act
+    let left = harness
+        .service
+        .report_worker(account, report("studio", "home"))
+        .await?;
+    let laptop = harness
+        .service
+        .report_worker(account, report("laptop", "home"))
+        .await?;
+
+    // Assert
+    assert_eq!(taken(&left.next), Some(("zebra", elsewhere)));
+    assert_eq!(
+        taken(&laptop.next),
+        Some((harness.project.project.key.as_str(), 2)),
+        "another worker's claims do not count"
+    );
 
     Ok(())
 }

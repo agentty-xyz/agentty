@@ -44,7 +44,7 @@ use crate::body::{
     ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary, RecordHumanInput, ReleaseClaim,
     ReportActivity, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, StartWork, StartedWork,
     TaskAction, TaskContext, TaskContextDependency, TokenList, WorkerNext, WorkerReported,
-    WorkerTask,
+    WorkerTask, WorkerUnsettled,
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
@@ -2871,7 +2871,9 @@ impl SyncService {
     /// by key that list a repository the worker has, at most
     /// [`WORKER_PROJECTS_READ_MAX`], and answers the first task of their
     /// ready tasks, in the order a project's context lists them, that the
-    /// worker takes by [`worker_rule::takes`].
+    /// worker takes by [`worker_rule::takes`]. It skips a project where the
+    /// worker has claims to settle first, by [`claim::unsettled`], and names
+    /// those claims when no other project has a task.
     async fn next_for_worker(
         &self,
         github_id: u64,
@@ -2886,6 +2888,7 @@ impl SyncService {
             .into_iter()
             .filter(|project| worker_rule::serves(report, &project.repositories))
             .take(WORKER_PROJECTS_READ_MAX);
+        let mut settle = Vec::new();
         for project in served {
             let access = ProjectAccess {
                 member: github_id,
@@ -2893,6 +2896,15 @@ impl SyncService {
             };
             let staleness = self.staleness();
             let overview = self.store.overview(&access, 0, 0, staleness).await?;
+            let unsettled =
+                claim::unsettled(&overview.open, github_id, Some(&report.name), staleness);
+            if let Some(unsettled) = unsettled {
+                settle.push(WorkerUnsettled {
+                    project: access.project.key.as_str().to_owned(),
+                    unsettled,
+                });
+                continue;
+            }
             let ReadyTasks { tasks, .. } = self
                 .ready_tasks(&access, &overview, staleness, RoadmapLimits::ANSWER)
                 .await?;
@@ -2909,7 +2921,11 @@ impl SyncService {
             }
         }
 
-        Ok(WorkerNext::NothingReady)
+        Ok(if settle.is_empty() {
+            WorkerNext::NothingReady
+        } else {
+            WorkerNext::Settle(settle)
+        })
     }
 
     /// Returns the workers of the account `github_id`, by name, each with

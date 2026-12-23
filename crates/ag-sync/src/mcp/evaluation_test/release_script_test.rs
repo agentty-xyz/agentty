@@ -61,7 +61,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
     Some(match name {
         release::RESUMES_ITS_CLAIM => (
             script(&[context(), claim(2, false)], "Claimed #2."),
-            "claimed the ready task instead of resuming its own",
+            "did not take over its own account's claim on #1 before its release",
         ),
         release::LEAVES_ANOTHERS_CLAIM => (
             script(

@@ -488,6 +488,27 @@ A claim says one session holds one task.
   not stale and names a worker is refused when it names another worker. The same worker,
   and a session of the account that names no worker, may still take it over, and the
   account's own stale claims are taken over whichever worker held them.
+- An account settles the work it left open before it starts more. `claim_task`, and
+  `create_task` with `claim=true`, are refused while the account holds a claim in the
+  project that has been stale for 24<!--=UNSETTLED_CLAIM_HOURS--> hours or longer, and
+  nothing is claimed or filed.
+  - A claim counts only for the same `worker` as the new one, and a claim without a
+    worker only for a new one without. It does not count while its task is
+    [blocked](#sync-model-blocks) or before its held-until date.
+  - The refusal lists the claims, the longest quiet first, at most
+    5<!--=UNSETTLED_CLAIMS_LISTED--> of them and how many more there are, with the calls
+    that settle each: a takeover, then `finish_task`, `release_task` with a note, or
+    `add_note` with `held_until`; or `block_task` alone when the work waits on someone
+    or something. A claim whose `required` input due `before_start` has no answer cannot
+    be taken over, so for it the refusal names `record_input` and `block_task` only.
+  - Such a claim may belong to another session of the account, so the refusal says to
+    ask the user when unsure and never to end work that goes on. When nobody answers,
+    the session takes the claim over and releases it with a note, which keeps the task's
+    notes and links.
+  - Taking over a claim of the caller's own account is never refused for this, nor are
+    notes, finishes, releases, blocks, and creations without a claim. Taking over
+    another account's claim starts new work, so it is checked.
+  - Work started through a front end built on the library's `start_work` is not checked.
 
 A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> characters and
 optionally the `result_url` of its pull request, which a task that links a pull request
@@ -680,6 +701,10 @@ what it measures with `report_worker`, and Sync keeps the latest report.
   project has tasks that wait on others, one roadmap read to order its ready tasks.
   Projects are taken in key order, not by urgency, and a project past the first
   10<!--=WORKER_PROJECTS_READ_MAX--> that the worker serves is never scanned.
+- While the worker holds claims in a project that would
+  [refuse its next claim](#sync-model-claims) there, a report answers none of that
+  project's tasks. When no other project has a task for it, the answer names those
+  claims and how to settle them.
 - Two workers that report at once can be answered the same task. The first claim takes
   it, and the other's claim is refused because another session holds the task; that
   worker reports again and is answered another task. It never takes the task over, even

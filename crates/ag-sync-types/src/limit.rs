@@ -498,6 +498,16 @@ pub const CLAIM_RELEASE_BLOCK_DAYS: u64 = 7;
 /// [`CLAIM_RELEASE_BLOCK_DAYS`], in milliseconds.
 pub const CLAIM_RELEASE_BLOCK_MS: u64 = CLAIM_RELEASE_BLOCK_DAYS * DAY_MS;
 
+/// Hours a claim may stay stale before its account settles it: past them, the
+/// account starts no other work in the project for the same worker.
+pub const UNSETTLED_CLAIM_HOURS: u64 = 24;
+
+/// [`UNSETTLED_CLAIM_HOURS`], in milliseconds.
+pub const UNSETTLED_CLAIM_MS: u64 = UNSETTLED_CLAIM_HOURS * 60 * 60 * 1_000;
+
+/// Most claims to settle a refused claim names; the rest are counted.
+pub const UNSETTLED_CLAIMS_LISTED: usize = 5;
+
 /// Most wait notices one member receives in a day, from every project.
 pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;
 

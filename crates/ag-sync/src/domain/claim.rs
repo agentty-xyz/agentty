@@ -2,13 +2,15 @@
 //! `claim_id`, and when Sync releases a claim whose work was abandoned.
 
 use ag_sync_types::calendar;
-use ag_sync_types::human_input::When;
+use ag_sync_types::human_input::{self, When};
 use ag_sync_types::limit::{
     CLAIM_RELEASE_BLOCK_MS, CLAIM_RELEASE_MS, CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS,
-    HELD_UNTIL_MAX_DAYS, HELD_UNTIL_MAX_MS, NOTE_MAX_CHARS, SESSION_MAX_CHARS,
+    HELD_UNTIL_MAX_DAYS, HELD_UNTIL_MAX_MS, NOTE_MAX_CHARS, SESSION_MAX_CHARS, UNSETTLED_CLAIM_MS,
+    UNSETTLED_CLAIMS_LISTED,
 };
 use ag_sync_types::model::{Blocked, EventKind, TaskState};
 
+use crate::body::{UnsettledClaim, UnsettledClaims};
 use crate::clock::rfc3339;
 use crate::domain::account::Account;
 use crate::domain::project::{ProjectId, ProjectKey};
@@ -341,6 +343,88 @@ pub fn decide(
     })
 }
 
+/// Returns the claims among `entries`, the held tasks of one project, that the
+/// account `github_id` settles before it starts other work there at
+/// `staleness` for its worker `worker`, or for none; `None` when there are
+/// none. They are the account's claims for the same worker, or for none, that
+/// have been stale for [`UNSETTLED_CLAIM_MS`] and whose task is not blocked.
+pub fn unsettled(
+    entries: &[TaskEntry],
+    github_id: u64,
+    worker: Option<&str>,
+    staleness: Staleness,
+) -> Option<UnsettledClaims> {
+    let same_worker = |hold: &Hold| match (hold.worker.as_deref(), worker) {
+        (Some(holding), Some(asking)) => holding.eq_ignore_ascii_case(asking),
+        (holding, asking) => holding == asking,
+    };
+    let mut found: Vec<(u64, &TaskEntry)> = entries
+        .iter()
+        .filter(|entry| entry.task.blocked.is_none())
+        .filter_map(|entry| {
+            let hold = entry.hold.as_ref()?;
+            let due_ms = staleness
+                .stale_at_ms(hold)
+                .saturating_add(UNSETTLED_CLAIM_MS);
+            let counts = hold.account.github_id == github_id
+                && same_worker(hold)
+                && staleness.now_ms >= due_ms;
+
+            counts.then_some((due_ms, entry))
+        })
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|(due_ms, entry)| (*due_ms, entry.task.number));
+
+    Some(UnsettledClaims {
+        claims: found
+            .iter()
+            .take(UNSETTLED_CLAIMS_LISTED)
+            .map(|(_, entry)| UnsettledClaim {
+                awaits_input: human_input::gates(
+                    entry.task.human_input.as_ref(),
+                    entry.task.human_input_recorded.as_ref(),
+                    When::BeforeStart,
+                ),
+                task: entry.to_summary(staleness),
+            })
+            .collect(),
+        more: found.len().saturating_sub(UNSETTLED_CLAIMS_LISTED),
+    })
+}
+
+/// Checks that the account of `request` has no claims to settle, by
+/// [`unsettled`] over `held`, the held tasks of the project, before it takes
+/// `claiming`, or a new task when there is none. Taking over a claim of the
+/// same account passes: it is how a claim is settled.
+///
+/// # Errors
+///
+/// Returns [`Refusal::UnsettledClaims`] naming the claims to settle.
+pub fn check_settled(
+    held: &[TaskEntry],
+    request: &ClaimRequest,
+    claiming: Option<&TaskEntry>,
+) -> Result<(), Refusal> {
+    let account = request.account.github_id;
+    let own = claiming
+        .and_then(|entry| entry.hold.as_ref())
+        .is_some_and(|hold| hold.account.github_id == account);
+    if own {
+        return Ok(());
+    }
+
+    match unsettled(held, account, request.worker.as_deref(), request.staleness) {
+        Some(claims) => Err(Refusal::UnsettledClaims {
+            claims: Box::new(claims),
+            creating: claiming.is_none(),
+        }),
+        None => Ok(()),
+    }
+}
+
 /// Checks that `proof`, the hash of the `claim_id` a caller presents, is
 /// `live`, the hash of `task`'s live claim, as adding a note, finishing, and
 /// releasing require.
@@ -566,3 +650,7 @@ mod release_tests;
 #[cfg(test)]
 #[path = "claim_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "claim_settle_test.rs"]
+mod settle_tests;

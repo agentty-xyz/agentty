@@ -13,9 +13,9 @@ use crate::store::contract::{
     joinable_scenarios, kind_test, leave_test, link_test, member_test, milestone_dependency_test,
     milestone_test, notice_test, noticed_scenarios, ownership_test, person_wait_test, project_test,
     pull_request_test, quota_test, repository_test, review_due_test, review_record_test,
-    review_schedule_test, roadmap_test, roster_test, scenarios, spike_test, stale_notice_test,
-    status_test, task_test, token_test, unfinished_test, usage_test, wait_test, work_test,
-    work_time_test, worker_test,
+    review_schedule_test, roadmap_test, roster_test, scenarios, settle_test, spike_test,
+    stale_notice_test, status_test, task_test, token_test, unfinished_test, usage_test, wait_test,
+    work_test, work_time_test, worker_test,
 };
 use crate::store::postgres::{PostgresStore, record};
 

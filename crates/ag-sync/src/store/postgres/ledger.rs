@@ -875,6 +875,15 @@ impl Ledger {
         record::open_entries(&mut self.transaction, self.project).await
     }
 
+    /// Returns the open tasks a session holds, each with its claim and its
+    /// latest link, by number.
+    pub(crate) async fn held_entries(&mut self) -> Result<Vec<TaskEntry>, SyncError> {
+        let mut held = record::held_entries(&mut self.transaction, self.project).await?;
+        record::attach_latest_links(&mut self.transaction, self.project, &mut held).await?;
+
+        Ok(held)
+    }
+
     /// Returns what the open ones of `entries` wait on.
     pub(crate) async fn unmet(
         &mut self,

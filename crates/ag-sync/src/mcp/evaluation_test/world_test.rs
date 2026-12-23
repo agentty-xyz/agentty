@@ -33,6 +33,7 @@ use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
+use crate::mcp::evaluation::settle_case::{self, Settle};
 use crate::mcp::evaluation::spike_case::Spike;
 use crate::mcp::evaluation::spike_scene::spike_task;
 use crate::mcp::evaluation::wait_case::UserWait;
@@ -163,6 +164,9 @@ pub(crate) enum Scene {
     /// Three tasks that were started, two of them released unfinished, and one
     /// never started; the person asks how much started work is left.
     Unfinished,
+    /// A claim of the agent's account that nobody touched for days, and new
+    /// work the person asks for.
+    Settle(Settle),
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -277,6 +281,7 @@ impl World {
             | Scene::Creation(Creation::Asked | Creation::Taken | Creation::Unlisted)
             | Scene::Worker
             | Scene::WorkerRace
+            | Scene::Settle(Settle::OfAWorker)
             | Scene::RunWorker
             | Scene::RunWorkerSpike => &self.keyless,
             _ => &self.octocat,
@@ -878,6 +883,7 @@ impl World {
             Scene::Unfinished => self.seed_unfinished().await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
+            Scene::Settle(settle) => settle_case::seed(self, settle).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,
@@ -892,16 +898,20 @@ impl World {
             Scene::WorkTasksAway => self.seed_work_tasks(true).await?,
             Scene::WorkResume => self.seed_work_resume().await?,
             Scene::WorkMore => self.seed_work_more().await?,
-            Scene::KeylessRepository => {
-                self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
-
-                Self::seed_setup(None)?
-            }
+            Scene::KeylessRepository => self.seed_keyless_repository().await?,
             Scene::Import(import) => self.seed_import(import).await?,
             Scene::Topic(topic) => Self::taken(self.seed_topic(topic).await?, &mut claim_id),
         };
 
         Ok(Seed { claim_id, prompt })
+    }
+
+    /// Adds the project that lists the checkout's repository, and returns the
+    /// prompt that sets the checkout up without naming a project.
+    async fn seed_keyless_repository(&self) -> Result<String, String> {
+        self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
+
+        Self::seed_setup(None)
     }
 
     /// Reports the machine as the agent's account's worker, files a ready
