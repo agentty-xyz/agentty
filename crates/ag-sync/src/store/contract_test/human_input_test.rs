@@ -45,7 +45,7 @@ pub(super) fn task_with(title: &str, forecast: &Forecast) -> TestResult<NewTask>
 
 /// Sets task `number`'s forecast, and its title when given, `offset_ms`
 /// after [`TEST_NOW_MS`], as `admin`.
-async fn set(
+pub(super) async fn set(
     store: &dyn Store,
     number: u64,
     (title, forecast): (Option<&str>, Forecast),

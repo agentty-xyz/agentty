@@ -692,6 +692,9 @@ impl Store for MemoryStore {
         if let Some(not_duplicates) = &task.guard {
             ledger.guard(&task, not_duplicates)?;
         }
+        if let Some(request) = &task.claim {
+            claim::check_settled(&ledger.held_entries(), request, None)?;
+        }
         let number = ledger.insert(task);
         for other in depends_on {
             ledger.dependencies.insert(Edge {
@@ -1883,7 +1886,9 @@ impl Store for MemoryStore {
         let ledger = state.ledger_mut(project)?;
         let mut request = claim::check_worker(request, &workers)?;
         request.takeover_decision = ledger.decision_of(Topic::Takeover).is_some();
-        let decision = claim::decide(&ledger.entry(number)?, &request, &project.project.key)?;
+        let current = ledger.entry(number)?;
+        let decision = claim::decide(&current, &request, &project.project.key)?;
+        claim::check_settled(&ledger.held_entries(), &request, Some(&current))?;
         let replaced = ledger.grant(number, &request, decision);
         let passed = ledger.note_time_box(number, &request.account, request.staleness.now_ms)?;
 
@@ -4067,6 +4072,20 @@ impl Ledger {
             link: None,
             task: task.clone(),
         }
+    }
+
+    /// Returns the open tasks a session holds, each with its claim and its
+    /// latest link, by number.
+    fn held_entries(&self) -> Vec<TaskEntry> {
+        let mut held: Vec<TaskEntry> = self
+            .tasks
+            .iter()
+            .filter(|task| self.claims.contains_key(&task.number))
+            .map(|task| self.entry_of(task))
+            .collect();
+        self.attach_latest_links(&mut held);
+
+        held
     }
 
     /// Returns the number the next task takes.

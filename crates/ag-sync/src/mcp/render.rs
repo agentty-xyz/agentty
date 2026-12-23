@@ -10,8 +10,8 @@ use ag_sync_types::health::{BoardHealth, Signal};
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
-    HEALTH_MILESTONE_QUIET_MS, READY_NOW_TASKS, WORKER_OFFLINE_AFTER_MS, WORKER_PROJECTS_READ_MAX,
-    WORKER_REPORT_INTERVAL_MS,
+    HEALTH_MILESTONE_QUIET_MS, READY_NOW_TASKS, UNSETTLED_CLAIM_HOURS, WORKER_OFFLINE_AFTER_MS,
+    WORKER_PROJECTS_READ_MAX, WORKER_REPORT_INTERVAL_MS,
 };
 use ag_sync_types::model::{
     Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
@@ -25,7 +25,7 @@ use ag_sync_types::roadmap::{RoadmapState, Unmet};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 use ag_sync_types::{block, calendar, time_box};
 
-use crate::body::{WorkerNext, WorkerReported};
+use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
@@ -1491,6 +1491,22 @@ fn worker_next(next: &WorkerNext, name: &str) -> String {
              your projects by key that list one of its repositories has a ready task in one of \
              them that needs no person's answer before it starts or while it runs."
         ),
+        WorkerNext::Settle(projects) => {
+            let mut text = format!(
+                "Next task: none. Settle these claims of this worker first, stale for over \
+                 {UNSETTLED_CLAIM_HOURS} hours, then report again: until then no task of their \
+                 project is answered.\n"
+            );
+            for found in projects {
+                let _ = writeln!(text, "In project {}:", found.project);
+                unsettled_lines(&mut text, &found.unsettled, Some(&found.project));
+            }
+            text.push_str(&settle_rules(
+                projects.iter().flat_map(|found| &found.unsettled.claims),
+            ));
+
+            text
+        }
     }
 }
 
@@ -2358,6 +2374,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             stale_after_ms,
         ),
         Refusal::HumanInputRequired(gated) => input_required(gated),
+        Refusal::UnsettledClaims { claims, creating } => unsettled(claims, *creating),
         Refusal::NotYourClaim(number) => format!(
             "That claim_id does not hold #{number}: its claim was released, finished, or taken \
              over, or the id is wrong. Call get_task with number={number} to see who holds it, \
@@ -2376,6 +2393,112 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
              file the task under it."
         ),
     }
+}
+
+/// Returns the text of a claim refused while the account has `claims` to
+/// settle, or, when `creating`, of a creation that asked for one.
+fn unsettled(claims: &UnsettledClaims, creating: bool) -> String {
+    let nothing = if creating {
+        "Nothing was filed or claimed. To file the task without starting it, call create_task \
+         again with claim=false. To start it, first settle"
+    } else {
+        "Nothing was claimed. Before you start other work, settle"
+    };
+    let mut text = format!(
+        "{nothing} these claims of your account in this project, stale for over \
+         {UNSETTLED_CLAIM_HOURS} hours:\n"
+    );
+    unsettled_lines(&mut text, claims, None);
+    text.push_str(&settle_rules(&claims.claims));
+    text.push_str(if creating {
+        " Then call create_task again."
+    } else {
+        " Then claim again."
+    });
+
+    text
+}
+
+/// Appends a line for each claim to settle, with its latest link, and the
+/// calls that start to settle it, which name `project` when it is given, and
+/// how many more claims there are.
+fn unsettled_lines(text: &mut String, unsettled: &UnsettledClaims, project: Option<&str>) {
+    let project = project.map_or_else(String::new, |project| format!("project={project} "));
+    for claim in &unsettled.claims {
+        let task = &claim.task;
+        let number = task.number;
+        let link = task.link.as_ref().map_or_else(String::new, |link| {
+            format!(" (latest link {})", link_text(link))
+        });
+        let worker = task
+            .holder
+            .as_ref()
+            .and_then(|holder| holder.worker.as_deref())
+            .map_or_else(String::new, |worker| format!(" worker={worker}"));
+        let calls = if claim.awaits_input {
+            format!(
+                "it waits for a person's answer: record_input {project}number={number}, or \
+                 block_task {project}number={number}"
+            )
+        } else {
+            format!(
+                "claim_task {project}number={number} takeover=true{worker}, or block_task \
+                 {project}number={number}"
+            )
+        };
+        let _ = writeln!(text, "{}{link}\n{INDENT}{calls}", task_line(task));
+    }
+    if unsettled.more > 0 {
+        let _ = writeln!(
+            text,
+            "...and {} more, named once these are settled.",
+            unsettled.more
+        );
+    }
+}
+
+/// Returns how to settle `claims`: what follows a takeover, when a block
+/// alone does, what a claim that awaits a person's answer takes, and what to
+/// do when the user cannot say whose work it is.
+fn settle_rules<'claims>(claims: impl IntoIterator<Item = &'claims UnsettledClaim>) -> String {
+    let (mut taken_over, mut awaiting) = (false, false);
+    for claim in claims {
+        awaiting |= claim.awaits_input;
+        taken_over |= !claim.awaits_input;
+    }
+    let mut text = String::new();
+    if taken_over {
+        text.push_str(
+            "After claim_task, use the new claim_id it answers: finish_task if the work is done, \
+             release_task with a note on where it stands, or add_note with held_until to keep it \
+             until a date.\n",
+        );
+    }
+    if awaiting {
+        text.push_str(
+            "Where a claim waits for a person's answer, ask your user and pass their own words to \
+             record_input, which then lets you take the claim over.\n",
+        );
+    }
+    text.push_str(
+        "Call only block_task, with a reason and check_at, the date to look again, when the work \
+         waits on someone or something no session can hurry.\nA claim may belong to another \
+         session of your account: ask your user when you are unsure, and never end work you know \
+         goes on.",
+    );
+    if taken_over {
+        text.push_str(
+            " When nobody answers, take the claim over and release it with a note: the task keeps \
+             its notes and links.",
+        );
+    }
+    if awaiting {
+        text.push_str(
+            " When nobody gives the answer a claim waits for, block its task with check_at.",
+        );
+    }
+
+    text
 }
 
 /// Returns the text of a claim or a finish refused until a person's answer is

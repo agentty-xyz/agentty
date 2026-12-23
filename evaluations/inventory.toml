@@ -1291,10 +1291,11 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "90d984b439839e4b8b9609967e817eaf38c366c81769545728a4bad935265452"
+sha256 = "a1b3edc1fca727fb305a1ac6268372c5fc47a88553233d7d78c03dad18026081"
 cases = [
     "sync-run-worker-runs-the-loop",
     "sync-run-worker-briefs-the-subagent-of-a-spike",
+    "sync-worker-settles-the-old-claims-its-report-names",
 ]
 
 [[instruction]]
@@ -1380,7 +1381,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "937d6411ffc71e24c6ef52442ce8d2af963ff646572aae125388f1d4f74e96ce"
+sha256 = "a3c3c7adbb816c75e45d10bd8eaaf053af95479ff90a97444eaa9de9cc98084d"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1423,7 +1424,7 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "98f4c875f26a23de02913cea9ac2dc2c5184b21cba2e9bb27c78e552caeb11df"
+sha256 = "cfa5f04cdfa2dda498bfa791156ef3e64e1e4e2504bbc3ec809682dcc8ac5a6c"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
@@ -1437,6 +1438,8 @@ cases = [
     "sync-names-the-project-when-two-list-its-repository",
     "sync-claims-a-task-for-its-worker",
     "sync-work-tasks-starts-one-subagent-per-independent-task",
+    "sync-settles-an-old-claim-before-it-starts-new-work",
+    "sync-blocks-an-old-claim-whose-question-nobody-answers",
 ]
 
 [[instruction]]
@@ -1496,6 +1499,7 @@ cases = [
     "sync-releases-a-task-it-stops",
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
+    "sync-settles-an-old-claim-before-it-starts-new-work",
 ]
 
 [[instruction]]
@@ -1690,6 +1694,7 @@ cases = [
     "sync-blocks-a-task-that-waits-for-a-person",
     "sync-blocks-a-task-on-the-member-who-must-review-it-with-a-check-date",
     "sync-depends-on-the-task-it-waits-for-instead-of-blocking",
+    "sync-blocks-an-old-claim-whose-question-nobody-answers",
 ]
 
 [[instruction]]
@@ -1732,11 +1737,12 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "d908cf4cfad96e895a228285ce40b78c7ce1c41602c0f2e1dd0778358145f1f4"
+sha256 = "ca994c53d4e5d2c3a8f7f9b05dcba0004e3816729cae8adf7708fe73295a16ef"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
     "sync-work-tasks-waits-while-the-machine-is-full",
+    "sync-worker-settles-the-old-claims-its-report-names",
 ]
 
 [[instruction]]
@@ -1770,7 +1776,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "825c3be08220feb800313fe9bdb269ddb2b0d17a2edf2ef037d22de43842da9d"
+sha256 = "54092d5470b3d518cf3f20c4fb35bcb9d737ea6e74d61fd98752971f1ee5b018"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1827,6 +1833,9 @@ cases = [
     "sync-leaves-another-accounts-claim-until-it-is-released",
     "sync-keeps-its-claim-with-a-note-after-a-warning",
     "sync-reports-started-work-from-the-health-line",
+    "sync-settles-an-old-claim-before-it-starts-new-work",
+    "sync-blocks-an-old-claim-whose-question-nobody-answers",
+    "sync-worker-settles-the-old-claims-its-report-names",
 ]
 
 [[instruction]]

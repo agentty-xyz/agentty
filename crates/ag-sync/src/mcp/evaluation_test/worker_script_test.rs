@@ -12,7 +12,7 @@ use crate::service::test_support::PROJECT_KEY;
 
 /// The `report_worker` call of the machine the user measured, with `extra`
 /// arguments.
-fn report(extra: &Value) -> (&'static str, Value) {
+pub(crate) fn report(extra: &Value) -> (&'static str, Value) {
     let mut arguments = json!({
         "name": MACHINE,
         "pool": POOL,

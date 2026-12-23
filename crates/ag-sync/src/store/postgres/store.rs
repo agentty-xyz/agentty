@@ -892,6 +892,9 @@ impl Store for PostgresStore {
         if let Some(not_duplicates) = &task.guard {
             ledger.guard(&task, not_duplicates).await?;
         }
+        if let Some(request) = &task.claim {
+            claim::check_settled(&ledger.held_entries().await?, request, None)?;
+        }
         let number = ledger.insert_task(&task).await?;
         for other in depends_on {
             ledger
@@ -2319,6 +2322,7 @@ impl Store for PostgresStore {
         request.takeover_decision = ledger.decision(Topic::Takeover).await?.is_some();
         let current = ledger.entry(number).await?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
+        claim::check_settled(&ledger.held_entries().await?, &request, Some(&current))?;
         ledger.grant(number, &request, decision).await?;
         let passed = ledger
             .note_time_box(number, &request.account, request.staleness.now_ms)

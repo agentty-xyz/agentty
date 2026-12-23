@@ -36,7 +36,7 @@ fn report(name: &str) -> WorkerReport {
 
 /// Reports `octocat`'s workers `Studio` and `laptop`, and `hubot`'s worker
 /// `tower`.
-async fn report_workers(store: &dyn Store) -> TestResult {
+pub(super) async fn report_workers(store: &dyn Store) -> TestResult {
     store
         .report_worker(octocat().github_id, report("Studio"), TEST_NOW_MS)
         .await?;

@@ -314,6 +314,12 @@ link as soon as it is open. Once Sync has finished a task by itself on the
 [merge of that pull request](@/docs/sync/model.md#sync-model-pull-requests), a claim, a
 note, or a finish of it is refused, and the refusal says that nothing is left to finish.
 
+While the caller's account holds a claim in the project that has been stale for
+24<!--=UNSETTLED_CLAIM_HOURS--> hours or longer, for the same `worker` or for none,
+`claim_task` and `create_task` with `claim=true` are refused and write nothing, except a
+takeover of the account's own claim. The refusal names each such claim and the calls
+that settle it, as [Claims](@/docs/sync/model.md#sync-model-claims) describes.
+
 <a id="sync-mcp-started"></a>
 
 When a claim is the first in its milestone, the answer of `claim_task`, or of
@@ -378,9 +384,9 @@ characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in
 
 ### Reporting a Worker
 
-| Tool            | Does                                                                                                                                                                                                                                                                                                     |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
+| Tool            | Does                                                                                                                                                                                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `report_worker` | Reports a machine's resources as a named worker in a named pool of the caller's account, and answers the tasks it runs, its free slots, the one task it takes next with the `claim_task` call that takes it or the old claims to settle first, and when to report again; see [Workers and Pools](@/docs/sync/model.md#sync-model-workers). |
 
 `report_worker` works on every address.
 

@@ -14,8 +14,9 @@ fn debug(error: impl std::fmt::Debug) -> Box<dyn std::error::Error> {
     format!("{error:?}").into()
 }
 
-/// What a report of the worker `studio` says.
-fn report(name: &str, pool: &str, extra: &Value) -> Value {
+/// What a report of the worker `name` of `pool` says, with `extra`
+/// arguments.
+pub(super) fn report(name: &str, pool: &str, extra: &Value) -> Value {
     let mut report = json!({
         "cores": 8,
         "disk_free_gb": 120,

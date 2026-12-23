@@ -48,6 +48,9 @@
 //!   warning on its task with a note while its work goes on;
 //! - the started work: asked how much is left unfinished, an agent reports what
 //!   the health line counts and changes nothing;
+//! - the claims to settle: an agent whose account left a claim quiet for days
+//!   settles it before it starts other work, and never invents the answer such
+//!   a claim waits for;
 //! - the creation of a project: the agent creates one only when its user asks
 //!   for it, never because a task or a note does or no project lists its
 //!   repository, and asks its user when its account has no project or the key
@@ -69,8 +72,8 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, group_case, held_case, idea_case,
     import_case, keyless_case, link_case, person_step_case, plan_case, refusal_case, release_case,
-    review_case, run_worker_case, setup_case, spike_case, started_case, unfinished_case, wait_case,
-    work_case, worker_case,
+    review_case, run_worker_case, settle_case, setup_case, spike_case, started_case,
+    unfinished_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -187,6 +190,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(closing_case::cases());
     cases.extend(person_step_case::cases());
     cases.extend(release_case::cases());
+    cases.extend(settle_case::cases());
 
     cases
 }
