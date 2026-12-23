@@ -18,7 +18,7 @@ use ag_sync::store::sqlite::SqliteStore;
 use serde_json::{Value, json};
 use support::{
     PROJECT, Server, TestDatabase, TestResult, all_text, command, create_task, get, log_lines, mcp,
-    own_project, propose_idea, run_to_completion, seed, tool_text,
+    own_project, propose_idea, run_to_completion, seed, tool_names, tool_text,
 };
 use tempfile::TempDir;
 use wiremock::matchers::{header, method, path};
@@ -96,6 +96,49 @@ async fn an_interrupt_stops_a_service_configured_by_environment() -> TestResult 
     assert!(address.ip().is_loopback());
     assert_eq!(received["fields"]["signal"], "SIGINT");
     assert!(status.success(), "exit status: {status}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn agents_create_projects_only_on_a_server_whose_operator_lets_them() -> TestResult {
+    // Arrange
+    let variable = "SYNC_AGENTS_CREATE_PROJECTS";
+    let cases = [
+        (vec![], vec![], false),
+        (vec![], vec![(variable, "false")], false),
+        (vec!["--agents-create-projects"], vec![], true),
+        (vec![], vec![(variable, "true")], true),
+    ];
+
+    for (flags, environment, allowed) in cases {
+        let directory = TempDir::new()?;
+        let file = directory.path().join("sync.db");
+        let token = seed(Arc::new(SqliteStore::open(&file).await?)).await?;
+        let mut arguments = vec!["--sqlite", file.to_str().ok_or("a UTF-8 path")?];
+        arguments.extend(["--embedding-model", "off"]);
+        arguments.extend_from_slice(&flags);
+        let mut server = Server::start(&arguments, &environment)?;
+        let address = server.listening_address()?;
+
+        // Act
+        let listed = tool_names(address, &token).await?;
+        let project = json!({ "key": "docs", "name": "Docs" });
+        mcp(address, PROJECT, Some(&token), "create_project", &project).await?;
+        let created = mcp(address, "docs", Some(&token), "project_context", &json!({})).await?;
+        let status = server.stop()?;
+
+        // Assert
+        let case = format!("{flags:?} {environment:?}");
+        assert!(listed.iter().any(|tool| tool == "project_context"));
+        assert_eq!(
+            listed.iter().any(|tool| tool == "create_project"),
+            allowed,
+            "{case}: {listed:?}"
+        );
+        assert_eq!(created.status == 200, allowed, "{case}: {}", created.body);
+        assert!(status.success(), "exit status: {status}");
+    }
 
     Ok(())
 }
@@ -202,6 +245,25 @@ fn an_invalid_value_fails_with_a_usage_error_naming_the_flag() -> TestResult {
         assert_eq!(output.status.code(), Some(2));
         assert!(stderr.contains("--stale-after <SECONDS>"), "{stderr}");
         assert_eq!(output.stdout, Vec::<u8>::new());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn only_true_or_false_sets_whether_agents_create_projects() -> TestResult {
+    for value in ["", "1", "TRUE"] {
+        // Arrange
+        let environment = [("SYNC_AGENTS_CREATE_PROJECTS", value)];
+        let serve = command(&["serve", "--in-memory"], &environment);
+
+        // Act
+        let output = run_to_completion(serve)?;
+
+        // Assert
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{value:?}");
+        assert!(stderr.contains("--agents-create-projects"), "{stderr}");
     }
 
     Ok(())

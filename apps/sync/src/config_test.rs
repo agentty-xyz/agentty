@@ -100,6 +100,24 @@ fn serve_defaults_to_loopback_the_local_model_and_a_four_hour_stale_threshold() 
 }
 
 #[test]
+fn agents_create_projects_only_when_the_flag_is_given() {
+    // Arrange
+    let default = serve(&["--in-memory"]);
+    let flagged = serve(&["--in-memory", "--agents-create-projects"]);
+
+    // Act
+    let allowed = [&default, &flagged].map(|serve| {
+        serve
+            .settings()
+            .map(|settings| settings.agents_create_projects)
+            .ok()
+    });
+
+    // Assert
+    assert_eq!(allowed, [Some(false), Some(true)]);
+}
+
+#[test]
 fn each_store_is_chosen_by_its_own_flag() {
     // Arrange
     let postgres = serve(&["--database-url", "postgres://u:p@localhost/db"]);
@@ -436,6 +454,7 @@ fn every_flag_documents_its_environment_variable_in_the_help() {
         "SYNC_SQLITE",
         "SYNC_IN_MEMORY",
         "SYNC_STALE_AFTER",
+        "SYNC_AGENTS_CREATE_PROJECTS",
         "SYNC_EMBEDDING_MODEL",
         "SYNC_EMBEDDING_API_KEY",
         "SYNC_EMBEDDING_BASE_URL",

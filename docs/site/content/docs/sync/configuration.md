@@ -34,10 +34,11 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 
 <a id="sync-config-serve"></a>
 
-| Flag                      | Variable           | Default          | Meaning                                                                                     |
-| ------------------------- | ------------------ | ---------------- | ------------------------------------------------------------------------------------------- |
-| `--listen <ADDRESS>`      | `SYNC_LISTEN`      | `127.0.0.1:8788` | The IP address and port to listen on, such as `0.0.0.0:8788`. The server speaks plain HTTP. |
-| `--stale-after <SECONDS>` | `SYNC_STALE_AFTER` | `14400`          | Seconds without activity after which a claimed task reads as stale, 1 to 31,536,000.        |
+| Flag                       | Variable                      | Default          | Meaning                                                                                                                                                                                    |
+| -------------------------- | ----------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--listen <ADDRESS>`       | `SYNC_LISTEN`                 | `127.0.0.1:8788` | The IP address and port to listen on, such as `0.0.0.0:8788`. The server speaks plain HTTP.                                                                                                |
+| `--stale-after <SECONDS>`  | `SYNC_STALE_AFTER`            | `14400`          | Seconds without activity after which a claimed task reads as stale, 1 to 31,536,000.                                                                                                       |
+| `--agents-create-projects` | `SYNC_AGENTS_CREATE_PROJECTS` | off              | Lets agents create projects with the `create_project` tool, within the [limits](@/docs/sync/administration.md#sync-admin-agent-projects) per member. The variable takes `true` or `false`. |
 
 `sync-server serve` stops on `SIGINT` or `SIGTERM`: it lets the requests in flight
 finish for up to 10 seconds, stops its workers, and closes the database. It writes logs

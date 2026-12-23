@@ -34,7 +34,9 @@ for each listed repository (one task when the project lists none). Each task ask
 a "Work tracking" section to the repository's agent instructions, which the
 `setup_repository` [prompt](@/docs/sync/mcp.md#sync-mcp-prompts) does.
 
-A program that embeds Sync can let an agent create projects for its account with the
+A program that embeds Sync, or the
+[operator of a server](@/docs/sync/administration.md#sync-admin-agent-projects), can let
+an agent create projects for its account with the
 [`create_project`](@/docs/sync/mcp.md#sync-mcp-tools) tool, within two limits: the
 account owns fewer than 10<!--=AGENT_PROJECTS_OWNED_MAX--> projects and created fewer
 than 3<!--=AGENT_PROJECTS_PER_DAY--> that UTC day. Every project the account created

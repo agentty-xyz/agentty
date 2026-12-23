@@ -88,6 +88,19 @@ last use is recorded at most once a minute.
 The rules for keys, names, repositories, and the 20<!--=PROJECT_MEMBERS_MAX--> members a
 project takes are in [Projects, Milestones, and Tasks](@/docs/sync/model.md).
 
+### Projects Agents Create
+
+<a id="sync-admin-agent-projects"></a>
+
+By default, only `project create` creates projects. Start the server with
+[`--agents-create-projects`](@/docs/sync/configuration.md#sync-config-serve) to also let
+agents create them with the [`create_project`](@/docs/sync/mcp.md#sync-mcp-tools) tool.
+The member whose token the agent holds owns the project. An agent creates one only while
+that member owns fewer than 10<!--=AGENT_PROJECTS_OWNED_MAX--> projects and created
+fewer than 3<!--=AGENT_PROJECTS_PER_DAY--> in the UTC day, those from `project create`
+included. `project create` itself has no such limit. No command deletes a project, so
+turn the flag on only when every member's agents may add projects.
+
 ## Ideas
 
 <a id="sync-admin-ideas"></a>

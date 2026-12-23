@@ -488,6 +488,12 @@ pub(crate) struct Serve {
         value_parser = clap::value_parser!(u64).range(1..=31_536_000)
     )]
     pub(crate) stale_after_seconds: u64,
+    /// Lets agents create projects for the member whose token they hold,
+    /// through the `create_project` tool and within its limits. Off by
+    /// default, because a project cannot be deleted. `sync-server project
+    /// create` works either way and has no such limit.
+    #[arg(long, env = "SYNC_AGENTS_CREATE_PROJECTS")]
+    pub(crate) agents_create_projects: bool,
     /// The model that embeds tasks for search: `local` runs the model that
     /// `sync-server model fetch` downloads, in this process and without a key;
     /// `openai/<model>` or `openai-compatible/<model>` embeds through a
@@ -656,6 +662,7 @@ impl Serve {
     /// [`InvalidEmbedding`] for an embedding model that cannot be built.
     pub(crate) fn settings(&self) -> Result<Settings, BoxError> {
         Ok(Settings {
+            agents_create_projects: self.agents_create_projects,
             embedding: self.embedding()?,
             listen: self.listen,
             planner: self.planner()?,
