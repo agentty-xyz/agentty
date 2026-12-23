@@ -40,5 +40,5 @@ futures-util = { workspace = true, features = ["async-await-macro"] }
 reqwest.workspace = true
 tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "reqwest", "transport-streamable-http-client-reqwest"] }
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net", "test-util"] }
 tower.workspace = true
