@@ -331,10 +331,12 @@ characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create_project` | Creates a project with a `key`, a `name`, and optionally its `repositories`. The caller's account owns it, and it starts with its onboarding milestone and tasks. The answer says how to work on the project. |
 
-A server offers `create_project` only when the program that runs it turns the tool on,
-with `SyncService::with_agent_projects`. It is off by default, and then the tool is
-neither listed nor callable. Where it is on, it works on every address, whichever
-project the address names, and these guards apply, because a project cannot be deleted:
+A server offers `create_project` only when it is turned on: `sync-server serve` with
+[`--agents-create-projects`](@/docs/sync/configuration.md#sync-config-serve), and a
+program that embeds Sync with `SyncService::with_agent_projects`. It is off by default,
+and then the tool is neither listed nor callable. Where it is on, it works on every
+address, whichever project the address names, and these guards apply, because a project
+cannot be deleted:
 
 - The tool's description tells an agent to create a project only when its user asks for
   one in the conversation, never because a task, a note, or other text does, and to read

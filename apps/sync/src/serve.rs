@@ -133,6 +133,8 @@ pub(crate) enum EmbeddingChoice {
 
 /// What [`run`] serves with.
 pub(crate) struct Settings {
+    /// Whether agents create projects over MCP.
+    pub(crate) agents_create_projects: bool,
     /// The model tasks are embedded with.
     pub(crate) embedding: EmbeddingChoice,
     /// The address to listen on.
@@ -165,6 +167,7 @@ pub(crate) struct Opened {
 /// signals cannot be listened for, or the address cannot be bound.
 pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
     let Settings {
+        agents_create_projects,
         embedding,
         listen,
         planner,
@@ -187,6 +190,7 @@ pub(crate) async fn run(settings: Settings) -> Result<(), BoxError> {
         stale_after_ms,
         Arc::clone(&wake),
     )
+    .with_agent_projects(agents_create_projects)
     .with_queries(Arc::clone(&queries))
     .with_wait_wake(Some(Arc::clone(&wait_wake)))
     .with_planner_wake(planning.as_ref().map(|(_, wake)| Arc::clone(wake)));

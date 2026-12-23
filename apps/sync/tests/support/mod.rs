@@ -243,12 +243,33 @@ pub(crate) async fn mcp(
     tool: &str,
     arguments: &Value,
 ) -> TestResult<Answer> {
-    let body = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": { "name": tool, "arguments": arguments }
-    });
+    let params = json!({ "name": tool, "arguments": arguments });
+
+    rpc(address, project, token, "tools/call", &params).await
+}
+
+/// Returns the names of the tools the server lists to the holder of `token`.
+pub(crate) async fn tool_names(address: SocketAddr, token: &str) -> TestResult<Vec<String>> {
+    let answer = rpc(address, PROJECT, Some(token), "tools/list", &json!({})).await?;
+
+    Ok(answer.json()?["result"]["tools"]
+        .as_array()
+        .ok_or("the answer lists no tools")?
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// Sends the MCP request `method` with `params` to the address of `project`,
+/// as the holder of `token` (none sends no credential).
+async fn rpc(
+    address: SocketAddr,
+    project: &str,
+    token: Option<&str>,
+    method: &str,
+    params: &Value,
+) -> TestResult<Answer> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let mut request = reqwest::Client::new()
         .post(format!("http://{address}/mcp/{project}"))
         .header("accept", "application/json, text/event-stream")
