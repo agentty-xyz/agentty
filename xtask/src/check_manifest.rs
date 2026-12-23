@@ -1,6 +1,7 @@
 //! Check that workspace members inherit every dependency from the root
-//! manifest, that no dependency enables Tokio's `full` feature, and that no
-//! member declares a dependency banned for it.
+//! manifest, that no dependency enables Tokio's `full` feature, that a member
+//! whose sources use Tokio's paused clock enables `test-util` itself, and that
+//! no member declares a dependency banned for it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -8,6 +9,9 @@ use std::process::Command;
 use std::{env, fs};
 
 use serde::Deserialize;
+
+use crate::file_system::{FileSystem, RealFileSystem};
+use crate::paused_clock;
 
 /// Member manifest tables that declare dependencies, at the top level or under
 /// a `[target.<cfg>]` table.
@@ -50,9 +54,10 @@ const BANNED_DEPENDENCIES: [BannedDependency; 5] = [
 /// Validates workspace member manifests using `cargo metadata`.
 ///
 /// # Errors
-/// Returns an error when workspace metadata or a manifest is unreadable, or
-/// when a member dependency bypasses `[workspace.dependencies]`, enables
-/// Tokio's `full` feature, or appears in [`BANNED_DEPENDENCIES`].
+/// Returns an error when workspace metadata, a manifest, or a source file is
+/// unreadable, when a member dependency bypasses `[workspace.dependencies]`,
+/// enables Tokio's `full` feature, or appears in [`BANNED_DEPENDENCIES`], or
+/// when a member uses Tokio's paused clock without enabling `test-util`.
 pub(crate) fn run() -> Result<(), String> {
     ManifestCheck {
         workspace: &RealWorkspace {
@@ -67,15 +72,27 @@ pub(crate) fn run() -> Result<(), String> {
 trait Workspace {
     /// Returns every workspace member with its manifest text.
     fn packages(&self) -> Result<Vec<Package>, String>;
+
+    /// Returns every Rust source file of `package`, tests, examples, and
+    /// benches included, sorted by path.
+    fn sources(&self, package: &Package) -> Result<Vec<SourceFile>, String>;
 }
 
 /// One workspace member and the dependencies Cargo resolved for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Package {
     dependencies: Vec<Dependency>,
+    directory: PathBuf,
     manifest: String,
     manifest_path: PathBuf,
     name: String,
+}
+
+/// One Rust source file, with its path relative to its package directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceFile {
+    path: PathBuf,
+    text: String,
 }
 
 /// One dependency banned for one workspace member.
@@ -90,7 +107,25 @@ struct BannedDependency {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct Dependency {
     features: Vec<String>,
+    /// Manifest table of the entry: `dev`, `build`, or none for a normal
+    /// dependency.
+    kind: Option<String>,
     name: String,
+    optional: bool,
+    /// Platform the entry is limited to, from its `[target.<cfg>]` table.
+    target: Option<String>,
+}
+
+impl Dependency {
+    fn enables(&self, name: &str, feature: &str) -> bool {
+        self.name == name && self.features.iter().any(|enabled| enabled == feature)
+    }
+
+    /// Returns whether every build of the package's tests has this dependency,
+    /// on each platform and with any package features.
+    fn is_always_in_tests(&self) -> bool {
+        self.kind.as_deref() != Some("build") && !self.optional && self.target.is_none()
+    }
 }
 
 /// Manifest policy, independent of Cargo and the host filesystem.
@@ -104,6 +139,7 @@ impl ManifestCheck<'_> {
         for package in self.workspace.packages()? {
             violations.extend(Self::uninherited_dependencies(&package)?);
             violations.extend(Self::full_tokio(&package));
+            violations.extend(self.undeclared_test_clock(&package)?);
             violations.extend(Self::banned_dependencies(&package));
         }
 
@@ -157,9 +193,7 @@ impl ManifestCheck<'_> {
         package
             .dependencies
             .iter()
-            .filter(|dependency| {
-                dependency.name == "tokio" && dependency.features.iter().any(|name| name == "full")
-            })
+            .filter(|dependency| dependency.enables("tokio", "full"))
             .map(|_| {
                 format!(
                     "{}: `tokio` enables `full`; enable only the Tokio features the crate uses",
@@ -167,6 +201,37 @@ impl ManifestCheck<'_> {
                 )
             })
             .collect()
+    }
+
+    /// Reports a package that uses Tokio's paused clock while none of its own
+    /// Tokio dependencies enables `test-util` for all its tests: a build,
+    /// optional, or platform-specific entry does not count. Workspace-wide
+    /// feature unification hides this until the package is built alone.
+    fn undeclared_test_clock(&self, package: &Package) -> Result<Option<String>, String> {
+        let is_declared = package.dependencies.iter().any(|dependency| {
+            dependency.enables("tokio", "test-util") && dependency.is_always_in_tests()
+        });
+        if is_declared {
+            return Ok(None);
+        }
+
+        for source in self.workspace.sources(package)? {
+            let path = package.manifest_path.with_file_name(&source.path);
+            let is_used = paused_clock::is_used(&source.text)
+                .map_err(|error| format!("Failed to parse {}: {error}", path.display()))?;
+            if is_used {
+                return Ok(Some(format!(
+                    "{}: `{}` uses Tokio's paused clock in {} without the `test-util` feature; \
+                     declare `tokio = {{ workspace = true, features = [\"test-util\"] }}` under \
+                     `[dev-dependencies]`, or add the feature to the entry there",
+                    package.manifest_path.display(),
+                    package.name,
+                    path.display()
+                )));
+            }
+        }
+
+        Ok(None)
     }
 
     /// Reports each dependency that [`BANNED_DEPENDENCIES`] bans for the
@@ -219,6 +284,7 @@ impl RealWorkspace {
 
                 Ok(Package {
                     dependencies: package.dependencies,
+                    directory: package.manifest_path.with_file_name(""),
                     manifest,
                     manifest_path: Self::relative(&package.manifest_path, &workspace_root),
                     name: package.name,
@@ -229,6 +295,16 @@ impl RealWorkspace {
 
     fn relative(path: &Path, root: &Path) -> PathBuf {
         path.strip_prefix(root).unwrap_or(path).to_path_buf()
+    }
+
+    /// Returns whether `directory` inside `package` holds no sources of it: a
+    /// hidden directory, the package's build output, or another package.
+    fn is_foreign(directory: &Path, package: &Path) -> bool {
+        let is_hidden = directory
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+
+        is_hidden || directory == package.join("target") || directory.join("Cargo.toml").exists()
     }
 }
 
@@ -253,6 +329,34 @@ impl Workspace for RealWorkspace {
         }
 
         Self::parse_packages(&output.stdout)
+    }
+
+    fn sources(&self, package: &Package) -> Result<Vec<SourceFile>, String> {
+        let mut sources = Vec::new();
+        let mut pending = vec![package.directory.clone()];
+        while let Some(directory) = pending.pop() {
+            let entries = RealFileSystem
+                .read_dir(&directory)
+                .map_err(|error| format!("Failed to read {}: {error}", directory.display()))?;
+            for path in entries {
+                if path.is_dir() {
+                    if !Self::is_foreign(&path, &package.directory) {
+                        pending.push(path);
+                    }
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let text = RealFileSystem
+                        .read_to_string(&path)
+                        .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+                    sources.push(SourceFile {
+                        path: Self::relative(&path, &package.directory),
+                        text,
+                    });
+                }
+            }
+        }
+        sources.sort_by(|left, right| left.path.cmp(&right.path));
+
+        Ok(sources)
     }
 }
 

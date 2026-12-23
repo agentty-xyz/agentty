@@ -309,7 +309,7 @@ repos:
       - id: test-ag-worker
         name: cargo nextest ag-worker
         description: Worker source tests and the public headless execution contract.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-worker
+        entry: cargo nextest run --locked --timings --profile ci -p ag-worker --features test-utils
         language: system
         always_run: true
         pass_filenames: false
@@ -349,7 +349,7 @@ repos:
       - id: test-ag-remote
         name: cargo nextest ag-remote
         description: Remote control source tests and the public server contract.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-remote
+        entry: cargo nextest run --locked --timings --profile ci -p ag-remote --features test-utils
         language: system
         always_run: true
         pass_filenames: false
@@ -730,10 +730,10 @@ repos:
         pass_filenames: false
       - id: check-manifests
         name: check manifests
-        description: Verify member manifests inherit every dependency from `[workspace.dependencies]`, never enable Tokio's `full` feature, and avoid dependencies banned for their crate.
+        description: Verify member manifests inherit every dependency from `[workspace.dependencies]`, never enable Tokio's `full` feature, enable its `test-util` feature where their sources use the paused clock, and avoid dependencies banned for their crate.
         entry: cargo run -q --locked -p xtask -- check-manifests
         language: system
-        files: (^|/)Cargo\.toml$
+        files: (^|/)(Cargo\.toml|.*\.rs)$
         pass_filenames: false
       - id: check-layout
         name: check layout
