@@ -2,13 +2,14 @@
 //! task closes it in the same step, as done when any of its tasks is done and
 //! as canceled when all were, appends the automatic event, and queues one
 //! notice for the owner. A milestone with no task, or with an open one, never
-//! closes by itself, and a manual close still works.
+//! closes by itself, and a manual close still works. The milestones here have
+//! no criteria; `closing_check_test` holds the scenarios of one with some.
 
 use ag_sync_types::model::{EventKind, MilestoneStatus};
 
 use super::support_test::{
     Noticed, TestResult, admin, at, cancellation, claim, key, new_milestone, new_task, new_task_in,
-    seed, seed_project,
+    seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::milestone::{AUTOMATIC_CLOSE_BODY, Milestone};
@@ -18,7 +19,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::Finish;
 use crate::notice::NoticeOutcome;
 use crate::service::test_support::{PROJECT_KEY, octocat};
-use crate::store::{ClosedTask, NewMilestone, NewTask, Store};
+use crate::store::{ClosedTask, Store};
 
 /// Returns the notice key of milestone `milestone` closed `offset_ms` after
 /// [`TEST_NOW_MS`].
@@ -30,7 +31,7 @@ fn closed(milestone: u64, offset_ms: u64) -> ClosureKey {
 }
 
 /// Has `octocat` claim task `number` with the claim `clm_<number>`.
-async fn hold(store: &dyn Store, number: u64) -> TestResult {
+pub(super) async fn hold(store: &dyn Store, number: u64) -> TestResult {
     store
         .claim_task(
             &key()?,
@@ -44,7 +45,7 @@ async fn hold(store: &dyn Store, number: u64) -> TestResult {
 
 /// Finishes task `number`, held through [`hold`], `offset_ms` after
 /// [`TEST_NOW_MS`], naming `criteria_met`.
-async fn finish(
+pub(super) async fn finish(
     store: &dyn Store,
     number: u64,
     offset_ms: u64,
@@ -68,7 +69,11 @@ async fn finish(
 }
 
 /// Cancels task `number` `offset_ms` after [`TEST_NOW_MS`].
-async fn cancel(store: &dyn Store, number: u64, offset_ms: u64) -> TestResult<ClosedTask> {
+pub(super) async fn cancel(
+    store: &dyn Store,
+    number: u64,
+    offset_ms: u64,
+) -> TestResult<ClosedTask> {
     store
         .cancel_task(
             &key()?,
@@ -82,7 +87,7 @@ async fn cancel(store: &dyn Store, number: u64, offset_ms: u64) -> TestResult<Cl
 
 /// Returns the kind, task, milestone, and body of every event the project
 /// has from the one `after` on.
-async fn events_after(
+pub(super) async fn events_after(
     store: &dyn Store,
     after: u64,
 ) -> TestResult<Vec<(EventKind, Option<u64>, Option<u64>, Option<String>)>> {
@@ -96,12 +101,12 @@ async fn events_after(
 }
 
 /// Returns the `seq` of the project's latest event.
-async fn latest_seq(store: &dyn Store) -> TestResult<u64> {
+pub(super) async fn latest_seq(store: &dyn Store) -> TestResult<u64> {
     Ok(store.changes(&key()?, 0, 1).await?.latest_seq)
 }
 
 /// Returns the project's milestone `number`.
-async fn milestone(store: &dyn Store, number: u64) -> TestResult<Milestone> {
+pub(super) async fn milestone(store: &dyn Store, number: u64) -> TestResult<Milestone> {
     store
         .milestones(&key()?)
         .await?
@@ -117,7 +122,7 @@ async fn stored(store: &dyn Noticed, notice: ClosureKey) -> TestResult<Option<No
 
 /// Returns the milestone and close time of each notice due at `now_ms`, in
 /// the order the store lists them.
-async fn due(store: &dyn Store, now_ms: u64) -> TestResult<Vec<(String, u64, u64)>> {
+pub(super) async fn due(store: &dyn Store, now_ms: u64) -> TestResult<Vec<(String, u64, u64)>> {
     Ok(store
         .due_closures(now_ms, 10)
         .await?
@@ -130,28 +135,6 @@ async fn due(store: &dyn Store, now_ms: u64) -> TestResult<Vec<(String, u64, u64
             )
         })
         .collect())
-}
-
-/// Returns `octocat`'s new milestone titled `title` with `criteria`.
-fn milestone_with(title: &str, criteria: &[&str]) -> TestResult<NewMilestone> {
-    let milestone = new_milestone(title)?;
-    let criteria: Vec<String> = criteria.iter().map(|text| (*text).to_owned()).collect();
-
-    Ok(NewMilestone {
-        draft: milestone.draft.clone().with_criteria(&criteria)?,
-        ..milestone
-    })
-}
-
-/// Returns `octocat`'s new task titled `title` with the criterion `It works`,
-/// filed under milestone `milestone`.
-fn task_with_criterion(title: &str, milestone: u64) -> TestResult<NewTask> {
-    let task = new_task_in(title, milestone)?;
-
-    Ok(NewTask {
-        draft: task.draft.clone().with_criteria(&["It works".to_owned()])?,
-        ..task
-    })
 }
 
 pub(crate) async fn the_last_open_task_to_finish_closes_its_milestone_as_done_in_the_same_step(
@@ -171,13 +154,13 @@ pub(crate) async fn the_last_open_task_to_finish_closes_its_milestone_as_done_in
     let refused = store.create_task(&key()?, new_task("Three")?).await;
 
     // Assert
-    assert_eq!(first.milestone, None, "a task is still open");
+    assert_eq!(first.settled, None, "a task is still open");
     assert_eq!(
         milestone(store, 1).await?.status,
         MilestoneStatus::Done,
         "the second finish closed it"
     );
-    let closed_milestone = second.milestone.expect("the last finish closes it");
+    let closed_milestone = second.settled.expect("the last finish closes it").milestone;
     assert_eq!(closed_milestone.number, 1);
     assert_eq!(closed_milestone.status, MilestoneStatus::Done);
     assert_eq!(closed_milestone.closed_at_ms, Some(TEST_NOW_MS + 7));
@@ -247,18 +230,21 @@ pub(crate) async fn the_last_open_task_to_be_canceled_closes_its_milestone_as_ca
     let last = cancel(store, 4, 8).await?;
 
     // Assert
-    assert_eq!(first.milestone, None);
+    assert_eq!(first.settled, None);
     assert_eq!(
         second
-            .milestone
-            .map(|closed| (closed.number, closed.status)),
+            .settled
+            .map(|settled| (settled.milestone.number, settled.milestone.status)),
         Some((1, MilestoneStatus::Canceled)),
         "every task of M1 was canceled"
     );
-    assert_eq!(done.milestone, None);
+    assert_eq!(done.settled, None);
     assert_eq!(
-        last.milestone
-            .map(|closed| (closed.number, closed.status, closed.criteria_confirmed)),
+        last.settled.map(|settled| settled.milestone).map(|closed| (
+            closed.number,
+            closed.status,
+            closed.criteria_confirmed
+        )),
         Some((2, MilestoneStatus::Done, false)),
         "M2 has a done task"
     );
@@ -342,14 +328,14 @@ pub(crate) async fn a_milestone_with_an_open_task_or_none_never_closes_by_itself
         .await?;
 
     // Assert
-    assert_eq!(one_of_two.milestone, None, "task 2 is open");
+    assert_eq!(one_of_two.settled, None, "task 2 is open");
     assert_eq!(manual.status, MilestoneStatus::Canceled);
     assert_eq!(
-        after_manual.milestone, None,
+        after_manual.settled, None,
         "a milestone that is closed already is not closed again"
     );
     assert_eq!(
-        other.milestone.map(|closed| closed.number),
+        other.settled.map(|settled| settled.milestone.number),
         Some(3),
         "M3 closed, and only M3"
     );
@@ -364,47 +350,6 @@ pub(crate) async fn a_milestone_with_an_open_task_or_none_never_closes_by_itself
         due(store, TEST_NOW_MS + 100).await?,
         [(PROJECT_KEY.to_owned(), 3, 8)]
     );
-
-    Ok(())
-}
-
-pub(crate) async fn a_done_milestone_reads_its_criteria_confirmed_when_its_tasks_confirmed_theirs(
-    store: &dyn Noticed,
-) -> TestResult {
-    // Arrange: M1 and M2 each have a criterion and one task with a criterion;
-    // the session confirms the task of M1 only.
-    seed_project(store).await?;
-    for title in ["Confirmed", "Unconfirmed"] {
-        store
-            .create_milestone(&key()?, milestone_with(title, &["It ships"])?)
-            .await?;
-    }
-    store
-        .create_task(&key()?, task_with_criterion("One", 1)?)
-        .await?;
-    store
-        .create_task(&key()?, task_with_criterion("Two", 2)?)
-        .await?;
-    hold(store, 1).await?;
-    hold(store, 2).await?;
-
-    // Act
-    let confirmed = finish(store, 1, 5, Some(vec![1])).await?;
-    let unconfirmed = finish(store, 2, 6, None).await?;
-
-    // Assert
-    assert_eq!(
-        confirmed.milestone.map(|closed| closed.criteria_confirmed),
-        Some(true)
-    );
-    assert_eq!(
-        unconfirmed
-            .milestone
-            .map(|closed| closed.criteria_confirmed),
-        Some(false)
-    );
-    assert!(milestone(store, 1).await?.criteria_confirmed);
-    assert!(!milestone(store, 2).await?.criteria_confirmed);
 
     Ok(())
 }

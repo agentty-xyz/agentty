@@ -97,19 +97,44 @@ work is for and where a new task belongs. It is named `M3`, by a number that cou
 - A status, `open`, `done`, or `canceled`. Closing a milestone leaves its tasks as they
   are, and reopening it makes it take new tasks again. Only an open milestone takes a
   new task or changes its title, goal, criteria, position, or dependencies.
-- A milestone closes by itself when the last open task under it finishes or is canceled,
-  in the same step. It closes as `done` when any of its tasks is done and as `canceled`
-  when all were canceled, and its `milestone_done` or `milestone_canceled` event carries
-  the body `Closed automatically: its last open task closed.` It reads its criteria as
-  confirmed when it has some and every done task that has criteria confirmed its own.
-  The answer of `finish_task` or `cancel_task` says that it closed. A milestone with no
-  task never closes on its own, nor does one that an enabled
-  [review schedule](@/docs/sync/reviews.md#sync-reviews-home) names as its home,
-  `close_milestone` still closes one by hand, and `reopen_milestone` opens one again for
-  a follow-up. Each automatic close queues one notice for the project's owner through
-  the host's notifier, which a host without one never sends and which the host delivers
-  with its own settings and retries; a milestone reopened before the notice goes out
-  ends it without a call, and a later close sends its own.
+- When the last open task under a milestone finishes or is canceled, Sync settles the
+  milestone in the same step. It closes as `canceled` when all of its tasks were
+  canceled, and as `done` when it has no criteria. One with criteria stays open, and
+  Sync files a [closing check](#sync-model-closing-checks) under it. The answer of
+  `finish_task` or `cancel_task` says which of these happened.
+- The `milestone_done` or `milestone_canceled` event of such a close carries the body
+  `Closed automatically: its last open task closed.` Each one queues one notice for the
+  project's owner through the host's notifier, which a host without one never sends and
+  which the host delivers with its own settings and retries; a milestone reopened before
+  the notice goes out ends it without a call, and a later close sends its own.
+- A milestone with no task never closes on its own, nor does one that an enabled
+  [review schedule](@/docs/sync/reviews.md#sync-reviews-home) names as its home.
+  `close_milestone` closes any open one by hand, and `reopen_milestone` opens one again
+  for a follow-up.
+
+### Closing Checks
+
+<a id="sync-model-closing-checks"></a>
+
+A closing check is the last task of a milestone with criteria: whoever takes it compares
+each criterion with what landed. Sync files it, so a plan needs no closing task.
+
+- It is a `task` with the milestone's criteria as its own, no repository, and the
+  project's owner as its creator. Its `task_created` event carries the session label
+  `closing check`, by which Sync recognizes it: no caller may take that label, and a
+  check moved to another milestone is an ordinary task there. When a criterion names a
+  person's confirmation or approval, its forecast is a `certain` `approval` due
+  `at_landing`.
+- Finishing it with `criteria_met` closes the milestone as `done`, its criteria
+  confirmed.
+- For a gap, its holder files the missing tasks under the milestone, makes the check
+  depend on them with `edit_task_dependencies`, and releases it. The check is ready
+  again once they close, and Sync files no second one meanwhile.
+- A check that is canceled, that finishes unconfirmed, or whose criteria are not the
+  milestone's leaves the milestone open, and Sync files nothing: the owner decides, with
+  `close_milestone` or with new work.
+- Work that closes later, after such a check or after a reopen, gets a new check once it
+  leaves the milestone no open task.
 
 ## Tasks
 
@@ -345,7 +370,7 @@ request is refused, and no other kind takes an outcome. Every read of the task a
 list of tasks show the outcome.
 
 The tasks a finding calls for are filed while the spike is held, with `follows_up`
-naming it, so that the milestone stays open for them: finishing a spike closes its
+naming it, so that the milestone stays open for them: finishing a spike settles its
 milestone only when no task under it is left open. A confirmed spike may finish with no
 follow-up, and finishing leaves the spike done, with nothing to rewire, unlike a
 checkpoint. The answer of `finish_task` lists the outcome, the follow-ups, and the
@@ -388,7 +413,8 @@ A claim says one session holds one task.
   such as a subagent.
 - A claim records an optional `session` label of up to 100<!--=SESSION_MAX_CHARS-->
   characters, when it was taken, and its last activity. Taking the claim and every note
-  added with `add_note` count as activity.
+  added with `add_note` count as activity. The label `closing check` is refused, since
+  it marks a [closing check](#sync-model-closing-checks).
 - `claim_task` and `create_task` with `claim=true` take an optional `worker`: the name
   of one of the caller's [workers](#sync-model-workers), in any letter case, which the
   claim records as the worker spells it. Any other name is refused naming `worker`, and
@@ -443,9 +469,10 @@ A task finishes with a summary of up to 2,000<!--=SUMMARY_MAX_CHARS--> character
 optionally the `result_url` of its pull request, which a task that links a pull request
 must give as that pull request. `finish_task` finishes a task with acceptance criteria
 only with `criteria_met` naming every one of them, so a criterion that is not met
-refuses the finish until the work is done, or `edit_task` corrects the criteria.
-Canceling takes a reason, needs no claim, ends any claim, and leaves the tasks that
-depend on the task with a broken dependency.
+refuses the finish until the work is done, or `edit_task` corrects the criteria. The
+refusal of a [closing check](#sync-model-closing-checks) asks for the missing tasks
+instead. Canceling takes a reason, needs no claim, ends any claim, and leaves the tasks
+that depend on the task with a broken dependency.
 
 ### Closed Pull Requests
 
@@ -470,8 +497,9 @@ A merge finishes the task, held or not, when all of these hold:
   `decision` or an `approval` that has an answer to its current question.
 
 The finished task keeps the pull request as its result and a summary that starts with
-`Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and its
-milestone closes when no open task is left, as after `finish_task`. A finished task is
+`Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and when no
+open task is left, its milestone closes or gets a
+[closing check](#sync-model-closing-checks), as after `finish_task`. A finished task is
 final, so work that remains after the merge needs a new task.
 
 In any other case Sync leaves one note, which starts with `Automatically noted:`, and

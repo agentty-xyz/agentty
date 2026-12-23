@@ -299,7 +299,8 @@ when no lens is scheduled or reviewed.
 <a id="sync-reviews-home"></a>
 
 A milestone that an enabled schedule names as its home stays open when its last task
-closes, because the next review is filed under it. Disabling or removing the schedule
-makes the milestone close by itself again, as
+closes, because the next review is filed under it, and Sync files no
+[closing check](@/docs/sync/model.md#sync-model-closing-checks) there. Disabling or
+removing the schedule makes Sync settle the milestone by itself again, as
 [Projects, Milestones, and Tasks](@/docs/sync/model.md#sync-model-milestones) describes,
 the next time one of its tasks closes. `close_milestone` still closes it by hand.

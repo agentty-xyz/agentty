@@ -15,6 +15,12 @@ mod bridge;
 pub(crate) mod case;
 #[path = "evaluation_test/client_test.rs"]
 pub(crate) mod client;
+#[path = "evaluation_test/closing_case_test.rs"]
+pub(crate) mod closing_case;
+#[path = "evaluation_test/closing_scene_test.rs"]
+mod closing_scene;
+#[path = "evaluation_test/closing_script_test.rs"]
+pub(crate) mod closing_script;
 #[path = "evaluation_test/creation_case_test.rs"]
 pub(crate) mod creation_case;
 #[path = "evaluation_test/creation_scene_test.rs"]

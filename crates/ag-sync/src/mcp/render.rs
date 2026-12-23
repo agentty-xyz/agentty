@@ -37,7 +37,8 @@ use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::service::{
     Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
-    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, WaitRow, WaitRows,
+    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, SettledMilestone,
+    WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -1203,8 +1204,8 @@ fn proposal_lines(text: &mut String, proposal: &Proposal) {
 
 /// Returns the answer of `cancel_task`: the reason, as stored, the open
 /// tasks that depend on the canceled one and now wait on a canceled task, and
-/// the milestone the cancellation closed, if it did.
-pub(crate) fn canceled(detail: &TaskDetail, closed: Option<&Milestone>) -> String {
+/// what became of the milestone it left without an open task, if it did.
+pub(crate) fn canceled(detail: &TaskDetail, settled: Option<&SettledMilestone>) -> String {
     let task = &detail.task;
     let mut text = format!(
         "#{} is canceled: {}",
@@ -1232,17 +1233,41 @@ pub(crate) fn canceled(detail: &TaskDetail, closed: Option<&Milestone>) -> Strin
             detail.more_dependents
         );
     }
-    push_closed_milestone(&mut text, closed);
+    push_settled_milestone(&mut text, settled);
 
     text
 }
 
-/// Adds to `text` the line that says Sync closed `closed` by itself, when it
-/// did, so an agent does not close it again.
-fn push_closed_milestone(text: &mut String, closed: Option<&Milestone>) {
-    let Some(milestone) = closed else {
+/// Adds to `text` the line that says what Sync did with the milestone of
+/// `settled` by itself, when a closing task left it without an open one: it
+/// closed it, so an agent does not close it again, filed a closing check, or
+/// left it for its owner to decide.
+fn push_settled_milestone(text: &mut String, settled: Option<&SettledMilestone>) {
+    let Some(SettledMilestone { check, milestone }) = settled else {
         return;
     };
+    let (number, title) = (milestone.number, &milestone.title);
+    if let Some(check) = check {
+        let _ = write!(
+            text,
+            "\nNo other task of M{number} {title} is open, so Sync filed #{check}, its closing \
+             check. M{number} stays open until #{check} is finished with every one of its \
+             criteria met: do not call close_milestone for it. Claim #{check} as any task, or \
+             leave it for another session."
+        );
+
+        return;
+    }
+    if milestone.status == MilestoneStatus::Open {
+        let _ = write!(
+            text,
+            "\nM{number} {title} stays open with no open task: its closing check did not confirm \
+             the milestone's criteria, and Sync files no other. Tell your user: close_milestone \
+             decides it, or new tasks under it."
+        );
+
+        return;
+    }
     let _ = write!(
         text,
         "\nM{} {} is closed as {}: no task under it is open, so Sync closed it. Reopen it with \
@@ -2007,7 +2032,7 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
             joined(&with_states(&finished.still_open))
         );
     }
-    push_closed_milestone(&mut text, finished.closed_milestone.as_ref());
+    push_settled_milestone(&mut text, finished.settled.as_ref());
 
     text
 }

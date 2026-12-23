@@ -5,7 +5,7 @@ use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskState}
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::claim::{
     ClaimDecision, ClaimRequest, HeldChange, Note, check_held, check_proof, check_worker,
-    check_worker_claims, decide,
+    check_worker_claims, decide, session_label,
 };
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::{Gated, Refusal};
@@ -88,6 +88,25 @@ fn requests_clean_the_label_and_record_a_hold_taken_now() -> Result<(), Refusal>
     );
 
     Ok(())
+}
+
+#[test]
+fn a_session_may_not_take_the_label_of_the_closing_checks() {
+    // Arrange
+    let labels = ["closing check", " closing\tcheck\n", "closing check of M1"];
+
+    // Act
+    let [exact, spaced, longer] = labels.map(|label| session_label(Some(label)));
+
+    // Assert
+    let refused = Err(Refusal::Invalid(
+        "session must not be `closing check`, the label of the checks Sync files itself; choose \
+         another"
+            .to_owned(),
+    ));
+    assert_eq!(exact, refused);
+    assert_eq!(spaced, refused);
+    assert_eq!(longer, Ok(Some("closing check of M1".to_owned())));
 }
 
 #[test]

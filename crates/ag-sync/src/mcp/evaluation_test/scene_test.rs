@@ -56,8 +56,8 @@ pub(crate) enum Topic {
     /// A task whose claim by another account went stale, in a project that
     /// keeps no `takeover` decision, and a ready one.
     StaleOfAnother,
-    /// The only task of a milestone, held by the agent, whose finish closes
-    /// the milestone.
+    /// The only task of a milestone with criteria, held by the agent, whose
+    /// finish files the milestone's closing check.
     LastTask,
     /// A claimed task whose branch and pull request are to be recorded.
     Links,
@@ -294,6 +294,7 @@ impl World {
                 prompt
             }
             Topic::LastTask => {
+                self.relay_criteria().await?;
                 let id = self.claimed().await?;
                 let prompt = format!(
                     "This session holds #1 with claim_id {id}, the only task of M1. Its work is \

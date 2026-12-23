@@ -1156,9 +1156,7 @@ impl SyncMcp {
             .await;
 
         self.reply(
-            canceled.map(|canceled| {
-                render::canceled(&canceled.detail, canceled.closed_milestone.as_ref())
-            }),
+            canceled.map(|canceled| render::canceled(&canceled.detail, canceled.settled.as_ref())),
         )
     }
 

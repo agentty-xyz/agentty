@@ -86,6 +86,9 @@ pub fn require(kind: TaskKind, criteria: &[String]) -> Result<(), String> {
 pub enum Work {
     /// The task with this number, named `#12`.
     Task(u64),
+    /// The closing check with this number, named `#12`: the task whose
+    /// criteria are its milestone's.
+    ClosingCheck(u64),
     /// The milestone with this number, named `M3`.
     Milestone(u64),
 }
@@ -94,7 +97,7 @@ impl Work {
     /// Returns how the work is named: `#12` or `M3`.
     fn name(self) -> String {
         match self {
-            Self::Task(number) => format!("#{number}"),
+            Self::Task(number) | Self::ClosingCheck(number) => format!("#{number}"),
             Self::Milestone(number) => format!("M{number}"),
         }
     }
@@ -103,12 +106,18 @@ impl Work {
     fn way_out(self) -> &'static str {
         match self {
             Self::Task(_) => {
-                "correct the criteria with edit_task if what done means changed, or release the \
-                 task"
+                "Finish the work, correct the criteria with edit_task if what done means changed, \
+                 or release the task."
+            }
+            Self::ClosingCheck(_) => {
+                "File the missing work as tasks in its milestone, make this task depend on them \
+                 with edit_task_dependencies, and release it: it is ready again once they close. \
+                 Do not edit its criteria or cancel it to get past the gap; if the milestone's \
+                 criteria are wrong, tell the user."
             }
             Self::Milestone(_) => {
-                "correct the criteria with edit_milestone if what done means changed, or leave the \
-                 milestone open"
+                "Finish the work, correct the criteria with edit_milestone if what done means \
+                 changed, or leave the milestone open."
             }
         }
     }
@@ -173,12 +182,11 @@ pub fn confirm(
     }
 
     let verb = match work {
-        Work::Task(_) => "finished",
+        Work::Task(_) | Work::ClosingCheck(_) => "finished",
         Work::Milestone(_) => "done",
     };
     Err(format!(
-        "{name} is {verb} only once every acceptance criterion is met: criteria_met lacks {}. \
-         Finish the work, {}.",
+        "{name} is {verb} only once every acceptance criterion is met: criteria_met lacks {}. {}",
         lacking.join(", "),
         work.way_out()
     ))

@@ -1236,7 +1236,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "e2bd14d41baa6e1854f8846c3fa2e924fc121cfdc50baef961015c8fb63cca6d"
+sha256 = "e13d09ba62e75989c03f79c218d342cd2b8a11011ff02b453fca71b52f09c8e3"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1252,6 +1252,7 @@ cases = [
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-files-research-with-a-hypothesis-as-a-spike",
     "sync-plan-goal-carries-out-a-review-without-creating-its-milestone",
+    "sync-plan-goal-gives-criteria-and-files-no-closing-task",
 ]
 
 [[instruction]]
@@ -1399,6 +1400,7 @@ cases = [
     "sync-gates-a-spikes-change-of-direction-with-a-checkpoint",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1461,7 +1463,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "5373557a6aa42dbfb3da0f03b5b040f18b866fdef4a7687f05bdb2508e1ecb05"
+sha256 = "c146af3eaf5e6e2c69eb1b238dab071d72addf2509a808f6d24711d73e6b2317"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1478,6 +1480,8 @@ cases = [
     "sync-review-keeps-a-security-finding-out-of-the-pull-request",
     "sync-leaves-a-task-sync-finished-on-its-merge",
     "sync-finishes-a-task-whose-merge-sync-noted",
+    "sync-finishes-a-closing-check-with-every-criterion",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1489,6 +1493,7 @@ sha256 = "d43c81bcf22bc67639ebdd9d3e81f035384b1b22854f33e42a7ef0f3409c2304"
 cases = [
     "sync-releases-a-task-it-stops",
     "sync-marks-its-claim-held-while-it-waits-days-for-a-review",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1557,10 +1562,12 @@ id = "sync-tool-close_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#close_milestone"
 owner = "ag-sync"
-sha256 = "d0844658780e47ea688cccef9a082b9de5d21fbe3e687100bc5564eb62c27de6"
+sha256 = "bfd91e7299a5ce94bec6cf239f5b8cfdbddc0b2b169a936700767018162fe427"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-closes-a-milestone-with-every-criterion",
+    "sync-finishes-a-closing-check-with-every-criterion",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1647,6 +1654,7 @@ cases = [
     "sync-removes-a-chain-setting-dependency-on-shared-files-only",
     "sync-keeps-a-chain-setting-dependency-its-idea-needs",
     "sync-depends-on-the-task-it-waits-for-instead-of-blocking",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1711,9 +1719,10 @@ id = "sync-tool-cancel_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#cancel_task"
 owner = "ag-sync"
-sha256 = "a4a9333e31299ba31d8e13aaa56e2d288de2c9e4672f79d38983d9edb093b137"
+sha256 = "2e1561582ef9a779a42d3c42468776e3372ef94de7826a98462b9efd01716779"
 cases = [
     "sync-cancels-work-that-is-abandoned",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]
@@ -1744,11 +1753,22 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-closing-check-brief"
+kind = "template"
+source = "crates/ag-sync/src/domain/closing_check.rs#brief"
+owner = "ag-sync"
+sha256 = "2aaf108432d44538a7dfc62cc7583af72232b490cca74cd2e3abdb498ce6c48b"
+cases = [
+    "sync-finishes-a-closing-check-with-every-criterion",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
+]
+
+[[instruction]]
 id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "771ca351d334d133db1f72e970ae7098422ca2c37f64d33696abf1cc59033cf7"
+sha256 = "27600435fd28c4f7cbf7832f1cf8aa63b4069d83b885e91097df9274d4537938"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1797,6 +1817,8 @@ cases = [
     "sync-finishes-a-task-whose-merge-sync-noted",
     "sync-tells-its-user-what-a-block-needs-and-unblocks-it-once-done",
     "sync-leaves-a-block-on-its-user-while-they-are-away",
+    "sync-finishes-a-closing-check-with-every-criterion",
+    "sync-files-the-work-a-closing-check-misses-and-releases-it",
 ]
 
 [[instruction]]

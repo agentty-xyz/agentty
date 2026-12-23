@@ -92,8 +92,9 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
         "never move a task that exists to another milestone.",
         "3. When no open milestone covers the goal, create one with a goal and criteria, and with \
          depends_on the milestones whose work it builds on; never stretch a near one to hold the \
-         goal. File the tasks in order with create_tasks, each with acceptance criteria and a \
-         human_input forecast.",
+         goal. File no task that only checks the criteria or closes the milestone: Sync files \
+         that closing check once its last task closes. File the tasks in order with create_tasks, \
+         each with acceptance criteria and a human_input forecast.",
         "4. File each unknown part as a checkpoint.",
         "A checkpoint waits on the known step it follows; order no checkpoint after another, \
          since nobody knows their order yet, and file no task that waits on a checkpoint of \

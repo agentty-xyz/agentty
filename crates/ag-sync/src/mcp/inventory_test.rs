@@ -1,6 +1,7 @@
 //! The instructions Sync's MCP server builds at run time, compared with the
 //! evaluation inventory: its instructions, the lines naming the reachable
-//! projects, every tool with its schema, and the prompts. The inventory
+//! projects, every tool with its schema, the prompts, and the brief of the
+//! closing check. The inventory
 //! lists the file that writes the answers and refusals as a whole, so the
 //! repository's inventory test compares that one.
 
@@ -11,6 +12,7 @@ use rmcp::model::JsonObject;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::domain::closing_check;
 use crate::domain::project::ProjectKey;
 use crate::mcp::evaluation::case::case_names;
 use crate::mcp::prompt::{
@@ -27,6 +29,10 @@ const INVENTORY: &str = "../../evaluations/inventory.toml";
 /// Directory of the MCP server, which starts the `source` of each entry its
 /// tests compare.
 const CRATE: &str = "crates/ag-sync/src/mcp/";
+
+/// The `source` of the entry for the brief of a closing check, which the tests
+/// here compare too.
+const CLOSING_CHECK: &str = "crates/ag-sync/src/domain/closing_check.rs#brief";
 
 /// The goal the rendered planning prompt carries.
 const GOAL: &str = "Ship the goal.";
@@ -173,6 +179,10 @@ fn runtime_instructions() -> Vec<Discovered> {
             WORK_TASKS,
             &prompts(WORK_TASKS, Some(&work)),
         ),
+        Discovered {
+            sha256: inventory::digest(closing_check::brief(1).as_bytes()),
+            source: CLOSING_CHECK.to_owned(),
+        },
     ];
     found.extend(tool::tools(DEFAULT_PLANNER_MODEL).iter().map(|tool| {
         instruction(
@@ -197,7 +207,10 @@ fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
         entries: inventory
             .entries
             .iter()
-            .filter(|entry| entry.source.starts_with(CRATE) && entry.source.contains(".rs"))
+            .filter(|entry| {
+                entry.source == CLOSING_CHECK
+                    || entry.source.starts_with(CRATE) && entry.source.contains(".rs")
+            })
             .cloned()
             .collect(),
     };
@@ -235,7 +248,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
     let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
 
     // Assert
-    assert_eq!(sources.len(), 7 + tool::tools(DEFAULT_PLANNER_MODEL).len());
+    assert_eq!(sources.len(), 8 + tool::tools(DEFAULT_PLANNER_MODEL).len());
     for source in [
         "crates/ag-sync/src/mcp/server.rs#instructions",
         "crates/ag-sync/src/mcp/render.rs#reach",
@@ -244,6 +257,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
         "crates/ag-sync/src/mcp/prompt.rs#import_issues",
         "crates/ag-sync/src/mcp/prompt.rs#run_worker",
         "crates/ag-sync/src/mcp/prompt.rs#work_tasks",
+        CLOSING_CHECK,
         "crates/ag-sync/src/mcp/tool.rs#claim_task",
     ] {
         assert!(sources.contains(&source), "{source}");

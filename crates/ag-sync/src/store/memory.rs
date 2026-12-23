@@ -41,7 +41,7 @@ use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{
     self, Departure, Invitation, InvitationId, InviteContext, Member, Members, Received,
 };
-use crate::domain::milestone::{self, Milestone, MilestoneEdit};
+use crate::domain::milestone::{self, AutomaticClosure, Milestone, MilestoneEdit, Settlement};
 use crate::domain::notice::{
     ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus,
     ProjectHead, StaleKey, WaitKey,
@@ -66,13 +66,16 @@ use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
 use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, guard, idea, project, repository, review, roadmap};
+use crate::domain::{
+    checkpoint, closing_check, decision, guard, idea, project, repository, review, roadmap,
+};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited, Filing,
-    FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
-    Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started,
-    Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TakenIdea, TaskView,
+    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
+    EmptiedMilestone, Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits,
+    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
+    ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
+    TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -1957,7 +1960,10 @@ impl Store for MemoryStore {
                 review::plan(&task, report, &facts, at_ms)
             })
             .transpose()?;
-        let confirmed = finish.confirms(&task)?;
+        let confirmed = finish.confirms(
+            &task,
+            closing_check::is_check(number, task.milestone, &ledger.events),
+        )?;
         let rewired = if task.kind != TaskKind::Checkpoint {
             link::check_result(&ledger.links_of(number), finish.result_url.as_deref())?;
             Vec::new()
@@ -2009,11 +2015,11 @@ impl Store for MemoryStore {
                 at_ms,
             );
         }
-        let milestone = ledger.close_emptied_milestone(number, actor, session, at_ms);
+        let settled = ledger.settle_emptied_milestone(number, actor, session, at_ms);
 
         Ok(ClosedTask {
             entry: ledger.entry(number)?,
-            milestone,
+            settled,
         })
     }
 
@@ -2073,13 +2079,7 @@ impl Store for MemoryStore {
             .cloned()
             .collect();
         let outcome = pull_request.decide(&task, &ledger.links_of(number), &events);
-        let owner = project.project.owner;
-        let login = ledger
-            .tasks
-            .iter()
-            .rfind(|created| created.created_by_github_id == Some(owner))
-            .map(|created| created.created_by.clone());
-        let actor = pull_request::actor(hold, owner, login);
+        let actor = ledger.holder_or_owner(hold);
         let (applied, kind, body) = match outcome {
             PullRequestOutcome::Nothing => return Ok(Applied::Unchanged),
             PullRequestOutcome::Note(body) => (Applied::Noted, EventKind::NoteAdded, body),
@@ -2091,7 +2091,7 @@ impl Store for MemoryStore {
         };
         ledger.append(Subject::task(number), kind, &actor, None, Some(body), at_ms);
         if applied == Applied::Finished {
-            ledger.close_emptied_milestone(number, &actor, None, at_ms);
+            ledger.settle_emptied_milestone(number, &actor, None, at_ms);
         }
 
         Ok(applied)
@@ -2169,12 +2169,12 @@ impl Store for MemoryStore {
             Some(cancellation.reason.clone()),
             at_ms,
         );
-        let milestone =
-            ledger.close_emptied_milestone(number, actor, cancellation.session.clone(), at_ms);
+        let settled =
+            ledger.settle_emptied_milestone(number, actor, cancellation.session.clone(), at_ms);
 
         Ok(ClosedTask {
             entry: ledger.entry(number)?,
-            milestone,
+            settled,
         })
     }
 
@@ -3826,45 +3826,98 @@ impl Ledger {
         }
     }
 
-    /// Closes the milestone of task `number`, which has just closed, when
-    /// that leaves it none open, as [`milestone::automatic_closure`] decides:
-    /// it appends the event the closure's status names with the automatic
-    /// body, as `actor` with the `session` label, and queues the owner's
-    /// notice, due at once. Returns the closed milestone.
-    fn close_emptied_milestone(
+    /// Settles the milestone of task `number`, which has just closed, when
+    /// that leaves it none open, as [`milestone::automatic_closure`] decides,
+    /// and returns it as it stands then. A close appends the event the
+    /// closure's status names with the automatic body, as `actor` with the
+    /// `session` label, and queues the owner's notice, due at once; a closing
+    /// check is filed as the project's owner.
+    fn settle_emptied_milestone(
         &mut self,
         number: u64,
         actor: &Account,
         session: Option<String>,
         at_ms: u64,
-    ) -> Option<Milestone> {
+    ) -> Option<EmptiedMilestone> {
         let milestone = self
             .tasks
             .iter()
             .find(|task| task.number == number)?
             .milestone;
         let scheduled = review::is_home(&self.review_schedules, milestone);
-        let closure =
-            milestone::automatic_closure(self.milestone(milestone)?, &self.tasks, scheduled)?;
-        let stored = self.existing_milestone_mut(milestone).ok()?;
-        stored.status = closure.status;
-        stored.closed_at_ms = Some(at_ms);
-        stored.criteria_confirmed = closure.criteria_confirmed;
+        let closing = closing_check::is_check(number, milestone, &self.events).then_some(number);
+        let settlement = milestone::automatic_closure(
+            self.milestone(milestone)?,
+            &self.tasks,
+            closing,
+            scheduled,
+        )?;
+        let check = match settlement {
+            Settlement::Close(closure) => {
+                self.close_milestone_by_itself(milestone, closure, (actor, session), at_ms);
+
+                None
+            }
+            Settlement::FileCheck => {
+                let owner = self.holder_or_owner(None);
+                let task = closing_check::new_task(self.milestone(milestone)?, owner, at_ms);
+
+                Some(self.insert(task))
+            }
+            Settlement::LeaveOpen => None,
+        };
+
+        Some(EmptiedMilestone {
+            check,
+            milestone: self.milestone(milestone)?.clone(),
+        })
+    }
+
+    /// Closes milestone `number` as `closure` says at `at_ms`, appending its
+    /// event as `actor` with the session label, and queues the owner's
+    /// notice.
+    fn close_milestone_by_itself(
+        &mut self,
+        number: u64,
+        closure: AutomaticClosure,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) {
+        for stored in self
+            .milestones
+            .iter_mut()
+            .filter(|stored| stored.number == number)
+        {
+            stored.status = closure.status;
+            stored.closed_at_ms = Some(at_ms);
+            stored.criteria_confirmed = closure.criteria_confirmed;
+        }
         let key = ClosureKey {
-            milestone,
+            milestone: number,
             closed_at_ms: at_ms,
         };
         self.closures.insert(key, Notice::new(key, at_ms, at_ms));
         self.append(
-            Subject::milestone(milestone),
+            Subject::milestone(number),
             closure.kind,
             actor,
             session,
             Some(milestone::AUTOMATIC_CLOSE_BODY.to_owned()),
             at_ms,
         );
+    }
 
-        self.milestone(milestone).cloned()
+    /// Returns the account Sync acts as by itself: that of `hold`, else the
+    /// project's owner, as [`pull_request::actor`] names it.
+    fn holder_or_owner(&self, hold: Option<Hold>) -> Account {
+        let owner = self.project.id.owner;
+        let login = self
+            .tasks
+            .iter()
+            .rfind(|created| created.created_by_github_id == Some(owner))
+            .map(|created| created.created_by.clone());
+
+        pull_request::actor(hold, owner, login)
     }
 
     /// Returns task `number` with its claim.

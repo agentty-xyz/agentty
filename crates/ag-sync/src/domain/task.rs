@@ -557,15 +557,21 @@ impl Finish {
     }
 
     /// Returns whether finishing `task` with this finish confirms its
-    /// acceptance criteria, by [`acceptance::confirm`].
+    /// acceptance criteria, by [`acceptance::confirm`], whose refusal gives a
+    /// closing check (`closing_check`) its own way out.
     ///
     /// # Errors
     ///
     /// Returns [`Refusal::Invalid`] naming `criteria_met` for numbers the
     /// shared rules refuse, which finishes nothing.
-    pub fn confirms(&self, task: &Task) -> Result<bool, Refusal> {
+    pub fn confirms(&self, task: &Task, closing_check: bool) -> Result<bool, Refusal> {
+        let work = if closing_check {
+            Work::ClosingCheck(task.number)
+        } else {
+            Work::Task(task.number)
+        };
         acceptance::confirm(
-            Work::Task(task.number),
+            work,
             &task.acceptance_criteria,
             self.criteria_met.as_deref(),
         )

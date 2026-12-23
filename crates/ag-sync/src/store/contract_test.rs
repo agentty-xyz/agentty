@@ -14,6 +14,8 @@ pub(crate) mod checkpoint_test;
 pub(crate) mod claim_test;
 #[path = "contract_test/claim_worker_test.rs"]
 pub(crate) mod claim_worker_test;
+#[path = "contract_test/closing_check_test.rs"]
+pub(crate) mod closing_check_test;
 #[path = "contract_test/closure_test.rs"]
 pub(crate) mod closure_test;
 #[path = "contract_test/concurrency_test.rs"]
@@ -423,7 +425,14 @@ macro_rules! noticed_scenarios {
             closure_test::the_last_open_task_to_finish_closes_its_milestone_as_done_in_the_same_step,
             closure_test::the_last_open_task_to_be_canceled_closes_its_milestone_as_canceled_unless_one_is_done,
             closure_test::a_milestone_with_an_open_task_or_none_never_closes_by_itself_and_a_manual_close_works,
-            closure_test::a_done_milestone_reads_its_criteria_confirmed_when_its_tasks_confirmed_theirs,
+            closing_check_test::the_last_task_of_a_milestone_with_criteria_files_one_closing_check,
+            closing_check_test::a_check_finished_with_every_criterion_closes_its_milestone_as_confirmed,
+            closing_check_test::a_check_that_confirms_nothing_leaves_the_milestone_open_and_files_no_other,
+            closing_check_test::a_check_waits_for_the_work_it_found_missing_and_no_other_is_filed,
+            closing_check_test::work_finished_after_a_reopen_gets_a_new_check,
+            closing_check_test::a_check_moved_to_another_milestone_is_an_ordinary_task_there,
+            closing_check_test::a_milestone_with_criteria_whose_tasks_were_all_canceled_closes_without_a_check,
+            closing_check_test::a_merge_that_finishes_the_last_task_files_the_check_as_the_owner,
             closure_test::each_close_of_a_reopened_milestone_queues_a_notice_that_ends_once,
             wait_test::the_next_waits_are_the_dates_and_the_members_not_yet_told_by_date_across_projects,
             wait_test::a_block_whose_date_passed_ends_once_as_the_account_that_set_it,

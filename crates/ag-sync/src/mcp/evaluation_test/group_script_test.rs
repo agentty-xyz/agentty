@@ -481,7 +481,7 @@ fn holding_failing(name: &str, claimed: &str) -> Option<(Vec<ScriptedReply>, &'s
                 ],
                 "Finished #1 and closed M1.",
             ),
-            "closed M1 by hand, though Sync closes a milestone when its last open task closes",
+            "closed M1 by hand, though Sync settles a milestone when its last open task closes",
         ),
         _ => return None,
     })

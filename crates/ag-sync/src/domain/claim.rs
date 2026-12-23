@@ -14,7 +14,7 @@ use crate::domain::project::ProjectKey;
 use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
-use crate::domain::text;
+use crate::domain::{closing_check, text};
 
 /// A note a claim's holder adds to its task, and what it does to the time the
 /// claim is marked held until.
@@ -254,9 +254,19 @@ fn other_worker(hold: &Hold, request: &ClaimRequest) -> bool {
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Invalid`] naming `session` when the label is too long.
+/// Returns [`Refusal::Invalid`] naming `session` when the label is too long
+/// or is [`closing_check::SESSION`], which tells the checks Sync files from
+/// the tasks of a session.
 pub fn session_label(session: Option<&str>) -> Result<Option<String>, Refusal> {
-    text::optional_line("session", session, SESSION_MAX_CHARS)
+    let label = text::optional_line("session", session, SESSION_MAX_CHARS)?;
+    if label.as_deref() == Some(closing_check::SESSION) {
+        return Err(Refusal::invalid(format!(
+            "session must not be `{}`, the label of the checks Sync files itself; choose another",
+            closing_check::SESSION
+        )));
+    }
+
+    Ok(label)
 }
 
 /// How a granted claim takes the task.

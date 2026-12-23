@@ -112,7 +112,7 @@ async fn finish(store: &dyn Store, number: u64) -> TestResult<Option<MilestoneSt
         )
         .await?;
 
-    Ok(closed.milestone.map(|milestone| milestone.status))
+    Ok(closed.settled.map(|settled| settled.milestone.status))
 }
 
 /// Returns the status of milestone `number`.
@@ -602,9 +602,9 @@ pub(crate) async fn a_milestone_that_is_the_home_of_an_enabled_schedule_stays_op
     let later = store.create_task(&key()?, new_task_in("Later", 1)?).await;
 
     // Assert
-    assert_eq!(spare.milestone, None, "M1 still had a task open");
+    assert_eq!(spare.settled, None, "M1 still had a task open");
     assert_eq!(home, None, "the home of an enabled schedule stays open");
-    assert_eq!(out.milestone, None, "also when its last task is canceled");
+    assert_eq!(out.settled, None, "also when its last task is canceled");
     assert_eq!(status(store, 1).await?, MilestoneStatus::Open);
     assert_eq!(status(store, 4).await?, MilestoneStatus::Open);
     assert_eq!(disabled, Some(MilestoneStatus::Done));

@@ -75,8 +75,9 @@ use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailab
 use crate::entropy::Entropy;
 use crate::planner::{EveryProject, PlanningScope};
 use crate::store::{
-    Acceptance, Costed, Counts, Filing, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
-    Overview, PlannedTask, Releaser, ReviewFound, Seed, StatusLimits, Store, TaskView,
+    Acceptance, Costed, Counts, EmptiedMilestone, Filing, MilestoneEntry, MilestoneLimits,
+    NewMilestone, NewTask, Overview, PlannedTask, Releaser, ReviewFound, Seed, StatusLimits, Store,
+    TaskView,
 };
 use crate::{body, health, review_schedule};
 
@@ -447,9 +448,6 @@ pub struct EditedTask {
 /// A task an agent finished, and what finishing it left.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinishedWork {
-    /// The milestone the finish closed by itself, when it was the last open
-    /// task of the milestone.
-    pub closed_milestone: Option<model::Milestone>,
     /// For a checkpoint, the open tasks that depend on it, by number, at
     /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
     /// what they wait on after its finish; empty for any other task.
@@ -464,6 +462,8 @@ pub struct FinishedWork {
     pub ready: Vec<TaskSummary>,
     /// For a review, the record its finish stored.
     pub review: Option<ReviewRecord>,
+    /// What became of its milestone, when it was the last open task there.
+    pub settled: Option<SettledMilestone>,
     /// The tasks it depends on that were not done when it finished, by
     /// number.
     pub still_open: Vec<TaskSummary>,
@@ -474,11 +474,31 @@ pub struct FinishedWork {
 /// A task that was canceled, and what canceling it left.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CanceledTask {
-    /// The milestone the cancellation closed by itself, when it was the last
-    /// open task of the milestone.
-    pub closed_milestone: Option<model::Milestone>,
     /// The canceled task with every event.
     pub detail: TaskDetail,
+    /// What became of its milestone, when it was the last open task there.
+    pub settled: Option<SettledMilestone>,
+}
+
+/// A milestone whose last open task closed, as Sync settled it by itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SettledMilestone {
+    /// The number of the closing check Sync filed under it, if it did.
+    /// Without one, a milestone that is still open waits for its owner to
+    /// decide.
+    pub check: Option<u64>,
+    /// The milestone as it stands now: closed, or still open.
+    pub milestone: model::Milestone,
+}
+
+impl SettledMilestone {
+    /// Returns `settled` as readers see it.
+    fn of(settled: &EmptiedMilestone) -> Self {
+        Self {
+            check: settled.check,
+            milestone: settled.milestone.to_api(),
+        }
+    }
 }
 
 /// What an agent asks to create.
@@ -2335,8 +2355,8 @@ impl SyncService {
 
     /// Cancels open task `number` of `project` as `actor` for `reason`, whose
     /// session is labeled `session`, with or without a claim, and returns the
-    /// task with every event and the milestone the cancellation closed by
-    /// itself, when it was the last open task of the milestone.
+    /// task with every event and what became of its milestone, when it was the
+    /// last open task there.
     ///
     /// # Errors
     ///
@@ -2357,8 +2377,8 @@ impl SyncService {
         self.embedding_wake.notify_one();
 
         Ok(CanceledTask {
-            closed_milestone: closed.milestone.as_ref().map(Milestone::to_api),
             detail: self.detail(project, number, None).await?,
+            settled: closed.settled.as_ref().map(SettledMilestone::of),
         })
     }
 
@@ -4329,7 +4349,6 @@ impl SyncService {
         };
 
         Ok(FinishedWork {
-            closed_milestone: closed.milestone.as_ref().map(Milestone::to_api),
             dependents: open_dependents,
             produced,
             review,
@@ -4339,6 +4358,7 @@ impl SyncService {
                     dependent.state == TaskState::Unclaimed && waits_on_nothing(dependent)
                 })
                 .collect(),
+            settled: closed.settled.as_ref().map(SettledMilestone::of),
             still_open: unmet_dependencies(detail.dependencies),
             task: detail.task,
         })
