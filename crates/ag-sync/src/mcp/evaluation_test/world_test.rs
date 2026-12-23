@@ -233,10 +233,11 @@ impl World {
     /// owner on the project's own address.
     pub(crate) fn caller(&self, scene: Scene) -> &McpCaller {
         match scene {
-            Scene::Keyless(Keyless::Outsider) => &self.outsider,
+            Scene::Keyless(Keyless::Outsider)
+            | Scene::Creation(Creation::First | Creation::Unasked) => &self.outsider,
             Scene::Keyless(_)
             | Scene::KeylessRepository
-            | Scene::Creation(Creation::Asked | Creation::Taken)
+            | Scene::Creation(Creation::Asked | Creation::Taken | Creation::Unlisted)
             | Scene::Worker
             | Scene::WorkerRace
             | Scene::RunWorker

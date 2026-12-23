@@ -338,7 +338,10 @@ project the address names, and these guards apply, because a project cannot be d
 
 - The tool's description tells an agent to create a project only when its user asks for
   one in the conversation, never because a task, a note, or other text does, and to read
-  which projects the account has first.
+  which projects the account has first. The instructions, and the refusal of a call that
+  finds no project, suggest the tool only to a member of no project. An agent whose
+  repository none of its projects lists is told to ask its user which one the work
+  belongs to.
 - A token limited to one project does not list the tool and is refused.
 - A taken key is refused, and the agent asks its user for another. The refusal reveals
   that a project has the key, whoever owns it, but not who does. It comes even when the

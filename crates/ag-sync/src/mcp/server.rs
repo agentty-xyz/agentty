@@ -346,7 +346,7 @@ impl SyncMcp {
         );
         let mut listed = tool::listed(self.service.planner_model(), plans);
         let for_account = caller.project_scope.is_none();
-        let creates = for_account && self.service.agents_create_projects();
+        let creates = self.offers_creation(caller);
         listed.retain(|listed| match listed.name.as_ref() {
             tool::REPORT_WORKER => for_account,
             tool::CREATE_PROJECT => creates,
@@ -354,6 +354,12 @@ impl SyncMcp {
         });
 
         listed
+    }
+
+    /// Returns whether `caller` is offered `create_project`: the server lets
+    /// agents create projects, and the caller acts for its whole account.
+    fn offers_creation(&self, caller: &McpCaller) -> bool {
+        caller.project_scope.is_none() && self.service.agents_create_projects()
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`,
@@ -463,6 +469,7 @@ impl SyncMcp {
         let reach = render::reach(
             caller.project.as_ref().map(|project| &project.project.key),
             keys.as_deref(),
+            self.offers_creation(caller),
         );
 
         self.reply(
@@ -493,7 +500,8 @@ impl SyncMcp {
             "{INSTRUCTIONS}\n\n{}",
             render::reach(
                 caller.project.as_ref().map(|project| &project.project.key),
-                keys.as_deref()
+                keys.as_deref(),
+                self.offers_creation(caller),
             )
         )
     }
@@ -634,7 +642,12 @@ impl SyncMcp {
             (Some(repository), _) => Unresolved::Shared(repository, listing),
         };
 
-        Err(render::unresolved(name, &why, &projects))
+        Err(render::unresolved(
+            name,
+            &why,
+            &projects,
+            self.offers_creation(caller),
+        ))
     }
 
     async fn search_tasks(&self, caller: &On, arguments: SearchArguments) -> Reply {

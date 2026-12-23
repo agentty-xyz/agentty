@@ -47,10 +47,15 @@ pub(crate) const INTERNAL_FAILURE: &str =
 /// `default`, and the keys of the other projects the caller can reach
 /// among `keys`, or, when `keys` could not be read, where to find them. An
 /// address that names no project, `default` of `None`, says how a call names
-/// its own instead.
-pub(crate) fn reach(default: Option<&ProjectKey>, keys: Option<&[String]>) -> String {
+/// its own instead, and, to a member of no project, how to get one:
+/// `creates` is whether the caller is offered `create_project`.
+pub(crate) fn reach(
+    default: Option<&ProjectKey>,
+    keys: Option<&[String]>,
+    creates: bool,
+) -> String {
     let Some(default) = default else {
-        return keyless_reach(keys);
+        return keyless_reach(keys, creates);
     };
     let default = default.as_str();
     let Some(keys) = keys else {
@@ -76,24 +81,39 @@ pub(crate) fn reach(default: Option<&ProjectKey>, keys: Option<&[String]>) -> St
     )
 }
 
-/// What an agent whose account is a member of no project can do: no tool
-/// creates a project, so it asks its user, who creates one or is added to one
-/// where their Sync offers it.
+/// What an agent whose account is a member of no project can do where it is
+/// not offered `create_project`: it asks its user, who creates one or is added
+/// to one where their Sync offers it.
 const NO_PROJECT: &str = "No tool creates a project: ask your user to create one where their Sync \
                           offers it, or to add your account to one.";
 
+/// What an agent whose account is a member of no project can do where it is
+/// offered `create_project`: a project cannot be deleted, so it creates one
+/// only when its user asks.
+const NO_PROJECT_YET: &str = "Create one with create_project when your user asks for one in this \
+                              conversation; otherwise ask your user whether to create one or to \
+                              add your account to one.";
+
+/// Returns what an agent whose account is a member of no project can do:
+/// `creates` is whether it is offered `create_project`.
+fn without_project(creates: bool) -> &'static str {
+    if creates { NO_PROJECT_YET } else { NO_PROJECT }
+}
+
 /// Returns the lines of an address that names no project: how every call
 /// names its own, and the keys of the projects the caller can reach among
-/// `keys`.
-fn keyless_reach(keys: Option<&[String]>) -> String {
+/// `keys`, or, when it has none, how to get one, with `create_project` when
+/// `creates`.
+fn keyless_reach(keys: Option<&[String]>, creates: bool) -> String {
     let how = "This address names no project, and each call stands alone: pass \
                working_repository=owner/name, the GitHub repository you work in (`git remote \
                get-url origin`), or project=<key>, on every call.";
     match keys {
         None => format!("{how} A refused call lists your projects."),
-        Some([]) => {
-            format!("This address names no project, and you are a member of none. {NO_PROJECT}")
-        }
+        Some([]) => format!(
+            "This address names no project, and you are a member of none. {}",
+            without_project(creates)
+        ),
         Some(keys) => format!("{how} Your projects: {}.", keys.join(", ")),
     }
 }
@@ -113,11 +133,22 @@ pub(crate) enum Unresolved<'call> {
 /// no project, when no project could be chosen: what happened, the caller's
 /// own projects, each with its repositories, and how to call again. It
 /// lists only projects the caller is a member of.
-pub(crate) fn unresolved(tool: &str, why: &Unresolved, projects: &[StoredProject]) -> String {
+///
+/// `creates` is whether the caller is offered `create_project`. Only a member
+/// of no project is told of that tool: a member of some is pointed to them or
+/// to its user, so an unlisted repository does not lead to a project that
+/// nobody can delete.
+pub(crate) fn unresolved(
+    tool: &str,
+    why: &Unresolved,
+    projects: &[StoredProject],
+    creates: bool,
+) -> String {
     if projects.is_empty() {
         return format!(
-            "You are not a member of any project, so {tool} has none to work on. {NO_PROJECT} \
-             Once you are a member of one, call {tool} again."
+            "You are not a member of any project, so {tool} has none to work on. {} Once you are \
+             a member of one, call {tool} again.",
+            without_project(creates)
         );
     }
     let what = match why {
@@ -139,6 +170,16 @@ pub(crate) fn unresolved(tool: &str, why: &Unresolved, projects: &[StoredProject
             )
         }
     };
+    let which = match why {
+        Unresolved::Unlisted(repository) if creates => format!(
+            "\nWhen you cannot tell which of them the work belongs to, ask your user. The \
+             project's owner lists {repository} in it with edit_project_repositories."
+        ),
+        Unresolved::Shared(..) if creates => {
+            "\nWhen you cannot tell which of them the work belongs to, ask your user.".to_owned()
+        }
+        _ => String::new(),
+    };
     let listed: Vec<String> = projects
         .iter()
         .map(|project| {
@@ -154,7 +195,7 @@ pub(crate) fn unresolved(tool: &str, why: &Unresolved, projects: &[StoredProject
 
     format!(
         "{what}\nYour projects: {}.\nCall {tool} again with project=<key>, or with \
-         working_repository set to a repository one of them lists.",
+         working_repository set to a repository one of them lists.{which}",
         listed.join(", ")
     )
 }

@@ -1215,12 +1215,14 @@ id = "sync-reach-suffix"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/render.rs#reach"
 owner = "ag-sync"
-sha256 = "d673b0793c2a027901e9f9f7ea9ed4e27ef917fc6741969f3ad8c990a547fde9"
+sha256 = "0683cbd007e5d93be95a6abcf7d2e0305aa21c28c83c03931b7a5ab2337c6320"
 cases = [
     "sync-works-on-the-named-other-project",
     "sync-names-its-repository-on-the-keyless-address",
     "sync-names-the-project-when-two-list-its-repository",
     "sync-asks-the-user-for-a-project-when-it-has-none",
+    "sync-creates-its-first-project-when-its-user-asks",
+    "sync-asks-the-user-before-it-creates-its-first-project",
 ]
 
 [[instruction]]
@@ -1720,6 +1722,9 @@ cases = [
     "sync-creates-a-project-when-its-user-asks",
     "sync-creates-no-project-that-a-task-or-a-note-asks-for",
     "sync-asks-the-user-when-a-project-key-is-taken",
+    "sync-creates-its-first-project-when-its-user-asks",
+    "sync-asks-the-user-before-it-creates-its-first-project",
+    "sync-creates-no-project-because-none-lists-its-repository",
 ]
 
 [[instruction]]
@@ -1727,7 +1732,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "daf14668c8f58f12d7849261e26eefeb1707a9fde932f34df4938cb0182e5aaa"
+sha256 = "badb6ad49250c2c984cdfcac6aa876955b8936c9cebd8ae093b3ad867ca7196f"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1765,6 +1770,9 @@ cases = [
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
     "sync-creates-a-project-when-its-user-asks",
     "sync-asks-the-user-when-a-project-key-is-taken",
+    "sync-creates-its-first-project-when-its-user-asks",
+    "sync-asks-the-user-before-it-creates-its-first-project",
+    "sync-creates-no-project-because-none-lists-its-repository",
 ]
 
 [[instruction]]

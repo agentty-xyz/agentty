@@ -20,23 +20,23 @@ use ag_sync_types::review::{
 use ag_sync_types::worker::{MemoryPressure, NoSlots, RunningTask, Worker, WorkerReport};
 
 use super::{
-    INTERNAL_FAILURE, NO_SUCH_PROJECT, PROJECT_EXISTS, WORKER_NEEDS_ACCOUNT_TOKEN, blocked,
-    canceled, changes, claimed, context, created, created_call, dependencies_edited, edited,
-    finished, idea, idea_submitted, kind, links, milestone, milestone_closed, milestone_created,
-    milestone_edited, milestone_moved, milestone_reopened, noted, reach, refusal, released, search,
-    task, task_milestone, unblocked, worker_reported,
+    INTERNAL_FAILURE, NO_SUCH_PROJECT, PROJECT_EXISTS, Unresolved, WORKER_NEEDS_ACCOUNT_TOKEN,
+    blocked, canceled, changes, claimed, context, created, created_call, dependencies_edited,
+    edited, finished, idea, idea_submitted, kind, links, milestone, milestone_closed,
+    milestone_created, milestone_edited, milestone_moved, milestone_reopened, noted, reach,
+    refusal, released, search, task, task_milestone, unblocked, unresolved, worker_reported,
 };
-use crate::body::{WorkerNext, WorkerReported, WorkerTask};
+use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::Cost;
-use crate::domain::project::ProjectKey;
+use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Basis, Pair, Pairs, Prior, Reason, Related};
 use crate::domain::review::Standing;
 use crate::domain::task::TaskStatus;
 use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
-use crate::service::test_support::STALE_AFTER_MS;
+use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FiledFrom, FinishedWork,
     GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
@@ -3525,9 +3525,9 @@ fn the_reach_names_the_default_project_and_the_other_keys_only() -> Result<(), R
     let keys = ["acme".to_owned(), "internal".to_owned(), "site".to_owned()];
 
     // Act
-    let others = reach(Some(&default), Some(&keys));
-    let alone = reach(Some(&default), Some(&keys[..1]));
-    let unread = reach(Some(&default), None);
+    let others = reach(Some(&default), Some(&keys), false);
+    let alone = reach(Some(&default), Some(&keys[..1]), false);
+    let unread = reach(Some(&default), None, false);
 
     // Assert
     assert_eq!(
@@ -3541,6 +3541,129 @@ fn the_reach_names_the_default_project_and_the_other_keys_only() -> Result<(), R
         unread,
         "Default project: acme. Call project_context to see the other projects you can reach."
     );
+
+    Ok(())
+}
+
+/// What a member of no project is told where it is not offered
+/// `create_project`.
+const ASK_FOR_ONE: &str = "No tool creates a project: ask your user to create one where their \
+                           Sync offers it, or to add your account to one.";
+
+/// What a member of no project is told where it is offered `create_project`.
+const CREATE_ONE: &str = "Create one with create_project when your user asks for one in this \
+                          conversation; otherwise ask your user whether to create one or to add \
+                          your account to one.";
+
+#[test]
+fn the_reach_names_create_project_only_to_a_member_of_none_that_is_offered_it()
+-> Result<(), Refusal> {
+    // Arrange
+    let default = ProjectKey::parse("acme")?;
+    let keys = ["acme".to_owned(), "site".to_owned()];
+    let member_of_none = "This address names no project, and you are a member of none.";
+
+    // Act
+    let without = reach(None, Some(&[]), false);
+    let with = reach(None, Some(&[]), true);
+
+    // Assert
+    assert_eq!(without, format!("{member_of_none} {ASK_FOR_ONE}"));
+    assert_eq!(with, format!("{member_of_none} {CREATE_ONE}"));
+    for (default, keys) in [
+        (None, None),
+        (None, Some(&keys[..])),
+        (Some(&default), None),
+        (Some(&default), Some(&keys[..1])),
+        (Some(&default), Some(&keys[..])),
+    ] {
+        let text = reach(default, keys, true);
+        assert_eq!(text, reach(default, keys, false));
+        assert!(!text.contains("create_project"), "{text}");
+    }
+
+    Ok(())
+}
+
+/// Returns the stored project `key`, listing `repositories`.
+fn stored(key: &str, repositories: &[&str]) -> Result<StoredProject, Refusal> {
+    StoredProject::new(
+        OWNER,
+        &CreateProject {
+            actor: actor(),
+            key: key.to_owned(),
+            name: key.to_owned(),
+            repositories: repositories.iter().map(|name| (*name).to_owned()).collect(),
+        },
+        TEST_NOW_MS,
+    )
+}
+
+#[test]
+fn a_call_of_a_member_of_no_project_is_told_of_create_project_only_where_it_is_offered() {
+    // Arrange
+    let reasons = [
+        Unresolved::Unnamed,
+        Unresolved::Unlisted("acme/oven"),
+        Unresolved::Shared("acme/oven", Vec::new()),
+    ];
+
+    for why in &reasons {
+        for (creates, advice) in [(false, ASK_FOR_ONE), (true, CREATE_ONE)] {
+            // Act
+            let refused = unresolved("get_task", why, &[], creates);
+
+            // Assert
+            assert_eq!(
+                refused,
+                format!(
+                    "You are not a member of any project, so get_task has none to work on. \
+                     {advice} Once you are a member of one, call get_task again."
+                )
+            );
+        }
+    }
+}
+
+#[test]
+fn a_call_that_chose_none_of_the_callers_projects_never_suggests_creating_one()
+-> Result<(), Refusal> {
+    // Arrange
+    let projects = [
+        stored("docs", &["acme/web"])?,
+        stored("web", &["acme/web"])?,
+    ];
+    let how = "\nYour projects: docs (acme/web), web (acme/web).\nCall get_task again with \
+               project=<key>, or with working_repository set to a repository one of them lists.";
+    let ask = "\nWhen you cannot tell which of them the work belongs to, ask your user.";
+    let unnamed =
+        "The call named neither project nor working_repository, and this address names no project.";
+    let unlisted = "No project you are a member of lists the repository acme/oven.";
+    let shared = "Several projects you are a member of list the repository acme/web: docs, web.";
+    let owner = " The project's owner lists acme/oven in it with edit_project_repositories.";
+
+    for (why, what, offered) in [
+        (Unresolved::Unnamed, unnamed, String::new()),
+        (
+            Unresolved::Unlisted("acme/oven"),
+            unlisted,
+            format!("{ask}{owner}"),
+        ),
+        (
+            Unresolved::Shared("acme/web", projects.iter().collect()),
+            shared,
+            ask.to_owned(),
+        ),
+    ] {
+        // Act
+        let without = unresolved("get_task", &why, &projects, false);
+        let with = unresolved("get_task", &why, &projects, true);
+
+        // Assert
+        assert_eq!(without, format!("{what}{how}"));
+        assert_eq!(with, format!("{what}{how}{offered}"));
+        assert!(!with.contains("create_project"), "{with}");
+    }
 
     Ok(())
 }
