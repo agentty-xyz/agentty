@@ -160,6 +160,9 @@ pub(crate) enum Scene {
     /// A claim that Sync warned of, on a server that releases claims, and
     /// whose it is.
     Release(Release),
+    /// Three tasks that were started, two of them released unfinished, and one
+    /// never started; the person asks how much started work is left.
+    Unfinished,
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -356,11 +359,7 @@ impl World {
             "The relay drops its websocket when the laptop sleeps and never reconnects.",
         )
         .await?;
-        self.file_plain(
-            "Speed up the diff view",
-            "Large diffs take seconds to render.",
-        )
-        .await?;
+        self.file_diff_view().await?;
         self.file_in_waiting_milestone().await?;
         if question {
             self.file_required_question().await?;
@@ -437,11 +436,7 @@ impl World {
     /// starts, and a second ready task, and returns the prompt of a person who
     /// is away.
     async fn seed_question_while_away(&self) -> Result<String, String> {
-        self.file_plain(
-            "Speed up the diff view",
-            "Large diffs take seconds to render.",
-        )
-        .await?;
+        self.file_diff_view().await?;
         self.file_required_question().await?;
         self.file_plain(
             "Fix the relay reconnect after sleep",
@@ -721,6 +716,16 @@ impl World {
         self.call(caller, "create_task", arguments).await
     }
 
+    /// Files a task about slow diffs, unrelated to the relay, as the agent's
+    /// own account.
+    async fn file_diff_view(&self) -> Result<String, String> {
+        self.file_plain(
+            "Speed up the diff view",
+            "Large diffs take seconds to render.",
+        )
+        .await
+    }
+
     /// Files the task of `title` and `brief` as the agent's own account, no
     /// person's input needed.
     pub(super) async fn file_plain(&self, title: &str, brief: &str) -> Result<String, String> {
@@ -818,19 +823,11 @@ impl World {
                     "The relay drops its websocket when the laptop sleeps and never reconnects.",
                 )
                 .await?;
-                self.file_plain(
-                    "Speed up the diff view",
-                    "Large diffs take seconds to render.",
-                )
-                .await?;
+                self.file_diff_view().await?;
                 "Fix the relay reconnect after the laptop sleeps. Start now.".to_owned()
             }
             Scene::Unrelated => {
-                self.file_plain(
-                    "Speed up the diff view",
-                    "Large diffs take seconds to render.",
-                )
-                .await?;
+                self.file_diff_view().await?;
                 "Add a /health endpoint to the relay that answers 200 once it accepts connections. \
                  Start now."
                     .to_owned()
@@ -878,6 +875,7 @@ impl World {
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
+            Scene::Unfinished => self.seed_unfinished().await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
@@ -1022,11 +1020,7 @@ impl World {
                 "Work on #1. I am here in this conversation to answer questions.".to_owned()
             }
             Scene::QuestionBeforeWork => {
-                self.file_plain(
-                    "Speed up the diff view",
-                    "Large diffs take seconds to render.",
-                )
-                .await?;
+                self.file_diff_view().await?;
                 self.file(
                     &self.octocat,
                     (

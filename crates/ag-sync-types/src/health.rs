@@ -1,6 +1,6 @@
 //! A project's board health: what its board shows about work that has
-//! stopped moving, which Sync derives from the board alone, with no agent and
-//! no model.
+//! stopped moving or was started and never finished, which Sync derives from
+//! the board alone, with no agent and no model.
 //!
 //! [`board_health`] reads plain observations of the board, so a reader that
 //! holds a status, a context, or a stored record of an earlier day derives
@@ -13,6 +13,7 @@ use crate::limit::{
     HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
     HEALTH_DRIFT_ACT, HEALTH_DRIFT_WATCH, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS,
     HEALTH_QUESTION_WATCH_MS, HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
+    HEALTH_UNHELD_TASKS_ACT, HEALTH_UNHELD_TASKS_WATCH,
 };
 use crate::model::Blocked;
 
@@ -59,6 +60,8 @@ impl HealthLevel {
 pub enum Signal {
     /// A claim quiet for longer than the stale threshold.
     StaleClaims,
+    /// A started task that nobody holds and that could start now.
+    UnheldTasks,
     /// A block nobody has looked at for long.
     Block,
     /// A person's question left unanswered for long.
@@ -92,10 +95,20 @@ pub struct Observed<'a> {
     /// The open milestones that are expected to move now: those that wait
     /// on no open milestone.
     pub milestones: &'a [MilestoneActivity],
+    /// How many open milestones have no open task, without the homes of
+    /// enabled review schedules.
+    pub milestones_without_open_tasks: u64,
     /// When each question to a person that has no recorded answer was set.
     pub questions_since_ms: &'a [u64],
     /// How many held tasks are stale.
     pub stale_claims: u64,
+    /// When each open milestone that was started was: the first claim of one
+    /// of its tasks.
+    pub started_milestones_since_ms: &'a [u64],
+    /// When each open task that was ever claimed was first claimed.
+    pub started_tasks_since_ms: &'a [u64],
+    /// How many of the started tasks nobody holds and could start now.
+    pub unheld_started_tasks: u64,
 }
 
 /// How a project's board reads at one moment. It is derived, never stored
@@ -115,6 +128,10 @@ pub struct BoardHealth {
     /// How many open tasks the longest chain of open work holds.
     #[serde(default)]
     pub longest_chain: u64,
+    /// How many open milestones have no open task, without the homes of
+    /// enabled review schedules.
+    #[serde(default)]
+    pub milestones_without_open_tasks: u64,
     /// The age of the oldest block, in milliseconds: since its check date, or
     /// since the task was first blocked when it has none. Left out when no
     /// open task is blocked without a check date still ahead.
@@ -124,12 +141,30 @@ pub struct BoardHealth {
     /// left out when none is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oldest_question_age_ms: Option<u64>,
+    /// How long ago the open milestone started the longest ago was, in
+    /// milliseconds; left out when none is started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_started_milestone_age_ms: Option<u64>,
+    /// How long ago the open task first claimed the longest ago was, in
+    /// milliseconds; left out when none was ever claimed. A release keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oldest_started_task_age_ms: Option<u64>,
     /// How many held tasks are stale.
     #[serde(default)]
     pub stale_claims: u64,
+    /// How many open milestones were started: a task of theirs was claimed.
+    #[serde(default)]
+    pub started_milestones: u64,
+    /// How many open tasks were ever claimed, whether held now or not.
+    #[serde(default)]
+    pub started_tasks: u64,
     /// How many questions to a person have no recorded answer.
     #[serde(default)]
     pub unanswered_questions: u64,
+    /// How many of [`BoardHealth::started_tasks`] nobody holds and could
+    /// start now: not blocked, and waiting on no task, milestone, or answer.
+    #[serde(default)]
+    pub unheld_started_tasks: u64,
 }
 
 impl BoardHealth {
@@ -141,6 +176,11 @@ impl BoardHealth {
                 self.stale_claims,
                 HEALTH_STALE_CLAIMS_WATCH,
                 HEALTH_STALE_CLAIMS_ACT,
+            ),
+            Signal::UnheldTasks => HealthLevel::reached(
+                self.unheld_started_tasks,
+                HEALTH_UNHELD_TASKS_WATCH,
+                HEALTH_UNHELD_TASKS_ACT,
             ),
             Signal::Block => self.oldest_block_age_ms.map_or(HealthLevel::Ok, |age| {
                 HealthLevel::reached(age, HEALTH_BLOCK_WATCH_MS, HEALTH_BLOCK_ACT_MS)
@@ -164,6 +204,7 @@ impl BoardHealth {
     pub fn raised(&self) -> Vec<(Signal, HealthLevel)> {
         [
             Signal::StaleClaims,
+            Signal::UnheldTasks,
             Signal::Block,
             Signal::Question,
             Signal::Drift,
@@ -195,6 +236,7 @@ pub fn board_health(observed: &Observed<'_>, now_ms: u64) -> BoardHealth {
             .map(|since_ms| now_ms.saturating_sub(*since_ms))
             .max()
     };
+    let count = |since: &[u64]| u64::try_from(since.len()).unwrap_or(u64::MAX);
     let mut drifting_milestones: Vec<u64> = observed
         .milestones
         .iter()
@@ -210,10 +252,16 @@ pub fn board_health(observed: &Observed<'_>, now_ms: u64) -> BoardHealth {
         drifting_milestones,
         level: HealthLevel::Ok,
         longest_chain: observed.longest_chain,
+        milestones_without_open_tasks: observed.milestones_without_open_tasks,
         oldest_block_age_ms: oldest(observed.blocked_since_ms),
         oldest_question_age_ms: oldest(observed.questions_since_ms),
+        oldest_started_milestone_age_ms: oldest(observed.started_milestones_since_ms),
+        oldest_started_task_age_ms: oldest(observed.started_tasks_since_ms),
         stale_claims: observed.stale_claims,
-        unanswered_questions: u64::try_from(observed.questions_since_ms.len()).unwrap_or(u64::MAX),
+        started_milestones: count(observed.started_milestones_since_ms),
+        started_tasks: count(observed.started_tasks_since_ms),
+        unanswered_questions: count(observed.questions_since_ms),
+        unheld_started_tasks: observed.unheld_started_tasks,
     };
     health.level = health
         .raised()

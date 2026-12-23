@@ -686,6 +686,7 @@ when none reaches `watch`.
 | Signal       | Reads                                                                                                                | `watch`                                                           | `act`                                    |
 | ------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
 | stale claims | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more |
+| unheld work  | started open tasks that no session holds and that could start now                                                    | 1<!--=HEALTH_UNHELD_TASKS_WATCH--> or more                        | 3<!--=HEALTH_UNHELD_TASKS_ACT--> or more |
 | block        | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                           | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days      |
 | question     | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days   |
 | drift        | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones     |
@@ -696,11 +697,46 @@ blocked when it has none. A block whose `check_at` is still ahead was put off on
 and counts for nothing.
 
 A chain that passes an open checkpoint takes at least that many tasks, and a project
-with more open tasks than a roadmap reads has no chain to judge. The status of a project
-carries the figures as `health`: `level`, `stale_claims`, `oldest_block_age_ms`,
-`unanswered_questions`, `oldest_question_age_ms`, `drifting_milestones`,
-`longest_chain`, and `chain_passes_checkpoint`. A Sync older than the field leaves
-`health` out.
+with more open tasks than a roadmap reads has no chain to judge.
+
+A task is started once a session has claimed it. It stays started until it closes, and
+its age counts from that first claim, so releasing a claim lowers the stale claims and
+leaves the task in the unfinished work with its age unchanged. A milestone's start is
+the earliest first claim among the tasks filed under it now, so moving a task to another
+milestone can change it. Health counts started work next to the signals:
+
+- the started tasks that are still open, held or not, and the age of the oldest;
+- how many of them no session holds and could start now, which is the `unheld work`
+  signal. A task that is blocked, waits on a task or a milestone, or needs a `required`
+  answer before it starts does not count: it waits for something other than a session;
+- the started milestones that are still open, and the age of the oldest;
+- the open milestones that have no open task, without the home of an enabled
+  [review schedule](@/docs/sync/reviews.md), which waits for its next review.
+
+Only `unheld work` raises a level. The other figures raise none, because a board at work
+always has started tasks and milestones.
+
+The status of a project carries the figures as `health`:
+
+| Field                             | Holds                                             |
+| --------------------------------- | ------------------------------------------------- |
+| `level`                           | `ok`, `watch`, or `act`                           |
+| `stale_claims`                    | how many held tasks are stale                     |
+| `started_tasks`                   | how many started tasks are open                   |
+| `oldest_started_task_age_ms`      | the age of the oldest of them                     |
+| `unheld_started_tasks`            | how many of them nobody holds and could start now |
+| `started_milestones`              | how many started milestones are open              |
+| `oldest_started_milestone_age_ms` | the age of the oldest of them                     |
+| `milestones_without_open_tasks`   | how many open milestones have no open task        |
+| `oldest_block_age_ms`             | the age of the oldest block                       |
+| `unanswered_questions`            | how many questions to a person have no answer     |
+| `oldest_question_age_ms`          | the age of the oldest of them                     |
+| `drifting_milestones`             | the numbers of the milestones that drift          |
+| `longest_chain`                   | how many open tasks the longest chain has         |
+| `chain_passes_checkpoint`         | whether that chain passes an open checkpoint      |
+
+An age is left out when there is nothing to age. A Sync older than a figure leaves it
+out, which reads as none, and one older than the field leaves `health` out.
 
 ## Events
 

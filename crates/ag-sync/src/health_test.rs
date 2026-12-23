@@ -5,9 +5,10 @@ use ag_sync_types::limit::{
     HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS, HEALTH_QUESTION_WATCH_MS,
 };
 use ag_sync_types::model::{MilestoneStatus, Parallel, TaskKind};
+use ag_sync_types::review::ScheduleEdit;
 
 use super::of;
-use crate::body::{CreateTask, RecordHumanInput};
+use crate::body::{CreateTask, RecordHumanInput, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::block_wait::Named;
 use crate::domain::refusal::SyncError;
@@ -283,7 +284,7 @@ async fn the_chain_of_the_roadmap_sets_the_chain_signal() -> TestResult {
         stale_after_ms: STALE_AFTER_MS,
     };
     let overview = harness.store.overview(project, 0, 0, staleness).await?;
-    let health = |parallel: ParallelWork| of(&overview, staleness, &parallel);
+    let health = |parallel: ParallelWork| of(&overview, staleness, &parallel, &[]);
 
     // Act
     let unread = health(ParallelWork::Unread);
@@ -329,6 +330,72 @@ async fn the_longest_chain_of_dependencies_is_read_from_the_roadmap() -> TestRes
     assert_eq!(context.health.longest_chain, 3);
     assert!(!context.health.chain_passes_checkpoint);
     assert_eq!(context.health.level, HealthLevel::Ok);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn started_work_reads_alike_in_the_context_the_status_and_the_daily_record() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    for title in ["One", "Two", "Three"] {
+        service
+            .create_task_as_administrator(&own(PROJECT_KEY)?, &task(title, None))
+            .await?;
+    }
+    for number in 1..=3 {
+        let claimed = service
+            .claim_task(project, &octocat(), number, Some("studio"), false, None)
+            .await?;
+        service
+            .release_task(project, &octocat(), number, &claimed.claim_id, None)
+            .await?;
+    }
+    for title in ["Home of the reviews", "Nothing filed"] {
+        service
+            .create_milestone(
+                project,
+                &octocat(),
+                (title, "Goal.", &[]),
+                &[],
+                (None, None),
+            )
+            .await?;
+    }
+    let reviews_live_in_the_second = SetReviewSchedule {
+        actor: actor(),
+        edit: ScheduleEdit {
+            enabled: Some(true),
+            milestone: Some(2),
+            ..ScheduleEdit::default()
+        },
+    };
+    service
+        .set_review_schedule(project, "security", &reviews_live_in_the_second)
+        .await?;
+    harness.clock.advance(HEALTH_BLOCK_WATCH_MS);
+
+    // Act
+    let context = service.context(project, "octocat").await?;
+    let status = service.status(&own(PROJECT_KEY)?).await?;
+    let record = service.board_health(project).await?;
+
+    // Assert
+    assert_eq!(context.health.started_tasks, 3);
+    assert_eq!(
+        context.health.oldest_started_task_age_ms,
+        Some(HEALTH_BLOCK_WATCH_MS)
+    );
+    assert_eq!(context.health.started_milestones, 1);
+    assert_eq!(context.health.milestones_without_open_tasks, 1);
+    assert_eq!(
+        context.health.raised(),
+        [(Signal::UnheldTasks, HealthLevel::Act)]
+    );
+    assert_eq!(status.health.as_ref(), Some(&context.health));
+    assert_eq!(record, context.health);
 
     Ok(())
 }

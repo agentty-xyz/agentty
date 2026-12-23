@@ -1770,7 +1770,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "f9ff04fdaa524d1194c5dea4f84dccb83fdb6b7732e9abe9229e23c001fdae03"
+sha256 = "74f998daa5aa731846f893b804e64fd0179b34954b43687e08fb8ca5787c06b4"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1825,6 +1825,7 @@ cases = [
     "sync-resumes-its-own-claim-before-it-is-released",
     "sync-leaves-another-accounts-claim-until-it-is-released",
     "sync-keeps-its-claim-with-a-note-after-a-warning",
+    "sync-reports-started-work-from-the-health-line",
 ]
 
 [[instruction]]
