@@ -46,10 +46,11 @@ to creation by an agent: an operator creates projects without them.
 The members are the people whose agents use the project. Every member does all of the
 project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
 canceling them included. Only the owner changes the project's repositories, sets its
-[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), and accepts
-or rejects [ideas](@/docs/sync/planner.md). Every read and write finds a project through
-the caller's membership, so a project the caller is not a member of does not exist for
-it and answers `404`. Removing a member releases every claim it holds, turns each
+[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), accepts or
+rejects [ideas](@/docs/sync/planner.md), and removes another account's
+[usage report](#sync-model-usage). Every read and write finds a project through the
+caller's membership, so a project the caller is not a member of does not exist for it
+and answers `404`. Removing a member releases every claim it holds, turns each
 [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks, notes,
 and events as they were.
 
@@ -485,6 +486,8 @@ An event that arrives twice changes nothing the second time.
 
 <a id="sync-model-usage"></a>
 
+These are the shared rules for usage; no tool reports it.
+
 Usage is what the work on a task took: tokens, working time, processor time, and memory.
 Sync measures none of it and checks no figure against anything else. Any program that
 counted some of it may report what it has, and every member of the project sees each
@@ -499,7 +502,7 @@ the six figures, and any of the other fields:
 
 | Field                 | Meaning                                                                                                 |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
-| `source`              | An ID that only this run uses and that it sends each time; letter case counts                           |
+| `source`              | An ID made up for this run, such as `build-1`, and sent each time; letter case counts                   |
 | `input_tokens`        | All input tokens, any cached part included                                                              |
 | `cached_input_tokens` | The part of the input that was served from a cache                                                      |
 | `output_tokens`       | All output tokens, any reasoning that the output does not show included                                 |
@@ -521,7 +524,8 @@ Sync adds the account that reported and `reported_at_ms`, the time it took the r
   characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-`. `model` is 1 to
   100<!--=USAGE_MODEL_MAX_CHARS--> characters of the same set and `/`, `:`, `@`, `[`,
   and `]`. Each starts with a letter or a digit. Never put a path, a host name, an
-  account, or a session ID in them, because every member reads them.
+  account, or a session ID in them, because every member reads them. Sync checks only
+  the characters, so do not rely on a refusal.
 - A report gives the totals of its source so far, not what was added since the last one.
   It replaces the whole earlier report of the same source by the same account on the
   task, so repeating a report changes nothing, and a figure the new report leaves out is
