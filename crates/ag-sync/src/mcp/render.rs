@@ -27,12 +27,13 @@ use ag_sync_types::{block, calendar, time_box};
 
 use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
-use crate::domain::claim::HeldChange;
+use crate::domain::claim::{HeldChange, OtherClaims};
 use crate::domain::dependency::Cost;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Gated, Refusal};
 use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
 use crate::domain::review::Requested;
+use crate::domain::roster::same_login;
 use crate::domain::started::StartedMilestones;
 use crate::domain::task::TaskStatus;
 use crate::domain::text;
@@ -271,7 +272,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         &mut text,
         "In progress",
         (&board.in_progress, context.more_in_progress),
-        |task| release_text(context, task),
+        |task| format!("{}{}", own_text(task, login), release_text(context, task)),
     );
     spike_groups(&mut text, context);
     if !context.ready_to_plan.is_empty() {
@@ -2270,6 +2271,37 @@ pub(crate) fn released(task: &TaskSummary) -> String {
     )
 }
 
+/// Returns the end of the answer of a claim, a finish, or a release: the
+/// `others` the account still holds, and which of them the session settles,
+/// or nothing when there are none.
+pub(crate) fn other_claims(others: &OtherClaims) -> String {
+    if others.claims.is_empty() {
+        return String::new();
+    }
+    let mut text = format!(
+        "\n\nYour account also holds ({}):\n",
+        others.claims.len() + others.more
+    );
+    for task in &others.claims {
+        let _ = writeln!(text, "{}", task_line(task));
+    }
+    if others.more > 0 {
+        let _ = writeln!(
+            text,
+            "...and {} more; project_context lists them.",
+            others.more
+        );
+    }
+    text.push_str(
+        "Before your session ends, settle each of these that it took: finish_task, release_task \
+         with a note, block_task, or add_note with held_until. A claim with another session label \
+         may belong to a running session: leave it alone unless your session took it, your user \
+         says otherwise, or Sync refuses new work and names it.",
+    );
+
+    text
+}
+
 /// Returns the answer of `list_changes` for the events after `after`.
 pub(crate) fn changes(after: u64, events: &[Event], latest_seq: u64) -> String {
     let Some(last) = events.last() else {
@@ -2537,6 +2569,17 @@ fn closed(number: u64, status: TaskStatus, by_merge: bool) -> String {
             TaskStatus::Open | TaskStatus::Done => "done",
         }
     )
+}
+
+/// Returns a mark for a `task` that the account `login` holds, whichever of
+/// its sessions does, and nothing for any other.
+fn own_text(task: &TaskSummary, login: &str) -> &'static str {
+    let own = task
+        .holder
+        .as_ref()
+        .is_some_and(|holder| same_login(&holder.github_login, login));
+
+    if own { " (your account's own)" } else { "" }
 }
 
 /// Returns the date before which Sync does not release the claim of `task`,

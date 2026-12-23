@@ -508,6 +508,10 @@ pub const UNSETTLED_CLAIM_MS: u64 = UNSETTLED_CLAIM_HOURS * 60 * 60 * 1_000;
 /// Most claims to settle a refused claim names; the rest are counted.
 pub const UNSETTLED_CLAIMS_LISTED: usize = 5;
 
+/// Most other claims of the account that the answer of a claim, a finish, or
+/// a release names; the rest are counted.
+pub const OTHER_CLAIMS_LISTED: usize = 5;
+
 /// Most wait notices one member receives in a day, from every project.
 pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;
 

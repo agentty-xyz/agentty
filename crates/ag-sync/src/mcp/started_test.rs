@@ -71,9 +71,13 @@ async fn answers_that_start_a_milestone_name_the_started_ones_still_open() -> Te
         .await?;
 
     // Assert
-    for answer in [&created, &claimed, &filed] {
+    for answer in [&created, &filed] {
         assert!(answer.ends_with(&expected), "{answer}");
     }
+    assert!(
+        claimed.contains(&format!("{expected}\n\nYour account also holds (1):\n#2 ")),
+        "{claimed}"
+    );
     assert!(claimed.contains("\nclaim_id: clm_"), "{claimed}");
     assert!(!later.contains("started and unfinished"), "{later}");
 

@@ -8,7 +8,7 @@ use ag_sync_types::limit::{
     HELD_UNTIL_MAX_DAYS, HELD_UNTIL_MAX_MS, NOTE_MAX_CHARS, SESSION_MAX_CHARS, UNSETTLED_CLAIM_MS,
     UNSETTLED_CLAIMS_LISTED,
 };
-use ag_sync_types::model::{Blocked, EventKind, TaskState};
+use ag_sync_types::model::{Blocked, EventKind, TaskState, TaskSummary};
 
 use crate::body::{UnsettledClaim, UnsettledClaims};
 use crate::clock::rfc3339;
@@ -425,6 +425,69 @@ pub fn check_settled(
     }
 }
 
+/// The kinds of the events that record what a session did with its claim of a
+/// task, whose session label is that of the claim.
+pub const HANDLING_EVENTS: [EventKind; 4] = [
+    EventKind::TaskClaimed,
+    EventKind::ClaimTakenOver,
+    EventKind::TaskFinished,
+    EventKind::ClaimReleased,
+];
+
+/// The claims an account holds in a project beside the task it just handled.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct OtherClaims {
+    /// The held tasks, each with its holder and without its latest link.
+    pub claims: Vec<TaskSummary>,
+    /// How many more there are.
+    pub more: usize,
+}
+
+impl OtherClaims {
+    /// Returns the claims of the account `github_id` among `entries`, the
+    /// held tasks of one project, without task `handled`, which a session
+    /// labeled `session` just claimed, finished, or released: at most `limit`,
+    /// those of the same label first, then the stale ones at `staleness`, then
+    /// the rest, each group the longest quiet first. A claim without a label
+    /// has no label in common with any other.
+    pub fn of(
+        entries: &[TaskEntry],
+        github_id: u64,
+        (handled, session): (u64, Option<&str>),
+        staleness: Staleness,
+        limit: usize,
+    ) -> Self {
+        let mut found: Vec<(&Hold, &TaskEntry)> = entries
+            .iter()
+            .filter(|entry| entry.task.number != handled)
+            .filter_map(|entry| Some((entry.hold.as_ref()?, entry)))
+            .filter(|(hold, _)| hold.account.github_id == github_id)
+            .collect();
+        found.sort_by_key(|(hold, entry)| {
+            let same_session = session.is_some() && hold.session.as_deref() == session;
+
+            (
+                !same_session,
+                !staleness.is_stale(hold),
+                hold.quiet_since_ms(),
+                entry.task.number,
+            )
+        });
+
+        Self {
+            claims: found
+                .iter()
+                .take(limit)
+                .map(|(_, entry)| TaskSummary {
+                    link: None,
+                    ..entry.to_summary(staleness)
+                })
+                .collect(),
+            more: found.len().saturating_sub(limit),
+        }
+    }
+}
+
 /// Checks that `proof`, the hash of the `claim_id` a caller presents, is
 /// `live`, the hash of `task`'s live claim, as adding a note, finishing, and
 /// releasing require.
@@ -654,3 +717,7 @@ mod tests;
 #[cfg(test)]
 #[path = "claim_settle_test.rs"]
 mod settle_tests;
+
+#[cfg(test)]
+#[path = "other_claims_test.rs"]
+mod other_claims_tests;

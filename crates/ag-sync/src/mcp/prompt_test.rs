@@ -732,6 +732,8 @@ fn the_worker_prompt_walks_a_harness_through_the_loop() {
         "and only then finish the task, with the pull request as result_url",
         "never to merge the pull request",
         "to release the claim when it cannot go on",
+        "to settle only the claim you hand it and any it takes itself, never another that an \
+         answer lists",
         "4. Measure anew and report again whenever the answer says to.",
         "is no reason to stop",
         "6. Run `studio` on this machine alone",
@@ -1121,15 +1123,17 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "When there is none, go back to step 2 with a task under \"Waiting on other tasks or \
          milestones\" that no claim holds and whose every prerequisite is a task under \"In \
          progress\".",
-        "When there is still none, stop, and end with what ran, what finished, what waits on \
-         whom, each question still unanswered, and that nothing is ready, resumable, or startable \
-         ahead.",
+        "Then stop, and end with what ran, what finished, what waits on whom, which claims stay \
+         held and why, each question still unanswered, and that nothing is ready, resumable, or \
+         startable ahead.",
         "Make each claim with session set to the name of the checkout its subagent works in, so \
          that a restart can match claims to checkouts.",
         "the claim_id, and the name of its checkout",
         "record its steps with add_note as it works, at least once an hour, also while it waits \
          on CI",
         "to label any claim it takes with the name of its checkout",
+        "to settle only the claim you hand it and any it takes itself, never another that an \
+         answer lists",
     ] {
         assert!(text.contains(step), "{step}: {text}");
     }

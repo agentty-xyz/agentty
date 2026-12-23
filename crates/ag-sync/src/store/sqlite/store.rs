@@ -28,7 +28,7 @@ use super::scope::Scope;
 use super::session::{Mode, Session, snapshot};
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -1334,6 +1334,21 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             reschedule_stale_notice(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn other_claims(
+        &self,
+        project: &ProjectAccess,
+        handled: u64,
+        staleness: Staleness,
+        limit: usize,
+    ) -> Result<OtherClaims, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            other_claims(project, handled, staleness, limit)
         )
     }
 

@@ -23,7 +23,7 @@ use super::{
 };
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -873,6 +873,16 @@ impl Store for FailingStore {
         _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn other_claims(
+        &self,
+        _project: &ProjectAccess,
+        _handled: u64,
+        _staleness: Staleness,
+        _limit: usize,
+    ) -> Result<OtherClaims, SyncError> {
         Err(unavailable())
     }
 

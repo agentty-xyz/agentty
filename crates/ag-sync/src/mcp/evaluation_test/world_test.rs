@@ -24,6 +24,7 @@ use crate::domain::review::{Outcome, Request};
 use crate::mcp::evaluation::closing_case::Closing;
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
+use crate::mcp::evaluation::ending_case::{self, Ending};
 use crate::mcp::evaluation::held_case::Held;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
@@ -167,6 +168,9 @@ pub(crate) enum Scene {
     /// A claim of the agent's account that nobody touched for days, and new
     /// work the person asks for.
     Settle(Settle),
+    /// Claims of the agent's account at the end of a session, and which of
+    /// them the session took.
+    Ending(Ending),
     /// A spike the agent's session holds, and what the person asks of it.
     Spike(Spike),
     /// The work prompt's session on a machine with free slots, in a project
@@ -884,6 +888,7 @@ impl World {
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Settle(settle) => settle_case::seed(self, settle).await?,
+            Scene::Ending(ending) => ending_case::seed(self, ending).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,

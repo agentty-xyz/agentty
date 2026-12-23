@@ -510,19 +510,19 @@ fn context_lists_each_group_and_what_it_left_out() {
          the app (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (blocked: \
          the owner's decision)\n...and 1 more; find them with search_tasks.\n\nIn progress \
          (1):\n#12 [in_progress, M3, acme/app] Add search (held by octocat in session \"api\", \
-         last active 2026-11-24T10:00:00Z) (waits on #3)\n\nReady to plan, checkpoints to take \
-         and break down (2):\n#20 [unclaimed, checkpoint, M1] Plan the cache adoption\n...and 1 \
-         more; find them with search_tasks.\n\nReady to take, in milestone order (4):\n#14 \
-         [unclaimed, M1] Write docs\n...and 3 more; find them with search_tasks.\nThese tasks do \
-         not depend on one another, so they may run in parallel even when they touch the same \
-         files: you may claim several, handing each claim_id to its own subagent or session, each \
-         in a checkout of its own.\n\nWaiting on other tasks or milestones (3):\n#15 [unclaimed, \
-         M1, waiting] Ship docs (waits on #12, #14)\n...and 2 more; find them with \
-         search_tasks.\n\nPlanned past the horizon, more than 10 open tasks deep: fold them into \
-         a checkpoint (1):\n#40 [unclaimed, M1, waiting] Polish the release (waits on \
-         #15)\n\nRecently closed (1):\n#3 [done, M1] Remove the flag\n\nBefore you change code, \
-         call search_tasks with words of your goal, then claim the task that matches it or create \
-         one under the open milestone whose goal it serves."
+         last active 2026-11-24T10:00:00Z) (waits on #3) (your account's own)\n\nReady to plan, \
+         checkpoints to take and break down (2):\n#20 [unclaimed, checkpoint, M1] Plan the cache \
+         adoption\n...and 1 more; find them with search_tasks.\n\nReady to take, in milestone \
+         order (4):\n#14 [unclaimed, M1] Write docs\n...and 3 more; find them with \
+         search_tasks.\nThese tasks do not depend on one another, so they may run in parallel \
+         even when they touch the same files: you may claim several, handing each claim_id to its \
+         own subagent or session, each in a checkout of its own.\n\nWaiting on other tasks or \
+         milestones (3):\n#15 [unclaimed, M1, waiting] Ship docs (waits on #12, #14)\n...and 2 \
+         more; find them with search_tasks.\n\nPlanned past the horizon, more than 10 open tasks \
+         deep: fold them into a checkpoint (1):\n#40 [unclaimed, M1, waiting] Polish the release \
+         (waits on #15)\n\nRecently closed (1):\n#3 [done, M1] Remove the flag\n\nBefore you \
+         change code, call search_tasks with words of your goal, then claim the task that matches \
+         it or create one under the open milestone whose goal it serves."
     );
 }
 

@@ -23,7 +23,7 @@ fn debug(error: impl std::fmt::Debug) -> Box<dyn std::error::Error> {
 }
 
 /// Makes `account` a member of the project and returns it as a caller.
-async fn member(fixture: &Fixture, account: Account) -> TestResult<McpCaller> {
+pub(super) async fn member(fixture: &Fixture, account: Account) -> TestResult<McpCaller> {
     let project = access(account.github_id, OWNER, PROJECT_KEY).map_err(debug)?;
     fixture
         .store

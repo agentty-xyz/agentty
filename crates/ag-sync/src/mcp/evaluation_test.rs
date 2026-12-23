@@ -35,6 +35,10 @@ pub(crate) mod decision_script;
 pub(crate) mod dependency_case;
 #[path = "evaluation_test/dependency_script_test.rs"]
 pub(crate) mod dependency_script;
+#[path = "evaluation_test/ending_case_test.rs"]
+pub(crate) mod ending_case;
+#[path = "evaluation_test/ending_script_test.rs"]
+pub(crate) mod ending_script;
 #[path = "evaluation_test/grade_test.rs"]
 pub(crate) mod grade;
 #[path = "evaluation_test/group_case_test.rs"]

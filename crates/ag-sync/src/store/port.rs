@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, NextRelease, Note, ReleaseStep};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
@@ -2325,6 +2325,23 @@ pub trait Store: Send + Sync {
         login: &str,
         limit: usize,
     ) -> Result<AccountWaits, SyncError>;
+
+    /// Returns the live claims the asking account holds in the project beside
+    /// task `handled`, at most `limit` with how many more there are, as
+    /// [`OtherClaims::of`] picks and orders them. The session label it
+    /// compares them with is that of the latest event of `handled` whose kind
+    /// is one of [`crate::domain::claim::HANDLING_EVENTS`].
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn other_claims(
+        &self,
+        project: &ProjectAccess,
+        handled: u64,
+        staleness: Staleness,
+        limit: usize,
+    ) -> Result<OtherClaims, SyncError>;
 
     /// Returns at most `limit` open tasks of every project whose block has a
     /// `check_at` that Sync has yet to act on, whether it passed or not, the

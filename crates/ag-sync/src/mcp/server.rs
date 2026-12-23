@@ -62,29 +62,26 @@ pub(crate) const INSTRUCTIONS: &str =
      step, and blocker. Link the pull request with edit_task_links as soon as it is open.\n5. \
      When done, finish_task with a summary and the pull request as result_url. If you stop \
      unfinished, release_task with a note on where the work stands; if the work only waits days \
-     for a review, keep the claim and mark it held with add_note's held_until.\n6. For a \
-     human_input forecast above none of a task your user created, ask your user its question as \
-     item 1 says and record their answer, never one of your own. Ask only the questions of the \
-     tasks you file and of those under \"Waiting on you\" in the project you work in. Leave other \
-     accounts' questions, under \"Waiting on others\", alone unless your user says otherwise, \
-     even though they are here. Name each forecast's topic: a standing decision of it, listed in \
-     project_context, answers it, but data_deletion, spending, release, and public_api_break are \
-     asked of your user every time. Read a task's recorded answer in get_task or claim_task \
-     before you start, and follow it.\n7. The user can start the plan_goal prompt to plan a goal, \
-     and work_tasks to work the ready tasks with one subagent each.\n8. Research that tests a \
-     hypothesis is a spike, never a checkpoint: file it with kind=spike, work it on a branch \
-     `spike/<slug>` that you push and link, open no pull request, stop at its time box, and \
-     finish it with an outcome and its findings. Spike code is never promoted: file what goes \
-     further as tasks.\n9. Sync files a task of kind review when a lens of the project's health \
+     for a review, keep the claim and mark it held with add_note's held_until. Before your \
+     session ends, settle every claim it took: finish it, release it with a note, block its task, \
+     or mark it held. Leave the claims of other sessions alone.\n6. For a human_input forecast \
+     above none of a task your user created, ask your user its question as item 1 says and record \
+     their answer, never one of your own. Ask only the questions of the tasks you file and of \
+     those under \"Waiting on you\" in the project you work in. Leave other accounts' questions, \
+     under \"Waiting on others\", alone unless your user says otherwise, even though they are \
+     here. Name each forecast's topic: a standing decision of it, listed in project_context, \
+     answers it, but data_deletion, spending, release, and public_api_break are asked of your \
+     user every time. Read a task's recorded answer in get_task or claim_task before you start, \
+     and follow it.\n7. The user can start the plan_goal prompt to plan a goal, and work_tasks to \
+     work the ready tasks with one subagent each.\n8. Research that tests a hypothesis is a \
+     spike, never a checkpoint: file and work it as create_task says, and finish it as \
+     finish_task says.\n9. Sync files a task of kind review when a lens of the project's health \
      is due: claim it like any other. It lands nothing: read what changed since the lens's last \
-     review, file each finding under an open milestone as work that follows the review up, \
-     propose a change to the milestones instead of making it, and finish it with review, what it \
-     found, by the end of its time box. After a change adds a direct dependency or more than 20 \
-     packages to a lockfile, call request_review for the security lens. Keep a security finding \
-     in Sync, never in a public issue, pull request, or commit message; report a vulnerability as \
-     the repository's SECURITY.md says, which may send a published advisory of a dependency to \
-     the public tracker.\n\nThe descriptions and answers of the tools hold every other rule: read \
-     them.";
+     review, and finish it by the end of its time box, as finish_task says. Keep a security \
+     finding in Sync, never in a public issue, pull request, or commit message; report a \
+     vulnerability as the repository's SECURITY.md says, which may send a published advisory of a \
+     dependency to the public tracker.\n\nThe descriptions and answers of the tools hold every \
+     other rule: read them.";
 
 /// Who calls a tool, and in which project by default: what the HTTP
 /// endpoint inserts into the request's extensions.
@@ -759,7 +756,9 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(claimed.map(|claimed| render::claimed(&claimed)))
+        let text = self.reply(claimed.map(|claimed| render::claimed(&claimed)))?;
+
+        Ok(self.with_other_claims(caller, arguments.number, text).await)
     }
 
     async fn add_note(&self, caller: &On, arguments: NoteArguments) -> Reply {
@@ -798,7 +797,9 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(finished.map(|finished| render::finished(&finished)))
+        let text = self.reply(finished.map(|finished| render::finished(&finished)))?;
+
+        Ok(self.with_other_claims(caller, arguments.number, text).await)
     }
 
     async fn release_task(&self, caller: &On, arguments: ReleaseArguments) -> Reply {
@@ -813,7 +814,24 @@ impl SyncMcp {
             )
             .await;
 
-        self.reply(released.map(|released| render::released(&released)))
+        let text = self.reply(released.map(|released| render::released(&released)))?;
+
+        Ok(self.with_other_claims(caller, arguments.number, text).await)
+    }
+
+    /// Returns `text`, the answer of a change `caller` made to task `handled`,
+    /// followed by the other claims of its account in the project. The change
+    /// is made, so when they cannot be read, that is logged and the answer
+    /// goes without them.
+    async fn with_other_claims(&self, caller: &On, handled: u64, text: String) -> String {
+        let others = self
+            .service
+            .other_claims(&caller.project, handled)
+            .await
+            .inspect_err(|error| tracing::error!(?error, "other claims not listed"))
+            .unwrap_or_default();
+
+        text + &render::other_claims(&others)
     }
 
     async fn list_changes(&self, caller: &On, arguments: ChangesArguments) -> Reply {
