@@ -6,6 +6,7 @@ use ag_sync_types::model::{Holder, Milestone, MilestoneStatus, TaskState, TaskSu
 
 use crate::BoxError;
 use crate::body::UnsettledClaims;
+use crate::domain::automatic_release::LostClaim;
 use crate::domain::task::TaskStatus;
 
 /// A request Sync will not carry out as asked.
@@ -64,7 +65,12 @@ pub enum Refusal {
         creating: bool,
     },
     /// The `claim_id` is not the task's live claim.
-    NotYourClaim(u64),
+    NotYourClaim {
+        /// What the events of the task's claims tell of the lost claim.
+        lost: LostClaim,
+        /// The task's number.
+        number: u64,
+    },
     /// The milestone is done or canceled, so it takes no new text and
     /// closes no further.
     MilestoneClosed {

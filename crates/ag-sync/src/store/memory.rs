@@ -32,6 +32,9 @@ use async_trait::async_trait;
 
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
+use crate::domain::automatic_release::{
+    AutomaticRelease, CLAIM_EVENTS_READ, ReleasedTask, is_claim_event,
+};
 use crate::domain::block_wait::{self, KnownLogin};
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
@@ -701,7 +704,7 @@ impl Store for MemoryStore {
             ledger.guard(&task, not_duplicates)?;
         }
         if let Some(request) = &task.claim {
-            claim::check_settled(&ledger.held_entries(), request, None)?;
+            claim::check_settled(&ledger.held_entries(), request, None, None)?;
         }
         let number = ledger.insert(task);
         for other in depends_on {
@@ -1896,13 +1899,20 @@ impl Store for MemoryStore {
         request.takeover_decision = ledger.decision_of(Topic::Takeover).is_some();
         let current = ledger.entry(number)?;
         let decision = claim::decide(&current, &request, &project.project.key)?;
-        claim::check_settled(&ledger.held_entries(), &request, Some(&current))?;
+        let released = AutomaticRelease::standing(&ledger.claim_events(number));
+        claim::check_settled(
+            &ledger.held_entries(),
+            &request,
+            Some(&current),
+            released.as_ref(),
+        )?;
         let replaced = ledger.grant(number, &request, decision);
         let passed = ledger.note_time_box(number, &request.account, request.staleness.now_ms)?;
 
         Ok(Claimed {
             entry: ledger.entry(number)?,
             passed,
+            released,
             replaced,
         })
     }
@@ -2992,6 +3002,15 @@ impl Store for MemoryStore {
         Ok(due.then(|| ledger.file_check(milestone, now_ms)).flatten())
     }
 
+    async fn released_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.released_tasks())
+    }
+
     async fn insert_wait_notice(
         &self,
         project: &ProjectAccess,
@@ -3809,11 +3828,16 @@ impl Ledger {
     /// the order they were added.
     fn attach_latest_links(&self, entries: &mut [TaskEntry]) {
         for entry in entries.iter_mut().filter(|entry| entry.hold.is_some()) {
-            entry.link = self
-                .links
-                .get(&entry.task.number)
-                .and_then(|links| links.last().cloned());
+            entry.link = self.latest_link(entry.task.number);
         }
+    }
+
+    /// Returns the latest link of task `number`, the last in the order they
+    /// were added, if it has one.
+    fn latest_link(&self, number: u64) -> Option<TaskLink> {
+        self.links
+            .get(&number)
+            .and_then(|links| links.last().cloned())
     }
 
     /// Returns the numbers task `number` depends on, ascending.
@@ -4544,9 +4568,54 @@ impl Ledger {
     fn proven_session(&self, number: u64, proof: &SecretHash) -> Result<Option<String>, Refusal> {
         let entry = self.entry(number)?;
         let live = self.claims.get(&number);
-        claim::check_proof(&entry.task, live.map(|live| &live.id_hash), proof)?;
+        claim::check_proof(
+            &entry.task,
+            live.map(|live| &live.id_hash),
+            proof,
+            &self.claim_events(number),
+        )?;
 
         Ok(entry.hold.and_then(|hold| hold.session))
+    }
+
+    /// Returns the latest [`CLAIM_EVENTS_READ`] events of task `number`'s
+    /// claims, oldest first.
+    fn claim_events(&self, number: u64) -> Vec<Event> {
+        let mut latest: Vec<Event> = self
+            .events
+            .iter()
+            .rev()
+            .filter(|event| event.task == Some(number) && is_claim_event(event.kind))
+            .take(CLAIM_EVENTS_READ)
+            .cloned()
+            .collect();
+        latest.reverse();
+
+        latest
+    }
+
+    /// Returns the open tasks that an automatic release left unclaimed, by
+    /// number.
+    fn released_tasks(&self) -> BTreeMap<u64, ReleasedTask> {
+        let latest: BTreeMap<u64, &Event> = self
+            .events
+            .iter()
+            .filter(|event| is_claim_event(event.kind))
+            .filter_map(|event| Some((event.task?, event)))
+            .collect();
+
+        self.tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open)
+            .filter_map(|task| {
+                let released = ReleasedTask {
+                    link: self.latest_link(task.number),
+                    release: AutomaticRelease::of(latest.get(&task.number)?)?,
+                };
+
+                Some((task.number, released))
+            })
+            .collect()
     }
 
     /// Appends `time_box_passed` for task `number` as `actor` at `at_ms`

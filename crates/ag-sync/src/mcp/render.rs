@@ -29,6 +29,7 @@ use ag_sync_types::{block, calendar, time_box};
 
 use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
+use crate::domain::automatic_release::{AutomaticRelease, LostClaim};
 use crate::domain::claim::{HeldChange, OtherClaims};
 use crate::domain::dependency::Cost;
 use crate::domain::empty_milestone::Why;
@@ -272,7 +273,12 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     milestones(&mut text, context);
     empty_milestones(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Others);
-    group(&mut text, "Blocked", &context.blocked, context.more_blocked);
+    group_with(
+        &mut text,
+        "Blocked",
+        (&context.blocked, context.more_blocked),
+        |task| released_text(context, task),
+    );
     group_with(
         &mut text,
         "In progress",
@@ -289,6 +295,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         );
     }
     resume_group(&mut text, context);
+    released_group(&mut text, context);
     ready_group(
         &mut text,
         &board.unclaimed,
@@ -306,11 +313,11 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
             parallel_lines(&mut text, figures, *at_least);
         }
     }
-    group(
+    group_with(
         &mut text,
         "Waiting on other tasks or milestones",
-        &context.waiting,
-        context.more_waiting,
+        (&context.waiting, context.more_waiting),
+        |task| released_text(context, task),
     );
     if !context.past_horizon.is_empty() {
         group(
@@ -2215,6 +2222,19 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
     if let Some(replaced) = &claimed.replaced {
         let _ = writeln!(text, "You took it over from {}.", holder_text(replaced));
     }
+    if let Some(release) = &claimed.released {
+        let _ = writeln!(
+            text,
+            "This is started work: Sync released {}'s claim on it at {}, because it was quiet \
+             since {}. Before you go on, read its notes with get_task, its branch, and its pull \
+             request, and find out why the work stopped. If it was stopped on purpose, or needs \
+             money or access, ask your user, or call block_task with the reason. Otherwise \
+             continue that work instead of starting it again.",
+            release.holder,
+            rfc3339(release.at_ms),
+            rfc3339(release.quiet_since_ms)
+        );
+    }
     if !claimed.waits_on.is_empty() {
         let _ = writeln!(
             text,
@@ -2646,11 +2666,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         ),
         Refusal::HumanInputRequired(gated) => input_required(gated),
         Refusal::UnsettledClaims { claims, creating } => unsettled(claims, *creating),
-        Refusal::NotYourClaim(number) => format!(
-            "That claim_id does not hold #{number}: its claim was released, finished, or taken \
-             over, or the id is wrong. Call get_task with number={number} to see who holds it, \
-             and claim_task to continue the work."
-        ),
+        Refusal::NotYourClaim { lost, number } => lost_claim(*number, lost),
         Refusal::PossibleDuplicates { blocking, named } => duplicates(blocking, named),
         Refusal::PossibleDuplicatesInCall(blocked) => call_duplicates(blocked),
         Refusal::TaskInProgress { task, .. } => format!(
@@ -2662,6 +2678,48 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             "No open milestone of project {project} fits this work, and every task names its \
              milestone. Create a milestone for the new initiative with create_milestone, then \
              file the task under it."
+        ),
+    }
+}
+
+/// Returns the text of a call whose `claim_id` does not hold task `number`:
+/// what `lost` tells of the claim, that nothing was recorded, and what to do.
+fn lost_claim(number: u64, lost: &LostClaim) -> String {
+    let released = |release: &AutomaticRelease| {
+        format!(
+            "Sync released the claim on #{number} by itself at {}, because it was quiet since {}, \
+             so this call recorded nothing.",
+            rfc3339(release.at_ms),
+            rfc3339(release.quiet_since_ms)
+        )
+    };
+
+    match lost {
+        LostClaim::Released(release) => format!(
+            "{} Nobody has claimed the task since: call claim_task number={number} without \
+             takeover, then repeat this call with the new claim_id it answers.",
+            released(release)
+        ),
+        LostClaim::ClaimedSince {
+            holder,
+            release,
+            session,
+        } => {
+            let session = session
+                .as_ref()
+                .map_or_else(String::new, |label| format!(" in session \"{label}\""));
+
+            format!(
+                "{} {holder}{session} has claimed the task since. If you made that claim, repeat \
+                 this call with the claim_id it answered. Otherwise do not take the task over: \
+                 tell your user who holds it now.",
+                released(release)
+            )
+        }
+        LostClaim::Other => format!(
+            "That claim_id does not hold #{number}: its claim was released, finished, or taken \
+             over, or the id is wrong. Call get_task with number={number} to see who holds it, \
+             and claim_task to continue the work."
         ),
     }
 }
@@ -2889,6 +2947,46 @@ fn resume_group(text: &mut String, context: &Context) {
     if left_out > 0 {
         let _ = writeln!(text, "...and {left_out} more; find them with search_tasks.");
     }
+}
+
+/// Appends the tasks of `context` whose abandoned claim Sync released and that
+/// wait on nothing, each with the former holder, since when the claim was
+/// quiet, and its latest link, when there are any, and says how many are not
+/// listed.
+fn released_group(text: &mut String, context: &Context) {
+    let released = &context.released;
+    if released.tasks.is_empty() {
+        return;
+    }
+    group_with(
+        text,
+        "Work to resume, started tasks whose abandoned claim Sync released: call claim_task \
+         without takeover, from the top, before the tasks ready to take",
+        (&released.tasks, released.more),
+        |task| {
+            let link = task.link.as_ref().map_or_else(String::new, |link| {
+                format!(" (latest link {})", link_text(link))
+            });
+
+            format!("{}{link}", released_text(context, task))
+        },
+    );
+}
+
+/// Returns whose claim on `task` Sync released and since when it was quiet, in
+/// parentheses, for a task that waits to be resumed, and nothing otherwise.
+fn released_text(context: &Context, task: &TaskSummary) -> String {
+    context
+        .released
+        .releases
+        .get(&task.number)
+        .map_or_else(String::new, |released| {
+            format!(
+                " (released by Sync: {}'s claim was quiet since {})",
+                released.release.holder,
+                rfc3339(released.release.quiet_since_ms)
+            )
+        })
 }
 
 /// Appends the runway, when an unanswered question stops work: how many

@@ -696,8 +696,9 @@ pub enum SyncError {
         /// The task it holds, boxed to keep the error small.
         task: Box<SyncTask>,
     },
-    /// Another session took the task over.
-    #[error("Another session took the task over.")]
+    /// The session's claim no longer holds the task: another session took the
+    /// task over, or the claim was released.
+    #[error("This session no longer holds the task.")]
     ClaimLost,
     /// The task was finished or canceled elsewhere.
     #[error("The task was finished or canceled elsewhere.")]

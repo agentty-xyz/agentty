@@ -22,6 +22,7 @@ use super::{
     TaskView,
 };
 use crate::domain::account::Account;
+use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
@@ -950,6 +951,13 @@ impl Store for FailingStore {
         _milestone: u64,
         _now_ms: u64,
     ) -> Result<Option<u64>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn released_tasks(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError> {
         Err(unavailable())
     }
 

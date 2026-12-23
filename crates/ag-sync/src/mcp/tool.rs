@@ -1707,18 +1707,19 @@ fn report_worker_tool() -> Tool {
              its letter case, and an account keeps at most {WORKERS_MAX} workers; choose a \
              neutral name, not the hostname. A report never lists the tasks the machine runs. \
              With a free slot, a report answers at most one task: the first ready task, in your \
-             projects by key, done in a repository the machine has, that needs no person's answer \
-             before it starts or while it runs, with the claim_task call that takes it. Make that \
-             call and start one session on the task; if the claim is refused because another \
-             session took the task first, report again for another and never take it over with \
-             `takeover=true`, even when that session is your own account's. A report answers no \
-             task of a project where the worker's own claims have been stale for over \
-             {UNSETTLED_CLAIM_HOURS} hours; when nothing else is ready it names them and how to \
-             settle them: do that, then report again. Report when you start, again when a task \
-             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
-             report times out. A worker that stays silent for {} minutes reads offline and takes \
-             no work. It works with any token that is not limited to one project, takes no \
-             project argument, and works on the address that names no project.",
+             projects by key and in each the work to resume before the rest, done in a repository \
+             the machine has, that needs no person's answer before it starts or while it runs, \
+             with the claim_task call that takes it. Make that call and start one session on the \
+             task; if the claim is refused because another session took the task first, report \
+             again for another and never take it over with `takeover=true`, even when that \
+             session is your own account's. A report answers no task of a project where the \
+             worker's own claims have been stale for over {UNSETTLED_CLAIM_HOURS} hours; when \
+             nothing else is ready it names them and how to settle them: do that, then report \
+             again. Report when you start, again when a task starts or ends on the machine, and \
+             otherwise every {} minutes; retry once if a report times out. A worker that stays \
+             silent for {} minutes reads offline and takes no work. It works with any token that \
+             is not limited to one project, takes no project argument, and works on the address \
+             that names no project.",
             free_slot_rule(&format!(
                 "`disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it"
             )),
@@ -1739,10 +1740,12 @@ fn work_tools() -> Vec<Tool> {
              ten closed tasks, and the latest event seq. A forecast that names the topic of a \
              standing decision is answered by it. Call it before you change code. Its \"Yours to \
              resume\" lists your own account's stale claims: take each over with claim_task and \
-             takeover=true; another account's needs a `takeover` decision. Its \"Ready to take\" \
-             lists the tasks to claim, in milestone order: take the top one first. Its \
-             \"Milestones with no open task\" says why each is still open and what settles it: \
-             your user decides, so never close one unasked.",
+             takeover=true; another account's needs a `takeover` decision. Its \"Work to resume\" \
+             lists started tasks whose abandoned claim Sync released: claim them, from the top \
+             and without takeover, before other tasks, and find out first why the work stopped. \
+             Its \"Ready to take\" lists the other tasks to claim, in milestone order: take the \
+             top one first. Its \"Milestones with no open task\" says why each is still open and \
+             what settles it: your user decides, so never close one unasked.",
             schema_for_empty_input(),
         ),
         reading(

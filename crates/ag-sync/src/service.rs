@@ -50,6 +50,7 @@ use crate::body::{
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
+use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::{self, KnownLogin, Named};
 use crate::domain::claim::{
     self, ClaimRelease, ClaimRequest, HeldChange, Note, OtherClaims, QuietClaim,
@@ -312,6 +313,8 @@ pub struct Context {
     /// task, by task number, in Unix epoch milliseconds; empty for a host that
     /// releases none.
     pub release_not_before_ms: BTreeMap<u64, u64>,
+    /// The work to resume: the tasks whose abandoned claim Sync released.
+    pub released: ReleasedWork,
     /// What the unanswered questions that stop work leave to do, whoever
     /// created them.
     pub runway: Runway,
@@ -350,6 +353,44 @@ pub struct EmptyMilestoneRow {
     pub title: String,
     /// Why it is open.
     pub why: Why,
+}
+
+/// The tasks whose abandoned claim Sync released, as a project's context
+/// lists them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReleasedWork {
+    /// Tasks that `tasks` leaves out.
+    pub more: usize,
+    /// The release of each such task, by task number, those that are blocked
+    /// or wait on others included.
+    pub releases: BTreeMap<u64, ReleasedTask>,
+    /// Those that wait on nothing, checkpoints included, each with its latest
+    /// link, ordered like the tasks ready to take, at most
+    /// [`CONTEXT_GROUP_ROWS`]: the tasks ready to take and the checkpoints
+    /// ready to plan leave them out.
+    pub tasks: Vec<TaskSummary>,
+}
+
+impl ReleasedWork {
+    /// Takes the tasks `releases` names out of `groups`, the tasks a context
+    /// lists as ready, and orders them by `order` and `ranks`.
+    fn taken_from(
+        groups: [&mut Vec<TaskSummary>; 2],
+        releases: BTreeMap<u64, ReleasedTask>,
+        (order, ranks): (&ReadyOrder, &BTreeMap<u64, MilestoneRank>),
+    ) -> Self {
+        let mut tasks: Vec<TaskSummary> = groups
+            .into_iter()
+            .flat_map(|group| take_released(group, &releases))
+            .collect();
+        sort_ready(&mut tasks, order, ranks);
+
+        Self {
+            more: cut_group(&mut tasks),
+            releases,
+            tasks,
+        }
+    }
 }
 
 /// An answer with the time Sync took before it read what it holds.
@@ -463,6 +504,8 @@ pub struct GrantedClaim {
     /// The other started milestones whose work can start now, when the claim
     /// is the first in its milestone; empty otherwise.
     pub others_started: StartedMilestones,
+    /// The automatic release that had left the task unclaimed, if one had.
+    pub released: Option<AutomaticRelease>,
     /// The holder a takeover replaced.
     pub replaced: Option<model::Holder>,
     /// The time box the claim found passed, which it recorded.
@@ -2916,9 +2959,10 @@ impl SyncService {
     /// takes next while it runs `running` tasks. Without a free slot it reads
     /// no project and answers why. Otherwise it reads the account's projects
     /// by key that list a repository the worker has, at most
-    /// [`WORKER_PROJECTS_READ_MAX`], and answers the first task of their
-    /// ready tasks, in the order a project's context lists them, that the
-    /// worker takes by [`worker_rule::takes`]. It skips a project where the
+    /// [`WORKER_PROJECTS_READ_MAX`], and answers the first task of a
+    /// project's ready tasks, those whose abandoned claim Sync released before
+    /// the others, each in the order its context lists them, that the worker
+    /// takes by [`worker_rule::takes`]. It skips a project where the
     /// worker has claims to settle first, by [`claim::unsettled`], and names
     /// those claims when no other project has a task.
     async fn next_for_worker(
@@ -2952,11 +2996,13 @@ impl SyncService {
                 });
                 continue;
             }
-            let ReadyTasks { tasks, .. } = self
+            let ReadyTasks { mut tasks, .. } = self
                 .ready_tasks(&access, &overview, staleness, RoadmapLimits::ANSWER)
                 .await?;
-            if let Some(task) = tasks
+            let releases = self.store.released_tasks(&access).await?;
+            if let Some(task) = take_released(&mut tasks, &releases)
                 .into_iter()
+                .chain(tasks)
                 .find(|task| worker_rule::takes(report, task))
             {
                 return Ok(WorkerNext::Take(WorkerTask {
@@ -3164,7 +3210,6 @@ impl SyncService {
         } = open_groups(&overview, staleness, Some(login));
         let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
         let more_past_horizon = cut_group(&mut past_horizon);
-        let more_ready_to_plan = cut_group(&mut ready_to_plan);
         let ReadyTasks {
             order,
             parallel,
@@ -3174,6 +3219,9 @@ impl SyncService {
             .ready_tasks(project, &overview, staleness, limits)
             .await?;
         sort_ready(&mut resume, &order, &ranks);
+        let left = self.store.released_tasks(project).await?;
+        let ready = [&mut ready_to_plan, &mut unclaimed];
+        let released = ReleasedWork::taken_from(ready, left, (&order, &ranks));
         let runway = queue_runway(&overview, &ranks);
         let queue = owner_queue(
             &overview,
@@ -3182,11 +3230,10 @@ impl SyncService {
             (&ranks, &runway),
             Some(login),
         );
-        let more_blocked = cut_group(&mut blocked);
-        let more_in_progress = cut_group(&mut in_progress);
-        let more_resume = cut_group(&mut resume);
-        let more_unclaimed = cut_group(&mut unclaimed);
-        let more_waiting = cut_group(&mut waiting);
+        let [more_blocked, more_in_progress, more_waiting] =
+            [&mut blocked, &mut in_progress, &mut waiting].map(cut_group);
+        let [more_ready_to_plan, more_resume, more_unclaimed] =
+            [&mut ready_to_plan, &mut resume, &mut unclaimed].map(cut_group);
         let (milestones, more_milestones) = context_milestones(&overview);
         let queue_creators = queue_creators(&overview, &queue.rows);
         let (spikes, more_spikes, spike_findings) =
@@ -3236,6 +3283,7 @@ impl SyncService {
             ready_to_plan,
             ready: order,
             release_not_before_ms: self.release_dates(project, &overview, staleness).await?,
+            released,
             resume,
             reviews: self.lens_health(project, &schedules).await?,
             runway_what: soonest_question(&overview, &runway),
@@ -4417,6 +4465,7 @@ impl SyncService {
             claim_id,
             others_started,
             passed: claimed.passed,
+            released: claimed.released,
             replaced: claimed.replaced.as_ref().map(|hold| hold.to_api(staleness)),
             task: claimed.entry.to_summary(staleness),
             waits_on: unmet_dependencies(detail.dependencies),
@@ -5528,6 +5577,26 @@ fn sort_ready(tasks: &mut [TaskSummary], order: &ReadyOrder, ranks: &BTreeMap<u6
             task.number,
         )
     });
+}
+
+/// Takes the tasks `releases` names out of `tasks`, whose rest keeps its
+/// order, and returns them in that order, each with its latest link.
+fn take_released(
+    tasks: &mut Vec<TaskSummary>,
+    releases: &BTreeMap<u64, ReleasedTask>,
+) -> Vec<TaskSummary> {
+    let mut taken = Vec::new();
+    tasks.retain(|task| {
+        let found = releases.get(&task.number);
+        taken.extend(found.map(|found| TaskSummary {
+            link: found.link.as_ref().map(clean_link),
+            ..task.clone()
+        }));
+
+        found.is_none()
+    });
+
+    taken
 }
 
 /// Returns whether `summary` waits on no task and no milestone: it is ready

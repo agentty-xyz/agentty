@@ -188,7 +188,7 @@ the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
 
 A review names no repository, so [`report_worker`](@/docs/sync/mcp.md#sync-mcp-tools)
 offers it to a worker only after a member gives it one with `set_task_repository`; a
-session takes it from "Ready to take" without one.
+session takes it from "Work to resume" or "Ready to take" without one.
 
 ## Finish a Review
 

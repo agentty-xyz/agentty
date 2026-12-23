@@ -31,6 +31,7 @@ use super::{
 };
 use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::automatic_release::LostClaim;
 use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
 use crate::domain::empty_milestone::Why;
@@ -46,8 +47,8 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, EmptyMilestoneRow, FiledFrom,
     FinishedWork, GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork,
-    ReadyOrder, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, TaskRead, WaitRow,
-    WaitRows,
+    ReadyOrder, ReleasedWork, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, TaskRead,
+    WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -242,6 +243,7 @@ fn bare_context() -> Context {
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -651,6 +653,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -719,6 +722,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: Vec::new(),
         ready: order,
         runway: Runway::default(),
@@ -1246,6 +1250,7 @@ fn an_empty_owner_queue_says_none() {
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -1660,6 +1665,7 @@ fn context_lists_the_callers_stale_tasks_to_resume_before_the_ready_ones() {
     let context_value = Context {
         more_resume: 1,
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: vec![
             TaskSummary {
                 holder: Some(holder(Some("api"))),
@@ -1732,6 +1738,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         read_at_ms: READ_AT_MS,
         ready_to_plan: Vec::new(),
         release_not_before_ms: BTreeMap::new(),
+        released: ReleasedWork::default(),
         resume: Vec::new(),
         ready: ReadyOrder::Number,
         runway: Runway::default(),
@@ -2174,6 +2181,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     let fresh = GrantedClaim {
         claim_id: "clm_0123".to_owned(),
         passed: passed(2 * 3_600_000),
+        released: None,
         replaced: None,
         task: TaskSummary {
             kind: TaskKind::Spike,
@@ -2773,12 +2781,14 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     let fresh = GrantedClaim {
         claim_id: claim_id.to_owned(),
         passed: None,
+        released: None,
         replaced: None,
         task: held_summary(12, "Add search"),
         waits_on: Vec::new(),
         others_started: StartedMilestones::default(),
     };
     let takeover = GrantedClaim {
+        released: None,
         replaced: Some(holder(None)),
         ..fresh.clone()
     };
@@ -2837,6 +2847,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
     let granted = |kind| GrantedClaim {
         claim_id: "clm_0123".to_owned(),
         passed: None,
+        released: None,
         replaced: None,
         task: TaskSummary {
             kind,
@@ -3013,6 +3024,14 @@ fn a_refusal_of_a_task_that_a_merge_finished_says_that_nothing_is_left() {
     );
 }
 
+/// Returns the refusal of a `claim_id` that was never one of task 12.
+fn foreign_claim() -> Refusal {
+    Refusal::NotYourClaim {
+        lost: LostClaim::Other,
+        number: 12,
+    }
+}
+
 #[test]
 fn refusals_say_what_happened_and_what_to_do_next() {
     // Arrange
@@ -3081,7 +3100,7 @@ fn refusals_say_what_happened_and_what_to_do_next() {
             "#12 forecasts no human input, so it takes none: set its human_input first.",
         ),
         (
-            Refusal::NotYourClaim(12),
+            foreign_claim(),
             "That claim_id does not hold #12: its claim was released, finished, or taken over, or \
              the id is wrong. Call get_task with number=12 to see who holds it, and claim_task to \
              continue the work.",
@@ -4502,6 +4521,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
     let granted = GrantedClaim {
         claim_id: "clm_0123".to_owned(),
         passed: None,
+        released: None,
         replaced: None,
         task: TaskSummary {
             human_input: Some(forecast.clone()),
@@ -4856,6 +4876,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
     let granted = GrantedClaim {
         claim_id: "clm_1".to_owned(),
         passed: None,
+        released: None,
         replaced: None,
         task: task.clone(),
         waits_on: Vec::new(),

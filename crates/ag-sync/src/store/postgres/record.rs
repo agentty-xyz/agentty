@@ -1359,28 +1359,40 @@ pub(crate) async fn attach_latest_links(
     project: i64,
     entries: &mut [TaskEntry],
 ) -> Result<(), SyncError> {
-    let held: Vec<i64> = entries
+    let held: Vec<u64> = entries
         .iter()
         .filter(|entry| entry.hold.is_some())
-        .map(|entry| bound(entry.task.number))
+        .map(|entry| entry.task.number)
         .collect();
-    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT DISTINCT ON (task_number) task_number, target, label FROM task_links WHERE \
-         project_id = $1 AND task_number = ANY($2) ORDER BY task_number, seq DESC, place DESC",
-    )
-    .bind(project)
-    .bind(held)
-    .fetch_all(connection)
-    .await?;
-    let mut latest: HashMap<u64, TaskLink> = rows
-        .into_iter()
-        .map(|(number, target, label)| (number.cast_unsigned(), TaskLink { label, target }))
-        .collect();
+    let mut latest = latest_links(connection, project, &held).await?;
     for entry in entries.iter_mut().filter(|entry| entry.hold.is_some()) {
         entry.link = latest.remove(&entry.task.number);
     }
 
     Ok(())
+}
+
+/// Returns the latest link of each of the tasks `numbers` of the project
+/// whose row is `project` that has one, by task number.
+pub(crate) async fn latest_links(
+    connection: &mut PgConnection,
+    project: i64,
+    numbers: &[u64],
+) -> Result<HashMap<u64, TaskLink>, SyncError> {
+    let numbers: Vec<i64> = numbers.iter().copied().map(bound).collect();
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT DISTINCT ON (task_number) task_number, target, label FROM task_links WHERE \
+         project_id = $1 AND task_number = ANY($2) ORDER BY task_number, seq DESC, place DESC",
+    )
+    .bind(project)
+    .bind(numbers)
+    .fetch_all(connection)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(number, target, label)| (number.cast_unsigned(), TaskLink { label, target }))
+        .collect())
 }
 
 /// Returns every milestone of the project whose row is `project`, by

@@ -407,7 +407,7 @@ pub(crate) async fn an_activity_report_needs_the_live_claim_and_changes_nothing_
     assert_eq!(view.events.len(), 2);
     assert!(matches!(
         &refusals[0],
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert!(matches!(
         &refusals[1],

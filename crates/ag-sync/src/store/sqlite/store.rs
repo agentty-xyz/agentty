@@ -27,6 +27,7 @@ use super::row::Snapshot;
 use super::scope::Scope;
 use super::session::{Mode, Session, snapshot};
 use crate::domain::account::Account;
+use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
@@ -1451,6 +1452,18 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             file_closing_check(project, milestone, now_ms)
+        )
+    }
+
+    async fn released_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            released_tasks(project)
         )
     }
 

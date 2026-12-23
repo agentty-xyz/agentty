@@ -13,6 +13,8 @@ use ag_sync_types::model::{Blocked, EventKind, TaskState, TaskSummary};
 use crate::body::{UnsettledClaim, UnsettledClaims};
 use crate::clock::rfc3339;
 use crate::domain::account::Account;
+use crate::domain::automatic_release::{self, AutomaticRelease, LostClaim};
+use crate::domain::event::Event;
 use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
@@ -258,18 +260,20 @@ fn other_worker(hold: &Hold, request: &ClaimRequest) -> bool {
 /// # Errors
 ///
 /// Returns [`Refusal::Invalid`] naming `session` when the label is too long
-/// or is [`closing_check::SESSION`], which tells the checks Sync files from
-/// the tasks of a session.
+/// or is [`closing_check::SESSION`] or [`RELEASE_SESSION`], which tell what
+/// Sync does by itself from what a session does.
 pub fn session_label(session: Option<&str>) -> Result<Option<String>, Refusal> {
     let label = text::optional_line("session", session, SESSION_MAX_CHARS)?;
-    if label.as_deref() == Some(closing_check::SESSION) {
-        return Err(Refusal::invalid(format!(
-            "session must not be `{}`, the label of the checks Sync files itself; choose another",
-            closing_check::SESSION
-        )));
-    }
+    let reserved = match label.as_deref() {
+        Some(closing_check::SESSION) => "the checks Sync files itself",
+        Some(RELEASE_SESSION) => "the claims Sync releases itself",
+        _ => return Ok(label),
+    };
 
-    Ok(label)
+    Err(Refusal::invalid(format!(
+        "session must not be `{}`, the label of {reserved}; choose another",
+        label.unwrap_or_default()
+    )))
 }
 
 /// How a granted claim takes the task.
@@ -398,7 +402,9 @@ pub fn unsettled(
 /// Checks that the account of `request` has no claims to settle, by
 /// [`unsettled`] over `held`, the held tasks of the project, before it takes
 /// `claiming`, or a new task when there is none. Taking over a claim of the
-/// same account passes: it is how a claim is settled.
+/// same account passes: it is how a claim is settled. So does claiming back a
+/// task whose claim of that account Sync released, as `released` says, since
+/// that resumes work instead of starting it.
 ///
 /// # Errors
 ///
@@ -407,12 +413,13 @@ pub fn check_settled(
     held: &[TaskEntry],
     request: &ClaimRequest,
     claiming: Option<&TaskEntry>,
+    released: Option<&AutomaticRelease>,
 ) -> Result<(), Refusal> {
     let account = request.account.github_id;
     let own = claiming
         .and_then(|entry| entry.hold.as_ref())
         .is_some_and(|hold| hold.account.github_id == account);
-    if own {
+    if own || released.is_some_and(|release| release.was_held_by(&request.account)) {
         return Ok(());
     }
 
@@ -490,7 +497,8 @@ impl OtherClaims {
 
 /// Checks that `proof`, the hash of the `claim_id` a caller presents, is
 /// `live`, the hash of `task`'s live claim, as adding a note, finishing, and
-/// releasing require.
+/// releasing require. `events`, the latest events of the task's claims, tell
+/// what [`LostClaim::of`] says of a proof that does not hold.
 ///
 /// # Errors
 ///
@@ -500,13 +508,17 @@ pub fn check_proof(
     task: &Task,
     live: Option<&SecretHash>,
     proof: &SecretHash,
+    events: &[Event],
 ) -> Result<(), Refusal> {
     task::check_open(task)?;
     if live == Some(proof) {
         return Ok(());
     }
 
-    Err(Refusal::NotYourClaim(task.number))
+    Err(Refusal::NotYourClaim {
+        lost: LostClaim::of(events),
+        number: task.number,
+    })
 }
 
 /// Checks that `entry` has a live claim for an administrator to end.
@@ -522,7 +534,7 @@ pub fn check_held(entry: &TaskEntry) -> Result<(), Refusal> {
 }
 
 /// The label of the session that warns of a claim's release and releases it,
-/// which both events carry.
+/// which both events carry. [`session_label`] refuses it to a caller.
 pub const RELEASE_SESSION: &str = "stale claim";
 
 /// Whether Sync releases a claim whose work was abandoned, after a warning on
@@ -650,8 +662,8 @@ impl<'claim> QuietClaim<'claim> {
             ReleaseStep::Release => ReleaseEvent {
                 actor,
                 body: format!(
-                    "Released automatically: the claim was quiet since {quiet_since}. The task's \
-                     notes, links, and branch are kept."
+                    "{}{quiet_since}. The task's notes, links, and branch are kept.",
+                    automatic_release::BODY_START
                 ),
                 kind: EventKind::ClaimReleased,
                 step,

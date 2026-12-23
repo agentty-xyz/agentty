@@ -107,6 +107,12 @@ pub(crate) mod release_case;
 mod release_scene;
 #[path = "evaluation_test/release_script_test.rs"]
 pub(crate) mod release_script;
+#[path = "evaluation_test/resume_case_test.rs"]
+pub(crate) mod resume_case;
+#[path = "evaluation_test/resume_scene_test.rs"]
+mod resume_scene;
+#[path = "evaluation_test/resume_script_test.rs"]
+pub(crate) mod resume_script;
 #[path = "evaluation_test/review_case_test.rs"]
 pub(crate) mod review_case;
 #[path = "evaluation_test/review_scene_test.rs"]

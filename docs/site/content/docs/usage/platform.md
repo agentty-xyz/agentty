@@ -175,9 +175,11 @@ error; press `s` to retry.
 
 A session that holds a task reports activity when each turn starts and ends, finishes
 the task when it is merged or done, and releases it when it is canceled, or when it is
-deleted while Sync is on. If another session took the task over, or it was finished
-elsewhere, the session says so and keeps running without it. A task issued by another
-platform stays with its session until Agentty runs with that platform again.
+deleted while Sync is on. When the session no longer holds the task, because another
+session took it over, Sync released its claim after days without activity, or the task
+was finished or canceled elsewhere, the session says so and keeps running without it. A
+task issued by another platform stays with its session until Agentty runs with that
+platform again.
 
 The platform groups a project's tasks under milestones, the goals that people or agents
 of your account set for them. When the task a session took belongs to one, every turn of

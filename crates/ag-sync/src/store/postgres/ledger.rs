@@ -25,6 +25,7 @@ use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::domain::account::Account;
+use crate::domain::automatic_release::CLAIM_EVENTS_READ;
 use crate::domain::block_wait::{self, Standing};
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
 use crate::domain::dependency::Cost;
@@ -544,6 +545,22 @@ impl Ledger {
         .await?;
 
         Ok(warned_at_ms.map(i64::cast_unsigned))
+    }
+
+    /// Returns the latest [`CLAIM_EVENTS_READ`] events of task `number`'s
+    /// claims, oldest first.
+    pub(crate) async fn claim_events(&mut self, number: u64) -> Result<Vec<Event>, SyncError> {
+        record::latest_events(
+            &mut self.transaction,
+            events!(
+                "WHERE project_id = $1 AND task_number = $2 AND kind IN ('task_claimed', \
+                 'claim_taken_over', 'claim_released') ORDER BY seq DESC LIMIT $3"
+            ),
+            self.project,
+            Some(number),
+            CLAIM_EVENTS_READ.try_into().unwrap_or(i64::MAX),
+        )
+        .await
     }
 
     /// Returns the notes of task `number`, oldest first.
@@ -2353,7 +2370,12 @@ impl Ledger {
         .fetch_optional(&mut *self.transaction)
         .await?;
         let live = live.map(SecretHash::from_bytes);
-        claim::check_proof(&entry.task, live.as_ref(), proof)?;
+        let events = if live.as_ref() == Some(proof) {
+            Vec::new()
+        } else {
+            self.claim_events(number).await?
+        };
+        claim::check_proof(&entry.task, live.as_ref(), proof, &events)?;
 
         Ok(entry.hold.and_then(|hold| hold.session))
     }

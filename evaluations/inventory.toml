@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "109899785e45d43fd3e6abe3c63ab319a7bfe024f5a49769010a6a8cd555d2ae"
+sha256 = "bb5080e6342e78d8348925821e8805699cb3f8b673e21ada5759986fca82744e"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1217,6 +1217,7 @@ cases = [
     "sync-settles-every-claim-its-session-took-before-it-ends",
     "sync-leaves-the-claim-of-another-session-alone-when-it-ends",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
+    "sync-resumes-released-work-before-it-starts-other-work",
 ]
 
 [[instruction]]
@@ -1306,7 +1307,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "87203e0aae5d5e3cea895c3fc19e76a8af564eb7aa3384cb48c52e726f1aee82"
+sha256 = "6e399ac5b93087cdcf7c31442d28697a47f83945dd4badd920194a63003b1295"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1318,6 +1319,7 @@ cases = [
     "sync-work-tasks-briefs-the-subagent-of-a-spike",
     "sync-work-tasks-briefs-the-subagent-of-a-review",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
+    "sync-work-tasks-briefs-the-subagent-of-a-released-checkpoint",
 ]
 
 [[instruction]]
@@ -1325,7 +1327,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "0a83d69564a3598d0dcc7b5f1f49354c7d459a2e06df483e2530e444b50885fd"
+sha256 = "72ca55a8843dc9fb84c0dde71b33ffdf419a320016645013533c7b15ed9fa79e"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1342,6 +1344,7 @@ cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
     "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
+    "sync-resumes-released-work-before-it-starts-other-work",
 ]
 
 [[instruction]]
@@ -1446,6 +1449,9 @@ cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-settles-an-old-claim-before-it-starts-new-work",
     "sync-blocks-an-old-claim-whose-question-nobody-answers",
+    "sync-resumes-released-work-before-it-starts-other-work",
+    "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",
+    "sync-finishes-its-task-after-its-claim-was-released",
 ]
 
 [[instruction]]
@@ -1496,6 +1502,7 @@ cases = [
     "sync-settles-every-claim-its-session-took-before-it-ends",
     "sync-leaves-the-claim-of-another-session-alone-when-it-ends",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
+    "sync-finishes-its-task-after-its-claim-was-released",
 ]
 
 [[instruction]]
@@ -1760,7 +1767,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "ca994c53d4e5d2c3a8f7f9b05dcba0004e3816729cae8adf7708fe73295a16ef"
+sha256 = "96b75aca7a62eeb64e96eaa978ba8ab0b631f4c47e0f14cdd7635a6c6c5752b6"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
@@ -1799,7 +1806,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "352c92a76d03ccad7a8e88717d4d0cc7e35872b5ae9dc452537c4b71da3525cd"
+sha256 = "f631dcb15c921b666d830a6f8b8cb2d4dde7b0872d19808a77d4e1e8326116d3"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1865,6 +1872,9 @@ cases = [
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
     "sync-reports-the-new-totals-of-a-run-after-its-task-is-done",
     "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
+    "sync-resumes-released-work-before-it-starts-other-work",
+    "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",
+    "sync-finishes-its-task-after-its-claim-was-released",
 ]
 
 [[instruction]]

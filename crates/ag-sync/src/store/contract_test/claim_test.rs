@@ -101,7 +101,7 @@ pub(crate) async fn another_claim_is_refused_until_a_stale_takeover_with_a_decis
     assert_eq!(taken.entry.hold.map(|hold| hold.account), Some(hubot()));
     assert!(matches!(
         old_note,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert_eq!(
         changes.events.last().map(|event| event.kind),
@@ -248,11 +248,11 @@ pub(crate) async fn a_note_needs_the_live_claim_and_counts_as_activity(
     assert_eq!(seq.seq, 5);
     assert!(matches!(
         wrong,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert!(matches!(
         unheld,
-        Err(SyncError::Refused(Refusal::NotYourClaim(2)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 2, .. }))
     ));
     assert_eq!(
         view.entry.hold.map(|hold| hold.last_activity_at_ms),
@@ -310,7 +310,7 @@ pub(crate) async fn finishing_records_the_outcome_and_ends_the_claim(
     // Assert
     assert!(matches!(
         wrong,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert_eq!(finished.entry.task.status, TaskStatus::Done);
     assert_eq!(finished.entry.task.summary.as_deref(), Some("Added it"));
@@ -369,7 +369,7 @@ pub(crate) async fn the_holder_releases_with_its_claim_and_a_note(store: &dyn St
     // Assert
     assert!(matches!(
         wrong,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert_eq!(released.hold, None);
     assert_eq!(released.task.status, TaskStatus::Open);
@@ -510,7 +510,7 @@ pub(crate) async fn a_note_marks_its_claim_held_and_a_later_one_keeps_moves_or_c
     assert_eq!(kept, marked, "a note or a report without a mark keeps it");
     assert!(matches!(
         refused,
-        Err(SyncError::Refused(Refusal::NotYourClaim(1)))
+        Err(SyncError::Refused(Refusal::NotYourClaim { number: 1, .. }))
     ));
     assert_eq!(after_refusal, marked);
     assert_eq!(moved, Some(Some(until_ms + 1)));

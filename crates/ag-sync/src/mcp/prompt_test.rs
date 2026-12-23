@@ -1050,7 +1050,7 @@ fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() 
             "{milestone}: {text}"
         );
         assert!(
-            text.contains("then claim from the top of \"Ready to take\" under M3,"),
+            text.contains("then from the top of \"Ready to take\" under M3,"),
             "{milestone}: {text}"
         );
         assert!(
@@ -1059,8 +1059,8 @@ fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() 
         );
         assert!(
             text.contains(
-                "While a task under \"Yours to resume\" under M3 or \"Ready to take\" under M3 is \
-                 held by no claim"
+                "While a task under \"Yours to resume\" under M3, \"Work to resume\" under M3, or \
+                 \"Ready to take\" under M3 is held by no claim"
             ),
             "{milestone}: {text}"
         );
@@ -1093,7 +1093,12 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          then measure again.",
         "3. Claim first each task under \"Yours to resume\", the stale claims of your own \
          account, which need no standing decision, with claim_task and takeover=true, then claim \
-         from the top of \"Ready to take\"",
+         from the top of \"Work to resume\", work somebody started and left, without takeover, \
+         then from the top of \"Ready to take\"",
+        "Tell the subagent of a task under \"Work to resume\" what the answer of claim_task says \
+         of the work that stopped, so that it finds out first why it did.",
+        "The work of a checkpoint is to plan: tell its subagent instead to file the tasks the \
+         checkpoint calls for, and then to finish it with no pull request.",
         "and never one that another account holds",
         "When no ready task is left and a slot is free, claim ahead: take a task under \"Waiting \
          on other tasks or milestones\" whose every prerequisite is a task under \"In progress\".",
