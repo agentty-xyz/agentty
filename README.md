@@ -54,6 +54,8 @@ ______________________________________________________________________
   [add it](https://agentty.xyz/docs/vision/setup/) to a repository.
 - **[Testty](apps/testty/README.md)** (`testty`): a framework for end-to-end tests of
   terminal apps through a real PTY.
+- **[Agentty Usage](apps/ag-usage/README.md)** (`ag-usage`): reports the tokens and time
+  that Claude Code runs used to their Sync tasks, from Claude Code's local records.
 - **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
   GitHub releases of the binaries in a Cargo workspace, for any project.
 
@@ -72,9 +74,10 @@ ______________________________________________________________________
 - **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
   read-only pull-request reviewer on any model, for embedding in your own program.
 
-Sync and Vision have no release yet, so they install from source, as their guides
-describe. The [module map](https://agentty.xyz/docs/architecture/module-map/) lists the
-other `ag-*` crates these tools share.
+Sync, Vision, and Agentty Usage have no release yet, so they install from source, as
+their guides describe. The
+[module map](https://agentty.xyz/docs/architecture/module-map/) lists the other `ag-*`
+crates these tools share.
 
 ## Documentation
 

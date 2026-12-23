@@ -492,6 +492,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "ag-usage"
+version = "0.25.0"
+dependencies = [
+ "ag-sync-types",
+ "assert_cmd",
+ "clap",
+ "hex",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "wiremock",
+]
+
+[[package]]
 name = "ag-vision"
 version = "0.25.0"
 dependencies = [
