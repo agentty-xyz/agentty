@@ -2,7 +2,7 @@
 //! compute alike: what a task, a milestone, an event, a roadmap, and a status
 //! are as JSON, the limits their text and lists keep, the cleaning applied to
 //! untrusted text, and the rules that decide a change of dependencies, links,
-//! blocks, forecasts, repositories, ideas, and workers.
+//! blocks, forecasts, repositories, ideas, workers, and usage reports.
 //!
 //! The crate holds data, names, and decisions only: no I/O, clock, storage,
 //! or transport.
@@ -37,4 +37,5 @@ pub mod spike;
 pub mod text;
 pub mod time_box;
 pub mod timing;
+pub mod usage;
 pub mod worker;

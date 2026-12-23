@@ -302,6 +302,38 @@ pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
 /// Most characters of one question for the owner, on one line.
 pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
 
+/// Most tokens one figure of a usage report states: a trillion.
+pub const USAGE_TOKENS_MAX: u64 = 1_000_000_000_000;
+
+/// Most seconds, or gigabyte-seconds, one figure of a usage report states: a
+/// billion.
+pub const USAGE_AMOUNT_MAX: u64 = 1_000_000_000;
+
+/// Most characters of a usage report's `source`, `label`, and `measured_by`.
+pub const USAGE_NAME_MAX_CHARS: usize = 64;
+
+/// Most characters of a usage report's `model`.
+pub const USAGE_MODEL_MAX_CHARS: usize = 100;
+
+/// The characters other than ASCII letters and digits that a usage report's
+/// `source`, `label`, and `measured_by` may hold after the first one.
+pub const USAGE_NAME_PUNCTUATION: &str = "._-";
+
+/// The characters other than ASCII letters and digits that a usage report's
+/// `model` may hold after the first one, which the names of models use.
+pub const USAGE_MODEL_PUNCTUATION: &str = "._-/:@[]";
+
+/// Most sources of usage an account keeps on one task.
+pub const USAGE_SOURCES_MAX: usize = 50;
+
+/// Most minutes a usage report's `as_of_ms` may be ahead of the server's
+/// clock: past it, a wrong clock would refuse every later report of the
+/// source.
+pub const USAGE_CLOCK_SKEW_MINUTES: u64 = 5;
+
+/// [`USAGE_CLOCK_SKEW_MINUTES`], in milliseconds.
+pub const USAGE_CLOCK_SKEW_MS: u64 = USAGE_CLOCK_SKEW_MINUTES * 60 * 1_000;
+
 /// Most characters of a worker's `name`, and of the `pool` it reports to:
 /// ASCII letters, digits, `.`, `_`, and `-`, as
 /// [`is_name`](crate::worker::is_name) allows.

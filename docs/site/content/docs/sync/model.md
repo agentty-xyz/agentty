@@ -46,10 +46,11 @@ to creation by an agent: an operator creates projects without them.
 The members are the people whose agents use the project. Every member does all of the
 project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
 canceling them included. Only the owner changes the project's repositories, sets its
-[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), and accepts
-or rejects [ideas](@/docs/sync/planner.md). Every read and write finds a project through
-the caller's membership, so a project the caller is not a member of does not exist for
-it and answers `404`. Removing a member releases every claim it holds, turns each
+[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), accepts or
+rejects [ideas](@/docs/sync/planner.md), and removes another account's
+[usage report](#sync-model-usage). Every read and write finds a project through the
+caller's membership, so a project the caller is not a member of does not exist for it
+and answers `404`. Removing a member releases every claim it holds, turns each
 [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks, notes,
 and events as they were.
 
@@ -481,6 +482,75 @@ holds it, and no session. The owner appears by the login of the latest task it c
 in the project that keeps its GitHub ID, or as `account` and that ID when there is none.
 An event that arrives twice changes nothing the second time.
 
+## Usage
+
+<a id="sync-model-usage"></a>
+
+These are the shared rules for usage; no tool reports it.
+
+Usage is what the work on a task took: tokens, working time, processor time, and memory.
+Sync measures none of it and checks no figure against anything else. Any program that
+counted some of it may report what it has, and every member of the project sees each
+report with the account that sent it. A report is always optional.
+
+A figure that nobody reported is unknown. It is never 0, and no answer shows it as 0. A
+reported 0 is a figure like any other.
+
+A report is about one task and one source. A source is one run of the work, such as one
+agent session, one helper, or one script. A report holds its `source`, at least one of
+the six figures, and any of the other fields:
+
+| Field                 | Meaning                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `source`              | An ID made up for this run, such as `build-1`, and sent each time; letter case counts                   |
+| `input_tokens`        | All input tokens, any cached part included                                                              |
+| `cached_input_tokens` | The part of the input that was served from a cache                                                      |
+| `output_tokens`       | All output tokens, any reasoning that the output does not show included                                 |
+| `active_seconds`      | The time the run was working, its tools included, but not waiting for a person                          |
+| `cpu_seconds`         | The processor time of the commands the run started, added up over all cores                             |
+| `memory_gb_seconds`   | The average memory those commands held, in GB, times the seconds they held it                           |
+| `label`               | What the run was for, such as `build` or `review`; several sources may share one                        |
+| `model`               | The name of the model the run used; a run that used two reports two sources                             |
+| `measured_by`         | The name of the program that counted                                                                    |
+| `basis`               | `measured` when every figure was counted, `estimated` when any is an estimate; not stated when left out |
+| `as_of_ms`            | The time up to which the figures count, in Unix epoch milliseconds                                      |
+
+Sync adds the account that reported and `reported_at_ms`, the time it took the report.
+
+- The figures are whole numbers: tokens up to 1,000,000,000,000<!--=USAGE_TOKENS_MAX-->,
+  seconds and GB-seconds up to 1,000,000,000<!--=USAGE_AMOUNT_MAX-->. A report whose
+  `cached_input_tokens` is above its `input_tokens` is refused.
+- `source`, `label`, and `measured_by` are 1 to 64<!--=USAGE_NAME_MAX_CHARS-->
+  characters of `A-Z`, `a-z`, `0-9`, `.`, `_`, and `-`. `model` is 1 to
+  100<!--=USAGE_MODEL_MAX_CHARS--> characters of the same set and `/`, `:`, `@`, `[`,
+  and `]`. Each starts with a letter or a digit. Never put a path, a host name, an
+  account, or a session ID in them, because every member reads them. Sync checks only
+  the characters, so do not rely on a refusal.
+- A report gives the totals of its source so far, not what was added since the last one.
+  It replaces the whole earlier report of the same source by the same account on the
+  task, so repeating a report changes nothing, and a figure the new report leaves out is
+  unknown again. Two accounts that use the same `source` have a report each.
+- `as_of_ms` keeps a late report from replacing a newer one: when the earlier report of
+  the source and the new one both carry it, a new one with an earlier time is refused.
+  When either leaves it out, the report that arrives last counts. A time more than
+  5<!--=USAGE_CLOCK_SKEW_MINUTES--> minutes ahead of the server's clock is refused.
+- An account keeps up to 50<!--=USAGE_SOURCES_MAX--> sources on a task, and a report of
+  another one is refused.
+- A report needs membership of the project and no `claim_id`, because one claim can
+  cover several runs. A task takes reports whether it is open, done, or canceled.
+- An account can remove its own report of a source, and the project's owner can remove
+  anyone's. Its figures are then unknown again.
+
+The totals of a task add up each figure on its own, over the sources that reported it.
+Each sum says how many sources that is, how many of them are `estimated`, and how many
+state no basis. A sum covers only what was reported, so read it as "at least". Sync
+cannot tell when two sources counted the same work, so a run reports only what no other
+source of the task reports.
+
+Usage is not part of the event log: neither a report nor a removal appends an
+[event](#sync-model-events), counts as activity of a claim, or changes the task's state,
+its order, or [board health](#sync-model-health).
+
 ## Workers and Pools
 
 <a id="sync-model-workers"></a>
@@ -577,6 +647,9 @@ inside the project without gaps, a `kind` such as `task_created`, `task_claimed`
 one, the time, and a `body` of up to 2,000<!--=NOTE_MAX_CHARS--> characters.
 `list_changes` reads the events after a `seq`, so a session sees what others did since
 it last looked. A task's history is the events that name it.
+
+A task's [usage](#sync-model-usage) is the exception: neither a report of it nor the
+removal of one appends an event.
 
 ## Text
 
