@@ -14,6 +14,7 @@ mod ledger;
 mod record;
 mod roster;
 mod store;
+mod usage;
 mod worker;
 
 pub use store::PostgresStore;

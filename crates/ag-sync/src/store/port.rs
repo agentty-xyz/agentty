@@ -16,6 +16,7 @@ use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
+use ag_sync_types::usage::{SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -47,6 +48,7 @@ use crate::domain::task::{
 };
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
@@ -2500,4 +2502,54 @@ pub trait Store: Send + Sync {
     /// `WorkerNotFound` for a name the account has no worker of.
     async fn remove_worker(&self, github_id: u64, name: &str, now_ms: u64)
     -> Result<(), SyncError>;
+
+    /// Takes `report` of one source of task `number` from `reporter` at
+    /// `at_ms`, under the project's lock, as [`crate::domain::usage::report`]
+    /// decides: it replaces the whole earlier report of the same account and
+    /// source. The task may be open, done, or canceled, and held or not. It
+    /// appends no event, counts as no claim's activity, and changes nothing
+    /// else of the task. Returns the change with every report the task has.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `Invalid` naming the
+    /// field, or `LimitReached` for a new source beyond
+    /// [`ag_sync_types::limit::USAGE_SOURCES_MAX`].
+    async fn report_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        report: UsageReport,
+        reporter: &Account,
+        at_ms: u64,
+    ) -> Result<UsageChange, SyncError>;
+
+    /// Removes the report of `source` by the account `reporter` on task
+    /// `number`, under the project's lock, as
+    /// [`crate::domain::usage::remove`] decides: an account removes its own,
+    /// and the project's owner anyone's. Like a report, it leaves everything
+    /// else of the task as it was; removing one that is not there changes
+    /// nothing. Returns the change with every report the task has.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, or `NotOwner`.
+    async fn remove_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        (reporter, source): (u64, &str),
+    ) -> Result<UsageChange, SyncError>;
+
+    /// Returns every report of task `number`'s usage, whoever sent it,
+    /// ordered as [`UsageChange::sources`] is, in one read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`.
+    async fn task_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<Vec<SourceUsage>, SyncError>;
 }

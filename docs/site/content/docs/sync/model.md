@@ -52,7 +52,7 @@ rejects [ideas](@/docs/sync/planner.md), and removes another account's
 caller's membership, so a project the caller is not a member of does not exist for it
 and answers `404`. Removing a member releases every claim it holds, turns each
 [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks, notes,
-and events as they were.
+events, and usage reports as they were.
 
 The server has no web pages and no invitations: the operator creates projects and adds
 members with [`sync-server project`](@/docs/sync/administration.md#sync-admin-projects).

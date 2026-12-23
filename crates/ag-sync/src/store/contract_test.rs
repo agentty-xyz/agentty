@@ -92,6 +92,8 @@ pub(crate) mod support_test;
 pub(crate) mod task_test;
 #[path = "contract_test/token_test.rs"]
 pub(crate) mod token_test;
+#[path = "contract_test/usage_test.rs"]
+pub(crate) mod usage_test;
 #[path = "contract_test/wait_test.rs"]
 pub(crate) mod wait_test;
 #[path = "contract_test/work_test.rs"]
@@ -293,6 +295,16 @@ macro_rules! scenarios {
             worker_test::the_fifty_first_worker_is_refused_and_a_known_name_still_reports,
             worker_test::simultaneous_reports_of_new_names_keep_to_the_limit,
             worker_test::an_online_worker_is_not_removed_and_an_offline_one_loses_only_its_row,
+            usage_test::a_repeated_report_of_a_source_replaces_all_of_its_row,
+            usage_test::another_accounts_row_and_sources_that_share_a_label_stay,
+            usage_test::a_report_is_taken_whatever_the_state_or_the_claim_of_the_task,
+            usage_test::simultaneous_reports_of_one_source_leave_the_later_one,
+            usage_test::a_report_and_a_removal_append_no_event_and_leave_the_claim_as_it_was,
+            usage_test::the_fifty_first_source_of_an_account_on_a_task_is_refused,
+            usage_test::simultaneous_reports_of_new_sources_keep_to_the_limit,
+            usage_test::an_account_removes_its_own_report_and_the_owner_anyones,
+            usage_test::a_refused_report_changes_nothing,
+            usage_test::usage_needs_a_task_of_the_project_and_a_member_asking,
             claim_worker_test::a_claim_names_one_of_the_accounts_workers_and_refuses_any_other,
             claim_worker_test::one_worker_never_takes_over_another_workers_live_claim,
             claim_worker_test::an_accounts_worker_claims_are_its_live_claims_that_name_a_worker,

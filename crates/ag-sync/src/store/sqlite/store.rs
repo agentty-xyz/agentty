@@ -14,6 +14,7 @@ use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDeci
 use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
+use ag_sync_types::usage::{SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -46,6 +47,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
@@ -1535,6 +1537,49 @@ impl Store for SqliteStore {
             Scope::workers(github_id),
             Mode::Write,
             remove_worker(github_id, name, now_ms)
+        )
+    }
+
+    async fn report_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        report: UsageReport,
+        reporter: &Account,
+        at_ms: u64,
+    ) -> Result<UsageChange, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            report_usage(project, number, report, reporter, at_ms)
+        )
+    }
+
+    async fn remove_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        source: (u64, &str),
+    ) -> Result<UsageChange, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            remove_usage(project, number, source)
+        )
+    }
+
+    async fn task_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<Vec<SourceUsage>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            task_usage(project, number)
         )
     }
 }

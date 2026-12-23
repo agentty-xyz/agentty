@@ -22,6 +22,7 @@ use ag_sync_types::model::{
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
+use ag_sync_types::usage::{SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::migrate::Migrator;
@@ -56,15 +57,16 @@ use crate::domain::task::{
     self, Cancellation, Finish, KindChange, Staleness, TaskEntry, TaskStatus,
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
+use crate::domain::usage::UsageChange;
 use crate::domain::wait::{self, AccountWaits, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap};
+use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap, usage};
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
-use crate::store::postgres::{invitation, record, roster, worker};
+use crate::store::postgres::{invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
     FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
@@ -3450,5 +3452,60 @@ impl Store for PostgresStore {
         now_ms: u64,
     ) -> Result<(), SyncError> {
         worker::remove(&self.pool, github_id, name, now_ms).await
+    }
+
+    async fn report_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        report: UsageReport,
+        reporter: &Account,
+        at_ms: u64,
+    ) -> Result<UsageChange, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        ledger.entry(number).await?;
+        let (connection, id) = ledger.connection();
+        let held = usage_rows::list(connection, id, number).await?;
+        let change = usage::report(held, report, reporter, at_ms)?;
+        if let Some(stored) = &change.stored {
+            usage_rows::store(connection, id, number, stored).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(change)
+    }
+
+    async fn remove_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        source: (u64, &str),
+    ) -> Result<UsageChange, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        ledger.entry(number).await?;
+        let role = ledger.role();
+        let (connection, id) = ledger.connection();
+        let held = usage_rows::list(connection, id, number).await?;
+        let change = usage::remove(held, source, (project.member, role))?;
+        if let Some(earlier) = &change.earlier {
+            usage_rows::delete(connection, id, number, earlier).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(change)
+    }
+
+    async fn task_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<Vec<SourceUsage>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        record::entry(&mut read, stored.id, number)
+            .await?
+            .ok_or(Refusal::TaskNotFound(number))?;
+
+        usage_rows::list(&mut read, stored.id, number).await
     }
 }

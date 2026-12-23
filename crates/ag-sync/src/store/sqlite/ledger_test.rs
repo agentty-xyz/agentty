@@ -4,7 +4,7 @@ use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
 
 use super::{
     Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
-    stale_notices, status_name, task_row, tasks, token, wait_notices, worker,
+    stale_notices, status_name, task_row, tasks, token, usage, wait_notices, worker,
 };
 use crate::domain::task::test_support::open_task;
 use crate::store::sqlite::SqliteError;
@@ -271,4 +271,40 @@ fn a_wait_notice_row_with_a_name_no_rule_spells_is_malformed() {
     assert!(sound.is_ok_and(|notices| notices.len() == 1));
     assert!(is_malformed(&bad_outcome));
     assert!(is_malformed(&bad_status));
+}
+
+#[test]
+fn a_usage_row_with_a_basis_no_rule_spells_is_malformed() {
+    // Arrange
+    let row = |basis: Option<&str>| {
+        usage(&[Row::new()
+            .text("acme")
+            .int(1)
+            .int(7)
+            .text("run-1")
+            .text("octocat")
+            .opt_text(None)
+            .opt_int(Some(3))
+            .opt_int(None)
+            .opt_int(None)
+            .opt_int(None)
+            .opt_int(None)
+            .opt_int(None)
+            .opt_text(None)
+            .opt_text(None)
+            .opt_text(basis)
+            .opt_int(None)
+            .int(9)])
+    };
+
+    // Act
+    let sound = row(Some("measured"));
+    let unstated = row(None);
+    let unknown = row(Some("guessed"));
+
+    // Assert
+    for read in [sound, unstated] {
+        assert!(read.is_ok_and(|usage| usage.get(&1).is_some_and(|sources| sources.len() == 1)));
+    }
+    assert!(is_malformed(&unknown));
 }

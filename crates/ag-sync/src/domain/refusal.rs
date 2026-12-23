@@ -98,8 +98,9 @@ pub enum Refusal {
         project: String,
     },
     /// Only the project's owner changes its invitations, its members, its
-    /// ownership, its repositories, and its standing decisions, and decides
-    /// the proposals for its ideas, and the asking member is not it.
+    /// ownership, its repositories, and its standing decisions, decides the
+    /// proposals for its ideas, and removes another account's usage report,
+    /// and the asking member is not it.
     NotOwner,
     /// A standing decision was asked for a topic a person always answers;
     /// the message names those topics.
@@ -107,8 +108,8 @@ pub enum Refusal {
     /// The account to invite is a member of the project already.
     AlreadyMember,
     /// The project or the account has as many of something as it may, such
-    /// as members, invitations, workers, or projects an agent creates; the
-    /// message says which.
+    /// as members, invitations, workers, sources of a task's usage, or
+    /// projects an agent creates; the message says which.
     LimitReached(String),
     /// No pending invitation of the account has the identifier.
     InvitationNotFound,

@@ -22,7 +22,7 @@ use ag_sync_types::model::{
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule};
 use ag_sync_types::roadmap::Unmet;
 use sqlx::types::Json;
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::domain::account::Account;
 use crate::domain::block_wait::{self, Standing};
@@ -109,6 +109,12 @@ impl Ledger {
             role: invitation::role_of(&role)?,
             transaction,
         })
+    }
+
+    /// Returns the change's connection and the `id` of the project's row, for
+    /// the statements of a table that a module of its own keeps.
+    pub(crate) fn connection(&mut self) -> (&mut PgConnection, i64) {
+        (&mut self.transaction, self.project)
     }
 
     /// Returns the asking account's role in the project.

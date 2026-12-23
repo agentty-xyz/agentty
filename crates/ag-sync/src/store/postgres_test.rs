@@ -24,3 +24,5 @@ mod review_task_test;
 mod schema_test;
 #[path = "postgres_test/spike_test.rs"]
 mod spike_test;
+#[path = "postgres_test/usage_test.rs"]
+mod usage_test;
