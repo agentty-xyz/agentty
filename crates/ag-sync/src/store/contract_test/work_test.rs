@@ -331,6 +331,7 @@ pub(crate) async fn a_takeover_follows_the_claim_rules(store: &dyn Store) -> Tes
     assert!(matches!(
         closed,
         Err(SyncError::Refused(Refusal::TaskClosed {
+            by_merge: false,
             number: 3,
             status: TaskStatus::Done
         }))

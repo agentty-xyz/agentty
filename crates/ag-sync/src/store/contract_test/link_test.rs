@@ -258,6 +258,7 @@ pub(crate) async fn a_change_is_refused_whole_and_a_finish_keeps_to_the_pull_req
         matches!(
             closed,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 2,
                 status: TaskStatus::Canceled
             }))

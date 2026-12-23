@@ -266,6 +266,7 @@ fn a_takeover_the_claim_rules_refuse_is_work_in_progress() -> Result<(), Refusal
     assert_eq!(
         finished,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 2,
             status: TaskStatus::Done
         })
@@ -625,6 +626,7 @@ fn explicit_task_number_validates_exclusivity_checkpoints_missing_closed_and_hel
     assert_eq!(
         on_closed,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 3,
             status: TaskStatus::Done
         })

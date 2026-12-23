@@ -183,6 +183,7 @@ pub(crate) async fn closing_a_blocked_task_clears_its_block_without_an_unblockin
         matches!(
             blocking,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 2,
                 status: TaskStatus::Canceled
             }))
@@ -193,6 +194,7 @@ pub(crate) async fn closing_a_blocked_task_clears_its_block_without_an_unblockin
         matches!(
             unblocking,
             Err(SyncError::Refused(Refusal::TaskClosed {
+                by_merge: false,
                 number: 1,
                 status: TaskStatus::Done
             }))

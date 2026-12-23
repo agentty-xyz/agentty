@@ -364,6 +364,7 @@ fn check_open_refuses_closed_tasks_with_their_status() {
     assert_eq!(
         done_check,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 2,
             status: TaskStatus::Done,
         })
@@ -756,6 +757,7 @@ fn recording_input_needs_an_open_task_with_a_forecast_other_than_none() {
     assert_eq!(
         closed,
         Err(Refusal::TaskClosed {
+            by_merge: false,
             number: 3,
             status: TaskStatus::Done,
         })

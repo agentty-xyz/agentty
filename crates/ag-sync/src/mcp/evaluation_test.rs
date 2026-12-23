@@ -59,6 +59,12 @@ pub(crate) mod keyless_case;
 mod keyless_scene;
 #[path = "evaluation_test/keyless_script_test.rs"]
 pub(crate) mod keyless_script;
+#[path = "evaluation_test/link_case_test.rs"]
+pub(crate) mod link_case;
+#[path = "evaluation_test/link_scene_test.rs"]
+mod link_scene;
+#[path = "evaluation_test/link_script_test.rs"]
+pub(crate) mod link_script;
 #[path = "evaluation_test/live_test.rs"]
 pub(crate) mod live;
 #[path = "evaluation_test/live_run_test.rs"]

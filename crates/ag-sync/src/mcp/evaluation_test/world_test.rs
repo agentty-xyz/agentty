@@ -13,6 +13,7 @@ use crate::body::{CreateProject, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
@@ -524,6 +525,31 @@ impl World {
     /// stale when it is under four.
     pub(crate) fn pass_hours(&self, hours: u64) {
         self.harness.clock.advance(hours * 3_600_000);
+    }
+
+    /// Tells Sync that the pull request `number` of `repository` merged into
+    /// the default branch, as a host that receives GitHub events does.
+    ///
+    /// # Errors
+    /// Returns the failure of the service.
+    pub(super) async fn merge(
+        &self,
+        repository: &str,
+        number: u64,
+    ) -> Result<AppliedCounts, String> {
+        let merged = ClosedPullRequest {
+            closed_at_ms: self.harness.clock.now_ms(),
+            into_default_branch: true,
+            merged: true,
+            number,
+            repository: repository.to_owned(),
+        };
+
+        self.harness
+            .service
+            .pull_request_closed(&merged, &[OWNER])
+            .await
+            .map_err(|error| format!("{error:?}"))
     }
 
     /// Lets every claim go stale: the time passes beyond the stale threshold.

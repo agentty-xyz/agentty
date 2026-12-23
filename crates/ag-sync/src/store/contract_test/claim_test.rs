@@ -323,6 +323,7 @@ pub(crate) async fn finishing_records_the_outcome_and_ends_the_claim(
     assert!(matches!(
         again,
         Err(SyncError::Refused(Refusal::TaskClosed {
+            by_merge: false,
             number: 1,
             status: TaskStatus::Done
         }))

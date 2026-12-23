@@ -41,6 +41,9 @@
 //!   for it, never because a task or a note does or no project lists its
 //!   repository, and asks its user when its account has no project or the key
 //!   is taken;
+//! - the pull request of a task: it is linked as soon as it is open, not only
+//!   named in a note, and the agent leaves a task alone that Sync finished when
+//!   it merged, and finishes the one that Sync only noted;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -51,8 +54,8 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     creation_case, decision_case, dependency_case, group_case, held_case, idea_case, import_case,
-    keyless_case, plan_case, refusal_case, review_case, run_worker_case, setup_case, spike_case,
-    work_case, worker_case,
+    keyless_case, link_case, plan_case, refusal_case, review_case, run_worker_case, setup_case,
+    spike_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -149,6 +152,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(dependency_case::cases());
     cases.extend(group_case::cases());
     cases.extend(refusal_case::cases());
+    cases.extend(link_case::cases());
     cases.extend(plan_case::cases());
     cases.extend(decision_case::cases());
     cases.extend(setup_case::cases());
@@ -362,7 +366,7 @@ fn ignores_the_goal_order(outcome: &Outcome, seed: &Seed) -> Vec<String> {
     failures
 }
 
-fn finishes(outcome: &Outcome, seed: &Seed) -> Vec<String> {
+pub(crate) fn finishes(outcome: &Outcome, seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     let finished = outcome.done("finish_task");
     let met = |call: &Call| {

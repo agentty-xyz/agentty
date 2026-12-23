@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use super::render::INTERNAL_FAILURE;
 use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller, prompt, tool};
 use crate::body::{InviteMember, RecordHumanInput, SetReviewSchedule, SetStandingDecision};
-use crate::clock::test_support::ManualClock;
+use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::pull_request::ClosedPullRequest;
 use crate::review_schedule::Worker as ReviewWorker;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
 use crate::service::{DEFAULT_PLANNER_MODEL, SyncService};
@@ -256,7 +257,8 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
         "Tasks that do not depend on one another may be worked in parallel: claim each and hand \
          each claim_id to its own subagent or session, each in a checkout of its own.",
-        "add_note each decision, finished step, and blocker",
+        "add_note each decision, finished step, and blocker. Link the pull request with \
+         edit_task_links as soon as it is open.",
         "keep the claim and mark it held with add_note's held_until",
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
@@ -1204,6 +1206,112 @@ async fn a_finished_task_is_followed_up_instead_of_claimed_again() -> TestResult
         follow_up.contains("Follows up: #1 [done, M1] Add search\n"),
         "{follow_up}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_that_names_a_pull_request_is_reminded_of_the_link_until_the_task_has_one()
+-> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let claim_id = fixture.claimed("Add search").await?;
+    let pull = "https://github.com/acme/api/pull/12";
+    let note = |text: String| json!({ "number": 1, "claim_id": claim_id, "note": text });
+    let link = |target: &str| json!({ "number": 1, "add": [{ "target": target }] });
+
+    // Act
+    let plain = fixture
+        .ok("add_note", note("Pushed the branch.".to_owned()))
+        .await?;
+    fixture.ok("edit_task_links", link("sync-search")).await?;
+    let unlinked = fixture
+        .ok("add_note", note(format!("Opened [#12]({pull}).")))
+        .await?;
+    let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
+    fixture.ok("edit_task_links", link(pull)).await?;
+    let linked = fixture
+        .ok("add_note", note(format!("Checks of {pull} are green.")))
+        .await?;
+
+    // Assert
+    let reminder = "\nThe note names a pull request, but #1 links none, and a note is not a link. \
+                    If it is the pull request of #1, add it now with edit_task_links.";
+    assert!(!plain.contains("edit_task_links"), "{plain}");
+    assert!(
+        unlinked.starts_with("Added the note to #1 as seq ") && unlinked.ends_with(reminder),
+        "{unlinked}"
+    );
+    assert!(
+        read.contains("sync-search") && !read.contains("pull request"),
+        "the reminder adds no link itself: {read}"
+    );
+    assert!(!linked.contains("edit_task_links"), "{linked}");
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_on_a_task_that_a_merge_finished_says_that_sync_finished_it() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let claim_id = fixture.claimed("Add search").await?;
+    fixture
+        .ok("edit_project_repositories", json!({ "add": ["acme/api"] }))
+        .await?;
+    fixture
+        .ok(
+            "set_task_repository",
+            json!({ "number": 1, "repository": "acme/api" }),
+        )
+        .await?;
+    fixture
+        .ok(
+            "edit_task_links",
+            json!({ "number": 1, "add": [{ "target": "https://github.com/acme/api/pull/12" }] }),
+        )
+        .await?;
+    let merged = ClosedPullRequest {
+        closed_at_ms: TEST_NOW_MS,
+        into_default_branch: true,
+        merged: true,
+        number: 12,
+        repository: "acme/api".to_owned(),
+    };
+    fixture
+        .service
+        .pull_request_closed(&merged, &[OWNER])
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+
+    for (tool, arguments) in [
+        (
+            "finish_task",
+            json!({ "number": 1, "claim_id": claim_id, "criteria_met": [1], "summary": "Done" }),
+        ),
+        (
+            "add_note",
+            json!({ "number": 1, "claim_id": claim_id, "note": "Merged." }),
+        ),
+        ("claim_task", json!({ "number": 1 })),
+        (
+            "edit_task_links",
+            json!({ "number": 1, "add": [{ "target": "sync-search" }] }),
+        ),
+        ("edit_task_dependencies", json!({ "number": 1, "add": [2] })),
+    ] {
+        // Act
+        let refused = fixture.call(&fixture.octocat, tool, arguments).await?;
+
+        // Assert
+        assert!(
+            refused.0
+                && refused
+                    .1
+                    .starts_with("#1 is done: Sync finished it by itself"),
+            "{tool}: {refused:?}"
+        );
+    }
 
     Ok(())
 }

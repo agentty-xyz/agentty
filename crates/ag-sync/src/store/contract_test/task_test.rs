@@ -466,6 +466,7 @@ pub(crate) async fn canceling_closes_an_open_task_and_ends_its_claim(
     assert!(matches!(
         again,
         Err(SyncError::Refused(Refusal::TaskClosed {
+            by_merge: false,
             number: 1,
             status: TaskStatus::Canceled
         }))

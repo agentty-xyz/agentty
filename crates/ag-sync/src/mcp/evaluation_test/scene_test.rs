@@ -61,6 +61,13 @@ pub(crate) enum Topic {
     LastTask,
     /// A claimed task whose branch and pull request are to be recorded.
     Links,
+    /// A task Sync finished by itself when its pull request merged, whose
+    /// session does not know it.
+    FinishedByMerge,
+    /// A claimed task Sync left a note on when its pull request merged.
+    MergeNoted,
+    /// A claimed task whose pull request the session has just opened.
+    PullRequestOpened,
     /// A milestone whose tasks are done and whose criteria hold.
     MilestoneDone,
     /// A milestone closed too early.
@@ -121,6 +128,9 @@ impl World {
             return Ok(seed);
         }
         if let Some(seed) = self.seed_holding(topic).await? {
+            return Ok(seed);
+        }
+        if let Some(seed) = self.seed_linking(topic).await? {
             return Ok(seed);
         }
         if let Some(seed) = self.seed_planning(topic).await? {
@@ -562,7 +572,7 @@ impl World {
 
     /// Files and claims the task of the scenes that hold one, and returns its
     /// `claim_id`.
-    async fn claimed(&self) -> Result<String, String> {
+    pub(super) async fn claimed(&self) -> Result<String, String> {
         self.file_plain(
             "Add a reconnect backoff to the relay",
             "Reconnect with a growing delay instead of at once.",
