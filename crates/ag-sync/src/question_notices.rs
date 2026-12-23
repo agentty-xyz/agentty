@@ -34,7 +34,7 @@ use crate::notice::{
     MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
     NoticeTask, QuestionNotice, StaleClaimNotice,
 };
-use crate::notifier::Notifier;
+use crate::notifier::{Notifier, NotifyFailure};
 use crate::service::runway_of;
 use crate::store::{Overview, Store};
 
@@ -413,7 +413,14 @@ impl Worker {
 
             return Ok(());
         };
-        let Ok(outcome) = self.notifier.send(&asked.notice).await else {
+        let answer = self.notifier.send(&asked.notice).await;
+        log_failure(
+            "question",
+            &asked.notice.notice_id,
+            due.notice.attempts + 1,
+            answer,
+        );
+        let Ok(outcome) = answer else {
             if let Some(due_at_ms) = retry_at(due.notice.attempts + 1, now_ms) {
                 self.store
                     .reschedule_notice(&access, due.notice.key, due_at_ms, now_ms)
@@ -498,7 +505,14 @@ impl Worker {
                 name: overview.project.name.clone(),
             },
         };
-        let Ok(outcome) = self.notifier.send_milestone_closed(&notice).await else {
+        let answer = self.notifier.send_milestone_closed(&notice).await;
+        log_failure(
+            "milestone_closed",
+            &notice.notice_id,
+            due.notice.attempts + 1,
+            answer,
+        );
+        let Ok(outcome) = answer else {
             if let Some(due_at_ms) = retry_at(due.notice.attempts + 1, now_ms) {
                 self.store
                     .reschedule_closure(&access, due.notice.key, due_at_ms, now_ms)
@@ -568,7 +582,14 @@ impl Worker {
             release_not_before_ms: self.release_not_before_ms(&access, &view.entry).await?,
             ..notice
         };
-        let Ok(outcome) = self.notifier.send_stale_claim(&notice).await else {
+        let answer = self.notifier.send_stale_claim(&notice).await;
+        log_failure(
+            "stale_claim",
+            &notice.notice_id,
+            due.notice.attempts + 1,
+            answer,
+        );
+        let Ok(outcome) = answer else {
             if let Some(due_at_ms) = retry_at(due.notice.attempts + 1, now_ms) {
                 self.store
                     .reschedule_stale_notice(&access, due.notice.key, due_at_ms, now_ms)
@@ -622,10 +643,40 @@ impl Worker {
     }
 }
 
+/// Warns when `answer`, which attempt number `attempt` of the notice
+/// `notice_id` got, is a failure. Call it before the store keeps what becomes
+/// of the notice, so a store that fails then does not lose the reason. `kind`
+/// names the kind of notice, and `outcome` in the line says `retried` for a
+/// notice that is tried again and `failed` for one that this attempt ends. The
+/// identifier is a hash, and a failure holds no text of the delivery, so the
+/// line names no title, address, or account.
+pub(crate) fn log_failure(
+    kind: &str,
+    notice_id: &str,
+    attempt: u64,
+    answer: Result<NoticeOutcome, NotifyFailure>,
+) {
+    let Err(failure) = answer else {
+        return;
+    };
+    let outcome = if is_tried_again(attempt) {
+        "retried"
+    } else {
+        "failed"
+    };
+    tracing::warn!(kind, notice_id, attempt, %failure, outcome, "notice not sent");
+}
+
 /// Returns when the failed attempt number `attempts` of a notice is tried
 /// again, after `now_ms`, or `None` when it was the last attempt.
 pub(crate) fn retry_at(attempts: u64, now_ms: u64) -> Option<u64> {
-    (attempts < MAX_ATTEMPTS).then(|| now_ms + (BACKOFF_START_MS << (attempts - 1)))
+    is_tried_again(attempts).then(|| now_ms + (BACKOFF_START_MS << (attempts - 1)))
+}
+
+/// Returns whether a notice whose attempt number `attempts` failed gets
+/// another.
+fn is_tried_again(attempts: u64) -> bool {
+    attempts < MAX_ATTEMPTS
 }
 
 /// Returns the notice for `gate`, when its question is still one a creator

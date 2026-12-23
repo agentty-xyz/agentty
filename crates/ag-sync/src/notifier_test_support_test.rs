@@ -1,11 +1,13 @@
 //! A recording notifier for the sync unit suites and a sample notice.
 
 use std::collections::VecDeque;
-use std::sync::{Mutex, PoisonError};
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ag_sync_types::human_input::{Kind, Level, When};
 use ag_sync_types::model::MilestoneStatus;
 use async_trait::async_trait;
+use tracing::subscriber::DefaultGuard;
 
 use super::{Notifier, NotifyFailure};
 use crate::notice::{
@@ -216,4 +218,81 @@ impl Notifier for RecordingNotifier {
             .pop_front()
             .unwrap_or(Ok(NoticeOutcome::Sent))
     }
+}
+
+/// What a subscriber wrote, shared with the test that reads it.
+#[derive(Clone, Default)]
+struct Written(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The warnings logged on this thread since [`Self::capture`], until it drops.
+pub(crate) struct Warnings {
+    written: Written,
+    _guard: DefaultGuard,
+}
+
+impl Warnings {
+    /// Starts capturing the warnings and errors of this thread.
+    pub(crate) fn capture() -> Self {
+        let written = Written::default();
+        let writer = written.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_target(false)
+            .with_writer(move || writer.clone())
+            .without_time()
+            .finish();
+
+        Self {
+            written,
+            _guard: tracing::subscriber::set_default(subscriber),
+        }
+    }
+
+    /// Returns every whole line captured so far, in order.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let written = self
+            .written
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        String::from_utf8_lossy(&written)
+            .lines()
+            .map(|line| line.trim().to_owned())
+            .collect()
+    }
+}
+
+/// Returns the whole lines that a notice of `kind` logs when each of its five
+/// attempts fails with `failure`.
+pub(crate) fn failure_lines(kind: &str, notice_id: &str, failure: &str) -> Vec<String> {
+    [
+        (1, "retried"),
+        (2, "retried"),
+        (3, "retried"),
+        (4, "retried"),
+        (5, "failed"),
+    ]
+    .into_iter()
+    .map(|(attempt, outcome)| {
+        format!(
+            "WARN notice not sent kind=\"{kind}\" notice_id=\"{notice_id}\" attempt={attempt} \
+             failure={failure} outcome=\"{outcome}\""
+        )
+    })
+    .collect()
 }

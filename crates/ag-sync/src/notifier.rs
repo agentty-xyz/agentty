@@ -4,7 +4,8 @@
 //! member that the date of a block that waits on them came. The program that
 //! embeds Sync chooses the adapter, and none is built when it configures no
 //! destination. A failure names what went wrong and never a credential, the
-//! answer, or any task text, because failures are logged.
+//! answer, or any task text, because each failed attempt is logged with the
+//! kind and the identifier of its notice.
 
 use std::error::Error;
 use std::fmt::{self, Display, Formatter};

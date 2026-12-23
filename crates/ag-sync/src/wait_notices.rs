@@ -28,7 +28,7 @@ use crate::domain::task::Staleness;
 use crate::domain::wait::{self, NextWait, SENT_WINDOW_MS};
 use crate::notice::{NoticeOutcome, NoticeProject, NoticeTask, WaitNotice};
 use crate::notifier::{Notifier, NotifyFailure};
-use crate::question_notices::retry_at;
+use crate::question_notices::{log_failure, retry_at};
 use crate::store::{Overview, Store};
 
 /// How many waits or notices one read takes.
@@ -412,7 +412,10 @@ impl Worker {
             });
         }
 
-        Ok(match self.send(&notice).await {
+        let answer = self.send(&notice).await;
+        log_failure("wait", &notice.notice_id, due.notice.attempts + 1, answer);
+
+        Ok(match answer {
             Ok(outcome) => {
                 if outcome == NoticeOutcome::Sent {
                     round.sent += 1;
