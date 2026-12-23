@@ -71,6 +71,48 @@ warn.
 `edit_task` warns only when it sets criteria or a forecast. `plan_goal` forecasts such a
 task above `none`.
 
+## A Person's Step After Landing
+
+<a id="sync-human-input-step"></a>
+
+A task is finishable by its own change. A criterion that a session can check itself
+after the change lands, such as "the page answers after the deploy", may stay. A step
+that only a person takes after the landing, such as a button in a console, is a task of
+its own: it depends on the task whose change it follows, and its forecast is a
+`manual_action` due `before_start`, so whoever claims it knows that a person acts first.
+
+`create_task`, `create_tasks`, and `edit_task` warn, and never refuse, when a task holds
+such a step. The answer names what holds it and the two calls that split it off:
+`edit_task` for the criteria and forecast, and `create_task` for the step. A task holds
+one when it has either of these:
+
+- A forecast above `none` of kind `manual_action` that is due `mid_work` or
+  `at_landing`.
+- A criterion in which a person performs an act, such as "the owner runs the migration",
+  "once a maintainer has applied the stack", or "the stack is applied by the owner". The
+  acts are to apply, deploy, dispatch, publish, rotate, run, and trigger, and those that
+  a product offers as well: to click, delete, disable, enable, press, set, turn, and
+  upload.
+
+These do not warn:
+
+- A deploy that names no person, such as "the page loads after the deploy".
+- What a person may do in the product, or a case it handles: "the owner can set the
+  schedule", "when the owner deletes a project, its tasks are gone".
+- An act that a product offers as well, on no one thing, such as "the owner sets a
+  schedule", or right after "after", "once", or "until", such as "once the owner has
+  deleted the project, its page is gone". Any other act warns there too.
+- An act that is denied or only mentioned, such as "the owner runs nothing by hand",
+  "the deploy does not wait until the owner runs the migration", or "the list hides the
+  keys the owner deleted".
+- A person's confirmation or approval, which the
+  [warning above](#sync-human-input-warning) covers. A criterion that both warnings fit
+  gets only this one.
+- The person's step itself, whose forecast is a `manual_action` due `before_start`.
+
+`edit_task` warns only when it sets criteria or a forecast. `plan_goal` files a person's
+step after a landing as its own task.
+
 ## Recording an Answer
 
 <a id="sync-human-input-record"></a>

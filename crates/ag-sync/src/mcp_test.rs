@@ -2149,6 +2149,8 @@ mod ideas;
 mod inventory;
 #[path = "mcp/keyless_test.rs"]
 mod keyless;
+#[path = "mcp/person_step_test.rs"]
+mod person_step;
 #[path = "mcp/projects_test.rs"]
 mod projects;
 #[path = "mcp/waits_test.rs"]

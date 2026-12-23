@@ -1037,7 +1037,7 @@ impl SyncMcp {
                 &edited.detail.task,
                 forecast_given,
                 edited.passed,
-                &edited.person_criteria,
+                &edited.person_findings,
             )
         }))
     }

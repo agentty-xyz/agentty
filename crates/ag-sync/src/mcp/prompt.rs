@@ -382,40 +382,43 @@ fn plan_goal(goal: &str) -> String {
          criteria, and with depends_on the milestones whose work it builds on; never stretch a \
          near one to hold the goal. File no task that only checks the criteria or closes the \
          milestone: Sync files that closing check once its last task closes. File the tasks in \
-         order with create_tasks, each with acceptance criteria and a human_input forecast. A \
-         task whose criteria name a person's confirmation or approval is forecast above none, \
-         with kind approval or decision, never as none: the answer of the call warns about one \
-         that is not. A review of the project's health is nothing to plan: Sync files it, so \
-         claim the open review of its lens or ask for one with request_review. When the goal is \
-         to carry out a review you hold, create, edit, and move no milestone: file each new \
-         finding in the open milestone whose goal it fits best or else the review's own, as work \
-         that follows it up, and give a change to the milestones as a proposal in the review's \
-         result.\n4. File each unknown part as a checkpoint. Ask it of every part before you file \
-         it: when naming its tasks means choosing a mechanism, an interface, or a decision that \
-         belongs to the user, the part is unknown, and so is a part the goal asks to find out, \
-         research, decide, or cover, or whose tasks the goal says to file later. Its brief states \
-         the goal and the questions. A checkpoint waits on the known step it follows; order no \
-         checkpoint after another, since nobody knows their order yet, and file no task that \
-         waits on a checkpoint of yours, directly or through other tasks: the session that takes \
-         it plans what follows. File every other deliverable as a task, on the most likely \
-         reading. A checkpoint whose questions only the user can answer is forecast as their \
-         decision before it starts, with human_input kind decision and when before_start, never \
-         as none. A part that tests a stated hypothesis, with a signal that shows whether it \
-         holds, is no checkpoint: file it as a spike with kind=spike, a spike object with a time \
-         box, and no acceptance criteria, as create_task says, and file no task that waits on it, \
-         directly or through other tasks, since its outcome decides what follows.\n5. Add a \
-         dependency on every task whose result a task uses, such as a tool, a route, or a feature \
-         it calls, extends, reads, shows, or documents, and on every open task whose idea it \
-         conflicts with, because both decide the same behavior differently, unless you reconcile \
-         the two; on no other. File it with the task in the same call, not afterwards. A task \
-         does not wait for one that only shares its area or that it could be done without. \
-         Touching the same files is never a reason to depend on a task: a rebase settles it, and \
-         tasks that do not depend on one another run in parallel.\n6. For every task whose \
-         forecast is above none, ask the user its question in this conversation once the task is \
-         filed, as item 1 says, even when the interview touched it, and record each answer with \
-         record_input, in their words. Ask them all before you end.\n7. End with a summary: the \
-         milestone and tasks you filed, with their numbers and dependencies, the answers you \
-         recorded, and the questions still open."
+         order with create_tasks, each with acceptance criteria and a human_input forecast. Its \
+         own change must be able to finish each task: a criterion the session can check itself \
+         after the change lands may stay, and a step only a person takes after that, such as a \
+         button in a console, is a task of its own, which depends on the change's task and is \
+         forecast with kind manual_action and when before_start. A task whose criteria name a \
+         person's confirmation or approval is forecast above none, with kind approval or \
+         decision, never as none: the answer of the call warns about one that is not. A review of \
+         the project's health is nothing to plan: Sync files it, so claim the open review of its \
+         lens or ask for one with request_review. When the goal is to carry out a review you \
+         hold, create, edit, and move no milestone: file each new finding in the open milestone \
+         whose goal it fits best or else the review's own, as work that follows it up, and give a \
+         change to the milestones as a proposal in the review's result.\n4. File each unknown \
+         part as a checkpoint. Ask it of every part before you file it: when naming its tasks \
+         means choosing a mechanism, an interface, or a decision that belongs to the user, the \
+         part is unknown, and so is a part the goal asks to find out, research, decide, or cover, \
+         or whose tasks the goal says to file later. Its brief states the goal and the questions. \
+         A checkpoint waits on the known step it follows; order no checkpoint after another, \
+         since nobody knows their order yet, and file no task that waits on a checkpoint of \
+         yours, directly or through other tasks: the session that takes it plans what follows. \
+         File every other deliverable as a task, on the most likely reading. A checkpoint whose \
+         questions only the user can answer is forecast as their decision before it starts, with \
+         human_input kind decision and when before_start, never as none. A part that tests a \
+         stated hypothesis, with a signal that shows whether it holds, is no checkpoint: file it \
+         as a spike with kind=spike, a spike object with a time box, and no acceptance criteria, \
+         as create_task says, and file no task that waits on it, directly or through other tasks, \
+         since its outcome decides what follows.\n5. Add a dependency on every task whose result \
+         a task uses, such as a tool, a route, or a feature it calls, extends, reads, shows, or \
+         documents, and on every open task whose idea it conflicts with, because both decide the \
+         same behavior differently, unless you reconcile the two; on no other. File it with the \
+         task in the same call, not afterwards. A task does not wait for one that only shares its \
+         area or that it could be done without. Touching the same files is never a reason to \
+         depend on a task: a rebase settles it, and tasks that do not depend on one another run \
+         in parallel.\n6. For every task whose forecast is above none, ask the user its question \
+         in this conversation once the task is filed, as item 1 says, even when the interview \
+         touched it, and record each answer with record_input, in their words. Ask them all \
+         before you end.\n7. End with a summary: the milestone and tasks you filed, with their \
+         numbers and dependencies, the answers you recorded, and the questions still open."
     )
 }
 

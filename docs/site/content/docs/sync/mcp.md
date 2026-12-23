@@ -143,8 +143,10 @@ subagent needs it at hand.
 | `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                                           |
 | `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                                                      |
 
-`plan_goal` files a part that tests a stated hypothesis as a spike, and `work_tasks` and
-`run_worker` tell the subagent of a spike how to work and finish it, as
+`plan_goal` files a step that only a person takes after a change lands as
+[a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part
+that tests a stated hypothesis as a spike, and `work_tasks` and `run_worker` tell the
+subagent of a spike how to work and finish it, as
 [Spikes](@/docs/sync/model.md#sync-model-spikes) says. All three also state the rules of
 a health review, as [Working a Review](@/docs/sync/reviews.md#sync-reviews-work) says:
 `plan_goal` plans none, since Sync files it, and the other two tell its subagent where
@@ -271,6 +273,13 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | `create_task`    | Files one task, bug, checkpoint, or [spike](@/docs/sync/model.md#sync-model-spikes) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
 | `create_tasks`   | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                             |
 | `request_review` | Asks for the [review](@/docs/sync/reviews.md#sync-reviews-request) of a lens before its schedule files it, with a `reason`. It files nothing while a review of the lens is open, and names that review.                                                         |
+
+`create_task` and `create_tasks`, and `edit_task` when it sets criteria or a forecast,
+warn when a criterion names
+[a person's approval](@/docs/sync/human-input.md#sync-human-input-warning) that the
+forecast leaves out, and when a task holds
+[a step that only a person takes](@/docs/sync/human-input.md#sync-human-input-step), so
+that its own change cannot finish it. A warning refuses nothing.
 
 ### Holding and Finishing a Task
 

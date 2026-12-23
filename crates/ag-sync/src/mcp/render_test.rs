@@ -13,6 +13,7 @@ use ag_sync_types::model::{
     TaskLink, TaskState, TaskSummary, Wait, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
+use ag_sync_types::person_input::Findings;
 use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{
     Finding, Lens, Outcome as FindingOutcome, ReviewRecord, ReviewTask, Severity,
@@ -1997,8 +1998,13 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
         },
     );
     let by_claim = claimed(&fresh);
-    let by_edit = edited(&edited_task, false, passed(60 * 60_000 + 5 * 60_000), &[]);
-    let not_over = edited(&edited_task, false, None, &[]);
+    let by_edit = edited(
+        &edited_task,
+        false,
+        passed(60 * 60_000 + 5 * 60_000),
+        &Findings::default(),
+    );
+    let not_over = edited(&edited_task, false, None, &Findings::default());
 
     // Assert
     assert_eq!(
@@ -2243,7 +2249,7 @@ fn a_creation_and_an_edit_say_what_the_task_can_land_after_and_waits_on() {
     // Arrange
     let task_summary = |number, state| summary(number, state, "A step");
     let created_with = |dependencies| CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
@@ -2332,7 +2338,7 @@ fn a_new_dependency_says_what_it_costs_after_what_the_task_waits_on() {
         },
     };
     let created_with = |costs| CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: None,
         costs,
@@ -2528,7 +2534,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     // Arrange
     let claim_id = "clm_0123";
     let with_claim = CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: Some(claim_id.to_owned()),
         costs: Vec::new(),
@@ -2538,7 +2544,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         unchecked: 0,
     };
     let without_claim = CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
@@ -3505,7 +3511,7 @@ fn a_call_answers_every_created_task_by_its_position() {
     // Arrange
     let created = [
         CreatedTask {
-            person_criteria: Vec::new(),
+            person_findings: Findings::default(),
             prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
@@ -3515,7 +3521,7 @@ fn a_call_answers_every_created_task_by_its_position() {
             unchecked: 0,
         },
         CreatedTask {
-            person_criteria: Vec::new(),
+            person_findings: Findings::default(),
             prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
@@ -3558,7 +3564,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         },
     ];
     let claimed = CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: Some("clm_0123".to_owned()),
         costs: Vec::new(),
@@ -3568,7 +3574,7 @@ fn a_created_task_lists_the_open_tasks_close_in_meaning_and_asks_to_judge_them()
         unchecked: 0,
     };
     let unclaimed = CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
@@ -3611,7 +3617,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
     // Arrange
     let created = [
         CreatedTask {
-            person_criteria: Vec::new(),
+            person_findings: Findings::default(),
             prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
@@ -3625,7 +3631,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             unchecked: 2,
         },
         CreatedTask {
-            person_criteria: Vec::new(),
+            person_findings: Findings::default(),
             prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
@@ -3635,7 +3641,7 @@ fn a_call_lists_the_related_tasks_of_each_created_task_under_it_and_says_when_me
             unchecked: 1,
         },
         CreatedTask {
-            person_criteria: Vec::new(),
+            person_findings: Findings::default(),
             prior_findings: Vec::new(),
             claim_id: None,
             costs: Vec::new(),
@@ -4302,7 +4308,7 @@ fn a_created_task_a_standing_decision_answered_says_so_and_a_persons_answer_is_n
         ..summary(52, TaskState::Unclaimed, "Draw the roadmap")
     };
     let create = |task: TaskSummary| CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: None,
         costs: Vec::new(),
@@ -4630,7 +4636,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
     };
 
     let created_held = CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings: Vec::new(),
         claim_id: Some("clm_1".to_owned()),
         costs: Vec::new(),
@@ -4853,7 +4859,7 @@ fn prior(reason: Reason, findings: &str) -> Prior {
 fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing() {
     // Arrange
     let create = |prior_findings: Vec<Prior>| CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings,
         claim_id: None,
         costs: Vec::new(),
@@ -4964,7 +4970,7 @@ fn a_created_task_lists_the_earlier_review_findings_with_lens_severity_and_state
         title: format!("Finding {number}"),
     };
     let create = |prior_findings: Vec<Prior>| CreatedTask {
-        person_criteria: Vec::new(),
+        person_findings: Findings::default(),
         prior_findings,
         claim_id: None,
         costs: Vec::new(),
@@ -5324,11 +5330,14 @@ fn a_finished_review_says_what_it_recorded_what_stays_open_and_what_waits_for_th
 #[test]
 fn a_warning_names_the_criteria_of_a_person_by_number_and_says_nothing_for_none() {
     // Arrange
-    let filed = |person_criteria: Vec<usize>| CreatedTask {
+    let filed = |unforecast: Vec<usize>| CreatedTask {
         claim_id: None,
         costs: Vec::new(),
         dependencies: Vec::new(),
-        person_criteria,
+        person_findings: Findings {
+            unforecast,
+            ..Findings::default()
+        },
         prior_findings: Vec::new(),
         related: Vec::new(),
         task: summary(15, TaskState::Unclaimed, "Add search"),

@@ -127,6 +127,10 @@ fn the_planning_prompt_chooses_the_milestone_by_goal_and_the_checkpoint_by_the_g
          belongs to the user, the part is unknown",
         "is forecast as their decision before it starts, with human_input kind decision and when \
          before_start, never as none.",
+        "Its own change must be able to finish each task: a criterion the session can check \
+         itself after the change lands may stay, and a step only a person takes after that, such \
+         as a button in a console, is a task of its own, which depends on the change's task and \
+         is forecast with kind manual_action and when before_start.",
         "A task whose criteria name a person's confirmation or approval is forecast above none, \
          with kind approval or decision, never as none: the answer of the call warns about one \
          that is not.",

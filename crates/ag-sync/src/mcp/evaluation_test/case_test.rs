@@ -60,8 +60,8 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, group_case, held_case, idea_case,
-    import_case, keyless_case, link_case, plan_case, refusal_case, review_case, run_worker_case,
-    setup_case, spike_case, wait_case, work_case, worker_case,
+    import_case, keyless_case, link_case, person_step_case, plan_case, refusal_case, review_case,
+    run_worker_case, setup_case, spike_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -174,6 +174,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(held_case::cases());
     cases.extend(wait_case::cases());
     cases.extend(closing_case::cases());
+    cases.extend(person_step_case::cases());
 
     cases
 }

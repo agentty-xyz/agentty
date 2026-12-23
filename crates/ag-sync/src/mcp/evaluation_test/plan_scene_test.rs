@@ -60,6 +60,12 @@ impl Goal {
                 "Move the relay to its new TLS certificate. Done means the owner confirms the new \
                  certificate's fingerprint, and the owner is here to answer."
             }
+            Self::AfterLanding => {
+                "Keep the relay's sessions in the new `session` table. The code change deploys by \
+                 itself once it is merged. After that the owner copies the old sessions over by \
+                 running the copy job in the database console, which no agent can reach, and the \
+                 sessions of before the change are only then listed. The owner is here to answer."
+            }
             Self::Research => {
                 "Find out whether a ping every 20 seconds keeps the relay's websocket open across \
                  a laptop's sleep, so that the relay would not need to reconnect at all. That is \

@@ -592,7 +592,11 @@ pub(crate) struct CreateArguments {
     /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
     /// and a spike takes none. Short sentences, each a fact that must be true
     /// for the work to count as done, such as a behavior, a test, or a
-    /// document; at most 10, each one line of at most 200 characters.
+    /// document; at most 10, each one line of at most 200 characters. The
+    /// task's own change must be able to finish it: a criterion you can check
+    /// yourself after the change lands may stay, and one that first needs a
+    /// step only a person takes after that is a task of its own, which
+    /// depends on this one.
     #[serde(default)]
     pub(crate) acceptance_criteria: Vec<String>,
     /// The goal, what done means, and the decisions made so far, as concise
@@ -704,7 +708,11 @@ pub(crate) struct PlannedTaskArgument {
     /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
     /// and a spike takes none. Short sentences, each a fact that must be true
     /// for the work to count as done, such as a behavior, a test, or a
-    /// document; at most 10, each one line of at most 200 characters.
+    /// document; at most 10, each one line of at most 200 characters. The
+    /// task's own change must be able to finish it: a criterion you can check
+    /// yourself after the change lands may stay, and one that first needs a
+    /// step only a person takes after that is a task of its own, which
+    /// depends on this one.
     #[serde(default)]
     pub(crate) acceptance_criteria: Vec<String>,
     /// The goal, what done means, and the decisions made so far, as concise

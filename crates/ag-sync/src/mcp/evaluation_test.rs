@@ -77,6 +77,10 @@ pub(crate) mod live;
 mod live_run;
 #[path = "evaluation_test/machine_test.rs"]
 pub(crate) mod machine;
+#[path = "evaluation_test/person_step_case_test.rs"]
+pub(crate) mod person_step_case;
+#[path = "evaluation_test/person_step_script_test.rs"]
+pub(crate) mod person_step_script;
 #[path = "evaluation_test/plan_case_test.rs"]
 pub(crate) mod plan_case;
 #[path = "evaluation_test/plan_scene_test.rs"]

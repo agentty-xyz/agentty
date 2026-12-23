@@ -26,7 +26,7 @@ use ag_sync_types::model::{
     TaskCounts, TaskDetail, TaskState, TaskSummary,
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
-use ag_sync_types::person_input;
+use ag_sync_types::person_input::Findings;
 use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
@@ -438,11 +438,10 @@ pub struct EditedTask {
     pub detail: TaskDetail,
     /// The time box the edit left passed and found so, which it recorded.
     pub passed: Option<Passed>,
-    /// The numbers of the task's criteria that name a person's confirmation
-    /// or approval while its forecast says none is needed, as
-    /// [`person_input::unforecast`] picks them; empty unless the edit set
-    /// criteria or a forecast.
-    pub person_criteria: Vec<usize>,
+    /// What the task's criteria and forecast ask of a person that they should
+    /// have said or split off; empty unless the edit set criteria or a
+    /// forecast.
+    pub person_findings: Findings,
 }
 
 /// A task an agent finished, and what finishing it left.
@@ -561,10 +560,9 @@ pub struct CreatedTask {
     /// The tasks it depends on, by number, as they were when it was
     /// created.
     pub dependencies: Vec<TaskSummary>,
-    /// The numbers of its criteria that name a person's confirmation or
-    /// approval while its forecast says none is needed, as
-    /// [`person_input::unforecast`] picks them.
-    pub person_criteria: Vec<usize>,
+    /// What its criteria and forecast ask of a person that they should have
+    /// said or split off.
+    pub person_findings: Findings,
     /// The open tasks that no task dependency orders with it and whose idea may
     /// conflict with its, as [`related::possibly_related`] picks them.
     pub related: Vec<Related>,
@@ -1586,23 +1584,22 @@ impl SyncService {
             .await?;
         self.embedding_wake.notify_one();
         let detail = self.detail(project, number, None).await?;
-        let person_criteria = if criteria.is_some() || forecast_given {
-            person_input::unforecast(
-                &detail.task.acceptance_criteria,
-                detail
-                    .task
-                    .human_input
-                    .as_ref()
-                    .map(|forecast| forecast.level),
-            )
+        let person_findings = if criteria.is_some() || forecast_given {
+            let forecast = detail
+                .task
+                .human_input
+                .as_ref()
+                .map(model::HumanInput::forecast);
+
+            Findings::new(&detail.task.acceptance_criteria, forecast.as_ref())
         } else {
-            Vec::new()
+            Findings::default()
         };
 
         Ok(EditedTask {
             detail,
             passed: edited.passed,
-            person_criteria,
+            person_findings,
         })
     }
 
@@ -3897,9 +3894,9 @@ impl SyncService {
             claim_id,
             costs,
             dependencies,
-            person_criteria: person_input::unforecast(
+            person_findings: Findings::new(
                 &request.acceptance_criteria,
-                request.human_input.as_ref().map(|forecast| forecast.level),
+                request.human_input.as_ref(),
             ),
             prior_findings: listing.prior,
             related: listing.related,
@@ -3954,12 +3951,9 @@ impl SyncService {
                     .copied()
                     .collect(),
                 dependencies,
-                person_criteria: person_input::unforecast(
+                person_findings: Findings::new(
                     &item.request.acceptance_criteria,
-                    item.request
-                        .human_input
-                        .as_ref()
-                        .map(|forecast| forecast.level),
+                    item.request.human_input.as_ref(),
                 ),
                 prior_findings: listing.prior,
                 related: listing.related,
