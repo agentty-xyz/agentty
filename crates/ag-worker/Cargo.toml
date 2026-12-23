@@ -36,3 +36,11 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [features]
 test-utils = ["dep:mockall", "ag-runtime/test-utils", "ag-contracts/test-utils"]
+
+[[test]]
+name = "headless"
+required-features = ["test-utils"]
+
+[[test]]
+name = "task_context"
+required-features = ["test-utils"]

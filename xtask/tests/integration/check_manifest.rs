@@ -7,7 +7,7 @@ use std::process::Command;
 use tempfile::tempdir;
 
 #[test]
-fn cli_accepts_this_workspace_and_rejects_an_uninherited_dependency() {
+fn cli_accepts_this_workspace_and_rejects_a_member_that_breaks_the_rules() {
     // Arrange
     let directory = tempdir().expect("workspace");
     fs::write(
@@ -23,6 +23,12 @@ fn cli_accepts_this_workspace_and_rejects_an_uninherited_dependency() {
     )
     .expect("member manifest");
     fs::write(directory.path().join("member/src/lib.rs"), "").expect("member library");
+    fs::create_dir_all(directory.path().join("member/tests")).expect("member tests");
+    fs::write(
+        directory.path().join("member/tests/clock.rs"),
+        "#[tokio::test(start_paused = true)]\nasync fn waits() {}\n",
+    )
+    .expect("member test");
     fs::create_dir_all(directory.path().join("local/src")).expect("local sources");
     fs::write(
         directory.path().join("local/Cargo.toml"),
@@ -49,7 +55,7 @@ fn cli_accepts_this_workspace_and_rejects_an_uninherited_dependency() {
 
     // Act
     let workspace = run(Path::new(env!("CARGO_MANIFEST_DIR")));
-    let uninherited = run(directory.path());
+    let rejected = run(directory.path());
 
     // Assert
     assert!(
@@ -57,9 +63,16 @@ fn cli_accepts_this_workspace_and_rejects_an_uninherited_dependency() {
         "{}",
         String::from_utf8_lossy(&workspace.stdout)
     );
-    assert!(!uninherited.status.success());
+    assert!(!rejected.status.success());
+    let report = String::from_utf8_lossy(&rejected.stdout);
     assert!(
-        String::from_utf8_lossy(&uninherited.stdout)
-            .contains("member/Cargo.toml: [dependencies] `local` must use `workspace = true`")
+        report.contains("member/Cargo.toml: [dependencies] `local` must use `workspace = true`"),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "member/Cargo.toml: `member` uses Tokio's paused clock in member/tests/clock.rs"
+        ),
+        "{report}"
     );
 }

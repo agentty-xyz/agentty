@@ -15,6 +15,7 @@ mod e2e_container;
 mod file_system;
 mod forge_text;
 mod format_changed;
+mod paused_clock;
 mod repository;
 mod slow_test;
 mod timing;
@@ -57,7 +58,8 @@ enum Command {
     #[command(name = "check-layout")]
     Layout,
     /// Validates that member manifests inherit workspace dependencies, do not
-    /// enable Tokio's `full` feature, and avoid banned dependencies.
+    /// enable Tokio's `full` feature, enable `test-util` where sources use
+    /// Tokio's paused clock, and avoid banned dependencies.
     #[command(name = "check-manifests")]
     Manifests,
     /// Validates SQL migration names and numbering across workspace crates and

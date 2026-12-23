@@ -40,3 +40,7 @@ tokio = { workspace = true, features = ["net", "test-util"] }
 
 [features]
 test-utils = ["ag-session/test-utils"]
+
+[[test]]
+name = "server"
+required-features = ["test-utils"]

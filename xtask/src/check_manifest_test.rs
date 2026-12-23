@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use crate::check_manifest::{
-    Dependency, ManifestCheck, MockWorkspace, Package, RealWorkspace, Workspace, run,
+    Dependency, ManifestCheck, MockWorkspace, Package, RealWorkspace, SourceFile, Workspace, run,
 };
 
 /// Member manifest that inherits every dependency, including target-specific
@@ -30,25 +30,47 @@ rustix.workspace = true
 fn dependency(name: &str, features: &[&str]) -> Dependency {
     Dependency {
         features: features.iter().map(ToString::to_string).collect(),
+        kind: None,
         name: name.to_string(),
+        optional: false,
+        target: None,
     }
 }
 
 fn package(manifest: &str, dependencies: Vec<Dependency>) -> Package {
     Package {
         dependencies,
+        directory: PathBuf::from("/workspace/crates/example"),
         manifest: manifest.to_string(),
         manifest_path: PathBuf::from("crates/example/Cargo.toml"),
         name: "example".to_string(),
     }
 }
 
+fn source(path: &str, text: &str) -> SourceFile {
+    SourceFile {
+        path: PathBuf::from(path),
+        text: text.to_string(),
+    }
+}
+
 fn check_packages(packages: Vec<Package>) -> Result<(), String> {
+    check_sources(packages, Ok(Vec::new()))
+}
+
+/// Checks `packages`, each with the same `sources`.
+fn check_sources(
+    packages: Vec<Package>,
+    sources: Result<Vec<SourceFile>, String>,
+) -> Result<(), String> {
     let mut workspace = MockWorkspace::new();
     workspace
         .expect_packages()
         .once()
         .return_once(move || Ok(packages));
+    workspace
+        .expect_sources()
+        .returning(move |_| sources.clone());
 
     ManifestCheck {
         workspace: &workspace,
@@ -149,6 +171,118 @@ fn banned_dependencies_are_reported_only_for_their_package() {
 }
 
 #[test]
+fn a_paused_clock_without_its_own_test_util_feature_is_reported_once() {
+    // Arrange
+    let sources = vec![
+        source("src/lib.rs", "pub fn waits() {}"),
+        source(
+            "src/lib_test.rs",
+            "#[tokio::test(start_paused = true)] async fn waits() {}",
+        ),
+        source(
+            "tests/server/main.rs",
+            "fn waits() { tokio::time::pause(); }",
+        ),
+    ];
+    let undeclared = package(
+        INHERITED_MANIFEST,
+        vec![
+            dependency("tokio", &["time"]),
+            dependency("tokio-util", &["test-util"]),
+        ],
+    );
+    let declared = package(
+        INHERITED_MANIFEST,
+        vec![
+            dependency("tokio", &["time"]),
+            dependency("tokio", &["test-util", "time"]),
+        ],
+    );
+
+    // Act
+    let result = check_sources(vec![undeclared, declared], Ok(sources));
+
+    // Assert
+    assert_eq!(
+        result,
+        Err(
+            "Manifest violations:\ncrates/example/Cargo.toml: `example` uses Tokio's paused clock \
+             in crates/example/src/lib_test.rs without the `test-util` feature; declare `tokio = \
+             { workspace = true, features = [\"test-util\"] }` under `[dev-dependencies]`, or add \
+             the feature to the entry there"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn only_a_test_util_entry_that_every_test_build_has_declares_the_paused_clock() {
+    // Arrange
+    let entry = || dependency("tokio", &["test-util"]);
+    let cases = [
+        (entry(), true),
+        (
+            Dependency {
+                kind: Some("dev".to_string()),
+                ..entry()
+            },
+            true,
+        ),
+        (
+            Dependency {
+                kind: Some("build".to_string()),
+                ..entry()
+            },
+            false,
+        ),
+        (
+            Dependency {
+                optional: true,
+                ..entry()
+            },
+            false,
+        ),
+        (
+            Dependency {
+                kind: Some("dev".to_string()),
+                target: Some("cfg(windows)".to_string()),
+                ..entry()
+            },
+            false,
+        ),
+    ];
+
+    for (dependency, is_accepted) in cases {
+        let package = package(INHERITED_MANIFEST, vec![dependency.clone()]);
+        let sources = vec![source("src/lib.rs", "fn waits() { tokio::time::pause(); }")];
+
+        // Act
+        let result = check_sources(vec![package], Ok(sources));
+
+        // Assert
+        assert_eq!(result.is_ok(), is_accepted, "{dependency:?}");
+    }
+}
+
+#[test]
+fn unreadable_and_unparsable_sources_fail_the_check() {
+    // Arrange
+    let packages = || vec![package(INHERITED_MANIFEST, Vec::new())];
+
+    // Act
+    let unreadable = check_sources(packages(), Err("Failed to read src".to_string()));
+    let unparsable = check_sources(packages(), Ok(vec![source("src/lib.rs", "fn pause( {")]));
+
+    // Assert
+    assert_eq!(unreadable, Err("Failed to read src".to_string()));
+    assert!(
+        unparsable
+            .expect_err("invalid source")
+            .starts_with("Failed to parse crates/example/src/lib.rs:")
+    );
+}
+
+#[test]
 fn unparsable_manifests_and_workspace_errors_fail_the_check() {
     // Arrange
     let invalid = vec![package("[dependencies", Vec::new())];
@@ -202,6 +336,78 @@ fn real_workspace_reads_members_with_root_relative_manifest_paths() {
 }
 
 #[test]
+fn real_workspace_reads_only_the_sources_of_the_package() {
+    // Arrange
+    let directory = tempdir().expect("package");
+    for (path, text) in [
+        ("Cargo.toml", ""),
+        ("src/lib.rs", "library"),
+        ("src/target/mod.rs", "module"),
+        ("src/notes.md", "notes"),
+        ("tests/server/main.rs", "test"),
+        (".cache/hidden.rs", "hidden"),
+        ("target/generated.rs", "output"),
+        ("nested/Cargo.toml", ""),
+        ("nested/src/lib.rs", "other package"),
+    ] {
+        let path = directory.path().join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("source directory");
+        fs::write(path, text).expect("source file");
+    }
+    let workspace = RealWorkspace {
+        cargo: OsString::from("unused"),
+    };
+    let package = Package {
+        directory: directory.path().to_path_buf(),
+        ..package("", Vec::new())
+    };
+
+    // Act
+    let sources = workspace.sources(&package);
+
+    // Assert
+    assert_eq!(
+        sources,
+        Ok(vec![
+            source("src/lib.rs", "library"),
+            source("src/target/mod.rs", "module"),
+            source("tests/server/main.rs", "test"),
+        ])
+    );
+}
+
+#[test]
+fn real_workspace_reports_unreadable_sources() {
+    // Arrange
+    let directory = tempdir().expect("package");
+    let binary = directory.path().join("binary.rs");
+    fs::write(&binary, [0xff]).expect("source file");
+    let missing = directory.path().join("missing");
+    let workspace = RealWorkspace {
+        cargo: OsString::from("unused"),
+    };
+    let sources = |directory: &Path| {
+        workspace.sources(&Package {
+            directory: directory.to_path_buf(),
+            ..package("", Vec::new())
+        })
+    };
+
+    // Act
+    let unreadable_file = sources(directory.path());
+    let missing_directory = sources(&missing);
+
+    // Assert
+    for (result, path) in [(unreadable_file, &binary), (missing_directory, &missing)] {
+        assert!(
+            result
+                .expect_err("unreadable source")
+                .starts_with(&format!("Failed to read {}:", path.display()))
+        );
+    }
+}
+
+#[test]
 fn real_workspace_reports_cargo_metadata_failures() {
     // Arrange
     let failing = RealWorkspace {
@@ -233,7 +439,13 @@ fn metadata_parsing_keeps_outside_paths_and_rejects_unreadable_inputs() {
     let metadata = |path: &Path| {
         serde_json::json!({
             "packages": [{
-                "dependencies": [{"features": ["time"], "name": "tokio"}],
+                "dependencies": [{
+                    "features": ["time"],
+                    "kind": null,
+                    "name": "tokio",
+                    "optional": false,
+                    "target": null,
+                }],
                 "manifest_path": path,
                 "name": "example",
             }],
@@ -253,6 +465,7 @@ fn metadata_parsing_keeps_outside_paths_and_rejects_unreadable_inputs() {
         packages,
         Ok(vec![Package {
             dependencies: vec![dependency("tokio", &["time"])],
+            directory: directory.path().join(""),
             manifest: "[package]\n".to_string(),
             manifest_path,
             name: "example".to_string(),
