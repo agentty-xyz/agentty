@@ -26,7 +26,7 @@ use crate::store::{ClosedTask, NewMilestone, NewTask, Store};
 const CRITERIA: [&str; 2] = ["It ships", "The owner confirms the design"];
 
 /// Returns [`CRITERIA`] as a store keeps them.
-fn criteria() -> Vec<String> {
+pub(super) fn criteria() -> Vec<String> {
     CRITERIA.map(str::to_owned).to_vec()
 }
 

@@ -199,14 +199,14 @@ caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                                                                                                     |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                        |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.            |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                             |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                       |
+| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, your own stale claims, "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                      |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                          |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                           |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                              |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                     |
 
 `project_context` opens with one `Health:` line, derived by Sync from the board alone
 with no agent or model: its level, `ok` when nothing has stopped moving, `watch`, or
@@ -223,6 +223,17 @@ a milestone is started, and `get_task` since when a started task that nobody hol
 When a lens is scheduled or was reviewed, the line continues with `Reviews:` and how
 each lens stands, as
 [Reading How Lenses Stand](@/docs/sync/reviews.md#sync-reviews-health) says.
+
+<a id="sync-mcp-empty-milestones"></a>
+
+"Milestones with no open task" follows the open milestones and is left out when there is
+none. Each row says
+[why the milestone is open](@/docs/sync/model.md#sync-model-empty-milestones) and names
+the calls that settle it, such as `close_milestone` once the user decides, or
+`create_task` for what is missing. A milestone that another account created is its
+creator's or the project owner's to close, so its row names the creator to a member who
+is neither. The group lists at most 10<!--=CONTEXT_EMPTY_MILESTONES--> milestones, in
+priority order, and counts the rest.
 
 "Blocked" lists each blocked task with its reason, followed by what it waits on and its
 recheck date when the block names them, as in

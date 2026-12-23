@@ -10,6 +10,7 @@ pub mod claim;
 pub mod closing_check;
 pub mod decision;
 pub mod dependency;
+pub mod empty_milestone;
 pub mod event;
 pub mod funnel;
 pub mod guard;

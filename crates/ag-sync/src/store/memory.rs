@@ -38,6 +38,7 @@ use crate::domain::claim::{
     ReleaseStep,
 };
 use crate::domain::dependency::{self, Cost, DependencyChange};
+use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
 use crate::domain::idea::{IdeaId, Recovery};
@@ -2944,6 +2945,47 @@ impl Store for MemoryStore {
         Ok(state.ledger(project)?.claim_warnings())
     }
 
+    async fn empty_milestones(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<EmptyMilestone>, SyncError> {
+        let state = self.state();
+        let mut empty = state.ledger(project)?.empty_milestones();
+        empty.sort_by_key(|milestone| (milestone.position, milestone.number));
+
+        Ok(empty)
+    }
+
+    async fn next_closing_checks(&self, limit: usize) -> Result<Vec<NextCheck>, SyncError> {
+        let state = self.state();
+        let empty = state.projects.iter().flat_map(|(project, ledger)| {
+            ledger
+                .empty_milestones()
+                .into_iter()
+                .map(|milestone| (project.clone(), milestone))
+        });
+
+        Ok(empty_milestone::earliest_checks(empty, limit))
+    }
+
+    async fn file_closing_check(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        now_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let due = ledger
+            .empty_milestones()
+            .into_iter()
+            .filter(|empty| empty.number == milestone)
+            .filter_map(|empty| empty.check_at_ms())
+            .any(|at_ms| at_ms <= now_ms);
+
+        Ok(due.then(|| ledger.file_check(milestone, now_ms)).flatten())
+    }
+
     async fn insert_wait_notice(
         &self,
         project: &ProjectAccess,
@@ -4019,12 +4061,7 @@ impl Ledger {
 
                 None
             }
-            Settlement::FileCheck => {
-                let owner = self.holder_or_owner(None);
-                let task = closing_check::new_task(self.milestone(milestone)?, owner, at_ms);
-
-                Some(self.insert(task))
-            }
+            Settlement::FileCheck => Some(self.file_check(milestone, at_ms)?),
             Settlement::LeaveOpen => None,
         };
 
@@ -4032,6 +4069,26 @@ impl Ledger {
             check,
             milestone: self.milestone(milestone)?.clone(),
         })
+    }
+
+    /// Files the closing check of milestone `number` as the project's owner at
+    /// `at_ms` and returns its number, or `None` when there is no such
+    /// milestone.
+    fn file_check(&mut self, number: u64, at_ms: u64) -> Option<u64> {
+        let owner = self.holder_or_owner(None);
+        let task = closing_check::new_task(self.milestone(number)?, owner, at_ms);
+
+        Some(self.insert(task))
+    }
+
+    /// Returns the open milestones that have no open task, without the homes of
+    /// enabled review schedules, by number.
+    fn empty_milestones(&self) -> Vec<EmptyMilestone> {
+        self.milestones
+            .iter()
+            .filter(|milestone| !review::is_home(&self.review_schedules, milestone.number))
+            .filter_map(|milestone| EmptyMilestone::of(milestone, &self.tasks, &self.events))
+            .collect()
     }
 
     /// Closes milestone `number` as `closure` says at `at_ms`, appending its

@@ -4,12 +4,14 @@
 //! its date came. A notice is recorded once per task and date, checked again
 //! before the call, and put off while the member was told too recently or too
 //! often. Where the program turned [`ClaimRelease`] on, it also warns on the
-//! task of a claim that stays stale, and then releases the claim. The task
-//! runs at start and after each write that wakes it, and sleeps until the next
-//! date, step of a release, or notice, though never long, since a write by
-//! another process does not wake it; it never runs on a write's path. It runs
-//! in a program without a notifier too, whose blocks and abandoned claims end
-//! by themselves all the same.
+//! task of a claim that stays stale, and then releases the claim. It also files
+//! the closing check of a milestone that lost its last open task without one
+//! closing, once the milestone was quiet long enough, and never closes one. The
+//! task runs at start and after each write that wakes it, and sleeps until the
+//! next date, step of a release, check, or notice, though never long, since a
+//! write by another process does not wake it; it never runs on a write's path.
+//! It runs in a program without a notifier too, whose blocks and abandoned
+//! claims end by themselves all the same.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,6 +46,8 @@ const MAX_PAUSE: Duration = Duration::from_secs(600);
 /// or an address.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Round {
+    /// Closing checks filed for milestones that missed theirs.
+    pub checks: u64,
     /// Notices put off because the member was told too recently or too often.
     pub deferred: u64,
     /// Notices that gave up after the last attempt failed.
@@ -52,8 +56,8 @@ pub struct Round {
     pub inserted: u64,
     /// Whether the store failed, which ends the round.
     pub interrupted: bool,
-    /// When the next date, step of a claim's release, or notice comes, in
-    /// Unix epoch milliseconds, if one does.
+    /// When the next date, step of a claim's release, closing check, or notice
+    /// comes, in Unix epoch milliseconds, if one does.
     pub next_at_ms: Option<u64>,
     /// Notices that no longer applied when they came due.
     pub obsolete: u64,
@@ -71,14 +75,14 @@ pub struct Round {
     pub warned: u64,
 }
 
-/// Ends the blocks whose date passed, releases abandoned claims, and sends
-/// wait notices.
+/// Ends the blocks whose date passed, releases abandoned claims, files the
+/// closing checks that milestones miss, and sends wait notices.
 pub struct Worker {
     /// Whether it releases claims; off until [`Self::with_claim_release`].
     claim_release: ClaimRelease,
     clock: Arc<dyn Clock>,
     /// Wakes the question notifier after a round that ended a block or a
-    /// claim; none until [`Self::with_notice_wake`].
+    /// claim or filed a check; none until [`Self::with_notice_wake`].
     notice_wake: Option<Arc<Notify>>,
     /// Sends the notices; without one, each ends as unconfigured.
     notifier: Option<Arc<dyn Notifier>>,
@@ -131,8 +135,9 @@ impl Worker {
 
     /// Returns the worker waking the question notifier
     /// ([`crate::question_notices::Worker`]) through `notice_wake`, when there
-    /// is one, after each round that ended a block or a claim: the task that
-    /// is free again may be the next to need an answer.
+    /// is one, after each round that ended a block or a claim or filed a
+    /// closing check: the task that is free now may be the next to need an
+    /// answer.
     #[must_use]
     pub fn with_notice_wake(self, notice_wake: Option<Arc<Notify>>) -> Self {
         Self {
@@ -142,9 +147,9 @@ impl Worker {
     }
 
     /// Runs a round at once, then one after each wake, when the next date,
-    /// step of a claim's release, or notice comes, after [`MAX_PAUSE`] at the
-    /// latest, or `retry_after` after an interrupted round, until the task is
-    /// aborted.
+    /// step of a claim's release, check, or notice comes, after [`MAX_PAUSE`]
+    /// at the latest, or `retry_after` after an interrupted round, until the
+    /// task is aborted.
     pub async fn run(self) {
         loop {
             let round = self.round().await;
@@ -170,16 +175,16 @@ impl Worker {
     }
 
     /// Acts on every date that passed, then on every claim whose warning or
-    /// release is due, then on every notice that is due, wakes the question
-    /// notifier when a block or a claim ended, and logs the counts when it did
-    /// anything.
+    /// release is due, on every notice that is due, then on every closing check
+    /// that is due, wakes the question notifier when a task became free, and
+    /// logs the counts when it did anything.
     pub async fn round(&self) -> Round {
         let mut round = Round::default();
         match self.work(&mut round).await {
             Ok(next_at_ms) => round.next_at_ms = next_at_ms,
             Err(_) => round.interrupted = true,
         }
-        let freed = round.unblocked + round.released > 0;
+        let freed = round.unblocked + round.released + round.checks > 0;
         if let Some(wake) = self.notice_wake.as_ref().filter(|_| freed) {
             wake.notify_one();
         }
@@ -195,8 +200,8 @@ impl Worker {
     }
 
     /// Runs the round's steps and returns when the next date, step of a
-    /// claim's release, or notice comes, if one does. The dates come first: a
-    /// block that ends is activity of its task's claim.
+    /// claim's release, check, or notice comes, if one does. The dates come
+    /// first: a block that ends is activity of its task's claim.
     ///
     /// # Errors
     ///
@@ -208,11 +213,13 @@ impl Worker {
             ClaimRelease::On => self.release_claims(round).await?,
         };
         let next_notice = self.send_due(round).await?;
+        let next_check = self.file_checks(round).await?;
 
         Ok(next_wait
             .into_iter()
             .chain(next_release)
             .chain(next_notice)
+            .chain(next_check)
             .min())
     }
 
@@ -248,6 +255,32 @@ impl Worker {
                     .await?;
                 round.warned += u64::from(step == Some(ReleaseStep::Warn));
                 round.released += u64::from(step == Some(ReleaseStep::Release));
+            }
+        }
+    }
+
+    /// Files the closing check of each milestone that misses one and was quiet
+    /// long enough, a page at a time, and returns when the first check still
+    /// ahead is due. A milestone that got its check has an open task, so it is
+    /// not listed again.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's failure.
+    async fn file_checks(&self, round: &mut Round) -> Result<Option<u64>, SyncError> {
+        loop {
+            let now_ms = self.clock.now_ms();
+            let checks = self.store.next_closing_checks(PAGE).await?;
+            let next_at_ms = checks.first().map(|check| check.at_ms);
+            if next_at_ms.is_none_or(|at_ms| at_ms > now_ms) {
+                return Ok(next_at_ms);
+            }
+            for check in checks.iter().take_while(|check| check.at_ms <= now_ms) {
+                let filed = self
+                    .store
+                    .file_closing_check(&access(&check.project), check.milestone, now_ms)
+                    .await?;
+                round.checks += u64::from(filed.is_some());
             }
         }
     }
@@ -457,6 +490,9 @@ fn awaited(overview: &Overview, members: &Members, key: WaitKey) -> Option<WaitN
     })
 }
 
+#[cfg(test)]
+#[path = "wait_notices_check_test.rs"]
+mod check_tests;
 #[cfg(test)]
 #[path = "wait_notices_release_test.rs"]
 mod release_tests;

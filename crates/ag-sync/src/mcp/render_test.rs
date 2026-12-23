@@ -32,6 +32,7 @@ use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::claim::HeldChange;
 use crate::domain::dependency::Cost;
+use crate::domain::empty_milestone::Why;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Refusal};
 use crate::domain::related::{Basis, Pair, Pairs, Prior, Reason, Related};
@@ -42,9 +43,9 @@ use crate::domain::time_box::Passed;
 use crate::embedding::query::Unavailable;
 use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
-    Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, FiledFrom, FinishedWork,
-    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
-    SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, WaitRow, WaitRows,
+    Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, EmptyMilestoneRow, FiledFrom,
+    FinishedWork, GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork,
+    ReadyOrder, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -199,6 +200,7 @@ fn bare_context() -> Context {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        empty_milestones: Vec::new(),
         health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
@@ -207,6 +209,7 @@ fn bare_context() -> Context {
         parallel: ParallelWork::Unread,
         blocked: Vec::new(),
         more_blocked: 0,
+        more_empty_milestones: 0,
         more_in_progress: 0,
         more_resume: 0,
         more_milestones: 0,
@@ -528,12 +531,81 @@ fn context_lists_each_group_and_what_it_left_out() {
 }
 
 #[test]
+fn a_milestone_with_no_open_task_says_why_and_which_calls_settle_it() {
+    // Arrange
+    let reasons = [
+        (
+            Why::NoTask,
+            "It has no task: file its first with create_task, or cancel it with close_milestone.",
+        ),
+        (
+            Why::Reopened,
+            "It was reopened, and no task under it closed since: file the follow-up with \
+             create_task, or close it with close_milestone.",
+        ),
+        (
+            Why::CheckEnded(7),
+            "Its closing check #7 was canceled or did not confirm its criteria: compare its goal \
+             and criteria with what landed (get_milestone), ask your user, then close_milestone, \
+             or create_task for what is missing.",
+        ),
+        (
+            Why::AllCanceled,
+            "All of its tasks were canceled: cancel it with close_milestone, or file what is \
+             still wanted with create_task.",
+        ),
+        (
+            Why::NoCriteria,
+            "It has no criteria to check: compare its goal with what landed (get_milestone), ask \
+             your user, then close_milestone, or create_task for what is missing.",
+        ),
+        (
+            Why::CheckMissing {
+                due_at_ms: TEST_NOW_MS,
+            },
+            "It has criteria and done work, but no closing check since: Sync files one after \
+             2026-11-24T10:00:00Z unless it changes first. Leave it, or create_task for what is \
+             missing.",
+        ),
+    ];
+
+    for (why, expected) in reasons {
+        // Act
+        let text = context(
+            &Context {
+                empty_milestones: vec![EmptyMilestoneRow {
+                    decided_by: None,
+                    number: 4,
+                    title: "Relay".to_owned(),
+                    why,
+                }],
+                ..bare_context()
+            },
+            ALONE,
+            "octocat",
+        );
+
+        // Assert
+        assert!(
+            text.contains(&format!(
+                "(1); call close_milestone for none before your user decides:\nM4 Relay\n    \
+                 {expected}\n"
+            )),
+            "{text}"
+        );
+    }
+    let none = context(&bare_context(), ALONE, "octocat");
+    assert!(!none.contains("Milestones with no open task"), "{none}");
+}
+
+#[test]
 fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
     // Arrange
     let ready = |tasks: Vec<TaskSummary>| Context {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        empty_milestones: Vec::new(),
         health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
@@ -546,6 +618,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         },
         blocked: Vec::new(),
         more_blocked: 0,
+        more_empty_milestones: 0,
         more_in_progress: 0,
         more_resume: 0,
         more_milestones: 0,
@@ -596,6 +669,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        empty_milestones: Vec::new(),
         health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
@@ -612,6 +686,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         },
         blocked: Vec::new(),
         more_blocked: 0,
+        more_empty_milestones: 0,
         more_in_progress: 0,
         more_resume: 0,
         more_milestones: 0,
@@ -1129,6 +1204,7 @@ fn an_empty_owner_queue_says_none() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        empty_milestones: Vec::new(),
         health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
@@ -1137,6 +1213,7 @@ fn an_empty_owner_queue_says_none() {
         parallel: ParallelWork::Unread,
         blocked: Vec::new(),
         more_blocked: 0,
+        more_empty_milestones: 0,
         more_in_progress: 0,
         more_resume: 0,
         more_milestones: 0,
@@ -1612,6 +1689,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
+        empty_milestones: Vec::new(),
         health: BoardHealth::default(),
         queue_creators: BTreeMap::new(),
         queue_more_others: 0,
@@ -1621,6 +1699,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         board: board(&[]),
         blocked: Vec::new(),
         more_blocked: 0,
+        more_empty_milestones: 0,
         more_in_progress: 0,
         more_resume: 0,
         more_milestones: 0,

@@ -37,6 +37,7 @@ use sqlx::{Decode, PgConnection, Postgres, Row, Type};
 
 use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
+use crate::domain::empty_milestone::{EmptyMilestone, LatestClosed};
 use crate::domain::event::Event;
 use crate::domain::milestone::Milestone;
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey, WaitKey};
@@ -45,7 +46,7 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
 use crate::domain::wait::{AccountWaits, PersonWait};
-use crate::domain::{dependency, idea};
+use crate::domain::{closing_check, dependency, idea};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
 use crate::store::{Counts, DoneLife, FinishedSpike, MilestoneEntry, TIMING_EVENT_KINDS};
@@ -1479,6 +1480,74 @@ pub(crate) async fn latest_events(
     events.reverse();
 
     Ok(events)
+}
+
+/// Returns the open milestones without an open task of the project whose row
+/// is `project`, or of every project, without the homes of enabled review
+/// schedules, each with its project, by project key, position, and number:
+/// what [`EmptyMilestone::of`] derives from a project's log.
+pub(crate) async fn empty_milestones(
+    connection: &mut PgConnection,
+    project: Option<i64>,
+) -> Result<Vec<(ProjectId, EmptyMilestone)>, SyncError> {
+    // The event of a task's move names the milestone it went to, so a move out
+    // of one is the first move after an event that put the task in it.
+    let rows = sqlx::query(
+        "SELECT p.key, p.owner_github_id, m.number, m.position, m.title, m.created_by, \
+         cardinality(m.acceptance_criteria) > 0 AS has_criteria, EXISTS (SELECT 1 FROM tasks t \
+         WHERE t.milestone_id = m.id AND t.status = 'done') AS any_done, latest.number AS \
+         latest_number, latest.closed_at_ms AS latest_at_ms, EXISTS (SELECT 1 FROM events e WHERE \
+         e.project_id = m.project_id AND e.task_number = latest.number AND e.milestone_id = m.id \
+         AND e.kind = 'task_created' AND e.session = $2) AS latest_is_check, (SELECT e.at_ms FROM \
+         events e WHERE e.milestone_id = m.id AND e.kind = 'milestone_reopened' ORDER BY e.seq \
+         DESC LIMIT 1) AS reopened_at_ms, GREATEST(m.updated_at_ms, (SELECT max(t.updated_at_ms) \
+         FROM tasks t WHERE t.milestone_id = m.id), (SELECT max(moved.at_ms) FROM events e CROSS \
+         JOIN LATERAL (SELECT n.at_ms FROM events n WHERE n.project_id = e.project_id AND \
+         n.task_number = e.task_number AND n.seq > e.seq AND n.kind = 'task_milestone_set' ORDER \
+         BY n.seq LIMIT 1) moved WHERE e.milestone_id = m.id AND e.kind IN ('task_created', \
+         'task_milestone_set'))) AS quiet_since_ms FROM milestones m JOIN projects p ON p.id = \
+         m.project_id LEFT JOIN LATERAL (SELECT t.number, t.closed_at_ms FROM tasks t WHERE \
+         t.milestone_id = m.id ORDER BY t.closed_at_ms DESC, t.number DESC LIMIT 1) latest ON \
+         true WHERE m.status = 'open' AND ($1::bigint IS NULL OR m.project_id = $1) AND NOT \
+         EXISTS (SELECT 1 FROM tasks t WHERE t.milestone_id = m.id AND t.status = 'open') AND NOT \
+         EXISTS (SELECT 1 FROM review_schedules rs WHERE rs.project_id = m.project_id AND \
+         rs.milestone_id = m.id AND rs.enabled) ORDER BY p.key, m.position, m.number",
+    )
+    .bind(project)
+    .bind(closing_check::SESSION)
+    .fetch_all(connection)
+    .await?;
+
+    rows.iter()
+        .map(|row| Ok((project_id_of(row)?, empty_milestone_of(row)?)))
+        .collect()
+}
+
+/// Returns the milestone a row of [`empty_milestones`] holds.
+fn empty_milestone_of(row: &PgRow) -> Result<EmptyMilestone, SyncError> {
+    let number: i64 = column(row, "number")?;
+    let position: i64 = column(row, "position")?;
+    let quiet_since_ms: i64 = column(row, "quiet_since_ms")?;
+    let reopened_at_ms: Option<i64> = column(row, "reopened_at_ms")?;
+    let latest: (Option<i64>, Option<i64>) =
+        (column(row, "latest_number")?, column(row, "latest_at_ms")?);
+    let is_check: bool = column(row, "latest_is_check")?;
+
+    Ok(EmptyMilestone {
+        any_done: column(row, "any_done")?,
+        created_by: column(row, "created_by")?,
+        has_criteria: column(row, "has_criteria")?,
+        latest_closed: latest.0.zip(latest.1).map(|(number, at_ms)| LatestClosed {
+            at_ms: at_ms.cast_unsigned(),
+            is_check,
+            number: number.cast_unsigned(),
+        }),
+        number: number.cast_unsigned(),
+        position: position.cast_unsigned(),
+        quiet_since_ms: quiet_since_ms.cast_unsigned(),
+        reopened_at_ms: reopened_at_ms.map(i64::cast_unsigned),
+        title: column(row, "title")?,
+    })
 }
 
 /// Returns the tasks filed under milestone `milestone` of the project whose

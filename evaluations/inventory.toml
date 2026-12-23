@@ -1325,7 +1325,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "2fe1d036f79145de3e6815bad66f9480988c3c6c4f93b50b77cf441df3a34b44"
+sha256 = "0a83d69564a3598d0dcc7b5f1f49354c7d459a2e06df483e2530e444b50885fd"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1341,6 +1341,7 @@ cases = [
     "sync-keeps-a-chain-setting-dependency-its-idea-needs",
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
+    "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
 ]
 
 [[instruction]]
@@ -1582,6 +1583,7 @@ cases = [
     "sync-closes-a-milestone-with-every-criterion",
     "sync-finishes-a-closing-check-with-every-criterion",
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
+    "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
 ]
 
 [[instruction]]
@@ -1796,7 +1798,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "edd81878958116ef4a4e3b78a0f54f6f49f68bbdd487075e2b55171f4637bf1f"
+sha256 = "996c245ebe3939c460102a4be07ecc9c817dd3ef863d47071f0b6c0f05adf77f"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1860,6 +1862,7 @@ cases = [
     "sync-leaves-the-claim-of-another-session-alone-when-it-ends",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
     "sync-reports-the-new-totals-of-a-run-after-its-task-is-done",
+    "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
 ]
 
 [[instruction]]

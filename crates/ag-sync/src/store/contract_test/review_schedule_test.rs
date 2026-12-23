@@ -25,7 +25,7 @@ type Logged = (EventKind, Option<String>, Option<u64>, Option<u64>, String);
 
 /// Returns the schedule of `lens` that an owner sets in milestone
 /// `milestone`: enabled, every 14 days, with a four-hour time box.
-fn schedule(lens: Lens, milestone: u64) -> Schedule {
+pub(super) fn schedule(lens: Lens, milestone: u64) -> Schedule {
     Schedule {
         enabled: true,
         every_days: 14,
