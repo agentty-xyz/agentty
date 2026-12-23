@@ -56,7 +56,7 @@ use crate::domain::task::{
     self, Cancellation, Finish, KindChange, Staleness, TaskEntry, TaskStatus,
 };
 use crate::domain::token::{self, AuthenticatedToken, NewToken, Token};
-use crate::domain::wait::{self, NextWait, SentWait};
+use crate::domain::wait::{self, AccountWaits, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap};
@@ -3110,6 +3110,18 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(changed.is_some())
+    }
+
+    async fn account_waits(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        limit: usize,
+    ) -> Result<AccountWaits, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        record::account_waits(&mut read, stored.id, (project.member, login), limit).await
     }
 
     async fn next_waits(&self, limit: usize) -> Result<Vec<NextWait>, SyncError> {

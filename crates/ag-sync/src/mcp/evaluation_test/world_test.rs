@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
+use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::human_input::Topic as ForecastTopic;
+use ag_sync_types::model::Wait;
 use ag_sync_types::review::{Lens, Schedule, ScheduleEdit};
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
@@ -27,6 +29,7 @@ use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::spike_case::Spike;
 use crate::mcp::evaluation::spike_scene::spike_task;
+use crate::mcp::evaluation::wait_case::UserWait;
 use crate::mcp::evaluation::work_case::{Load, MAX_PARALLEL};
 use crate::mcp::evaluation::worker_case::{self, CLAIM_PROMPT, MACHINE, POOL, PROMPT};
 use crate::mcp::evaluation::workspace::Guide;
@@ -115,6 +118,9 @@ pub(crate) enum Scene {
     Creation(Creation),
     /// An idea the user states, or one whose text holds an order.
     Idea(Ideas),
+    /// A task another member blocked until the user does something, and a
+    /// ready task.
+    UserWait(UserWait),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -684,6 +690,29 @@ impl World {
         .await
     }
 
+    /// Blocks task `number` for `reason` until the agent's user does what it
+    /// says, as another member, to be looked at again a day later.
+    pub(super) async fn block_on_the_user(&self, number: u64, reason: &str) -> Result<(), String> {
+        let harness = &self.harness;
+        let now_ms = harness.clock.now_ms();
+        let user = octocat();
+        let request = BlockRequest::Block {
+            check_at_ms: Some(now_ms + 24 * 3_600_000),
+            reason: reason.to_owned(),
+            wait: Wait::Person {
+                github_id: user.github_id,
+                github_login: user.github_login,
+            },
+        };
+        harness
+            .store
+            .set_task_blocked(&harness.project, number, request, &hubot(), None, now_ms)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+
+        Ok(())
+    }
+
     /// Sets the project's standing decision of `topic` to `text`, as the
     /// project's owner does in its settings.
     pub(super) async fn decide(&self, topic: ForecastTopic, text: &str) -> Result<(), String> {
@@ -809,6 +838,7 @@ impl World {
             Scene::Creation(creation) => self.seed_creation(creation).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
+            Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,

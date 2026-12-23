@@ -21,9 +21,9 @@ use ag_sync_types::limit::{
     SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::model::{
-    self, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask,
-    Parallel, ProjectStatus, Roadmap, RoadmapScope, SpikeOutcome, StatusMilestone, TaskCounts,
-    TaskDetail, TaskState, TaskSummary,
+    self, Blocked, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary,
+    OwnerQueueTask, Parallel, ProjectStatus, Roadmap, RoadmapScope, SpikeOutcome, StatusMilestone,
+    TaskCounts, TaskDetail, TaskState, TaskSummary,
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::person_input;
@@ -65,6 +65,7 @@ use crate::domain::secret::{self, SecretHash};
 use crate::domain::task::{self, Cancellation, Draft, Finish, Staleness, TaskEntry, clean_link};
 use crate::domain::time_box::Passed;
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
+use crate::domain::wait::PersonWaits;
 use crate::domain::work::{self, Work};
 use crate::domain::{
     decision, funnel, guard, onboarding, review, roadmap as domain_roadmap, text, worker,
@@ -187,6 +188,29 @@ pub struct LensHealth {
     pub standing: Option<Standing>,
 }
 
+/// A block that waits on a member, as a project's context lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WaitRow {
+    /// Why the task is blocked, on whom it waits, and when to look again.
+    pub blocked: Blocked,
+    /// The login of the account that set the block.
+    pub blocked_by: String,
+    /// The blocked task, whose [`TaskSummary::blocked`] is left out, since
+    /// `blocked` holds the block.
+    pub task: TaskSummary,
+}
+
+/// The blocks that wait on the asking account or on others, as a project's
+/// context lists them.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WaitRows {
+    /// Blocks that `rows` leaves out.
+    pub more: usize,
+    /// The blocks, the earliest check date first, then by task number, at
+    /// most [`CONTEXT_GROUP_ROWS`].
+    pub rows: Vec<WaitRow>,
+}
+
 /// A project's context, for an agent about to start work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Context {
@@ -277,6 +301,10 @@ pub struct Context {
     /// Unclaimed tasks that wait on an unmet dependency, by number, at most
     /// [`CONTEXT_GROUP_ROWS`].
     pub waiting: Vec<TaskSummary>,
+    /// The blocks the asking account set that wait on another member.
+    pub waits_on_others: WaitRows,
+    /// The blocks that wait on the asking account, whoever set them.
+    pub waits_on_own: WaitRows,
 }
 
 /// An answer with the time Sync took before it read what it holds.
@@ -3046,7 +3074,6 @@ impl SyncService {
             (&positions, &runway),
             Some(login),
         );
-        let runway_what = soonest_question(&overview, &runway);
         let more_blocked = blocked.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_in_progress = in_progress.len().saturating_sub(CONTEXT_GROUP_ROWS);
         let more_resume = resume.len().saturating_sub(CONTEXT_GROUP_ROWS);
@@ -3061,6 +3088,9 @@ impl SyncService {
         let queue_creators = queue_creators(&overview, &queue.rows);
         let (spikes, more_spikes, spike_findings) =
             self.spike_groups(project, &overview, staleness).await?;
+        let (waits_on_own, waits_on_others) = self
+            .member_waits(project, login, &overview, staleness)
+            .await?;
 
         Ok(Context {
             board: Board {
@@ -3077,11 +3107,7 @@ impl SyncService {
             blocked,
             decisions: self.store.decisions(project).await?,
             health: health::of(&overview, staleness, &parallel),
-            milestone_statuses: overview
-                .milestones
-                .iter()
-                .map(|entry| (entry.milestone.number, entry.milestone.status))
-                .collect(),
+            milestone_statuses: milestone_statuses(&overview),
             more_blocked,
             more_in_progress,
             more_milestones,
@@ -3103,12 +3129,35 @@ impl SyncService {
             ready: order,
             resume,
             reviews: self.lens_health(project).await?,
+            runway_what: soonest_question(&overview, &runway),
             runway,
-            runway_what,
             spike_findings,
             spikes,
             waiting,
+            waits_on_others,
+            waits_on_own,
         })
+    }
+
+    /// Returns the blocks of `project`'s `overview` that wait on the asking
+    /// account, then those that account, whose login is `login`, set to wait
+    /// on another member.
+    async fn member_waits(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        overview: &Overview,
+        staleness: Staleness,
+    ) -> Result<(WaitRows, WaitRows), SyncError> {
+        let waits = self
+            .store
+            .account_waits(project, login, CONTEXT_GROUP_ROWS)
+            .await?;
+
+        Ok((
+            wait_rows(overview, staleness, waits.on_account),
+            wait_rows(overview, staleness, waits.on_others),
+        ))
     }
 
     /// Returns how each lens other than the board stands in `project`: the
@@ -4958,6 +5007,47 @@ fn owner_queue(
     QueueCut {
         left_out_others: left_out - left_out_own,
         left_out_own,
+        rows,
+    }
+}
+
+/// Returns what each milestone of `overview` is stored as, by number.
+fn milestone_statuses(overview: &Overview) -> BTreeMap<u64, MilestoneStatus> {
+    overview
+        .milestones
+        .iter()
+        .map(|entry| (entry.milestone.number, entry.milestone.status))
+        .collect()
+}
+
+/// Returns `waits` as the context of `overview` lists them, each with its
+/// task. A task blocked since the overview was read is left out.
+fn wait_rows(overview: &Overview, staleness: Staleness, waits: PersonWaits) -> WaitRows {
+    let milestones = milestone_waits(&overview.milestones);
+    let rows = waits
+        .waits
+        .into_iter()
+        .filter_map(|wait| {
+            let entry = overview
+                .open
+                .iter()
+                .find(|entry| entry.task.number == wait.task)?;
+            let mut task = with_milestone_waits(
+                entry.to_waiting_summary(staleness, &overview.unmet),
+                &milestones,
+            );
+            task.blocked = None;
+
+            Some(WaitRow {
+                blocked: task::clean_blocked(&wait.blocked),
+                blocked_by: wait.blocked_by,
+                task,
+            })
+        })
+        .collect();
+
+    WaitRows {
+        more: waits.more,
         rows,
     }
 }

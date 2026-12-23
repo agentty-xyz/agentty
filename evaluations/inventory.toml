@@ -1169,7 +1169,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "197648dcb3426172a59de49f631f5dfdd8e61c21dbc22ce64a24a17754cfced4"
+sha256 = "fa9ec09859b7fd3f58ad29213ed5af63f233d0a05185b920a92c860635c385bd"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1212,6 +1212,8 @@ cases = [
     "sync-links-a-pull-request-as-soon-as-it-opens",
     "sync-leaves-a-task-sync-finished-on-its-merge",
     "sync-finishes-a-task-whose-merge-sync-noted",
+    "sync-tells-its-user-what-a-block-needs-and-unblocks-it-once-done",
+    "sync-leaves-a-block-on-its-user-while-they-are-away",
 ]
 
 [[instruction]]
@@ -1673,7 +1675,7 @@ id = "sync-tool-block_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#block_task"
 owner = "ag-sync"
-sha256 = "08d2ace38d4f19b1f98517bfeacf93cf1540ee34b9f731effe4f49db57b99cff"
+sha256 = "5e440efe96f8a8f7b699aa6e81505a68020456c8f9f21bc622f11e1b1e2780e7"
 cases = [
     "sync-blocks-a-task-that-waits-for-a-person",
     "sync-blocks-a-task-on-the-member-who-must-review-it-with-a-check-date",
@@ -1688,6 +1690,7 @@ owner = "ag-sync"
 sha256 = "5fe7a063c0d43c9584e7ea4ccd3e0a50511891a2bcaa63b3b8d6ce1132ea2d73"
 cases = [
     "sync-unblocks-a-task-when-it-clears",
+    "sync-tells-its-user-what-a-block-needs-and-unblocks-it-once-done",
 ]
 
 [[instruction]]
@@ -1745,7 +1748,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "5ee9a21168892013ebbc5756c425cb481a8a0773e217d19bfefab186652fc8b4"
+sha256 = "771ca351d334d133db1f72e970ae7098422ca2c37f64d33696abf1cc59033cf7"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1792,6 +1795,8 @@ cases = [
     "sync-links-a-pull-request-as-soon-as-it-opens",
     "sync-leaves-a-task-sync-finished-on-its-merge",
     "sync-finishes-a-task-whose-merge-sync-noted",
+    "sync-tells-its-user-what-a-block-needs-and-unblocks-it-once-done",
+    "sync-leaves-a-block-on-its-user-while-they-are-away",
 ]
 
 [[instruction]]

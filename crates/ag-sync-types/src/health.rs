@@ -14,6 +14,7 @@ use crate::limit::{
     HEALTH_DRIFT_ACT, HEALTH_DRIFT_WATCH, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS,
     HEALTH_QUESTION_WATCH_MS, HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
 };
+use crate::model::Blocked;
 
 /// How a board or one of its signals reads, from best to worst.
 #[derive(
@@ -58,7 +59,7 @@ impl HealthLevel {
 pub enum Signal {
     /// A claim quiet for longer than the stale threshold.
     StaleClaims,
-    /// A task blocked for long.
+    /// A block nobody has looked at for long.
     Block,
     /// A person's question left unanswered for long.
     Question,
@@ -83,7 +84,8 @@ pub struct Observed<'a> {
     /// Whether the longest chain passes an open checkpoint, so it takes at
     /// least `longest_chain` tasks.
     pub chain_passes_checkpoint: bool,
-    /// When each blocked open task was first blocked.
+    /// When each block of an open task began to age, as [`block_ages_from_ms`]
+    /// says; a block that is not due for a check yet is left out.
     pub blocked_since_ms: &'a [u64],
     /// How many open tasks are in the longest chain of open work.
     pub longest_chain: u64,
@@ -113,8 +115,9 @@ pub struct BoardHealth {
     /// How many open tasks the longest chain of open work holds.
     #[serde(default)]
     pub longest_chain: u64,
-    /// How long the longest-blocked open task has been blocked, in
-    /// milliseconds; left out when none is blocked.
+    /// The age of the oldest block, in milliseconds: since its check date, or
+    /// since the task was first blocked when it has none. Left out when no
+    /// open task is blocked without a check date still ahead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oldest_block_age_ms: Option<u64>,
     /// How long the oldest unanswered question has waited, in milliseconds;
@@ -171,6 +174,15 @@ impl BoardHealth {
         .filter(|(_, level)| *level > HealthLevel::Ok)
         .collect()
     }
+}
+
+/// Returns when `blocked` began to age at `now_ms`: at its `check_at` once that
+/// passed, or when the task was first blocked when it has none. A block whose
+/// `check_at` is still ahead was put off on purpose and does not age.
+pub fn block_ages_from_ms(blocked: &Blocked, now_ms: u64) -> Option<u64> {
+    let ages_from_ms = blocked.check_at_ms.unwrap_or(blocked.since_ms);
+
+    (blocked.check_at_ms.is_none() || ages_from_ms <= now_ms).then_some(ages_from_ms)
 }
 
 /// Returns how the board `observed` reads at `now_ms`, in Unix epoch

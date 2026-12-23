@@ -58,6 +58,8 @@ pub(crate) mod milestone_test;
 pub(crate) mod notice_test;
 #[path = "contract_test/ownership_test.rs"]
 pub(crate) mod ownership_test;
+#[path = "contract_test/person_wait_test.rs"]
+pub(crate) mod person_wait_test;
 #[path = "contract_test/project_test.rs"]
 pub(crate) mod project_test;
 #[path = "contract_test/pull_request_test.rs"]
@@ -181,6 +183,8 @@ macro_rules! scenarios {
             block_test::one_member_blocks_five_open_tasks_on_another_and_any_number_on_itself,
             block_test::a_wait_on_an_account_that_is_no_member_is_refused_and_changes_nothing,
             block_test::members_are_known_by_the_logins_of_the_roster_their_tokens_and_their_tasks,
+            person_wait_test::the_waits_of_an_account_are_those_on_it_and_those_it_set_for_others,
+            person_wait_test::a_block_put_off_ages_only_from_its_check_date_in_the_board_health,
             claim_test::a_fresh_claim_holds_the_task_and_replaces_nothing,
             claim_test::another_claim_is_refused_until_a_stale_takeover_with_a_decision,
             claim_test::a_revoked_takeover_decision_refuses_another_accounts_stale_claim,

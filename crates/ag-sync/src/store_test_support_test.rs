@@ -40,7 +40,7 @@ use crate::domain::search::SearchQuery;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Cancellation, Finish, KindChange, Staleness, TaskEntry};
 use crate::domain::token::{AuthenticatedToken, NewToken, Token};
-use crate::domain::wait::{NextWait, SentWait};
+use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, Position};
@@ -869,6 +869,15 @@ impl Store for FailingStore {
         _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn account_waits(
+        &self,
+        _project: &ProjectAccess,
+        _login: &str,
+        _limit: usize,
+    ) -> Result<AccountWaits, SyncError> {
         Err(unavailable())
     }
 

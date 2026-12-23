@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use ag_sync_types::health::{BoardHealth, MilestoneActivity, Observed, board_health};
+use ag_sync_types::health::{
+    BoardHealth, MilestoneActivity, Observed, block_ages_from_ms, board_health,
+};
 use ag_sync_types::model::{MilestoneStatus, TaskState};
 use ag_sync_types::owner_queue;
 
@@ -29,7 +31,7 @@ pub(crate) fn of(
     let blocked_since_ms: Vec<u64> = overview
         .open
         .iter()
-        .filter_map(|entry| entry.task.blocked.as_ref().map(|blocked| blocked.since_ms))
+        .filter_map(|entry| block_ages_from_ms(entry.task.blocked.as_ref()?, staleness.now_ms))
         .collect();
     let questions_since_ms: Vec<u64> = overview
         .open

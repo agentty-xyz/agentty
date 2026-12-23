@@ -90,10 +90,11 @@ one due `at_landing` its finish.
 By default a session asks only the user who created the task. `project_context` splits
 the open questions into "Waiting on you", the tasks the caller's account created, and
 "Waiting on others", which it leaves to their creators unless its user says otherwise. A
-session asks the questions of the project its work is in: one that works in another
-project than its address's default reads that project's context with `project=<key>` and
-leaves the default project's questions for a session that works there. `claim_task` and
-`get_task` show the recorded answer, and a session follows it.
+block that waits for the user to act is [no question](@/docs/sync/mcp.md#sync-mcp-waits)
+and takes no answer. A session asks the questions of the project its work is in: one
+that works in another project than its address's default reads that project's context
+with `project=<key>` and leaves the default project's questions for a session that works
+there. `claim_task` and `get_task` show the recorded answer, and a session follows it.
 
 The server has no web pages, so `record_input` is the one way to answer. It is refused
 for a closed task and for a task whose forecast is `none` or unset.

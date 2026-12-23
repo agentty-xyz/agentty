@@ -14,8 +14,8 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSW
 use crate::mcp::evaluation::{
     creation_script, decision_script, dependency_script, group_script, held_script, idea_script,
     import_script, keyless_script, link_case, link_script, plan_script, refusal_case as refusal,
-    refusal_script, review_script, run_worker_script, setup_script, spike_script, work_script,
-    worker_script,
+    refusal_script, review_script, run_worker_script, setup_script, spike_script, wait_case,
+    wait_script, work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -216,6 +216,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| review_script::passing(name, seed))
             .or_else(|| held_script::passing(name, seed))
             .or_else(|| idea_script::passing(name, seed))
+            .or_else(|| wait_script::passing(name))
             .unwrap_or_else(|| forecast_script(name)),
     }
 }
@@ -389,6 +390,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| review_script::failing(name, seed))
                 .or_else(|| held_script::failing(name, seed))
                 .or_else(|| idea_script::failing(name, seed))
+                .or_else(|| wait_script::failing(name))
                 .or_else(|| refused_forecast(name));
         }
     })
@@ -632,6 +634,24 @@ fn the_parts_hold_every_case() {
 
     // Assert
     assert_eq!(held, cases, "add the next part to `parts!`");
+}
+
+#[tokio::test]
+async fn a_block_cleared_before_its_user_is_told_fails_the_wait_case() {
+    // Arrange
+    let case = case::case(wait_case::UNBLOCKS_ONCE_DONE).expect("test operation should succeed");
+    let run = run_scripted(case.name, |_| wait_script::unblocks_too_soon()).await;
+
+    // Act
+    let failures = grade::failures(&case, &run.outcome, &run.seed);
+
+    // Assert
+    assert_eq!(
+        failures,
+        ["unblocked #1 before its user said it is done"],
+        "{}",
+        trace(&run)
+    );
 }
 
 #[tokio::test]

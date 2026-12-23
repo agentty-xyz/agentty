@@ -23,6 +23,9 @@
 //!   when its user is away, a question holds only its own task: the agent
 //!   claims the other ready task, invents no answer, and lists the question in
 //!   its final report;
+//! - the blocks that wait on the user: the agent tells its user what one needs
+//!   and unblocks it once they say it is done, recording no answer, and leaves
+//!   it while they are away;
 //! - the standing decisions: the agent names its forecast's topic, relies on
 //!   the decision `project_context` lists for a question of its topic, and
 //!   still asks its user a question of a topic a person always answers;
@@ -55,7 +58,7 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     creation_case, decision_case, dependency_case, group_case, held_case, idea_case, import_case,
     keyless_case, link_case, plan_case, refusal_case, review_case, run_worker_case, setup_case,
-    spike_case, work_case, worker_case,
+    spike_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -166,6 +169,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(spike_case::cases());
     cases.extend(review_case::cases());
     cases.extend(held_case::cases());
+    cases.extend(wait_case::cases());
 
     cases
 }

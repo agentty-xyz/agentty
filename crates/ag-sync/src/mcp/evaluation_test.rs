@@ -105,6 +105,12 @@ pub(crate) mod spike_case;
 mod spike_scene;
 #[path = "evaluation_test/spike_script_test.rs"]
 pub(crate) mod spike_script;
+#[path = "evaluation_test/wait_case_test.rs"]
+pub(crate) mod wait_case;
+#[path = "evaluation_test/wait_scene_test.rs"]
+mod wait_scene;
+#[path = "evaluation_test/wait_script_test.rs"]
+pub(crate) mod wait_script;
 #[path = "evaluation_test/work_case_test.rs"]
 pub(crate) mod work_case;
 #[path = "evaluation_test/work_script_test.rs"]

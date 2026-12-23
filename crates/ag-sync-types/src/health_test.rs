@@ -1,9 +1,12 @@
-use crate::health::{BoardHealth, HealthLevel, MilestoneActivity, Observed, Signal, board_health};
+use crate::health::{
+    BoardHealth, HealthLevel, MilestoneActivity, Observed, Signal, block_ages_from_ms, board_health,
+};
 use crate::limit::{
     HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
     HEALTH_DRIFT_ACT, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS, HEALTH_QUESTION_WATCH_MS,
     HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
 };
+use crate::model::{Blocked, Wait};
 
 /// The test clock: far enough from the epoch for every age to subtract.
 const NOW: u64 = 100 * 24 * 60 * 60 * 1_000;
@@ -54,6 +57,24 @@ fn stale_claims_change_the_level_at_their_thresholds() {
             HealthLevel::Act
         ]
     );
+}
+
+#[test]
+fn a_block_ages_from_its_check_date_once_it_passed_or_from_its_start_without_one() {
+    // Arrange
+    let blocked = |check_at_ms| Blocked {
+        check_at_ms,
+        reason: "the vendor".to_owned(),
+        since_ms: 5,
+        waits_on: Wait::Outside,
+    };
+
+    // Act
+    let ages_from = [None, Some(NOW - 1), Some(NOW), Some(NOW + 1)]
+        .map(|check_at_ms| block_ages_from_ms(&blocked(check_at_ms), NOW));
+
+    // Assert
+    assert_eq!(ages_from, [Some(5), Some(NOW - 1), Some(NOW), None]);
 }
 
 #[test]
