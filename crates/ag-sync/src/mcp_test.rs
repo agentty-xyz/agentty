@@ -2141,6 +2141,8 @@ mod claim_release;
 mod closing;
 #[path = "mcp/creation_test.rs"]
 mod creation;
+#[path = "mcp/empty_milestone_test.rs"]
+mod empty_milestone;
 #[path = "mcp/held_test.rs"]
 mod held;
 #[path = "mcp/ideas_test.rs"]

@@ -32,6 +32,8 @@ pub(crate) mod dependency_test;
 pub(crate) mod edit_test;
 #[path = "contract_test/embedding_test.rs"]
 pub(crate) mod embedding_test;
+#[path = "contract_test/empty_milestone_test.rs"]
+pub(crate) mod empty_milestone_test;
 #[path = "contract_test/follow_up_test.rs"]
 pub(crate) mod follow_up_test;
 #[path = "contract_test/funnel_test.rs"]
@@ -231,6 +233,14 @@ macro_rules! scenarios {
             embedding_test::a_task_whose_title_is_the_query_ranks_first_though_a_brief_quotes_it,
             embedding_test::the_open_tasks_with_a_vector_of_a_model_are_listed_in_their_own_project,
             embedding_test::tasks_without_a_vector_still_appear_by_their_words_and_a_changed_text_loses_its_meaning,
+            empty_milestone_test::a_milestone_whose_last_open_task_moved_out_gets_one_check_after_the_quiet_hours,
+            empty_milestone_test::a_milestone_that_misses_no_check_is_listed_with_its_reason_and_gets_none,
+            empty_milestone_test::the_home_of_an_enabled_schedule_is_listed_and_checked_only_once_it_is_disabled,
+            empty_milestone_test::a_change_of_the_milestone_or_its_tasks_puts_the_check_off,
+            empty_milestone_test::a_home_that_a_schedule_leaves_keeps_the_quiet_hours_it_had,
+            empty_milestone_test::a_canceled_check_that_moves_away_no_longer_stands_for_its_milestone,
+            empty_milestone_test::simultaneous_sweeps_file_one_check,
+            empty_milestone_test::the_next_checks_are_listed_across_projects_earliest_first,
             follow_up_test::a_follow_up_names_a_done_or_canceled_task_and_may_be_followed_up,
             follow_up_test::a_task_answers_its_first_follow_ups_and_how_many_more,
             kind_test::a_bug_names_where_it_was_found_and_its_kind_is_corrected_while_open,

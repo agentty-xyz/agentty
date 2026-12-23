@@ -471,6 +471,13 @@ pub const STALE_CLAIM_REMINDER_HOURS: u64 = 24;
 /// [`STALE_CLAIM_REMINDER_HOURS`], in milliseconds.
 pub const STALE_CLAIM_REMINDER_MS: u64 = STALE_CLAIM_REMINDER_HOURS * 60 * 60 * 1_000;
 
+/// Hours an open milestone with criteria and no open task stays quiet before
+/// Sync files the closing check it misses.
+pub const CLOSING_CHECK_QUIET_HOURS: u64 = 24;
+
+/// [`CLOSING_CHECK_QUIET_HOURS`], in milliseconds.
+pub const CLOSING_CHECK_QUIET_MS: u64 = CLOSING_CHECK_QUIET_HOURS * 60 * 60 * 1_000;
+
 /// Hours a claim stays stale before Sync warns, with a note on its task, that
 /// it will release the claim.
 pub const CLAIM_WARNING_HOURS: u64 = 24;

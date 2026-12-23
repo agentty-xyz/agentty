@@ -1740,7 +1740,9 @@ fn work_tools() -> Vec<Tool> {
              standing decision is answered by it. Call it before you change code. Its \"Yours to \
              resume\" lists your own account's stale claims: take each over with claim_task and \
              takeover=true; another account's needs a `takeover` decision. Its \"Ready to take\" \
-             lists the tasks to claim, in milestone order: take the top one first.",
+             lists the tasks to claim, in milestone order: take the top one first. Its \
+             \"Milestones with no open task\" says why each is still open and what settles it: \
+             your user decides, so never close one unasked.",
             schema_for_empty_input(),
         ),
         reading(

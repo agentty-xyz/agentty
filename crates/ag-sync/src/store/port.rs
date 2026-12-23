@@ -25,6 +25,7 @@ use crate::domain::activity::{self, TaskTimes};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::{Cost, DependencyChange};
+use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
 use crate::domain::guard;
@@ -2420,6 +2421,45 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
     ) -> Result<BTreeMap<u64, u64>, SyncError>;
+
+    /// Returns the open milestones of the project that have no open task,
+    /// without the homes of enabled review schedules, as [`EmptyMilestone`]
+    /// describes each, by position, then by number.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn empty_milestones(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<EmptyMilestone>, SyncError>;
+
+    /// Returns at most `limit` milestones of every project that miss their
+    /// closing check, with when Sync files it, whether that time came or not,
+    /// as [`crate::domain::empty_milestone::earliest_checks`] orders them.
+    /// Like [`Store::next_waits`], it is the wait worker's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn next_closing_checks(&self, limit: usize) -> Result<Vec<NextCheck>, SyncError>;
+
+    /// Files the closing check that `milestone` of the project misses, under
+    /// the project's lock, when [`EmptyMilestone::check_at_ms`] came by
+    /// `now_ms`, and returns its number: `None` changes nothing, for a
+    /// milestone that changed, closed, or got its check first. The check is
+    /// the task [`crate::domain::closing_check::new_task`] describes, created
+    /// as the project's owner. It never closes the milestone.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn file_closing_check(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        now_ms: u64,
+    ) -> Result<Option<u64>, SyncError>;
 
     /// Records the wait notice `key` of the project as pending, inserted and
     /// due at `now_ms`, and returns whether it did: `false` changes nothing,

@@ -635,12 +635,7 @@ impl Ledger {
 
                 None
             }
-            Settlement::FileCheck => {
-                let owner = self.holder_or_owner(None, owner).await?;
-                let task = closing_check::new_task(&found, owner, at_ms);
-
-                Some(self.insert_task(&task).await?)
-            }
+            Settlement::FileCheck => Some(self.file_check(&found, owner, at_ms).await?),
             Settlement::LeaveOpen => None,
         };
 
@@ -648,6 +643,44 @@ impl Ledger {
             check,
             milestone: self.milestone(milestone).await?,
         }))
+    }
+
+    /// Files the closing check of `milestone` as the project's owner, `owner`,
+    /// at `at_ms` and returns its number.
+    async fn file_check(
+        &mut self,
+        milestone: &Milestone,
+        owner: u64,
+        at_ms: u64,
+    ) -> Result<u64, SyncError> {
+        let owner = self.holder_or_owner(None, owner).await?;
+        let task = closing_check::new_task(milestone, owner, at_ms);
+
+        self.insert_task(&task).await
+    }
+
+    /// Files the closing check that milestone `number` misses, as the project's
+    /// owner, `owner`, when [`EmptyMilestone::check_at_ms`] came by `now_ms`,
+    /// and returns its number.
+    pub(crate) async fn file_missing_check(
+        &mut self,
+        number: u64,
+        owner: u64,
+        now_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        let due = record::empty_milestones(&mut self.transaction, Some(self.project))
+            .await?
+            .into_iter()
+            .map(|(_, empty)| empty)
+            .filter(|empty| empty.number == number)
+            .filter_map(|empty| empty.check_at_ms())
+            .any(|at_ms| at_ms <= now_ms);
+        if !due {
+            return Ok(None);
+        }
+        let milestone = self.milestone(number).await?;
+
+        Ok(Some(self.file_check(&milestone, owner, now_ms).await?))
     }
 
     /// Closes milestone `number` as `closure` says at `at_ms`, appending its

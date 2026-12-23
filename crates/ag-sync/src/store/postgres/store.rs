@@ -35,6 +35,7 @@ use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
 };
 use crate::domain::dependency::{self, DependencyChange};
+use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::Subject;
 use crate::domain::funnel::Window;
 use crate::domain::idea::{IdeaId, Recovery};
@@ -3321,6 +3322,39 @@ impl Store for PostgresStore {
             .into_iter()
             .map(|(task, at_ms)| (task.cast_unsigned(), at_ms.cast_unsigned()))
             .collect())
+    }
+
+    async fn empty_milestones(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<EmptyMilestone>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let empty = record::empty_milestones(&mut read, Some(stored.id)).await?;
+
+        Ok(empty.into_iter().map(|(_, milestone)| milestone).collect())
+    }
+
+    async fn next_closing_checks(&self, limit: usize) -> Result<Vec<NextCheck>, SyncError> {
+        let mut read = self.read().await?;
+        let empty = record::empty_milestones(&mut read, None).await?;
+
+        Ok(empty_milestone::earliest_checks(empty, limit))
+    }
+
+    async fn file_closing_check(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        now_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let filed = ledger
+            .file_missing_check(milestone, project.project.owner, now_ms)
+            .await?;
+        ledger.commit().await?;
+
+        Ok(filed)
     }
 
     async fn insert_wait_notice(

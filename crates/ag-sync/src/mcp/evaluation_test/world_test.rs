@@ -162,6 +162,9 @@ pub(crate) enum Scene {
     Held(Held),
     /// A closing check the agent's session holds, and what it found.
     Closing(Closing),
+    /// A milestone whose done task landed and whose open one moved to the next
+    /// milestone; the person asks to settle it.
+    Emptied,
     /// A claim that Sync warned of, on a server that releases claims, and
     /// whose it is.
     Release(Release),
@@ -885,6 +888,7 @@ impl World {
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Creation(creation) => self.seed_creation(creation).await?,
             Scene::Idea(ideas) => self.seed_idea(ideas).await?,
+            Scene::Emptied => self.seed_emptied().await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
             Scene::Unfinished => self.seed_unfinished().await?,

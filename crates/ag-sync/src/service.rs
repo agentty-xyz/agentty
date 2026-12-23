@@ -54,6 +54,7 @@ use crate::domain::claim::{
     self, ClaimRelease, ClaimRequest, HeldChange, Note, OtherClaims, QuietClaim,
 };
 use crate::domain::dependency::{Cost, DependencyChange};
+use crate::domain::empty_milestone::Why;
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::{self, LinkChange};
@@ -110,6 +111,9 @@ pub const USAGE_SOURCES_SHOWN: usize = 10;
 /// An identifier that no GitHub account has: the reporter of a report that is
 /// not there, so that the store still decides who may ask for its removal.
 const NO_ACCOUNT: u64 = 0;
+
+/// Milestones with no open task a project's context answers.
+pub const CONTEXT_EMPTY_MILESTONES: usize = 10;
 
 /// Open milestones a project's context answers.
 pub const CONTEXT_MILESTONES: usize = 50;
@@ -239,6 +243,10 @@ pub struct Context {
     /// The project's standing decisions, ordered by topic, which a session
     /// reads to know which questions are answered.
     pub decisions: Vec<model::StandingDecision>,
+    /// The open milestones that have no open task and are the home of no
+    /// enabled review schedule, by position, at most
+    /// [`CONTEXT_EMPTY_MILESTONES`].
+    pub empty_milestones: Vec<EmptyMilestoneRow>,
     /// How the board reads, derived by Sync alone from the state this
     /// context holds.
     pub health: BoardHealth,
@@ -274,6 +282,8 @@ pub struct Context {
     /// The milestones that depend on each milestone, by number, for those
     /// that any depends on.
     pub needed_by: BTreeMap<u64, Vec<u64>>,
+    /// Milestones with no open task that `empty_milestones` leaves out.
+    pub more_empty_milestones: usize,
     /// Tasks past the planning horizon that `past_horizon` leaves out.
     pub more_past_horizon: usize,
     /// Checkpoints ready to plan that `ready_to_plan` leaves out.
@@ -325,6 +335,20 @@ pub struct Context {
     pub waits_on_others: WaitRows,
     /// The blocks that wait on the asking account, whoever set them.
     pub waits_on_own: WaitRows,
+}
+
+/// An open milestone with no open task, as a project's context lists it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EmptyMilestoneRow {
+    /// The login of the account that created it, when closing it is up to that
+    /// account or the project's owner and the asking account is neither.
+    pub decided_by: Option<String>,
+    /// Its number.
+    pub number: u64,
+    /// Its title, cleaned.
+    pub title: String,
+    /// Why it is open.
+    pub why: Why,
 }
 
 /// An answer with the time Sync took before it read what it holds.
@@ -3161,6 +3185,8 @@ impl SyncService {
             .member_waits(project, login, &overview, staleness)
             .await?;
         let schedules = self.store.review_schedules(project).await?;
+        let (empty_milestones, more_empty_milestones) =
+            self.empty_milestones(project, login).await?;
 
         Ok(Context {
             board: Board {
@@ -3176,9 +3202,11 @@ impl SyncService {
             },
             blocked,
             decisions: self.store.decisions(project).await?,
+            empty_milestones,
             health: health::of(&overview, staleness, &parallel, &schedules),
             milestone_statuses: milestone_statuses(&overview),
             more_blocked,
+            more_empty_milestones,
             more_in_progress,
             more_milestones,
             more_resume,
@@ -3208,6 +3236,32 @@ impl SyncService {
             waits_on_others,
             waits_on_own,
         })
+    }
+
+    /// Returns the open milestones of `project` that have no open task as the
+    /// account `login` reads them, at most [`CONTEXT_EMPTY_MILESTONES`], and
+    /// how many more there are.
+    async fn empty_milestones(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+    ) -> Result<(Vec<EmptyMilestoneRow>, usize), SyncError> {
+        let owner = project.member == project.project.owner;
+        let empty = self.store.empty_milestones(project).await?;
+        let more = empty.len().saturating_sub(CONTEXT_EMPTY_MILESTONES);
+        let rows = empty
+            .into_iter()
+            .take(CONTEXT_EMPTY_MILESTONES)
+            .map(|milestone| EmptyMilestoneRow {
+                decided_by: (!owner && !milestone.created_by.eq_ignore_ascii_case(login))
+                    .then(|| ag_sync_types::text::line(&milestone.created_by)),
+                number: milestone.number,
+                title: ag_sync_types::text::line(&milestone.title),
+                why: milestone.why(),
+            })
+            .collect();
+
+        Ok((rows, more))
     }
 
     /// Returns the blocks of `project`'s `overview` that wait on the asking

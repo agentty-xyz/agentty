@@ -30,6 +30,7 @@ use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::claim::{HeldChange, OtherClaims};
 use crate::domain::dependency::Cost;
+use crate::domain::empty_milestone::Why;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Gated, Refusal};
 use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
@@ -268,6 +269,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     owner_queue_group(&mut text, context, login, Side::Own);
     standing_decisions(&mut text, context);
     milestones(&mut text, context);
+    empty_milestones(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Others);
     group(&mut text, "Blocked", &context.blocked, context.more_blocked);
     group_with(
@@ -3369,6 +3371,70 @@ fn milestones(text: &mut String, context: &Context) {
     }
     if left_out > 0 {
         let _ = writeln!(text, "...and {left_out} more; read one with get_milestone.");
+    }
+}
+
+/// Appends the open milestones that have no open task, each with why it is
+/// open and the calls that settle it, when there is one.
+fn empty_milestones(text: &mut String, context: &Context) {
+    let (rows, left_out) = (&context.empty_milestones, context.more_empty_milestones);
+    if rows.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\nMilestones with no open task ({}); call close_milestone for none before your user \
+         decides:\n",
+        rows.len() + left_out
+    );
+    for row in rows {
+        let _ = write!(
+            text,
+            "M{} {}\n{INDENT}{}",
+            row.number,
+            row.title,
+            why_text(row.why)
+        );
+        if let Some(creator) = &row.decided_by {
+            let _ = write!(
+                text,
+                " {creator} created it, so its close is up to {creator} or the project's owner."
+            );
+        }
+        text.push('\n');
+    }
+    if left_out > 0 {
+        let _ = writeln!(text, "...and {left_out} more; read one with get_milestone.");
+    }
+}
+
+/// Returns why a milestone is open with no open task, with the calls that
+/// settle it.
+fn why_text(why: Why) -> String {
+    match why {
+        Why::NoTask => "It has no task: file its first with create_task, or cancel it with \
+                        close_milestone."
+            .to_owned(),
+        Why::Reopened => "It was reopened, and no task under it closed since: file the follow-up \
+                          with create_task, or close it with close_milestone."
+            .to_owned(),
+        Why::CheckEnded(check) => format!(
+            "Its closing check #{check} was canceled or did not confirm its criteria: compare its \
+             goal and criteria with what landed (get_milestone), ask your user, then \
+             close_milestone, or create_task for what is missing."
+        ),
+        Why::AllCanceled => "All of its tasks were canceled: cancel it with close_milestone, or \
+                             file what is still wanted with create_task."
+            .to_owned(),
+        Why::NoCriteria => "It has no criteria to check: compare its goal with what landed \
+                            (get_milestone), ask your user, then close_milestone, or create_task \
+                            for what is missing."
+            .to_owned(),
+        Why::CheckMissing { due_at_ms } => format!(
+            "It has criteria and done work, but no closing check since: Sync files one after {} \
+             unless it changes first. Leave it, or create_task for what is missing.",
+            rfc3339(due_at_ms)
+        ),
     }
 }
 

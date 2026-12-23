@@ -303,4 +303,6 @@ closes, because the next review is filed under it, and Sync files no
 [closing check](@/docs/sync/model.md#sync-model-closing-checks) there. Disabling or
 removing the schedule makes Sync settle the milestone by itself again, as
 [Projects, Milestones, and Tasks](@/docs/sync/model.md#sync-model-milestones) describes,
-the next time one of its tasks closes. `close_milestone` still closes it by hand.
+the next time one of its tasks closes, or as one
+[without an open task](@/docs/sync/model.md#sync-model-empty-milestones) when none is
+open. `close_milestone` still closes it by hand.

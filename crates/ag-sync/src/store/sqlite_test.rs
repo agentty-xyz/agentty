@@ -29,11 +29,11 @@ use crate::store::contract::support_test::{
 use crate::store::contract::{
     acceptance_test, block_test, call_test, checkpoint_test, claim_release_test, claim_test,
     claim_worker_test, closing_check_test, closure_test, concurrency_test, decision_answer_test,
-    decision_test, dependency_test, edit_test, embedding_test, follow_up_test, funnel_test,
-    human_input_test, idea_decision_test, idea_planning_test, idea_test, invitation_test,
-    joinable_scenarios, kind_test, leave_test, link_test, member_test, milestone_dependency_test,
-    milestone_test, notice_test, noticed_scenarios, other_claims_test, ownership_test,
-    person_wait_test, project_test, pull_request_test, quota_test, repository_test,
+    decision_test, dependency_test, edit_test, embedding_test, empty_milestone_test,
+    follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
+    idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
+    milestone_dependency_test, milestone_test, notice_test, noticed_scenarios, other_claims_test,
+    ownership_test, person_wait_test, project_test, pull_request_test, quota_test, repository_test,
     review_due_test, review_record_test, review_schedule_test, roadmap_test, roster_test,
     scenarios, settle_test, spike_test, stale_notice_test, status_test, task_test, token_test,
     unfinished_test, usage_test, wait_test, work_test, work_time_test, worker_test,
@@ -224,6 +224,18 @@ async fn a_quota_reads_the_projects_owned_and_those_created_that_day_alone() -> 
     assert_eq!(keys, ["both", "first", "last", "owned"]);
 
     Ok(())
+}
+
+#[tokio::test]
+async fn sweeps_of_two_stores_on_one_file_file_one_check() -> TestResult {
+    // Arrange: a store of its own for each process.
+    let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
+    let path = directory.path().join("sync.db");
+    let first = SqliteStore::open(&path).await?;
+    let second = SqliteStore::open(&path).await?;
+
+    // Act and Assert
+    empty_milestone_test::sweeps_file_one_check([&first, &second]).await
 }
 
 #[tokio::test]

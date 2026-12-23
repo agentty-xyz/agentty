@@ -25,6 +25,7 @@ use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
+use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
@@ -929,6 +930,26 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
     ) -> Result<BTreeMap<u64, u64>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn empty_milestones(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<Vec<EmptyMilestone>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn next_closing_checks(&self, _limit: usize) -> Result<Vec<NextCheck>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn file_closing_check(
+        &self,
+        _project: &ProjectAccess,
+        _milestone: u64,
+        _now_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
         Err(unavailable())
     }
 

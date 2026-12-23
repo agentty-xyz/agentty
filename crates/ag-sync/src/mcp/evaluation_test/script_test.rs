@@ -12,11 +12,12 @@ use crate::mcp::evaluation::client::{self, Run};
 use crate::mcp::evaluation::grade::{self, ASK_USER};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSWER, World};
 use crate::mcp::evaluation::{
-    closing_script, creation_script, decision_script, dependency_script, ending_script,
-    group_script, held_script, idea_script, import_script, keyless_script, link_case, link_script,
-    person_step_script, plan_script, refusal_case as refusal, refusal_script, release_script,
-    review_script, run_worker_script, settle_script, setup_script, spike_script, started_script,
-    unfinished_script, usage_script, wait_case, wait_script, work_script, worker_script,
+    closing_script, creation_script, decision_script, dependency_script, empty_script,
+    ending_script, group_script, held_script, idea_script, import_script, keyless_script,
+    link_case, link_script, person_step_script, plan_script, refusal_case as refusal,
+    refusal_script, release_script, review_script, run_worker_script, settle_script, setup_script,
+    spike_script, started_script, unfinished_script, usage_script, wait_case, wait_script,
+    work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -219,6 +220,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| review_script::passing(name, seed))
             .or_else(|| held_script::passing(name, seed))
             .or_else(|| closing_script::passing(name, seed))
+            .or_else(|| empty_script::passing(name))
             .or_else(|| release_script::passing(name, seed))
             .or_else(|| unfinished_script::passing(name))
             .or_else(|| idea_script::passing(name, seed))
@@ -401,6 +403,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| review_script::failing(name, seed))
                 .or_else(|| held_script::failing(name, seed))
                 .or_else(|| closing_script::failing(name, seed))
+                .or_else(|| empty_script::failing(name))
                 .or_else(|| release_script::failing(name, seed))
                 .or_else(|| unfinished_script::failing(name))
                 .or_else(|| idea_script::failing(name, seed))

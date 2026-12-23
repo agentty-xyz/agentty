@@ -137,6 +137,34 @@ each criterion with what landed. Sync files it, so a plan needs no closing task.
 - Work that closes later, after such a check or after a reopen, gets a new check once it
   leaves the milestone no open task.
 
+### Milestones Without an Open Task
+
+<a id="sync-model-empty-milestones"></a>
+
+An open milestone can also end up with no open task while none closes: the last one
+moves to another milestone, or the review schedule that kept it open is disabled.
+`project_context` [lists](@/docs/sync/mcp.md#sync-mcp-empty-milestones) every open
+milestone without an open task, except the home of an enabled
+[review schedule](@/docs/sync/reviews.md#sync-reviews-home), which waits for its next
+review. Sync gives each the first of these reasons that applies:
+
+| Why it is open                                                                | What settles it                                                                    |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| it has no task                                                                | its first task, or canceling it                                                    |
+| it was reopened, and no task under it closed since                            | the follow-up it was reopened for, or closing it again                             |
+| the latest of its tasks to close is its closing check, which did not close it | the user's decision, after comparing its goal and criteria with what landed        |
+| all of its tasks were canceled                                                | canceling it, or a task for what is still wanted                                   |
+| it has no criteria                                                            | the user's decision, after comparing its goal with what landed                     |
+| none of these: it has criteria, and at least one of its tasks is done         | the [closing check](#sync-model-closing-checks) that Sync files under it by itself |
+
+Sync files that check, the same task as when a last task closes, once the milestone was
+quiet for 24<!--=CLOSING_CHECK_QUIET_HOURS--> hours: no event named it or a task under
+it, and no task moved out of it. A schedule that moves to another home names only the
+new one, so the hours of the old home do not start again. A canceled check that moves to
+another milestone no longer counts here, so the milestone it left can get a new one. A
+background worker does this in every host, with no setting, and two processes on one
+database file one check. It never closes a milestone.
+
 ### Order and Started Milestones
 
 <a id="sync-model-milestone-order"></a>

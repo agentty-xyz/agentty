@@ -30,6 +30,7 @@ use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::dependency::DependencyChange;
+use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
@@ -1420,6 +1421,36 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             claim_warnings(project)
+        )
+    }
+
+    async fn empty_milestones(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<EmptyMilestone>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            empty_milestones(project)
+        )
+    }
+
+    async fn next_closing_checks(&self, limit: usize) -> Result<Vec<NextCheck>, SyncError> {
+        delegate!(self, Scope::all(), Mode::Read, next_closing_checks(limit))
+    }
+
+    async fn file_closing_check(
+        &self,
+        project: &ProjectAccess,
+        milestone: u64,
+        now_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            file_closing_check(project, milestone, now_ms)
         )
     }
 

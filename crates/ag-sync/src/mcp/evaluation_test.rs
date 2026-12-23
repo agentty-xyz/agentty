@@ -35,6 +35,12 @@ pub(crate) mod decision_script;
 pub(crate) mod dependency_case;
 #[path = "evaluation_test/dependency_script_test.rs"]
 pub(crate) mod dependency_script;
+#[path = "evaluation_test/empty_case_test.rs"]
+pub(crate) mod empty_case;
+#[path = "evaluation_test/empty_scene_test.rs"]
+mod empty_scene;
+#[path = "evaluation_test/empty_script_test.rs"]
+pub(crate) mod empty_script;
 #[path = "evaluation_test/ending_case_test.rs"]
 pub(crate) mod ending_case;
 #[path = "evaluation_test/ending_script_test.rs"]
