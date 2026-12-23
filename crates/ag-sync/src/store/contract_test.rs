@@ -60,6 +60,8 @@ pub(crate) mod milestone_dependency_test;
 pub(crate) mod milestone_test;
 #[path = "contract_test/notice_test.rs"]
 pub(crate) mod notice_test;
+#[path = "contract_test/other_claims_test.rs"]
+pub(crate) mod other_claims_test;
 #[path = "contract_test/ownership_test.rs"]
 pub(crate) mod ownership_test;
 #[path = "contract_test/person_wait_test.rs"]
@@ -327,6 +329,8 @@ macro_rules! scenarios {
             settle_test::a_held_a_blocked_and_another_accounts_claim_never_refuse,
             settle_test::a_claim_counts_only_for_its_own_worker,
             settle_test::taking_over_another_accounts_claim_is_checked_and_a_start_of_work_is_not,
+            other_claims_test::the_other_claims_follow_the_label_of_the_task_just_handled,
+            other_claims_test::the_other_claims_name_their_holder_and_are_a_members_alone,
             claim_worker_test::a_claim_names_one_of_the_accounts_workers_and_refuses_any_other,
             claim_worker_test::one_worker_never_takes_over_another_workers_live_claim,
             claim_worker_test::an_accounts_worker_claims_are_its_live_claims_that_name_a_worker,

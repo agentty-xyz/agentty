@@ -17,8 +17,8 @@ use ag_sync_types::human_input::Forecast;
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
-    OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, REVIEW_REASON_MAX_CHARS,
-    SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
+    OTHER_CLAIMS_LISTED, OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES,
+    REVIEW_REASON_MAX_CHARS, SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
@@ -49,7 +49,9 @@ use crate::body::{
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::block_wait::{self, KnownLogin, Named};
-use crate::domain::claim::{self, ClaimRelease, ClaimRequest, HeldChange, Note, QuietClaim};
+use crate::domain::claim::{
+    self, ClaimRelease, ClaimRequest, HeldChange, Note, OtherClaims, QuietClaim,
+};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
@@ -4593,6 +4595,25 @@ impl SyncService {
             .await?;
 
         Ok(entry.to_summary(self.staleness()))
+    }
+
+    /// Returns the claims the asking account holds in the project beside task
+    /// `handled`, which it just claimed, finished, or released, at most
+    /// [`OTHER_CLAIMS_LISTED`] with how many more there are: those of the
+    /// session that handled it first, then the stale ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn other_claims(
+        &self,
+        project: &ProjectAccess,
+        handled: u64,
+    ) -> Result<OtherClaims, SyncError> {
+        self.store
+            .other_claims(project, handled, self.staleness(), OTHER_CLAIMS_LISTED)
+            .await
     }
 
     /// Returns at most `limit` of the project's events after `after`, and

@@ -111,18 +111,18 @@ loop a session follows, which the tool descriptions refine:
 1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
    with a note when stopping unfinished. Work that only waits days for a review keeps
    its claim, marked [held on purpose](@/docs/sync/model.md#sync-model-claims) with
-   `add_note`'s `held_until`.
+   `add_note`'s `held_until`. Before the session ends, it settles every claim it took:
+   finished, released with a note, its task blocked, or marked held. It leaves the
+   claims of other sessions alone.
 1. Ask the user a task's `human_input` question and record it with `record_input`, the
    same way. A task another account created is left to its creator unless the user says
    otherwise.
 1. File research that tests a hypothesis as a
-   [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work it
-   on a pushed `spike/<slug>` branch with no pull request, stopping at its time box.
-1. Take a [review](@/docs/sync/reviews.md#sync-reviews-work) like any task, end it in
-   its record, propose a change to the milestones instead of making it, ask for the
-   security review after a change adds a direct dependency or more than
-   20<!--=SECURITY_REVIEW_LOCKFILE_PACKAGES--> packages to a lockfile, and keep a
-   security finding out of public text.
+   [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work and
+   finish it as `create_task` and `finish_task` say.
+1. Take a [review](@/docs/sync/reviews.md#sync-reviews-work) like any task, finish it by
+   the end of its time box as `finish_task` says, and keep a security finding out of
+   public text.
 
 They also point the user to the `plan_goal` and `work_tasks` prompts. The instructions
 end with the keys of the projects the caller can reach.
@@ -176,13 +176,14 @@ only after the prerequisite has landed. Before each claim it measures the machin
 same rule as `report_worker`, and starts a subagent only while the machine has a free
 slot and fewer than `max_parallel` run. Each subagent notes its steps at least once an
 hour, links its branch and pull request, and finishes its task once the checks are
-green. It leaves the merge to you, unless the project's standing `merge` decision or the
-repository's guide allows it. When its subagents have ended, the session reads
-`project_context` again and goes on while a task under "Yours to resume" or "Ready to
-take" is held by no claim and waits on no other, or, when there is none, a task it can
-claim ahead; when there is still none, it stops and reports what ran, what finished,
-what waits on whom, and each unanswered question. Without subagents, the session works
-the tasks one at a time.
+green. It settles only the claims it was handed or took itself. It leaves the merge to
+you, unless the project's standing `merge` decision or the repository's guide allows it.
+When its subagents have ended, the session reads `project_context` again and goes on
+while a task under "Yours to resume" or "Ready to take" is held by no claim and waits on
+no other, or, when there is none, a task it can claim ahead; when there is still none,
+it settles every claim it took and reports what ran, what finished, what waits on whom,
+which claims stay held and why, and each unanswered question. Without subagents, the
+session works the tasks one at a time.
 
 ## Tools
 
@@ -251,7 +252,8 @@ progress", and `claim_task` takes them over only while the project keeps a `take
 [standing decision](@/docs/sync/human-input.md#sync-human-input-decisions). On a server
 that [releases abandoned claims](@/docs/sync/model.md#sync-model-claim-release), each
 stale row in both groups ends with the date before which its claim is not released, as
-in `(released not before 2026-12-24)`.
+in `(released not before 2026-12-24)`. A row of "In progress" that the calling account
+holds ends with `(your account's own)`.
 
 When the project has spikes, `project_context` lists the open ones under "Spikes", held
 or ready to take, each with its time box: the time left, how long ago it passed, or that
@@ -332,6 +334,23 @@ the rest. It is a reminder only: the agent keeps the task it claimed, the projec
 milestone order decides what comes next, and no call is refused because of open
 milestones. The answer has no such list when no milestone qualifies, nor on a later
 claim in the same milestone.
+
+<a id="sync-mcp-other-claims"></a>
+
+Sync never learns that a session ended, so the answers of `claim_task`, `finish_task`,
+and `release_task` end with the other claims of the caller's account in the project,
+under "Your account also holds":
+
+- Each row gives the task's number, state, and title, the session label, the worker if
+  any, and the last activity. A claim marked held shows its date, and a blocked task
+  says so.
+- The claims with the session label of the task just handled come first, then the stale
+  ones, then the rest, each group the longest quiet first. At most
+  5<!--=OTHER_CLAIMS_LISTED--> are listed, with how many more there are.
+- The answer asks the session to settle the ones it took before it ends. A claim with
+  another label may belong to a running session, so it is left alone unless the session
+  took it, the user says otherwise, or a refusal of new work names it.
+- An account that holds no other claim gets no such list, and `add_note` never shows it.
 
 A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
 [review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has

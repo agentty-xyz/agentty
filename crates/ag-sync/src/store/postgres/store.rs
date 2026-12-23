@@ -32,7 +32,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use crate::domain::account::Account;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
-    self, ClaimDecision, ClaimRequest, NextRelease, Note, QuietClaim, ReleaseStep,
+    self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
 };
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::event::Subject;
@@ -3125,6 +3125,35 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(changed.is_some())
+    }
+
+    async fn other_claims(
+        &self,
+        project: &ProjectAccess,
+        handled: u64,
+        staleness: Staleness,
+        limit: usize,
+    ) -> Result<OtherClaims, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let session: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT session FROM events WHERE project_id = $1 AND task_number = $2 AND kind = \
+             ANY($3) ORDER BY seq DESC LIMIT 1",
+        )
+        .bind(stored.id)
+        .bind(record::bound(handled))
+        .bind(claim::HANDLING_EVENTS.map(EventKind::as_str))
+        .fetch_optional(&mut *read)
+        .await?;
+        let held = record::held_by(&mut read, stored.id, project.member).await?;
+
+        Ok(OtherClaims::of(
+            &held,
+            project.member,
+            (handled, session.flatten().as_deref()),
+            staleness,
+            limit,
+        ))
     }
 
     async fn account_waits(

@@ -12,7 +12,7 @@ use rmcp::model::{CallToolResult, ErrorCode, Extensions, JsonObject};
 use serde_json::{Value, json};
 
 use super::render::INTERNAL_FAILURE;
-use super::{INSTRUCTIONS, McpCaller, SyncMcp, caller, prompt, tool};
+use super::{INSTRUCTIONS, McpCaller, On, SyncMcp, caller, prompt, tool};
 use crate::body::{InviteMember, RecordHumanInput, SetReviewSchedule, SetStandingDecision};
 use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
@@ -275,13 +275,11 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Read a task's recorded answer in get_task or claim_task before you start, and follow it",
         "plan_goal prompt",
         "work_tasks to work the ready tasks with one subagent each",
+        "Research that tests a hypothesis is a spike, never a checkpoint: file and work it as \
+         create_task says, and finish it as finish_task says.",
         "Sync files a task of kind review when a lens of the project's health is due: claim it \
-         like any other. It lands nothing: read what changed since the lens's last review, file \
-         each finding under an open milestone as work that follows the review up, propose a \
-         change to the milestones instead of making it, and finish it with review, what it found, \
-         by the end of its time box.",
-        "After a change adds a direct dependency or more than 20 packages to a lockfile, call \
-         request_review for the security lens.",
+         like any other. It lands nothing: read what changed since the lens's last review, and \
+         finish it by the end of its time box, as finish_task says.",
         "Keep a security finding in Sync, never in a public issue, pull request, or commit \
          message; report a vulnerability as the repository's SECURITY.md says, which may send a \
          published advisory of a dependency to the public tracker.",
@@ -316,7 +314,7 @@ fn every_text_that_says_when_to_ask_for_the_security_review_names_one_threshold(
         format!("a direct dependency or more than {SECURITY_REVIEW_LOCKFILE_PACKAGES} ");
 
     // Assert
-    for text in [INSTRUCTIONS, request, &work, &worker] {
+    for text in [request, &work, &worker] {
         assert!(text.contains(&threshold), "{threshold}: {text}");
     }
 }
@@ -2151,6 +2149,8 @@ mod ideas;
 mod inventory;
 #[path = "mcp/keyless_test.rs"]
 mod keyless;
+#[path = "mcp/other_claims_test.rs"]
+mod other_claims;
 #[path = "mcp/person_step_test.rs"]
 mod person_step;
 #[path = "mcp/projects_test.rs"]
@@ -3083,9 +3083,9 @@ async fn a_checkpoint_or_task_without_criteria_finishes_without_naming_any() -> 
     let read = fixture.ok("get_task", json!({ "number": 2 })).await?;
 
     // Assert
-    assert_eq!(
-        finished,
-        "Finished #1 Plan the launch. Its claim has ended."
+    assert!(
+        finished.starts_with("Finished #1 Plan the launch. Its claim has ended.\n\nYour account"),
+        "{finished}"
     );
     assert!(
         naming.0

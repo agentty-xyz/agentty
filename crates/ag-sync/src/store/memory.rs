@@ -34,7 +34,8 @@ use crate::domain::account::Account;
 use crate::domain::activity::TaskTimes;
 use crate::domain::block_wait::{self, KnownLogin};
 use crate::domain::claim::{
-    self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, QuietClaim, ReleaseStep,
+    self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
+    ReleaseStep,
 };
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::event::{Event, Subject};
@@ -2773,6 +2774,33 @@ impl Store for MemoryStore {
         Ok(change_in(&mut ledger.stale_notices, key, |notice| {
             notice.rescheduled(due_at_ms, now_ms)
         }))
+    }
+
+    async fn other_claims(
+        &self,
+        project: &ProjectAccess,
+        handled: u64,
+        staleness: Staleness,
+        limit: usize,
+    ) -> Result<OtherClaims, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        let session = ledger
+            .events
+            .iter()
+            .rev()
+            .find(|event| {
+                event.task == Some(handled) && claim::HANDLING_EVENTS.contains(&event.kind)
+            })
+            .and_then(|event| event.session.as_deref());
+
+        Ok(OtherClaims::of(
+            &ledger.held_entries(),
+            project.member,
+            (handled, session),
+            staleness,
+            limit,
+        ))
     }
 
     async fn account_waits(

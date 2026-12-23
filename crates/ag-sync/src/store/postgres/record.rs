@@ -875,6 +875,26 @@ pub(crate) async fn held_entries(
     rows.iter().map(entry_of).collect()
 }
 
+/// Returns the tasks [`held_entries`] returns that the account `github_id`
+/// holds.
+pub(crate) async fn held_by(
+    connection: &mut PgConnection,
+    project: i64,
+    github_id: u64,
+) -> Result<Vec<TaskEntry>, SyncError> {
+    let rows = sqlx::query(lines!(
+        " FROM claims c JOIN tasks t ON t.project_id = c.project_id AND t.number = c.task_number \
+         WHERE c.project_id = $1 AND c.github_id = $2 AND c.ended_at_ms IS NULL AND t.status = \
+         'open' ORDER BY t.number"
+    ))
+    .bind(project)
+    .bind(bound(github_id))
+    .fetch_all(connection)
+    .await?;
+
+    rows.iter().map(entry_of).collect()
+}
+
 /// Returns how many open tasks the project whose row is `project` has.
 pub(crate) async fn open_count(
     connection: &mut PgConnection,
