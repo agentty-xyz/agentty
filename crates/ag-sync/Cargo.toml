@@ -42,3 +42,4 @@ tempfile.workspace = true
 rmcp = { workspace = true, features = ["client", "reqwest", "transport-streamable-http-client-reqwest"] }
 tokio = { workspace = true, features = ["net", "test-util"] }
 tower.workspace = true
+tracing-subscriber.workspace = true

@@ -1869,5 +1869,7 @@ async fn the_task_tells_a_claim_that_turns_stale_without_any_write() -> TestResu
     Ok(())
 }
 
+#[path = "question_notices_failure_test.rs"]
+mod failure;
 #[path = "question_notices_release_test.rs"]
 mod release;

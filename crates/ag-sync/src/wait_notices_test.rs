@@ -665,3 +665,6 @@ async fn told(notifier: &RecordingNotifier, count: usize) -> bool {
 
     false
 }
+
+#[path = "wait_notices_failure_test.rs"]
+mod failure;
