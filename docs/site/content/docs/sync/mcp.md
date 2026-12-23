@@ -107,7 +107,9 @@ loop a session follows, which the tool descriptions refine:
    files, one claim per subagent or session, each in a checkout of its own.
 1. `add_note` each decision, finished step, and blocker.
 1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
-   with a note when stopping unfinished.
+   with a note when stopping unfinished. Work that only waits days for a review keeps
+   its claim, marked [held on purpose](@/docs/sync/model.md#sync-model-claims) with
+   `add_note`'s `held_until`.
 1. Ask the user a task's `human_input` question and record it with `record_input`, the
    same way. A task another account created is left to its creator unless the user says
    otherwise.
@@ -256,7 +258,7 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 | Tool           | Does                                                                                                                                                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it. |
-| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds.                                                                                                                                                          |
+| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark.                   |
 | `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).   |
 | `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                       |
 | `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                 |

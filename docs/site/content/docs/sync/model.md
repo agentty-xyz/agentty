@@ -145,13 +145,13 @@ and a task that follows up another names it with `follows_up`.
 A task is stored as `open`, `done`, or `canceled`. What a reader sees also depends on
 its claim:
 
-| State         | Meaning                                                        |
-| ------------- | -------------------------------------------------------------- |
-| `unclaimed`   | open, and no session holds it                                  |
-| `in_progress` | open, and a session holds it                                   |
-| `stale`       | open, held, and without activity for longer than the threshold |
-| `done`        | finished, with a summary and optionally a result URL           |
-| `canceled`    | abandoned on purpose, with the reason kept in the same summary |
+| State         | Meaning                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `unclaimed`   | open, and no session holds it                                                                                            |
+| `in_progress` | open, and a session holds it                                                                                             |
+| `stale`       | open, held, without activity for longer than the threshold, and not marked [held until a later date](#sync-model-claims) |
+| `done`        | finished, with a summary and optionally a result URL                                                                     |
+| `canceled`    | abandoned on purpose, with the reason kept in the same summary                                                           |
 
 A `done` or `canceled` task is final: nothing reopens, claims, or changes it, apart from
 its title and its milestone. When its work proves incomplete or wrong, a new task
@@ -392,11 +392,19 @@ A claim says one session holds one task.
   runs on a worker adds a note at least hourly, waits on CI included, so that its claim
   goes stale only when the work is abandoned.
 - A holder may mark its claim held on purpose until a date, such as a stack that waits
-  days for a review. Until then the claim does not read `stale`, takeover refuses it as
-  not stale, and board health leaves it out of its stale claims; once the date passes it
-  goes stale as usual. The date lies at most 30<!--=HELD_UNTIL_MAX_DAYS--> days ahead. A
-  held claim's time box still ends when it did. This is the shared rule for the mark; no
-  tool sets it.
+  days for a review, with a note that passes `held_until`. Until then the task reads
+  `in_progress (held until <date>)`, takeover refuses the claim as not stale, and board
+  health leaves it out of its stale claims; once the date passes, a claim that was quiet
+  for the stale threshold is stale at once. A date without a time is the start of that
+  day in UTC, so name the day after the one the work goes on.
+  - The date lies at most 30<!--=HELD_UNTIL_MAX_DAYS--> days ahead of the note that sets
+    it. A later note with another date moves the mark, under the same limit, so a wait
+    that goes on can be marked again.
+  - A later note without `held_until` keeps the mark, an empty one clears it, and a
+    claim that ends takes its mark with it.
+  - The note's event records each change of the mark, in a line after the note.
+  - A held claim's time box still ends when it did, and on a worker it still uses a
+    slot.
 - When a claim turns stale, Sync queues one notice for the account that holds it through
   the host's notifier, which a host without one never sends and which the host delivers
   with its own settings and retries. If the claim is still held and still stale

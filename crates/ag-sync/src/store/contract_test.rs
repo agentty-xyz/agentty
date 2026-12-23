@@ -189,6 +189,7 @@ macro_rules! scenarios {
             claim_test::the_holder_releases_with_its_claim_and_a_note,
             claim_test::an_administrator_releases_any_live_claim,
             claim_test::a_note_marks_its_claim_held_and_a_later_one_keeps_moves_or_clears_the_mark,
+            claim_test::a_held_claim_is_neither_stale_nor_taken_over_until_its_date_passes,
             claim_test::a_release_and_a_takeover_drop_the_time_a_claim_was_held_until,
             concurrency_test::simultaneous_creations_of_one_key_make_one_project,
             concurrency_test::simultaneous_claims_grant_exactly_one,

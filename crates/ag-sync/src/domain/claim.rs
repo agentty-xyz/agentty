@@ -1,10 +1,14 @@
 //! Claims: who may take a task, take one over, and act on it with a
 //! `claim_id`.
 
+use ag_sync_types::calendar;
 use ag_sync_types::human_input::When;
-use ag_sync_types::limit::SESSION_MAX_CHARS;
+use ag_sync_types::limit::{
+    HELD_UNTIL_MAX_DAYS, HELD_UNTIL_MAX_MS, NOTE_MAX_CHARS, SESSION_MAX_CHARS,
+};
 use ag_sync_types::model::{EventKind, TaskState};
 
+use crate::clock::rfc3339;
 use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
 use crate::domain::refusal::Refusal;
@@ -18,7 +22,8 @@ use crate::domain::text;
 pub struct Note {
     /// What the note does to the mark.
     pub held: HeldChange,
-    /// The note's text, cleaned and in its limits.
+    /// The note's text, cleaned and in its limits, which says what the note
+    /// does to the mark when it changes it.
     pub text: String,
 }
 
@@ -30,6 +35,80 @@ impl Note {
             text: text.into(),
         }
     }
+
+    /// Returns the note a holder adds at `now_ms`: `note`, its text, and what
+    /// `held_until` does to the claim's mark. Left out, it keeps the mark;
+    /// empty, it clears it; and a date or an RFC 3339 time, as
+    /// [`calendar::instant`] reads it, marks the claim held until then. A
+    /// change of the mark is written after the text, so the note's event
+    /// records it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusal::Invalid`] naming `note` for a text outside its
+    /// limits, the line that records the mark included, and naming
+    /// `held_until` for a time that is none, has passed, or lies more than
+    /// [`HELD_UNTIL_MAX_DAYS`] days ahead.
+    pub fn with_held_until(
+        note: &str,
+        held_until: Option<&str>,
+        now_ms: u64,
+    ) -> Result<Self, Refusal> {
+        let text = text::text("note", note, 1, NOTE_MAX_CHARS)?;
+        let (held, line) = match held_until.map(str::trim) {
+            None => return Ok(Self::new(text)),
+            Some("") => (HeldChange::Clear, "No longer held on purpose".to_owned()),
+            Some(until) => {
+                let until_ms = held_until_ms(until, now_ms)?;
+
+                (
+                    HeldChange::Until(until_ms),
+                    format!("Held until {}", rfc3339(until_ms)),
+                )
+            }
+        };
+        let recorded = format!("{text}\n\n{line}");
+        let over = recorded.chars().count().saturating_sub(NOTE_MAX_CHARS);
+        if over > 0 {
+            return Err(Refusal::invalid(format!(
+                "note must be {over} characters shorter: with held_until, Sync records the \
+                 claim's mark after it, within the same {NOTE_MAX_CHARS} characters"
+            )));
+        }
+
+        Ok(Self {
+            held,
+            text: recorded,
+        })
+    }
+}
+
+/// Returns the time `held_until` names, in Unix epoch milliseconds, when a
+/// claim may be marked held until it at `now_ms`.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming `held_until` otherwise.
+fn held_until_ms(held_until: &str, now_ms: u64) -> Result<u64, Refusal> {
+    let until_ms = calendar::instant(held_until).ok_or_else(|| {
+        Refusal::invalid(
+            "held_until must be a date, as YYYY-MM-DD, or an RFC 3339 time, such as \
+             2026-12-24T09:00:00Z, or empty to clear the mark",
+        )
+    })?;
+    if until_ms <= now_ms {
+        return Err(Refusal::invalid(
+            "held_until must be in the future: a date is the start of that day in UTC, so name a \
+             later one, or an RFC 3339 time",
+        ));
+    }
+    if until_ms - now_ms > HELD_UNTIL_MAX_MS {
+        return Err(Refusal::invalid(format!(
+            "held_until must be at most {HELD_UNTIL_MAX_DAYS} days ahead"
+        )));
+    }
+
+    Ok(until_ms)
 }
 
 /// What a write does to the time a live claim is marked held on purpose
@@ -239,7 +318,7 @@ pub fn decide(
     }
 
     Err(Refusal::TaskHeld {
-        holder: hold.to_api(),
+        holder: hold.to_api(request.staleness),
         number: entry.task.number,
         state: if stale {
             TaskState::Stale

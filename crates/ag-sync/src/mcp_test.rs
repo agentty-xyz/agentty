@@ -257,6 +257,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Tasks that do not depend on one another may be worked in parallel: claim each and hand \
          each claim_id to its own subagent or session, each in a checkout of its own.",
         "add_note each decision, finished step, and blocker",
+        "keep the claim and mark it held with add_note's held_until",
         "finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
         "human_input forecast above none of a task your user created, ask your user its question \
@@ -2030,6 +2031,8 @@ async fn each_task_names_one_of_the_projects_repositories() -> TestResult {
 
 #[path = "mcp/creation_test.rs"]
 mod creation;
+#[path = "mcp/held_test.rs"]
+mod held;
 #[path = "mcp/ideas_test.rs"]
 mod ideas;
 #[path = "mcp/inventory_test.rs"]

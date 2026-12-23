@@ -17,7 +17,7 @@ use ag_sync_types::model::{
 use ag_sync_types::review::{self, Report, ReviewTask};
 use ag_sync_types::roadmap::Unmet;
 use ag_sync_types::spike::{self, Draft as SpikeDraft};
-use ag_sync_types::{text as clean, time_box};
+use ag_sync_types::{claim, text as clean, time_box};
 
 use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
@@ -120,15 +120,18 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Returns the holder as readers see it.
-    pub fn to_api(&self) -> Holder {
+    /// Returns the holder as readers see it at `staleness`: with the time the
+    /// claim is marked held until only while that time is ahead.
+    pub fn to_api(&self, staleness: Staleness) -> Holder {
         Holder {
             claimed_at_ms: self.claimed_at_ms,
             github_login: clean::line(&self.account.github_login),
             last_activity_at_ms: self.last_activity_at_ms,
             session: self.session.as_deref().map(clean::line),
             worker: self.worker.as_deref().map(clean::line),
-            held_until_ms: self.held_until_ms,
+            held_until_ms: self
+                .held_until_ms
+                .filter(|until_ms| *until_ms > staleness.now_ms),
         }
     }
 
@@ -166,10 +169,11 @@ impl Staleness {
     /// exceeds the threshold, or the time its holder marked it held until,
     /// whichever is later. [`Staleness::is_stale`] is true from then on.
     pub fn stale_at_ms(self, hold: &Hold) -> u64 {
-        hold.last_activity_at_ms
-            .saturating_add(self.stale_after_ms)
-            .saturating_add(1)
-            .max(hold.held_until_ms.unwrap_or(0))
+        claim::stale_at_ms(
+            hold.last_activity_at_ms,
+            hold.held_until_ms,
+            self.stale_after_ms,
+        )
     }
 }
 
@@ -244,7 +248,7 @@ impl TaskEntry {
             closed_at_ms: self.task.closed_at_ms,
             first_claimed_at_ms: self.task.first_claimed_at_ms,
             follows_up: self.task.follows_up,
-            holder: self.hold.as_ref().map(Hold::to_api),
+            holder: self.hold.as_ref().map(|hold| hold.to_api(staleness)),
             human_input: self.task.human_input.as_ref().map(clean_human_input),
             human_input_recorded: self.task.human_input_recorded.as_ref().map(clean_recorded),
             kind: self.task.kind,

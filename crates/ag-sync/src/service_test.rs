@@ -2707,7 +2707,13 @@ async fn agents_create_claim_note_finish_and_release() -> TestResult {
         .await?;
     let claim_id = created.claim_id.clone().unwrap_or_default();
     let seq = service
-        .add_note(project, &octocat(), 1, &format!(" {claim_id} "), "Halfway")
+        .add_note(
+            project,
+            &octocat(),
+            1,
+            &format!(" {claim_id} "),
+            ("Halfway", None),
+        )
         .await?;
     let finished = service
         .finish_task(
@@ -2826,7 +2832,7 @@ async fn agent_input_is_validated_before_the_store() -> TestResult {
         .claim_task(project, &octocat(), 1, Some(&"s".repeat(101)), true, None)
         .await;
     let empty_note = service
-        .add_note(project, &octocat(), 1, &claim_id, " ")
+        .add_note(project, &octocat(), 1, &claim_id, (" ", None))
         .await;
     let empty_summary = service
         .finish_task(
@@ -2897,7 +2903,13 @@ async fn a_task_answers_its_latest_events_to_agents() -> TestResult {
     let claim_id = created.claim_id.unwrap_or_default();
     for index in 0..TASK_EVENTS {
         service
-            .add_note(project, &octocat(), 1, &claim_id, &format!("Step {index}"))
+            .add_note(
+                project,
+                &octocat(),
+                1,
+                &claim_id,
+                (&format!("Step {index}"), None),
+            )
             .await?;
     }
 

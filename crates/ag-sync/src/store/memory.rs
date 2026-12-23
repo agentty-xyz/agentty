@@ -321,7 +321,11 @@ impl Store for MemoryStore {
                 .collect();
 
             (
-                OpenRead::Tasks(open.iter().map(roadmap::open_task).collect()),
+                OpenRead::Tasks(
+                    open.iter()
+                        .map(|entry| roadmap::open_task(entry, staleness))
+                        .collect(),
+                ),
                 dependencies,
             )
         };

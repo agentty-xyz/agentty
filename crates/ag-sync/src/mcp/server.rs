@@ -59,10 +59,11 @@ pub(crate) const INSTRUCTIONS: &str =
      worked in parallel: claim each and hand each claim_id to its own subagent or session, each \
      in a checkout of its own.\n4. add_note each decision, finished step, and blocker.\n5. When \
      done, finish_task with a summary and the pull request as result_url. If you stop unfinished, \
-     release_task with a note on where the work stands.\n6. For a human_input forecast above none \
-     of a task your user created, ask your user its question in this conversation, as item 1 \
-     says, and record the answer with record_input, in their words, never one of your own. Ask \
-     only the questions of the tasks you file and of those under \"Waiting on you\" in \
+     release_task with a note on where the work stands; if the work only waits days for a review, \
+     keep the claim and mark it held with add_note's held_until.\n6. For a human_input forecast \
+     above none of a task your user created, ask your user its question in this conversation, as \
+     item 1 says, and record the answer with record_input, in their words, never one of your own. \
+     Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
      project_context of the project you work in. Leave the question of a task another account \
      created, listed under \"Waiting on others\", alone unless your user says otherwise, even \
      though your user is here. Name each forecast's topic: a standing decision of that topic, \
@@ -768,7 +769,7 @@ impl SyncMcp {
                 &caller.account,
                 arguments.number,
                 &arguments.claim_id,
-                &arguments.note,
+                (&arguments.note, arguments.held_until.as_deref()),
             )
             .await;
 

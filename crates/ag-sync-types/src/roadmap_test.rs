@@ -334,6 +334,41 @@ fn a_project_without_tasks_answers_an_empty_roadmap() {
 }
 
 #[test]
+fn a_task_held_on_purpose_is_in_progress_until_its_date_passes() {
+    // Arrange: every task has been quiet past the threshold.
+    let until = |number, held_until_ms| {
+        let mut task = held(number, 1, 1);
+        if let Some(holder) = &mut task.holder {
+            holder.held_until_ms = Some(held_until_ms);
+        }
+
+        task
+    };
+    let tasks = vec![
+        until(1, TIME.read_at_ms + 1),
+        until(2, TIME.read_at_ms),
+        held(3, 1, 1),
+    ];
+
+    // Act
+    let roadmap = answer(
+        read(tasks, Vec::new(), vec![milestone(1, MilestoneStatus::Open)]),
+        RoadmapScope::All,
+    );
+
+    // Assert
+    let states: Vec<RoadmapState> = roadmap.tasks.iter().map(|task| task.state).collect();
+    assert_eq!(
+        states,
+        [
+            RoadmapState::InProgress,
+            RoadmapState::Stale,
+            RoadmapState::Stale
+        ]
+    );
+}
+
+#[test]
 fn tasks_without_dependencies_are_ready_held_or_stale_in_one_wave() {
     // Arrange
     let tasks = vec![open(1, 1), held(2, 1, 99_500), held(3, 1, 1)];
