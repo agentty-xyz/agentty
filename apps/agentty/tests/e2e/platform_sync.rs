@@ -1,8 +1,8 @@
 //! The platform's Sync E2E tests against a fake platform server: a first
 //! message that takes a task, a task in a milestone that the session's turn
 //! carries, a conflict resolved by taking the task over or by starting
-//! separate work, a platform that cannot answer, and an account without
-//! Sync that sends nothing.
+//! separate work, a takeover that Sync refuses, a platform that cannot
+//! answer, and an account without Sync that sends nothing.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -291,6 +291,62 @@ async fn platform_sync_conflict_take_over() -> Result<(), Box<dyn std::error::Er
                     );
                     assertion::assert_text_in_region(&conflict, "Press t to take", &full);
                     assertion::assert_text_in_region(&conflict, "n to start", &full);
+                })
+            },
+        )
+        .await?;
+    server.verify().await;
+
+    Ok(())
+}
+
+/// Verify a takeover that Sync refuses keeps the session unstarted with
+/// Sync's reason, and `n` still starts separate work.
+#[tokio::test]
+async fn platform_sync_takeover_refused() -> E2eResult {
+    // Arrange
+    let server = fake_platform(true).await;
+    let uri = server.uri();
+    let refused = ResponseTemplate::new(422).set_body_json(json!({
+        "error": "invalid_request",
+        "message": "the project keeps no takeover decision",
+    }));
+    let answers = [
+        (json!({ "takeover": 12 }), refused),
+        (json!({ "not_duplicates": [12] }), held(&uri, true)),
+        (json!({ "title": MESSAGE }), conflict(&uri)),
+    ];
+    for (priority, (work, answer)) in (1..).zip(answers) {
+        Mock::given(method("POST"))
+            .and(path("/api/v1/sync/work"))
+            .and(body_partial_json(work))
+            .respond_with(answer)
+            .expect(1)
+            .with_priority(priority)
+            .mount(&server)
+            .await;
+    }
+    accept_task_requests(&server).await;
+
+    // Act, Assert
+    sync_test("platform_sync_takeover_refused", &server)
+        .run(
+            |scenario| {
+                submit_first_message(scenario)
+                    .wait_for_text("Held by laptop 81ac04", 10000)
+                    .press_key("t")
+                    .wait_for_text("the project keeps no takeover decision", 10000)
+                    .capture_labeled("refused", "Sync refuses the takeover")
+                    .press_key("n")
+                    .wait_for_text("recorded this session's work as task #12", 10000)
+            },
+            |_frame, report| {
+                Box::pin(async move {
+                    let refused = common::frame_from_capture(&report.captures[0]);
+                    let full = Region::full(refused.cols(), refused.rows());
+                    for text in ["Last known holder: laptop 81ac04", "Press n to start this"] {
+                        assertion::assert_text_in_region(&refused, text, &full);
+                    }
                 })
             },
         )

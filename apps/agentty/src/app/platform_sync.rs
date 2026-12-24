@@ -10,10 +10,11 @@
 //! does not, the session takes a new or matching open task and starts;
 //! when another session holds it, the session stays unstarted, with its
 //! prompt retained, until the user takes the task over or starts separate
-//! work; and any other answer starts the session without a task. A held
-//! task then hears of activity when each turn starts and ends, is finished
-//! when the session is merged or done, and is released when the session is
-//! deleted or canceled. A finish confirms no acceptance criterion, since
+//! work, also after Sync refused such a takeover; and any other answer
+//! starts the session without a task. A held task then hears of activity
+//! when each turn starts and ends, is finished when the session is merged
+//! or done, and is released when the session is deleted or canceled. A
+//! finish confirms no acceptance criterion, since
 //! nobody told Agentty that one was checked. A milestone's closing check is
 //! therefore released instead: only its agent, through the session's Sync
 //! MCP proxy, finishes it with the criteria it compared. No request delays
@@ -226,12 +227,46 @@ pub(crate) enum StartFailure {
     ProjectUnavailable { error: SyncError, project: String },
     /// The platform refused, failed, or did not answer.
     Sync(SyncError),
+    /// Sync refused to take over the task `held` names, for `reason`.
+    TakeoverRefused { held: HeldWork, reason: String },
     /// The answer came after the sign-in it was sent under ended, so its
     /// claim, if any, is dropped.
     SignedOut,
     /// The session's task could not be read when the answer came, so its
     /// claim, if any, is dropped.
     Unreadable,
+}
+
+/// A task and the session last known to hold it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HeldWork {
+    /// The session holding it.
+    holder: SyncHolder,
+    /// The task it holds, boxed to keep a start's answer small.
+    task: Box<SyncTask>,
+}
+
+impl HeldWork {
+    /// Returns task `number` of `project`, which the conflict `task`
+    /// records.
+    fn from_conflict(task: &PlatformTaskRow, project: &str, number: u64) -> Self {
+        let last_active_ms = ConflictView::from_task(task).last_active_ms;
+
+        Self {
+            holder: SyncHolder {
+                last_activity_at_ms: last_active_ms.unwrap_or_default(),
+                session: task.holder_session.clone(),
+            },
+            task: Box::new(SyncTask {
+                context: None,
+                milestone: task.milestone.clone(),
+                number,
+                project: project.to_string(),
+                title: task.task_title.clone().unwrap_or_default(),
+                url: task.task_url.clone(),
+            }),
+        }
+    }
 }
 
 /// One start request: the work to describe and the session label.
@@ -241,7 +276,9 @@ struct StartRequest {
     project: String,
     repository_dir: PathBuf,
     session: String,
-    takeover: Option<u64>,
+    /// Task to take over, as the conflict named it, so a refusal can show
+    /// that conflict again.
+    takeover: Option<HeldWork>,
     title: String,
 }
 
@@ -768,12 +805,14 @@ impl App {
     }
 
     /// Records that `holder` already works on `task`, which the session
-    /// `session_id` asked for, and asks the user whether to take it over.
+    /// `session_id` asked for, and asks the user what to do. `refusal` is
+    /// why Sync refused to let the session take the task over, if it asked.
     async fn record_platform_task_conflict(
         &mut self,
         session_id: &str,
         holder: &SyncHolder,
         task: &SyncTask,
+        refusal: Option<&str>,
     ) {
         let _ = self
             .services
@@ -799,6 +838,7 @@ impl App {
                 last_active_ms: Some(holder.last_activity_at_ms),
                 milestone: task.milestone.as_ref(),
                 number: task.number,
+                refusal,
                 title: &task.title,
                 url: task.url.as_deref(),
             },
@@ -893,15 +933,15 @@ impl App {
 
                 held_notice(&start, self.platform_sync_now_ms())
             }
-            Err(StartFailure::Sync(SyncError::TaskInProgress { holder, task })) => {
-                self.record_platform_task_conflict(session_id, &holder, &task)
-                    .await;
-
-                return;
-            }
             Err(failure) => {
+                let Some(notice) = self.failure_start_notice(session_id, failure, ticket).await
+                else {
+                    return;
+                };
+                let tasks = self.services.db().platform_tasks();
                 let _ = tasks.resolve_platform_task(session_id).await;
-                self.failure_start_notice(session_id, failure, ticket).await
+
+                notice
             }
         };
         self.resume_platform_task_start(session_id).await;
@@ -909,13 +949,34 @@ impl App {
         self.settle_platform_tasks().await;
     }
 
+    /// Returns the notice with which `session_id` starts without a task
+    /// after `failure`, the answer to a request sent under `ticket`, or
+    /// `None` when another session holds the work: the session then stays
+    /// unstarted and shows that conflict.
     async fn failure_start_notice(
         &mut self,
         session_id: &str,
         failure: StartFailure,
         ticket: SyncTicket,
-    ) -> String {
-        match failure {
+    ) -> Option<String> {
+        let notice = match failure {
+            StartFailure::Sync(SyncError::TaskInProgress { holder, task }) => {
+                self.record_platform_task_conflict(session_id, &holder, &task, None)
+                    .await;
+
+                return None;
+            }
+            StartFailure::TakeoverRefused { held, reason } => {
+                self.record_platform_task_conflict(
+                    session_id,
+                    &held.holder,
+                    &held.task,
+                    Some(&reason),
+                )
+                .await;
+
+                return None;
+            }
             StartFailure::NoRepository => NO_REPOSITORY.to_string(),
             StartFailure::SignedOut => SYNC_OFF.to_string(),
             StartFailure::Unreadable => UNREADABLE.to_string(),
@@ -942,7 +1003,9 @@ impl App {
             StartFailure::Sync(error) => {
                 format!("This session started without a task on the platform's Sync: {error}")
             }
-        }
+        };
+
+        Some(notice)
     }
 
     /// Starts the session whose start waited for the platform's Sync, from
@@ -1046,6 +1109,7 @@ impl App {
 
             return;
         };
+        let takeover = takeover.map(|number| HeldWork::from_conflict(&task, &project, number));
         // The state was read in this same reducer turn, so the row still
         // waits on it.
         let _ = tasks
@@ -1093,7 +1157,7 @@ impl App {
         project: String,
         title: String,
         brief: String,
-        takeover: Option<u64>,
+        takeover: Option<HeldWork>,
         not_duplicates: Vec<u64>,
     ) -> StartRequest {
         StartRequest {
@@ -1250,7 +1314,7 @@ async fn start_platform_task(
         project: request.project,
         repository,
         session: request.session,
-        takeover: request.takeover,
+        takeover: request.takeover.as_ref().map(|held| held.task.number),
         task_number: None,
         title: request.title,
     };
@@ -1259,13 +1323,27 @@ async fn start_platform_task(
         .client
         .start_sync_work(&access.token, &work)
         .await
-        .map_err(|error| match error {
-            SyncError::ProjectUnavailable { .. } => StartFailure::ProjectUnavailable {
-                error,
-                project: work.project.clone(),
-            },
-            error => StartFailure::Sync(error),
-        })
+        .map_err(|error| start_failure(error, work.project, request.takeover))
+}
+
+/// Returns the failure of a start that `error` answered, which named the Sync
+/// project `project` and asked to take `takeover` over, if any.
+fn start_failure(error: SyncError, project: String, takeover: Option<HeldWork>) -> StartFailure {
+    let refused = takeover.and_then(|held| Some((held, error.takeover_refusal()?)));
+    match (error, refused) {
+        // The answer names who holds the task now.
+        (SyncError::TaskInProgress { holder, task }, Some((_, reason))) => {
+            StartFailure::TakeoverRefused {
+                held: HeldWork { holder, task },
+                reason,
+            }
+        }
+        (_, Some((held, reason))) => StartFailure::TakeoverRefused { held, reason },
+        (error @ SyncError::ProjectUnavailable { .. }, None) => {
+            StartFailure::ProjectUnavailable { error, project }
+        }
+        (error, None) => StartFailure::Sync(error),
+    }
 }
 
 /// Formats a user-facing notice when a Sync task cannot be claimed because it
@@ -1509,6 +1587,9 @@ struct ConflictView<'a> {
     milestone: Option<&'a TaskMilestone>,
     /// Task number.
     number: u64,
+    /// Why Sync refused to let this session take the task over, when it
+    /// just did.
+    refusal: Option<&'a str>,
     /// Task title.
     title: &'a str,
     /// Task page on the platform, when it is one of the platform's pages.
@@ -1526,6 +1607,7 @@ impl<'a> ConflictView<'a> {
                 .map(|seconds| seconds.saturating_mul(1000)),
             milestone: task.milestone.as_ref(),
             number: task.task_number.unwrap_or_default(),
+            refusal: None,
             title: task.task_title.as_deref().unwrap_or_default(),
             url: task.task_url.as_deref(),
         }
@@ -1549,11 +1631,30 @@ fn conflict_notice(conflict: &ConflictView<'_>, now_ms: u64) -> String {
         .url
         .map_or_else(String::new, |url| format!("\n{url}"));
 
+    let (reason, held_by, choices) = match conflict.refusal {
+        // The holder may have let go since the conflict was recorded.
+        Some(refusal) => (
+            format!(
+                "The platform's Sync did not let this session take task #{number} over, so it has \
+                 not started: {refusal}"
+            ),
+            "Last known holder:",
+            "Press n to start this as separate work, or t to ask again once Sync allows the \
+             takeover.",
+        ),
+        None => (
+            "Another session already works on this on the platform's Sync, so this session has \
+             not started."
+                .to_string(),
+            "Held by",
+            "Press t to take the task over, which ends the other session's claim, or n to start \
+             this as separate work.",
+        ),
+    };
+
     format!(
-        "Another session already works on this on the platform's Sync, so this session has not \
-         started.\nTask #{number}: {title}{milestone}\nHeld by {holder}, last active \
-         {last_active}{url}\n\nPress t to take the task over, which ends the other session's \
-         claim, or n to start this as separate work. Your saved prompt is retained."
+        "{reason}\nTask #{number}: {title}{milestone}\n{held_by} {holder}, last active \
+         {last_active}{url}\n\n{choices} Your saved prompt is retained."
     )
 }
 

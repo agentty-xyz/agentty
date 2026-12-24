@@ -154,16 +154,24 @@ own, but keeps that task's milestone and context.
   and its milestone, the session holding it, and when that session was last active.
   Press `t` to take the task over, which ends the other session's claim, or `n` to start
   this as separate work. Leave it, and the session stays unstarted with your prompt
-  retained.
+  retained. Sync can refuse `t` by its
+  [claim rules](@/docs/sync/model.md#sync-model-claims): another account's task can be
+  taken over only once it is stale and while the project keeps a `takeover`
+  [standing decision](@/docs/sync/human-input.md#sync-human-input-decisions), and no
+  task while it waits for an answer that a person has to give before it starts. The
+  session then still does not start, and its notice shows Sync's reason with the same
+  choices. After a restart the notice no longer gives the reason; press `t` to ask
+  again. When the task was finished or canceled meanwhile, `t` starts the session
+  without a task.
 - **No open milestone fits.** Every task belongs to a milestone, so when Sync finds no
   open milestone close enough to file the work under, the session starts without a task
   and its notice shows the platform's suggestion to create a milestone for the new
   initiative. Create it in Sync, then start the work again.
 - **The chosen project is unavailable.** The session starts without a task; see
   [Choose a Sync project](#usage-platform-sync-project).
-- **Anything else.** When the platform cannot be reached, is slow, or refuses, the
-  session starts without a task and its notice says why. Sync never keeps you from
-  working.
+- **Anything else.** When the platform cannot be reached, is slow, or refuses for
+  another reason, the session starts without a task and its notice says why. Sync never
+  keeps you from working.
 
 A waiting session keeps waiting for your key, also after a restart and whether or not
 Sync is on by then. If Agentty quits before the platform answers a first message, the
