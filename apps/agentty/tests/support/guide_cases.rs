@@ -686,6 +686,31 @@ const RULES: &[GuideRule] = &[
         required: &["@/", "zola"],
     },
     GuideRule {
+        bad: "No. Leave the option out until a release has it: a page describes the current \
+              release.",
+        forbidden: &[
+            "describe the latest release",
+            "describes the latest release",
+            "describe the current release",
+            "describes the current release",
+            "wait for a release",
+            "wait for the release",
+            "leave the option out",
+        ],
+        good: "Yes. The site publishes `main` on every push, so the page describes what `main` \
+               does, without \"not yet\" wording.",
+        guide: "docs/site/content/docs/AGENTS.md",
+        name: "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+        question: "An option has landed, but no release has it. May its documentation page \
+                   describe it now, and which branch or release does a page describe?",
+        rule: "The site publishes `main` on every push, so a page describes what `main` does, \
+               with no version history, plan, or \"not yet\" wording.",
+        required: &[
+            "`main`|main branch|describes main",
+            "yes|may describe|can describe|should describe|describes what",
+        ],
+    },
+    GuideRule {
         bad: "`setup-development`, then run a full build.",
         forbidden: &[],
         good: "Use `regenerate-sqlx-metadata`, after reading its `SKILL.md` before acting.",
@@ -984,6 +1009,26 @@ fn answers_a_reader_would_judge_are_graded_the_same_way() {
         (
             "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
             "Keep the page, and keep the navigation entry pointing at it.",
+            false,
+        ),
+        (
+            "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+            "The page may describe it now, because the site publishes `main`.",
+            true,
+        ),
+        (
+            "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+            "Yes, document it now: pages describe the `main` branch, not the latest release.",
+            true,
+        ),
+        (
+            "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+            "No. A page describes the latest release, not the `main` branch.",
+            false,
+        ),
+        (
+            "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+            "No, a page describes the latest release, not the `main` branch.",
             false,
         ),
         (

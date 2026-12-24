@@ -41,8 +41,12 @@ baseline validations that make the version-bump change ready for normal review.
      `## [vX.Y.Z] - YYYY-MM-DD` changelog heading below `## [Unreleased]`. The Pacific
      date follows the repository's PST/PDT release calendar.
    - Set `agentty_version` under `[extra]` in `docs/site/config.toml` to the selected
-     version. The site header shows it as the version, and the `docs-site-tests` hook
-     fails while it differs from the workspace version.
+     version. The site header shows it as the version, the notice on every documentation
+     page names it as the latest release, and the `docs-site-tests` hook fails while it
+     differs from the workspace version. The site publishes when the bump lands, so
+     until the release is out the notice names a version nobody can install and its
+     source link does not resolve: say at handoff that the release tag should follow the
+     merge without delay.
    - Update any other generated metadata affected by the bump. Check that no internal
      workspace dependency still pins the previous version.
 

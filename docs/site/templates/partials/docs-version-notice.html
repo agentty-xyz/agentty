@@ -1,0 +1,11 @@
+{# The site publishes `main` on every push, so its docs can be ahead of the latest release.
+   Every template that renders a page under `/docs/` includes this notice. #}
+{% set release_tag = "v" ~ config.extra.agentty_version %}
+<aside class="docs-version-notice" aria-label="Documentation version">
+    <p class="docs-version-notice-text">
+        These docs describe the unreleased <code class="code">main</code> branch, so some of what they cover may not be in the latest release, {{ release_tag }}.
+        <a href="{{ config.extra.github_repo }}/tree/{{ release_tag }}/docs/site/content/docs"
+           target="_blank"
+           rel="noopener">Read the {{ release_tag }} docs source →</a>
+    </p>
+</aside>

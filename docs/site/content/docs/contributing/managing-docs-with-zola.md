@@ -19,6 +19,15 @@ documentation maintainable as it grows.
   as `<a id="some-paragraph-id"></a>`. The page renders a `#` affordance next to it so
   readers can copy the link.
 
+## Describe the `main` Branch
+
+- Every push to `main` that touches the site publishes it, so a page can describe an
+  option before a release has it. Describe what `main` does.
+- `templates/partials/docs-version-notice.html` puts a notice on every documentation
+  page that says so, names the latest release from `extra.agentty_version`, and links to
+  the docs source at that release's tag. Include it in any new template that renders a
+  page under `content/docs/`.
+
 ## Use Section Metadata Deliberately
 
 - Set `sort_by = "weight"` and define page `weight` values for intentional ordering.

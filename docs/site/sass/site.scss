@@ -1542,6 +1542,21 @@ svg {
     min-width: 0;
 }
 
+.docs-version-notice {
+    margin-bottom: var(--space-xl);
+    padding: var(--space-sm) var(--space-md);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+}
+
+.docs-version-notice-text {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: var(--font-size-md);
+    line-height: var(--line-height-normal);
+}
+
 .docs-breadcrumbs {
     display: flex;
     align-items: center;

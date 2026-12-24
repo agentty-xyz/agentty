@@ -9,8 +9,10 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   Include only what readers need to understand, use, or troubleshoot the feature;
   preserve necessary prerequisites, limitations, and recovery steps. A page covers one
   task: when a section outgrows it, move the section to its own page with a navigation
-  entry, link to it, and repoint every link to its old anchors. A page describes the
-  current release, with no version history, plan, or "not yet" wording.
+  entry, link to it, and repoint every link to its old anchors. The site publishes
+  `main` on every push, so a page describes what `main` does, with no version history,
+  plan, or "not yet" wording. The notice on every documentation page says so and names
+  the latest release: never write that a release has an option it lacks.
 - Give each topic one canonical explanation and link to it instead of repeating it. Keep
   overviews to concepts and first steps, and keybinding tables to keys and actions.
 - Keep contributor and architecture pages focused on durable concepts, boundaries, and

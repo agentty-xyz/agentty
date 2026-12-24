@@ -40,6 +40,14 @@ Applies to site configuration, templates, content, and static assets.
   class that the head script sets before the first paint. Keep it hidden without
   JavaScript, and keep its `agentty-themechange` event for the scripts that repaint.
 
+## Documentation Version
+
+- The site publishes `main`, not a release.
+  `docs/site/templates/partials/docs-version-notice.html` says so on every page under
+  `/docs/`, names `extra.agentty_version` as the latest release, and links to the docs
+  source at its tag. Every template that renders such a page includes it; the
+  `docs-site-tests` hook builds the site and fails on a page without it.
+
 ## Search Engine Metadata
 
 - `docs/site/templates/partials/seo.html` owns titles, descriptions, canonical URLs,
