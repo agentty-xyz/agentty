@@ -254,3 +254,25 @@ async fn signing_out_forgets_what_was_being_settled_and_the_refusals_shown() {
         assert_eq!(notice(&app, session_id), None);
     }
 }
+
+#[tokio::test]
+async fn an_account_answer_does_not_send_a_settlement_again_while_its_answer_is_awaited() {
+    // Arrange: the finish was marked sent before the session ended, so its
+    // answer never arrives here.
+    let platform = settling_with(Vec::new());
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = holding(&mut app, &runs, 12).await;
+    let sent = TaskSettlement::Sent { is_retry: false };
+    app.platform.set_task_settlement(&session_id, sent.clone());
+    end_session(&mut app, &session_id, "Done").await;
+    let before = ticket(&app);
+
+    // Act
+    app.activate_platform().await;
+    drive_until(&mut app, |app| ticket(app) != before).await;
+
+    // Assert
+    assert_eq!(app.platform.task_settlement(&session_id), Some(&sent));
+    assert_eq!(platform.calls(), Vec::<String>::new());
+    assert_eq!(claim(&app, &session_id).await.as_deref(), Some(CLAIM));
+}
