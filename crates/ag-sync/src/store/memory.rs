@@ -43,6 +43,7 @@ use crate::domain::claim::{
 };
 use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{self, Cost, DependencyChange};
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
@@ -81,7 +82,7 @@ use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{
     checkpoint, closing_check, decision, guard, idea, project, repository, review, roadmap,
 };
-use crate::embedding::{Pending, Position, Source};
+use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::decided::KeptDecision;
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
@@ -1206,25 +1207,45 @@ impl Store for MemoryStore {
             .revoke_rule(project.member, seq, actor, at_ms)
     }
 
+    async fn pending_decision_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<PendingDecision>, SyncError> {
+        let mut pending: Vec<PendingDecision> = self
+            .state()
+            .projects
+            .values()
+            .flat_map(|ledger| ledger.pending_decisions(model))
+            .filter(|pending| after.is_none_or(|after| &pending.position > after))
+            .collect();
+        pending.sort_by(|left, right| left.position.cmp(&right.position));
+        pending.truncate(limit);
+
+        Ok(pending)
+    }
+
     async fn store_decision_embedding(
         &self,
-        project: &ProjectAccess,
-        seq: u64,
+        pending: &PendingDecision,
         model: &str,
         vector: &[f32],
     ) -> Result<bool, SyncError> {
         Ok(self
             .state()
-            .ledger_mut(project)?
-            .embed_decision(seq, model, vector))
+            .projects
+            .values_mut()
+            .find(|ledger| ledger.project.id.key.as_str() == pending.position.project)
+            .is_some_and(|ledger| ledger.embed_decision(pending.position.number, model, vector)))
     }
 
-    async fn decision_embeddings(
+    async fn earlier_decisions(
         &self,
         project: &ProjectAccess,
-        model: &str,
-    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
-        Ok(self.state().ledger(project)?.decision_embeddings(model))
+        query: EarlierQuery<'_>,
+    ) -> Result<Vec<Compared>, SyncError> {
+        Ok(self.state().ledger(project)?.earlier_decisions(query))
     }
 
     async fn review_schedules(

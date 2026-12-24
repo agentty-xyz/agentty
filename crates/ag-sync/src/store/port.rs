@@ -27,6 +27,7 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{Cost, DependencyChange};
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
@@ -57,7 +58,7 @@ use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::embedding::{Pending, Position};
+use crate::embedding::{Pending, PendingDecision, Position};
 
 /// An idea a planner run took, with the project it belongs to.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1423,32 +1424,47 @@ pub trait Store: Send + Sync {
         at_ms: u64,
     ) -> Result<DecisionRecord, SyncError>;
 
-    /// Stores `vector`, made by `model`, as the vector of the question of the
-    /// recorded decision `seq`, replacing the one before, and returns whether
-    /// the project has the decision. Appends no event.
+    /// Returns at most `limit` live recorded decisions of every project whose
+    /// vector is missing or made by a model other than `model`, after `after`
+    /// in the order of [`Position`]. Like [`Store::pending_embeddings`] it is
+    /// the embedder's read, which names no account.
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`.
+    /// Fails only as [`SyncError::Internal`].
+    async fn pending_decision_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<PendingDecision>, SyncError>;
+
+    /// Stores `vector`, made by `model`, as the vector of the question of the
+    /// recorded decision `pending` names, replacing the one before, when the
+    /// decision is still live, and returns whether it did. Appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
     async fn store_decision_embedding(
         &self,
-        project: &ProjectAccess,
-        seq: u64,
+        pending: &PendingDecision,
         model: &str,
         vector: &[f32],
     ) -> Result<bool, SyncError>;
 
-    /// Returns the vector of every live recorded decision that has one made
-    /// by `model`, by the decision's `seq`, ascending, in one read.
+    /// Returns the live recorded decisions a question is compared with, as
+    /// `query` asks: every rule, and the newest others up to its limit, each
+    /// with the vector its model made, the latest first, in one read.
     ///
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`.
-    async fn decision_embeddings(
+    async fn earlier_decisions(
         &self,
         project: &ProjectAccess,
-        model: &str,
-    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError>;
+        query: EarlierQuery<'_>,
+    ) -> Result<Vec<Compared>, SyncError>;
 
     /// Returns the project's review schedules, ordered by lens as
     /// [`ag_sync_types::review::Lens::ALL`] lists them, in one read. A member

@@ -1,6 +1,7 @@
 //! Store doubles shared by the sync unit suites.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
@@ -28,6 +29,7 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::DependencyChange;
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -53,14 +55,16 @@ use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::embedding::{Pending, Position};
+use crate::embedding::{Pending, PendingDecision, Position};
 
 /// A store that fails every operation, except that it may authenticate
 /// every token as one account, so a suite can reach the failure after
-/// authentication.
+/// authentication, or do an agent's work in another store, so a suite can
+/// reach the failures after a claim or a decision committed.
 #[derive(Default)]
 pub(crate) struct FailingStore {
     authenticates: Option<Account>,
+    works_in: Option<Arc<dyn Store>>,
 }
 
 impl FailingStore {
@@ -69,7 +73,22 @@ impl FailingStore {
     pub(crate) fn authenticating(account: Account) -> Self {
         Self {
             authenticates: Some(account),
+            works_in: None,
         }
+    }
+
+    /// Returns a store that claims a task, records an agent's decision, and
+    /// reads a task and the milestones in `store`, and fails everything else.
+    pub(crate) fn working_in(store: Arc<dyn Store>) -> Self {
+        Self {
+            authenticates: None,
+            works_in: Some(store),
+        }
+    }
+
+    /// Returns the store an agent's work is done in.
+    fn work(&self) -> Result<&dyn Store, SyncError> {
+        self.works_in.as_deref().ok_or_else(unavailable)
     }
 }
 
@@ -160,11 +179,11 @@ impl Store for FailingStore {
 
     async fn task(
         &self,
-        _project: &ProjectAccess,
-        _number: u64,
-        _event_limit: Option<usize>,
+        project: &ProjectAccess,
+        number: u64,
+        event_limit: Option<usize>,
     ) -> Result<TaskView, SyncError> {
-        Err(unavailable())
+        self.work()?.task(project, number, event_limit).await
     }
 
     async fn search(
@@ -343,14 +362,16 @@ impl Store for FailingStore {
 
     async fn record_agent_decision(
         &self,
-        _project: &ProjectAccess,
-        _number: u64,
-        _proof: SecretHash,
-        _decision: AgentDecision,
-        _actor: &Account,
-        _at_ms: u64,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
     ) -> Result<DecisionRecord, SyncError> {
-        Err(unavailable())
+        self.work()?
+            .record_agent_decision(project, number, proof, decision, actor, at_ms)
+            .await
     }
 
     async fn decision_records(
@@ -389,21 +410,29 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
+    async fn pending_decision_embeddings(
+        &self,
+        _model: &str,
+        _after: Option<&Position>,
+        _limit: usize,
+    ) -> Result<Vec<PendingDecision>, SyncError> {
+        Err(unavailable())
+    }
+
     async fn store_decision_embedding(
         &self,
-        _project: &ProjectAccess,
-        _seq: u64,
+        _pending: &PendingDecision,
         _model: &str,
         _vector: &[f32],
     ) -> Result<bool, SyncError> {
         Err(unavailable())
     }
 
-    async fn decision_embeddings(
+    async fn earlier_decisions(
         &self,
         _project: &ProjectAccess,
-        _model: &str,
-    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        _query: EarlierQuery<'_>,
+    ) -> Result<Vec<Compared>, SyncError> {
         Err(unavailable())
     }
 
@@ -600,8 +629,8 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
-    async fn milestones(&self, _project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError> {
-        Err(unavailable())
+    async fn milestones(&self, project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError> {
+        self.work()?.milestones(project).await
     }
 
     async fn milestone(
@@ -680,11 +709,11 @@ impl Store for FailingStore {
 
     async fn claim_task(
         &self,
-        _project: &ProjectAccess,
-        _number: u64,
-        _request: ClaimRequest,
+        project: &ProjectAccess,
+        number: u64,
+        request: ClaimRequest,
     ) -> Result<Claimed, SyncError> {
-        Err(unavailable())
+        self.work()?.claim_task(project, number, request).await
     }
 
     async fn add_note(

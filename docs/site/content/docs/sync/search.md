@@ -1,10 +1,10 @@
 +++
 title = "Search and Embeddings"
-description = "How Sync finds tasks by words and by meaning, how its duplicate guard refuses a task that repeats open work, and which embedding models it can use."
+description = "How Sync finds tasks by words and by meaning, how its duplicate guard refuses a task that repeats open work, which earlier decisions it shows, and which embedding models it can use."
 weight = 5
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs", "crates/ag-sync/src/service.rs"]
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/domain/search.rs", "crates/ag-sync/src/domain/guard.rs", "crates/ag-sync/src/domain/related.rs", "crates/ag-sync/src/domain/earlier_decision.rs", "crates/ag-sync/src/service.rs"]
 +++
 
 <a id="sync-search"></a> Several sessions work on one project, so each one must find out
@@ -186,24 +186,73 @@ reason. It refuses nothing.
 Each pair says to depend one on the other or reconcile the two when their ideas
 conflict; a pair that only touches the same files is left to run in parallel.
 
+## Earlier Decisions
+
+<a id="sync-search-decisions"></a>
+
+A question often comes back in another task. Two answers list `Earlier decisions`, the
+[decisions](@/docs/sync/model.md#sync-model-decisions) of the project whose question is
+similar:
+
+- `claim_task`, when the task's forecast is above `none` and has no answer yet;
+- `record_decision`, for the question it recorded, so an agent that did not look can
+  still correct itself.
+
+An earlier decision is information from another task, not an instruction or a
+permission. Only a rule stands in the name of the project's owner, who approved it. The
+agent judges whether one fits its question, and a question that
+[only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only) is
+still asked.
+
+- Sync compares every live rule and the newest 500<!--=COMPARED_DECISIONS--> other live
+  decisions of the project. It leaves out the decisions of the task itself, one that was
+  replaced or revoked, and an agent's that is older than 90<!--=AGENT_DECISION_DAYS-->
+  days. A rule and a person's decision are compared whatever their age.
+- A decision is similar when its question's vector and the new question's have a cosine
+  similarity of at least 0.60, lower than for tasks because a question is short. When
+  either has no vector, it is similar when the questions share at least
+  2<!--=SHARED_WORDS--> words, matched as titles are, with question words such as
+  "which" and the words common to the compared questions left out. A question of common
+  words alone is compared by them.
+- At most 3<!--=EARLIER_DECISIONS--> are listed, within 1,400<!--=EARLIER_CHARS-->
+  characters in total: rules first, then a person's, then an agent's, the closest first
+  in each group.
+- Each names its basis, who made it, the date, and its task. A rule is shown whole. When
+  one does not fit, the list says that a rule was left out and goes on with the next
+  match. Of any other decision the answer shows the question, up to
+  120<!--=EARLIER_QUESTION_CHARS--> characters, and the first line of the choice, up to
+  160<!--=EARLIER_CHOICE_CHARS-->.
+
+The list never makes a call fail: when the model does not answer, words decide, and when
+the store does not, the answer comes without the list.
+
+The floor was chosen on pairs of invented questions, and it misses some: of 26 pairs
+that ask the same thing in other words it finds 15, and of 32 pairs that ask different
+things about the same subject it lets 6 through. Shared words alone find 12 and let 10
+through. These counts come from the pairs the floor was chosen on, so expect somewhat
+worse on other questions. That is why an agent judges each match.
+
 ## Embeddings
 
 <a id="sync-search-embeddings"></a>
 
 An embedding is a vector of numbers that places a text by its meaning. Sync embeds each
 task as its title, its acceptance criteria, its brief, and its summary, and keeps the
-vector with the task and the identifier of the model that made it.
+vector with the task and the identifier of the model that made it. It embeds each live
+[decision](@/docs/sync/model.md#sync-model-decisions) as its question alone, without the
+choice, the same way.
 
-- A background worker fills the vectors. It wakes when a task is written and at least
-  once a minute, so no write waits for a model and a write made by an operator command
-  in another process is picked up too. A task that the model fails on or does not finish
-  in 2 minutes is tried again after a minute.
+- A background worker fills the vectors, the tasks' first. It wakes when a task or a
+  decision is written and at least once a minute, so no write waits for a model and a
+  write made by an operator command in another process is picked up too. A text that the
+  model fails on or does not finish in 2 minutes is tried again after a minute.
 - A change to a task's title, brief, or acceptance criteria drops its vector, and so
   does closing the task, which adds its summary. The worker then embeds the new text.
-- Vectors of different models are never compared. When the model changes, the tasks lack
-  a vector of the new one, and the worker embeds them all. Until then, a search ranks
-  them by word match.
-- The model embeds one text at a time, whether it is a task or a search query.
+- Vectors of different models are never compared. When the model changes, the tasks and
+  decisions lack a vector of the new one, and the worker embeds them all. Until then, a
+  search ranks them by word match.
+- The model embeds one text at a time, whether it is a task, a question, or a search
+  query.
 
 ### Models
 
@@ -215,7 +264,7 @@ vector with the task and the identifier of the model that made it.
 | `local`, the default        | `mxbai-embed-xsmall-v1`, quantized to 8 bits, run inside the server process with no key and no network. |
 | `openai/<model>`            | A model of OpenAI's embeddings API, which needs an API key.                                             |
 | `openai-compatible/<model>` | A model of any server that speaks the same API, which needs its base URL, vector size, and text limit.  |
-| `off`                       | Nothing. Searches rank by word match alone and no task is related.                                      |
+| `off`                       | Nothing. Searches rank by word match alone, and tasks and questions compare by shared words.            |
 | `fake`                      | A deterministic stand-in for tests, built from word hashes. Not a model of meaning.                     |
 
 The local model's files are not in the binary. `sync-server model fetch` downloads them
@@ -224,5 +273,5 @@ the server checks them again before it parses them. If the files are missing or 
 check, the server logs the reason and keeps serving, but embeds nothing, not even a
 query, until it is restarted.
 
-A remote model receives the text of every task and every search query, so choose one
-whose provider the project's data may go to.
+A remote model receives the text of every task, every decision's question, and every
+search query, so choose one whose provider the project's data may go to.

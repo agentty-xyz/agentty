@@ -835,7 +835,7 @@ impl SyncMcp {
             .record_decision(&caller.project, &caller.account, number, &claim_id, request)
             .await;
 
-        self.reply(recorded.map(|decision| render::decided(number, &decision, settles)))
+        self.reply(recorded.map(|recorded| render::decided(number, &recorded, settles)))
     }
 
     async fn finish_task(&self, caller: &On, arguments: FinishArguments) -> Reply {

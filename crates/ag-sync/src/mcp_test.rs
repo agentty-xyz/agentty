@@ -2156,6 +2156,8 @@ mod closing;
 mod creation;
 #[path = "mcp/decision_test.rs"]
 mod decisions;
+#[path = "mcp/earlier_decision_test.rs"]
+mod earlier_decisions;
 #[path = "mcp/empty_milestone_test.rs"]
 mod empty_milestone;
 #[path = "mcp/held_test.rs"]

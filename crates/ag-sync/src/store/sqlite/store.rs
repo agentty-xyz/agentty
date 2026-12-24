@@ -33,6 +33,7 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
 use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::DependencyChange;
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
 use crate::domain::idea::IdeaId;
@@ -58,7 +59,7 @@ use crate::domain::usage::UsageChange;
 use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::embedding::{Pending, Position};
+use crate::embedding::{Pending, PendingDecision, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
@@ -639,31 +640,44 @@ impl Store for SqliteStore {
         )
     }
 
+    async fn pending_decision_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<PendingDecision>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            pending_decision_embeddings(model, after, limit)
+        )
+    }
+
     async fn store_decision_embedding(
         &self,
-        project: &ProjectAccess,
-        seq: u64,
+        pending: &PendingDecision,
         model: &str,
         vector: &[f32],
     ) -> Result<bool, SyncError> {
         delegate!(
             self,
-            Scope::project(project),
+            Scope::key(&pending.position.project),
             Mode::Write,
-            store_decision_embedding(project, seq, model, vector)
+            store_decision_embedding(pending, model, vector)
         )
     }
 
-    async fn decision_embeddings(
+    async fn earlier_decisions(
         &self,
         project: &ProjectAccess,
-        model: &str,
-    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        query: EarlierQuery<'_>,
+    ) -> Result<Vec<Compared>, SyncError> {
         delegate!(
             self,
             Scope::project(project),
             Mode::Read,
-            decision_embeddings(project, model)
+            earlier_decisions(project, query)
         )
     }
 

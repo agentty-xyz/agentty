@@ -15,6 +15,7 @@ use super::support_test::{
 };
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::decision_record::DecisionQuery;
+use crate::domain::earlier_decision::EarlierQuery;
 use crate::domain::notice::{DigestKey, Notice, NoticeChange, NoticeEnding, NoticeStatus};
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
@@ -30,9 +31,6 @@ pub(crate) const EVERY: DecisionQuery = DecisionQuery {
     live: false,
     task: None,
 };
-
-/// The model the scenarios store vectors of.
-const MODEL: &str = "test-model@1";
 
 /// Returns a forecast of `level`, `kind`, and `topic` that asks which store to
 /// use.
@@ -829,51 +827,6 @@ pub(crate) async fn only_the_owner_changes_the_rules_and_whether_agents_decide(
     Ok(())
 }
 
-pub(crate) async fn a_decision_keeps_one_vector_of_its_question_which_only_a_live_one_answers(
-    store: &dyn Store,
-) -> TestResult {
-    // Arrange
-    seed(store).await?;
-    let first = approve(store, rule("Prefer SQLite"), 1).await?;
-    let second = approve(store, rule("Prefer files"), 2).await?;
-    approve(store, rule("Prefer nothing"), 3).await?;
-    let before = latest(store).await?;
-    let embed = |seq: u64, model: &'static str, vector: [f32; 2]| async move {
-        store
-            .store_decision_embedding(&key()?, seq, model, &vector)
-            .await
-    };
-
-    // Act
-    let stored = [
-        embed(first.seq, MODEL, [1.0, 0.0]).await?,
-        embed(first.seq, MODEL, [0.0, 1.0]).await?,
-        embed(second.seq, "other@1", [1.0, 1.0]).await?,
-        embed(99, MODEL, [1.0, 0.0]).await?,
-    ];
-    let vectors = store.decision_embeddings(&key()?, MODEL).await?;
-    let others = store.decision_embeddings(&key()?, "other@1").await?;
-    let kept = store.decision_records(&key()?, EVERY).await?;
-    let unlogged = latest(store).await?;
-    store
-        .revoke_rule(&key()?, first.seq, &octocat(), TEST_NOW_MS + 4)
-        .await?;
-    let after_revoke = store.decision_embeddings(&key()?, MODEL).await?;
-
-    // Assert
-    assert_eq!(stored, [true, true, true, false]);
-    assert_eq!(vectors, [(first.seq, vec![0.0, 1.0])]);
-    assert_eq!(others, [(second.seq, vec![1.0, 1.0])]);
-    assert!(
-        kept.contains(&first),
-        "a vector leaves the decision as it is"
-    );
-    assert_eq!(unlogged, before);
-    assert_eq!(after_revoke, []);
-
-    Ok(())
-}
-
 pub(crate) async fn a_digest_is_recorded_once_per_last_decision_and_ends_once(
     store: &dyn Store,
 ) -> TestResult {
@@ -1055,10 +1008,9 @@ pub(crate) async fn recorded_decisions_do_not_exist_for_an_account_that_is_no_me
             .err(),
         store.revoke_rule(&stranger, 1, &hubot(), 1).await.err(),
         store
-            .store_decision_embedding(&stranger, 1, MODEL, &[1.0])
+            .earlier_decisions(&stranger, EarlierQuery::new(1, None, 1))
             .await
             .err(),
-        store.decision_embeddings(&stranger, MODEL).await.err(),
         store
             .insert_decision_digest(&stranger, digest, 1, 1)
             .await

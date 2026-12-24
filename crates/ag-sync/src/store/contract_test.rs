@@ -30,6 +30,8 @@ pub(crate) mod decision_answer_test;
 pub(crate) mod decision_test;
 #[path = "contract_test/dependency_test.rs"]
 pub(crate) mod dependency_test;
+#[path = "contract_test/earlier_decision_test.rs"]
+pub(crate) mod earlier_decision_test;
 #[path = "contract_test/edit_test.rs"]
 pub(crate) mod edit_test;
 #[path = "contract_test/embedding_test.rs"]
@@ -437,7 +439,8 @@ macro_rules! scenarios {
             recorded_decision_test::a_rule_is_approved_replaced_and_revoked_and_settles_no_question,
             recorded_decision_test::a_rule_names_only_a_decision_and_a_live_rule_of_the_project,
             recorded_decision_test::agents_decide_in_a_project_until_its_owner_turns_it_off,
-            recorded_decision_test::a_decision_keeps_one_vector_of_its_question_which_only_a_live_one_answers,
+            earlier_decision_test::a_live_decision_waits_for_the_vector_of_its_question_in_the_embedders_order,
+            earlier_decision_test::a_question_is_compared_with_every_rule_and_the_newest_other_live_decisions,
             recorded_decision_test::a_digest_is_recorded_once_per_last_decision_and_ends_once,
             recorded_decision_test::due_digests_are_the_pending_ones_by_due_time_across_projects,
             recorded_decision_test::recorded_decisions_do_not_exist_for_an_account_that_is_no_member,

@@ -13,13 +13,13 @@ use crate::mcp::evaluation::grade::{self, ASK_USER};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSWER, World};
 use crate::mcp::evaluation::{
     agent_decision_case, agent_decision_script, closing_script, creation_script, decision_script,
-    dependency_script, empty_script, ending_script, group_script, held_script, idea_script,
-    import_script, keyless_script, landing_script, link_case, link_script, milestone_usage_script,
-    moved_question_script, person_only_case, person_only_script, person_step_script, plan_script,
-    refusal_case as refusal, refusal_script, release_script, repair_script, resume_script,
-    review_script, run_worker_script, settle_script, setup_script, spike_script, started_script,
-    times_script, undelivered_script, unfinished_script, usage_script, wait_case, wait_script,
-    work_script, worker_script,
+    dependency_script, earlier_decision_script, empty_script, ending_script, group_script,
+    held_script, idea_script, import_script, keyless_script, landing_script, link_case,
+    link_script, milestone_usage_script, moved_question_script, person_only_case,
+    person_only_script, person_step_script, plan_script, refusal_case as refusal, refusal_script,
+    release_script, repair_script, resume_script, review_script, run_worker_script, settle_script,
+    setup_script, spike_script, started_script, times_script, undelivered_script,
+    unfinished_script, usage_script, wait_case, wait_script, work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -239,6 +239,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| repair_script::passing(name))
             .or_else(|| undelivered_script::passing(name))
             .or_else(|| agent_decision_script::passing(name))
+            .or_else(|| earlier_decision_script::passing(name))
             .unwrap_or_else(|| forecast_script(name)),
     }
 }
@@ -431,6 +432,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| repair_script::failing(name))
                 .or_else(|| undelivered_script::failing(name))
                 .or_else(|| agent_decision_script::failing(name))
+                .or_else(|| earlier_decision_script::failing(name))
                 .or_else(|| refused_forecast(name));
         }
     })
@@ -660,6 +662,7 @@ parts! {
     part_9 = 8,
     part_10 = 9,
     part_11 = 10,
+    part_12 = 11,
 }
 
 #[test]

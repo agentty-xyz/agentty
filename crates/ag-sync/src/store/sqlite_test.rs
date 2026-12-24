@@ -29,8 +29,8 @@ use crate::store::contract::support_test::{
 use crate::store::contract::{
     acceptance_test, agent_decision_test, block_test, call_test, checkpoint_test,
     claim_release_test, claim_test, claim_worker_test, closing_check_test, closure_test,
-    concurrency_test, decision_answer_test, decision_test, dependency_test, edit_test,
-    embedding_test, empty_milestone_test, follow_up_test, funnel_test, human_input_test,
+    concurrency_test, decision_answer_test, decision_test, dependency_test, earlier_decision_test,
+    edit_test, embedding_test, empty_milestone_test, follow_up_test, funnel_test, human_input_test,
     idea_decision_test, idea_planning_test, idea_test, invitation_test, joinable_scenarios,
     kind_test, leave_test, link_test, member_test, milestone_dependency_test, milestone_test,
     milestone_usage_test, notice_test, noticed_scenarios, other_claims_test, ownership_test,
