@@ -23,10 +23,6 @@ on:
         required: false
         type: boolean
         default: false
-    secrets:
-      TRUNK_API_TOKEN:
-        description: Trunk organization API token used to upload test results.
-        required: false
 
 permissions:
   contents: read
@@ -38,8 +34,6 @@ jobs:
   validate:
     name: Workspace validation
     runs-on: ubuntu-latest
-    env:
-      TRUNK_API_TOKEN_AVAILABLE: ${{ secrets.TRUNK_API_TOKEN != '' }}
 
     steps:
       - name: Checkout
@@ -118,15 +112,3 @@ jobs:
         with:
           name: workspace-test-results
           outcome: ${{ steps.workspace-tests.outcome }}
-
-      - name: Upload workspace test results to Trunk
-        if: ${{ !cancelled() && inputs['workspace-tests'] && env.TRUNK_API_TOKEN_AVAILABLE == 'true' }}
-        continue-on-error: true
-        uses: trunk-io/analytics-uploader@6bc623e3c4b7a80d7a35badde2a8e8be1e78605d # v3.0.0
-        env:
-          TRUNK_API_TOKEN: ${{ secrets.TRUNK_API_TOKEN }}
-        with:
-          junit-paths: target/nextest/ci/junit.xml
-          org-slug: agentty
-          previous-step-outcome: ${{ steps.workspace-tests.outcome }}
-          token: ${{ secrets.TRUNK_API_TOKEN }}

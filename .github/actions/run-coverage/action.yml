@@ -9,9 +9,6 @@ inputs:
     description: Write LCOV totals to the GitHub Actions run summary.
     required: false
     default: "false"
-  trunk-token:
-    description: Trunk organization API token used to upload test results.
-    required: false
 
 runs:
   using: composite
@@ -80,18 +77,6 @@ runs:
         name: coverage-test-results
         build-directory: target/llvm-cov-target
         outcome: ${{ steps.coverage.outcome }}
-
-    - name: Upload coverage test results to Trunk
-      if: ${{ !cancelled() && inputs.trunk-token != '' }}
-      continue-on-error: true
-      uses: trunk-io/analytics-uploader@6bc623e3c4b7a80d7a35badde2a8e8be1e78605d # v3.0.0
-      env:
-        TRUNK_API_TOKEN: ${{ inputs.trunk-token }}
-      with:
-        junit-paths: target/nextest/ci/junit.xml
-        org-slug: agentty
-        previous-step-outcome: ${{ steps.coverage.outcome }}
-        token: ${{ inputs.trunk-token }}
 
     # The scanner CLI, its provisioned JRE, and analyzer plugins are otherwise
     # downloaded on every run. Only `main` saves the cache so pull requests
