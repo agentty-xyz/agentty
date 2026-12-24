@@ -26,7 +26,7 @@ use ag_sync_types::review::{
 };
 use ag_sync_types::roadmap::{OpenRead, ReadDependency, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::window_start_ms;
-use ag_sync_types::usage::{SourceUsage, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -3283,6 +3283,27 @@ impl Store for MemoryStore {
         let state = self.state();
 
         Ok(state.ledger(project)?.usage_of(number)?)
+    }
+
+    async fn milestone_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneUsage, SyncError> {
+        let state = self.state();
+        let ledger = state.ledger(project)?;
+        ledger.existing_milestone(number)?;
+        let tasks: Vec<u64> = ledger
+            .entries()
+            .filter(|entry| entry.task.milestone == number)
+            .map(|entry| entry.task.number)
+            .collect();
+        let reports = tasks
+            .iter()
+            .filter_map(|task| ledger.usage.get(task))
+            .map(Vec::as_slice);
+
+        Ok(MilestoneUsage::of(tasks.len() as u64, reports))
     }
 }
 

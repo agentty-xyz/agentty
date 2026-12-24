@@ -644,7 +644,7 @@ Sync measures none of it and checks no figure against anything else. Any program
 counted some of it may report what it has, and every member of the project sees each
 report with the account that sent it. A report is always optional. A program sends it
 with the `report_usage` tool, as [Reporting Usage](@/docs/sync/mcp.md#sync-mcp-usage)
-shows, and `get_task` shows a task's totals.
+shows. `get_task` shows a task's totals, and `get_milestone` those of a milestone.
 
 A figure that nobody reported is unknown. It is never 0, and no answer shows it as 0. A
 reported 0 is a figure like any other.
@@ -699,6 +699,12 @@ Each sum says how many sources that is, how many of them are `estimated`, and ho
 state no basis. A sum covers only what was reported, so read it as "at least". Sync
 cannot tell when two sources counted the same work, so a run reports only what no other
 source of the task reports.
+
+The totals of a milestone add up the totals of its tasks, each figure on its own, with
+the same counts of sources. Each sum also says how many of the milestone's tasks
+reported the figure, as in `2 of 5 tasks`. Every task filed under the milestone counts
+in the 5, whether it is open, done, or canceled, and a task that moves to another
+milestone takes its usage along. A figure that none of the tasks reported is unknown.
 
 Usage is not part of the event log: neither a report nor a removal appends an
 [event](#sync-model-events), counts as activity of a claim, or changes the task's state,

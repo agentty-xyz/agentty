@@ -60,6 +60,8 @@ pub(crate) mod member_test;
 pub(crate) mod milestone_dependency_test;
 #[path = "contract_test/milestone_test.rs"]
 pub(crate) mod milestone_test;
+#[path = "contract_test/milestone_usage_test.rs"]
+pub(crate) mod milestone_usage_test;
 #[path = "contract_test/notice_test.rs"]
 pub(crate) mod notice_test;
 #[path = "contract_test/other_claims_test.rs"]
@@ -342,6 +344,8 @@ macro_rules! scenarios {
             usage_test::an_account_removes_its_own_report_and_the_owner_anyones,
             usage_test::a_refused_report_changes_nothing,
             usage_test::usage_needs_a_task_of_the_project_and_a_member_asking,
+            milestone_usage_test::a_milestones_usage_is_the_sum_of_its_tasks_totals_with_their_coverage,
+            milestone_usage_test::a_milestones_usage_needs_a_milestone_of_the_project_and_a_member,
             settle_test::an_own_claim_stale_for_a_day_refuses_a_new_claim_and_writes_nothing,
             settle_test::the_claims_to_settle_carry_the_latest_link_and_are_capped,
             settle_test::settling_calls_pass_and_let_the_account_claim_again,

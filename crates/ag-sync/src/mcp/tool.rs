@@ -1751,11 +1751,13 @@ fn work_tools() -> Vec<Tool> {
         reading(
             GET_MILESTONE,
             "Read one milestone: its goal, acceptance criteria, status, the milestones it depends \
-             on and that depend on it, counts, open and closed tasks, and latest 20 events. It \
-             may add `May conflict`: at most 5 pairs of its open tasks that no task dependency \
-             orders, each close in meaning or sharing uncommon title words. Depend one on the \
-             other or reconcile the two when their ideas conflict, and leave a pair that only \
-             touches the same files parallel.",
+             on and that depend on it, counts, open and closed tasks, and latest 20 events. Its \
+             usage adds up what its tasks reported, each figure with how many of all its tasks \
+             reported it, so read it instead of adding up the tasks. It may add `May conflict`: \
+             at most 5 pairs of its open tasks that no task dependency orders, each close in \
+             meaning or sharing uncommon title words. Depend one on the other or reconcile the \
+             two when their ideas conflict, and leave a pair that only touches the same files \
+             parallel.",
             schema_for_type::<MilestoneArguments>(),
         ),
         reading(

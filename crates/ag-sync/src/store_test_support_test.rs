@@ -11,7 +11,7 @@ use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDeci
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
-use ag_sync_types::usage::{SourceUsage, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -1078,6 +1078,14 @@ impl Store for FailingStore {
         _project: &ProjectAccess,
         _number: u64,
     ) -> Result<Vec<SourceUsage>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn milestone_usage(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+    ) -> Result<MilestoneUsage, SyncError> {
         Err(unavailable())
     }
 }

@@ -1,6 +1,9 @@
 use crate::limit::{USAGE_AMOUNT_MAX, USAGE_CLOCK_SKEW_MS, USAGE_TOKENS_MAX};
 use crate::model::Actor;
-use crate::usage::{Basis, Figures, SourceUsage, Total, Totals, UsageReport, check_as_of};
+use crate::usage::{
+    Basis, Figures, MilestoneTotal, MilestoneUsage, SourceUsage, Total, Totals, UsageReport,
+    check_as_of,
+};
 
 /// The time the reports arrive at: 2026-12-21 00:00 UTC.
 const NOW_MS: u64 = 1_797_811_200_000;
@@ -448,4 +451,86 @@ fn a_figure_nobody_reported_stays_unknown_in_the_totals() {
         "{\"cpu_seconds\":{\"estimated\":0,\"sources\":1,\"sum\":0,\"unstated\":1}}"
     );
     assert_eq!(read, totals);
+}
+
+#[test]
+fn a_milestone_adds_up_the_totals_of_its_tasks_and_counts_who_reported_each_figure() {
+    // Arrange
+    let mut estimated = report("run-1", all_figures());
+    estimated.basis = Some(Basis::Estimated);
+    let input = |source: &str, input_tokens| {
+        kept(report(
+            source,
+            Figures {
+                input_tokens: Some(input_tokens),
+                ..Figures::default()
+            },
+        ))
+    };
+    let first = [kept(estimated), input("run-2", 30)];
+    let second = [input("run-1", 0)];
+    let once = |sum: u64| {
+        Some(MilestoneTotal {
+            tasks: 1,
+            total: Total {
+                estimated: 1,
+                sources: 1,
+                sum,
+                unstated: 0,
+            },
+        })
+    };
+
+    // Act
+    let usage = MilestoneUsage::of(4, [&first[..], &second[..], &[]]);
+
+    // Assert
+    assert_eq!(
+        usage,
+        MilestoneUsage {
+            active_seconds: once(600),
+            cached_input_tokens: once(800),
+            cpu_seconds: once(90),
+            input_tokens: Some(MilestoneTotal {
+                tasks: 2,
+                total: Total {
+                    estimated: 1,
+                    sources: 3,
+                    sum: 1_030,
+                    unstated: 2,
+                },
+            }),
+            memory_gb_seconds: once(1_200),
+            output_tokens: once(50),
+            tasks: 4,
+        }
+    );
+}
+
+#[test]
+fn a_figure_no_task_of_a_milestone_reported_stays_unknown() {
+    // Arrange
+    let zero = [kept(report(
+        "run-1",
+        Figures {
+            cpu_seconds: Some(0),
+            ..Figures::default()
+        },
+    ))];
+
+    // Act
+    let none = MilestoneUsage::of(2, []);
+    let usage = MilestoneUsage::of(2, [&zero[..]]);
+    let none_json = serde_json::to_string(&none).expect("a usage serializes");
+    let json = serde_json::to_string(&usage).expect("a usage serializes");
+    let read: MilestoneUsage = serde_json::from_str(&json).expect("a usage deserializes");
+
+    // Assert
+    assert_eq!(none_json, "{\"tasks\":2}");
+    assert_eq!(
+        json,
+        "{\"cpu_seconds\":{\"tasks\":1,\"total\":{\"estimated\":0,\"sources\":1,\"sum\":0,\"\
+         unstated\":1}},\"tasks\":2}"
+    );
+    assert_eq!(read, usage);
 }

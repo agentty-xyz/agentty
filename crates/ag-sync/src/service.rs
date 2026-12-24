@@ -1405,7 +1405,8 @@ impl SyncService {
     }
 
     /// Returns milestone `number` of the project `project`
-    /// names with every task and event.
+    /// names with every task and event, and with what its tasks reported of
+    /// their usage.
     ///
     /// # Errors
     ///
@@ -1416,7 +1417,7 @@ impl SyncService {
         project: &ProjectAccess,
         number: u64,
     ) -> Result<MilestoneDetail, SyncError> {
-        self.milestone_detail(project, number, MilestoneLimits::ANSWER)
+        self.milestone_detail_with_usage(project, number, MilestoneLimits::ANSWER)
             .await
     }
 
@@ -3636,7 +3637,9 @@ impl SyncService {
             tasks: MILESTONE_GROUP_ROWS,
             closed_tasks: MILESTONE_GROUP_ROWS,
         };
-        let mut detail = self.milestone_detail(project, number, limits).await?;
+        let mut detail = self
+            .milestone_detail_with_usage(project, number, limits)
+            .await?;
         let (mut open, mut closed): (Vec<TaskSummary>, Vec<TaskSummary>) =
             std::mem::take(&mut detail.tasks)
                 .into_iter()
@@ -4962,8 +4965,28 @@ impl SyncService {
         })
     }
 
+    /// Returns what [`SyncService::milestone_detail`] does, with what all the
+    /// milestone's tasks reported of their usage.
+    ///
+    /// The usage is a second read, as a task's is: a task filed or moved
+    /// between the two shows in one of them only, until the next read.
+    async fn milestone_detail_with_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        limits: MilestoneLimits,
+    ) -> Result<MilestoneDetail, SyncError> {
+        let detail = self.milestone_detail(project, number, limits).await?;
+        let usage = self.store.milestone_usage(project, number).await?;
+
+        Ok(MilestoneDetail {
+            usage: Some(usage),
+            ..detail
+        })
+    }
+
     /// Returns milestone `number` of `project` as readers see it, with its
-    /// tasks and latest events within `limits`.
+    /// tasks and latest events within `limits`, and without its usage.
     async fn milestone_detail(
         &self,
         project: &ProjectAccess,
@@ -4995,6 +5018,7 @@ impl SyncService {
                 .into_iter()
                 .map(|summary| with_milestone_waits(summary, &waits))
                 .collect(),
+            usage: None,
         })
     }
 }

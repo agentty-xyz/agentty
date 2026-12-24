@@ -8,7 +8,7 @@ use crate::health::BoardHealth;
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::review::ReviewTask;
 use crate::roadmap::RoadmapState;
-use crate::usage::SourceUsage;
+use crate::usage::{MilestoneUsage, SourceUsage};
 
 /// The person a request acts for, as the server vouches for them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -749,6 +749,11 @@ pub struct MilestoneDetail {
     /// under it: the open ones by number, then the closed ones, the most
     /// recently closed first.
     pub tasks: Vec<TaskSummary>,
+    /// What all its tasks reported of their usage, those `tasks` leaves out
+    /// included. Only a read of the milestone states it, so the answer to a
+    /// change leaves it out, and so does a Sync older than the field.
+    #[serde(default)]
+    pub usage: Option<MilestoneUsage>,
 }
 
 /// A project's board: its held, unclaimed, and recently closed tasks, its

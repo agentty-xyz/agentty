@@ -74,6 +74,8 @@
 //! - the usage of a task: an agent handed a program's counts reports the run's
 //!   totals so far, also after the task is done, and leaves out what nobody
 //!   counted;
+//! - the usage of a milestone: an agent reads the sums over its tasks from the
+//!   milestone, and says how many tasks they cover and what nobody reported;
 //! - the reach lines: a task of another project is worked on with `project`,
 //!   and on the address that names no project every call names the repository
 //!   it works in.
@@ -84,10 +86,10 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
-    group_case, held_case, idea_case, import_case, keyless_case, link_case, person_step_case,
-    plan_case, refusal_case, release_case, resume_case, review_case, run_worker_case, settle_case,
-    setup_case, spike_case, started_case, times_case, unfinished_case, usage_case, wait_case,
-    work_case, worker_case,
+    group_case, held_case, idea_case, import_case, keyless_case, link_case, milestone_usage_case,
+    person_step_case, plan_case, refusal_case, release_case, resume_case, review_case,
+    run_worker_case, settle_case, setup_case, spike_case, started_case, times_case,
+    unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -209,6 +211,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(settle_case::cases());
     cases.extend(ending_case::cases());
     cases.extend(usage_case::cases());
+    cases.extend(milestone_usage_case::cases());
     cases.extend(resume_case::cases());
 
     cases

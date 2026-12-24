@@ -16,7 +16,7 @@ use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
-use ag_sync_types::usage::{SourceUsage, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
@@ -2700,4 +2700,17 @@ pub trait Store: Send + Sync {
         project: &ProjectAccess,
         number: u64,
     ) -> Result<Vec<SourceUsage>, SyncError>;
+
+    /// Returns what every task of milestone `number`, open or closed,
+    /// reported of its usage, as [`MilestoneUsage::of`] adds it up, in one
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `MilestoneNotFound`.
+    async fn milestone_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneUsage, SyncError>;
 }

@@ -22,7 +22,7 @@ use ag_sync_types::model::{
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
-use ag_sync_types::usage::{SourceUsage, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::migrate::Migrator;
@@ -3720,5 +3720,19 @@ impl Store for PostgresStore {
             .ok_or(Refusal::TaskNotFound(number))?;
 
         usage_rows::list(&mut read, stored.id, number).await
+    }
+
+    async fn milestone_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneUsage, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let (milestone, _) = record::milestone(&mut read, stored.id, number)
+            .await?
+            .ok_or(Refusal::MilestoneNotFound(number))?;
+
+        usage_rows::of_milestone(&mut read, stored.id, milestone).await
     }
 }

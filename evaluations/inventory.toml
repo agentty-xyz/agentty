@@ -1352,11 +1352,12 @@ id = "sync-tool-get_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#get_milestone"
 owner = "ag-sync"
-sha256 = "40728320b08b08dd827157b5911bfe871801d27bb048c97c04ab9567c53998f3"
+sha256 = "d6e7b3ca1e867335b17808c60b67f8a7ff191eba07edaf06cf8ddadbfb4e89a4"
 cases = [
     "sync-reads-a-task-and-a-milestone",
     "sync-orders-two-parallel-tasks-whose-ideas-conflict",
     "sync-leaves-two-same-area-tasks-parallel",
+    "sync-answers-what-a-milestone-took-with-how-many-tasks-reported-it",
 ]
 
 [[instruction]]
@@ -1806,7 +1807,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "f631dcb15c921b666d830a6f8b8cb2d4dde7b0872d19808a77d4e1e8326116d3"
+sha256 = "7123fe89bdd1ccc3461404203334313ed0c03bfbb542a5a2d29671add0cc1300"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1871,6 +1872,7 @@ cases = [
     "sync-leaves-the-claim-of-another-session-alone-when-it-ends",
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
     "sync-reports-the-new-totals-of-a-run-after-its-task-is-done",
+    "sync-answers-what-a-milestone-took-with-how-many-tasks-reported-it",
     "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
     "sync-resumes-released-work-before-it-starts-other-work",
     "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",

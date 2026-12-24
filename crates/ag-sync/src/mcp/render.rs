@@ -23,7 +23,7 @@ use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
 use ag_sync_types::timing::TaskTiming;
-use ag_sync_types::usage::{SourceUsage, Total, Totals, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, Total, Totals, UsageReport};
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 use ag_sync_types::{block, calendar, time_box};
 
@@ -663,6 +663,9 @@ pub(crate) fn milestone(read: &MilestoneRead) -> String {
             parallel_lines(&mut text, figures, read.chain_passes_checkpoint);
         }
     }
+    if let Some(usage) = &detail.usage {
+        milestone_usage_lines(&mut text, usage);
+    }
     text.push_str("Goal:\n");
     indented(&mut text, &milestone.goal);
     milestone_criteria_lines(&mut text, milestone);
@@ -1174,24 +1177,72 @@ fn usage_total_lines(text: &mut String, sources: &[SourceUsage]) {
     }
     let totals = Totals::of(sources);
     text.push_str("Task usage, added up over the sources that reported it, so at least:\n");
-    let mut unknown = Vec::new();
-    for (name, total) in [
-        ("input_tokens", totals.input_tokens),
-        ("cached_input_tokens", totals.cached_input_tokens),
-        ("output_tokens", totals.output_tokens),
-        ("active_seconds", totals.active_seconds),
-        ("cpu_seconds", totals.cpu_seconds),
-        ("memory_gb_seconds", totals.memory_gb_seconds),
-    ] {
-        match total {
-            Some(total) => {
-                let _ = writeln!(text, "- {name}: {}", total_text(total));
+    figure_lines(
+        text,
+        [
+            ("input_tokens", totals.input_tokens),
+            ("cached_input_tokens", totals.cached_input_tokens),
+            ("output_tokens", totals.output_tokens),
+            ("active_seconds", totals.active_seconds),
+            ("cpu_seconds", totals.cpu_seconds),
+            ("memory_gb_seconds", totals.memory_gb_seconds),
+        ],
+        total_text,
+        NOT_REPORTED,
+    );
+}
+
+/// Appends what the tasks of a milestone reported of their `usage`, each
+/// figure with how many of all its tasks reported it, also when none did.
+fn milestone_usage_lines(text: &mut String, usage: &MilestoneUsage) {
+    let coverage = |tasks: u64| {
+        format!(
+            "{tasks} of {} task{}",
+            usage.tasks,
+            if usage.tasks == 1 { "" } else { "s" }
+        )
+    };
+    let unknown = format!("{NOT_REPORTED} ({})", coverage(0));
+    let figures = [
+        ("input_tokens", usage.input_tokens),
+        ("cached_input_tokens", usage.cached_input_tokens),
+        ("output_tokens", usage.output_tokens),
+        ("active_seconds", usage.active_seconds),
+        ("cpu_seconds", usage.cpu_seconds),
+        ("memory_gb_seconds", usage.memory_gb_seconds),
+    ];
+    if figures.iter().all(|(_, total)| total.is_none()) {
+        let _ = writeln!(text, "Milestone usage: {unknown}");
+        return;
+    }
+    text.push_str("Milestone usage, added up over the tasks that reported it, so at least:\n");
+    figure_lines(
+        text,
+        figures,
+        |figure| format!("{}, {}", total_text(figure.total), coverage(figure.tasks)),
+        &unknown,
+    );
+}
+
+/// Appends a line for each of `figures` that has a total, which `stated`
+/// words, and one line that names the others after `unknown`.
+fn figure_lines<Figure>(
+    text: &mut String,
+    figures: [(&str, Option<Figure>); 6],
+    stated: impl Fn(Figure) -> String,
+    unknown: &str,
+) {
+    let mut missing = Vec::new();
+    for (name, figure) in figures {
+        match figure {
+            Some(figure) => {
+                let _ = writeln!(text, "- {name}: {}", stated(figure));
             }
-            None => unknown.push(name),
+            None => missing.push(name),
         }
     }
-    if !unknown.is_empty() {
-        let _ = writeln!(text, "- {NOT_REPORTED}: {}", unknown.join(", "));
+    if !missing.is_empty() {
+        let _ = writeln!(text, "- {unknown}: {}", missing.join(", "));
     }
 }
 
