@@ -55,6 +55,10 @@ const READ_ONLY_SYNC_TOOLS: &[&str] = &[
     "get_task",
     "list_changes",
 ];
+/// MCP tool with which the agent that holds a task records its decision.
+const RECORD_DECISION_TOOL: &str = "record_decision";
+/// Maximum duration a turn's start waits for the list of Sync's tools.
+const TOOLS_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maximum duration waited for a single upstream Sync MCP HTTP call.
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -355,6 +359,7 @@ impl SyncMcpProxy {
             bearer_token: McpBearerToken::new(self.bearer.expose().to_string()),
             client: Some(Arc::clone(self) as Arc<dyn McpJsonRpcClient>),
             name: SYNC_MCP_SERVER_NAME.to_string(),
+            records_decisions: false,
             url: self.url.clone(),
         }
     }
@@ -372,10 +377,34 @@ impl SyncMcpProxy {
                 bearer_token: McpBearerToken::new(self.readonly_bearer.expose().to_string()),
                 client: Some(Arc::new(ReadOnlySyncMcpClient(Arc::clone(self)))),
                 name: SYNC_MCP_SERVER_NAME.to_string(),
+                records_decisions: false,
                 url: format!("{}/readonly", self.url),
             }),
             PermissionMode::ReadOnlyOffline => None,
         }
+    }
+
+    /// Returns whether an agent that may edit can record a decision on the
+    /// session's task: the session holds one, and Sync lists
+    /// [`RECORD_DECISION_TOOL`], which an older server lacks.
+    ///
+    /// It asks Sync on each call, since the server can change while the
+    /// session lives, and a list that fails or takes longer than
+    /// [`TOOLS_LIST_TIMEOUT`] reads as one without the tool.
+    pub async fn records_decisions(&self) -> bool {
+        let held = self.state.held_tasks.held_task().await;
+        if !matches!(held, Ok(Some(held)) if held.project == self.state.project) {
+            return false;
+        }
+        let request = json!({
+            "id": 1,
+            "jsonrpc": "2.0",
+            "method": "tools/list",
+            "params": {},
+        });
+        let listed = tokio::time::timeout(TOOLS_LIST_TIMEOUT, self.forward_json(request)).await;
+
+        listed.is_ok_and(|answer| answer.is_ok_and(|payload| lists_record_decision(&payload)))
     }
 
     /// Internal constructor accepting explicit listener address, secret, and
@@ -471,7 +500,9 @@ impl McpJsonRpcClient for SyncMcpProxy {
 /// `release_task`, and `cancel_task` targeting `held` with an MCP tool error
 /// (`isError: true`). Injects `held.claim_id` into `add_note` arguments
 /// targeting `held` when omitted or empty, returning `None` so the updated
-/// request is forwarded upstream.
+/// request is forwarded upstream. A `record_decision` on `held` always goes
+/// out with `held.claim_id`: the agent was never given it, so any value it
+/// sends stands for the session's own.
 ///
 /// A closing check is the exception: only whoever compared the milestone's
 /// criteria with what landed may confirm them, so `finish_task` and
@@ -546,6 +577,16 @@ fn is_read_only_tool_definition(entry: &Value) -> bool {
         .and_then(|annotations| annotations.get("readOnlyHint"))
         .and_then(Value::as_bool)
         .unwrap_or_else(|| is_read_only_sync_tool_name(name))
+}
+
+/// Returns whether the `tools/list` answer `payload` offers
+/// [`RECORD_DECISION_TOOL`].
+fn lists_record_decision(payload: &Value) -> bool {
+    payload["result"]["tools"].as_array().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|tool| tool["name"].as_str() == Some(RECORD_DECISION_TOOL))
+    })
 }
 
 /// Rejects mutating `tools/call` entries when the proxy serves read-only mode.
@@ -664,6 +705,10 @@ fn coordinate_object(request: &mut Value, held: &HeldTask) -> Option<Value> {
                 held.number, held.project
             );
             Some(tool_error_response(request_id, &message))
+        }
+        RECORD_DECISION_TOOL => {
+            insert_claim_id(arguments, held);
+            None
         }
         "add_note" => {
             let needs_claim_id = arguments

@@ -133,8 +133,8 @@ and dispatch through the public API.
    read-only tools to read-only turns, and none to automatic orchestrator turns. It
    refuses calls that claim, finish, release, or cancel the session's held task, except
    that an agent may finish or release a milestone's closing check, and adds the claim
-   to those calls and to notes on the task. Keep the access token, the MCP token, and
-   that claim out of the agent's reach.
+   to those calls and to notes and decisions on the task. Keep the access token, the MCP
+   token, and that claim out of the agent's reach.
 1. Update the Sync part of `SECURITY.md`, with its list of vulnerabilities, and
    `docs/site/content/docs/usage/platform.md` with what is sent, what reaches the agent,
    and when.

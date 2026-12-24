@@ -56,6 +56,9 @@ pub struct SessionMcpServer {
     pub client: Option<Arc<dyn McpJsonRpcClient>>,
     /// Configured MCP server identifier (such as `agentty-sync`).
     pub name: String,
+    /// Whether the server lets the turn's agent record a decision on the
+    /// session's shared task, so that the turn's prompt may say it can.
+    pub records_decisions: bool,
     /// Loopback HTTP endpoint URL (such as `http://127.0.0.1:{port}/mcp`).
     pub url: String,
 }
@@ -67,6 +70,7 @@ impl fmt::Debug for SessionMcpServer {
             .field("bearer_token", &self.bearer_token)
             .field("has_client", &self.client.is_some())
             .field("name", &self.name)
+            .field("records_decisions", &self.records_decisions)
             .field("url", &self.url)
             .finish()
     }

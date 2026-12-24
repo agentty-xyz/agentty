@@ -917,7 +917,9 @@ impl SessionWorkerContext {
 
     /// Returns the session-scoped loopback Sync MCP server when
     /// `permission_mode` allows non-offline execution, the platform currently
-    /// enables Sync, and `project_id` configures a Sync project key.
+    /// enables Sync, and `project_id` configures a Sync project key. A turn
+    /// that may edit also learns whether its agent can record a decision on
+    /// the session's task.
     pub(super) async fn session_sync_mcp(
         &self,
         project_id: Option<i64>,
@@ -926,6 +928,17 @@ impl SessionWorkerContext {
         if permission_mode == PermissionMode::ReadOnlyOffline {
             return None;
         }
+        let proxy = self.session_sync_proxy(project_id).await?;
+        let mut server = proxy.session_mcp_server_for(permission_mode)?;
+        server.records_decisions =
+            permission_mode == PermissionMode::AutoEdit && proxy.records_decisions().await;
+
+        Some(server)
+    }
+
+    /// Returns the session's Sync MCP proxy, started when none runs for the
+    /// current platform, Sync project, and access token.
+    async fn session_sync_proxy(&self, project_id: Option<i64>) -> Option<Arc<SyncMcpProxy>> {
         let access: Option<SyncAccess> = self
             .sync_mcp
             .sync_access
@@ -947,7 +960,7 @@ impl SessionWorkerContext {
             && cached.project == project
             && cached.token == access.token
         {
-            return cached.proxy.session_mcp_server_for(permission_mode);
+            return Some(Arc::clone(&cached.proxy));
         }
         *cache = None;
 
@@ -964,15 +977,14 @@ impl SessionWorkerContext {
             project: project.clone(),
         };
         let proxy = unwrap_started_proxy(&self.session_id, SyncMcpProxy::start(config).await)?;
-        let server = proxy.session_mcp_server_for(permission_mode);
         *cache = Some(CachedSyncMcpProxy {
             platform_url: access.platform_url,
             project,
-            proxy,
+            proxy: Arc::clone(&proxy),
             token: access.token,
         });
 
-        server
+        Some(proxy)
     }
 
     /// Loads the configured Sync project key for `project_id`, returning

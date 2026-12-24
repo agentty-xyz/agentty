@@ -24,18 +24,21 @@ async fn bearer_token_and_server_redact_secrets_and_compare_endpoints() {
         bearer_token: token.clone(),
         client: Some(Arc::new(DummyClient)),
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     };
     let second = SessionMcpServer {
         bearer_token: token.clone(),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     };
     let different = SessionMcpServer {
         bearer_token: token.clone(),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:9999/mcp".to_string(),
     };
 

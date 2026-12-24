@@ -472,6 +472,7 @@ async fn start_runtime_creates_and_matches_sync_mcp_dir() {
         bearer_token: ag_contracts::McpBearerToken::new("agy-secret".to_string()),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     });
     let mut mock_backend = crate::agent::MockAgentBackend::new();

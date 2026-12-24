@@ -1159,6 +1159,7 @@ async fn runtime_command_injects_sync_mcp_overrides_and_env_except_offline() {
         bearer_token: ag_contracts::McpBearerToken::new("codex-secret".to_string()),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     };
     let mut active_request = AppServerTurnRequest {
