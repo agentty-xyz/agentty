@@ -291,6 +291,11 @@ async fn graph_sidebar_reports_each_failed_read() {
 
         // Assert
         assert!(error.contains("offline"), "{read}: {error}");
+        assert_eq!(
+            error.starts_with("Graph proposal: "),
+            failing == "latest",
+            "{read}: {error}"
+        );
     }
 }
 

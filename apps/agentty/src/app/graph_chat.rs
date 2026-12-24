@@ -81,8 +81,10 @@ impl App {
     /// launched with its name, label, and progress.
     ///
     /// The waiting items and the sidebar derive from one read of the
-    /// proposal and one projection of every graph, so the sidebar never
-    /// shows an item awaiting the user that the composer cannot answer yet.
+    /// proposal and one projection of every graph, so a node or proposal
+    /// that changes during the refresh never shows as awaiting the user
+    /// before the composer can answer it. An older paused graph still shows
+    /// its waiting outputs, which take no replies while it is paused.
     async fn load_graph_chat(&self, session_id: &SessionId) -> Result<GraphChatRead, String> {
         let proposal = self
             .services
@@ -90,7 +92,7 @@ impl App {
             .graph_proposals()
             .latest(session_id)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("Graph proposal: {error}"))?;
         let graph_snapshot = self
             .services
             .session_graph_snapshot(session_id)
