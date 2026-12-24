@@ -29,6 +29,7 @@ mod publish_order;
 mod rustc_wrapper;
 mod sandbox_profile;
 mod slow_test;
+mod slow_test_hook;
 mod sonar_issue_gate;
 mod support;
 mod test_focused;

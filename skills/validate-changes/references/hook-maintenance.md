@@ -25,7 +25,9 @@ without default features under selected feature unification, keep it and the cov
 build settings away from `check-coverage`, and propagate failures.
 `xtask/tests/integration/coverage_hook.rs` also checks that all four coverage hooks pool
 their raw profiles, delete them after passing and failing runs, and build with absolute
-source paths.
+source paths. `check-slow-tests` starts the workspace build of `coverage` again to time
+a test a second time; `xtask/tests/integration/slow_test_hook.rs` compares the settings
+and arguments of the two, since any difference would rebuild the workspace.
 
 The coverage hooks set `CARGO_PROFILE_DEV_TRIM_PATHS=none`, so reports name sources by
 absolute path and `.cargo/rustc-wrapper.sh` keeps those workspace builds out of the
