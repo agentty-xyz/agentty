@@ -38,10 +38,11 @@ resolve subsecond warm-build differences. E2E caches remain isolated by their pi
 container and Rust environment.
 
 Compare timings from the same final head and completed run attempt. A new PR push
-cancels that PR's obsolete Presubmit and Native Harness Sandbox runs, and a new `main`
-push cancels an obsolete Native Harness Sandbox run on `main`; cancelled samples measure
-superseded work, not suite speed. Postsubmit, merge-group, and manual runs remain
-independent. Default-setup CodeQL runs are managed separately.
+cancels that PR's obsolete Presubmit and Native Harness Sandbox runs; cancelled samples
+measure superseded work, not suite speed. `main`, merge-group, scheduled, and manual
+runs remain independent. A cancelled `Native sandbox (macOS)` job without steps never
+got a runner; `.github/workflows/harness-sandbox-retry.yml` starts it again.
+Default-setup CodeQL runs are managed separately.
 
 ## Slow Tests
 

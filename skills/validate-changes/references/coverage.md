@@ -59,11 +59,15 @@ both hooks do.
 
 ## Native Sandbox Qualification
 
-Native Harness Sandbox qualifies only the macOS launcher, and pull requests run it only
-when they touch `ag-harness`, its workspace dependencies, or shared build and CI
-configuration. `xtask/tests/integration/harness_sandbox_filter.rs` fails when the
-filter's crate list drifts from Cargo's dependency graph. The coverage job installs
-Bubblewrap and runs every `ag-harness` sandbox suite, so it is the Linux qualification.
+Native Harness Sandbox qualifies only the macOS launcher and Agentty's grants under it.
+Pull requests, the merge queue, and `main` run its macOS job only when they touch
+`ag-harness`, its workspace dependencies, `ag-agent`, or shared build and CI
+configuration; a daily run covers everything else.
+`xtask/tests/integration/harness_sandbox_filter.rs` fails when the filter's crate list
+drifts from Cargo's dependency graph, and `harness_sandbox_runner.rs` beside it when
+`SANDBOX_INPUTS`, the list for the merge queue and `main`, differs from the filter. The
+coverage job installs Bubblewrap and runs every `ag-harness` sandbox suite, so it is the
+Linux qualification.
 
 ## SonarQube Issues
 

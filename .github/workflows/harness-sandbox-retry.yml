@@ -1,0 +1,92 @@
+name: Retry Native Harness Sandbox
+
+# GitHub sometimes finds no free macOS runner and ends the job without starting
+# it. This workflow starts such a job again until it gets a runner, and leaves a
+# job that ran and failed alone, so a macOS result that stays red is a real
+# failure.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: harness-sandbox-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Retry macOS jobs that never started
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # Lists the runs and starts a job again.
+      pull-requests: read # Finds the head commits of open pull requests.
+
+    steps:
+      # A job without a runner ends as `cancelled` with runner ID 0, while its
+      # run ends as `failure`; a run that a newer revision superseded ends as
+      # `cancelled`. Two kinds of runs are left out:
+      # - A merge queue run, because its commit gets a run of its own on `main`.
+      # - A pull request run of an outdated or closed revision, because its rerun
+      #   would cancel the current revision's run.
+      - name: Start the jobs again
+        id: retry
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_JOB: Native sandbox (macOS)
+          # GitHub reruns a run at most 50 times.
+          MAX_ATTEMPTS: "50"
+          REPOSITORY: ${{ github.repository }}
+          WINDOW_DAYS: "7"
+        run: |
+          since="$(jq --null-input --raw-output --arg days "$WINDOW_DAYS" \
+            'now - ($days | tonumber) * 86400 | strftime("%Y-%m-%dT%H:%M:%SZ")')"
+          open_heads="$(gh api --paginate --method GET "repos/${REPOSITORY}/pulls" \
+            -f state=open -f per_page=100 | jq --raw-output '.[].head.sha')"
+          runs="$(gh api --paginate --method GET \
+            "repos/${REPOSITORY}/actions/workflows/harness-sandbox.yml/runs" \
+            -f status=failure -f "created=>=${since}" -f per_page=100 |
+            jq --raw-output '.workflow_runs[] | select(.event != "merge_group")
+              | [.id, .event, .head_sha, .run_attempt] | @tsv')"
+          {
+            echo '| Run | Event | Commit | Attempt | macOS job |'
+            echo '| --- | --- | --- | --- | --- |'
+          } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          while IFS=$'\t' read -r run event commit attempt; do
+            [ -n "$run" ] || continue
+            if [ "$event" = pull_request ] && ! grep -qxF "$commit" <<<"$open_heads"; then
+              continue
+            fi
+            job="$(gh api --method GET "repos/${REPOSITORY}/actions/runs/${run}/jobs" \
+              -f per_page=100 | jq --raw-output --arg name "$MACOS_JOB" '
+                .jobs[] | select(.name == $name)
+                | [.id, if .conclusion == "cancelled" and (.runner_id // 0) == 0
+                    then "no-runner" else .conclusion end] | @tsv')"
+            IFS=$'\t' read -r job_id result <<<"$job"
+            url="https://github.com/${REPOSITORY}/actions/runs/${run}"
+            case "$result" in
+            '' | success | skipped) continue ;;
+            no-runner)
+              if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+                outcome='never got a runner, no attempts left'
+                echo "::error::${url} never got a macOS runner in ${attempt} attempts."
+                status=1
+              elif gh api --method POST "repos/${REPOSITORY}/actions/jobs/${job_id}/rerun" \
+                > /dev/null; then
+                outcome='never got a runner, started again'
+              else
+                outcome='never got a runner, could not be started again'
+                echo "::error::${url} could not be started again."
+                status=1
+              fi
+              ;;
+            *) outcome="ran and ended as ${result}, needs a fix" ;;
+            esac
+            echo "| ${url} | ${event} | ${commit} | ${attempt} | ${outcome} |" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          done <<<"$runs"
+          exit "$status"
