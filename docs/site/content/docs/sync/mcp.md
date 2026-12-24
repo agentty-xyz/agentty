@@ -205,7 +205,7 @@ caller's account and no project, and are not repeated below.
 | Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                                        |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                     |
 | `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                     |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                             |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                |
@@ -477,6 +477,15 @@ and no `claim_id`, and takes a report of an open, done, or canceled task.
   names the figures that nobody reported. It also lists the
   10<!--=USAGE_SOURCES_SHOWN--> sources that reported last, each with its reporter's
   login, and counts the rest.
+- `get_milestone` adds up the totals of all its tasks, and shows each with how many of
+  them reported it. A figure that no task reported reads "not reported":
+
+```text
+Milestone usage, added up over the tasks that reported it, so at least:
+- input_tokens: 70000 from 3 sources (2 measured, 1 estimated), 2 of 5 tasks
+- output_tokens: 9000 from 1 source (1 measured), 1 of 5 tasks
+- not reported (0 of 5 tasks): cached_input_tokens, active_seconds, cpu_seconds, memory_gb_seconds
+```
 
 #### From a Script
 

@@ -15,7 +15,7 @@ use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDeci
 use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
-use ag_sync_types::usage::{SourceUsage, UsageReport};
+use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -1679,6 +1679,19 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             task_usage(project, number)
+        )
+    }
+
+    async fn milestone_usage(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+    ) -> Result<MilestoneUsage, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            milestone_usage(project, number)
         )
     }
 }

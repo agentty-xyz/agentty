@@ -57,7 +57,7 @@ pub(crate) fn full(source: &str) -> UsageReport {
 }
 
 /// Reports `report` on task `number` as `account` at `at_ms`.
-async fn send(
+pub(crate) async fn send(
     store: &dyn Store,
     number: u64,
     account: &Account,
@@ -87,7 +87,7 @@ fn rows(sources: &[SourceUsage]) -> Vec<(&str, &str, Option<u64>)> {
 }
 
 /// Returns whether `outcome` is the refusal `refusal`.
-fn refused<Value>(outcome: &Result<Value, SyncError>, refusal: &Refusal) -> bool {
+pub(crate) fn refused<Value>(outcome: &Result<Value, SyncError>, refusal: &Refusal) -> bool {
     matches!(outcome, Err(SyncError::Refused(found)) if found == refusal)
 }
 
@@ -100,7 +100,7 @@ fn message<Value>(outcome: &Result<Value, SyncError>) -> &str {
 }
 
 /// Seeds the project with tasks 1 and 2 and makes `hubot` a member.
-async fn shared(store: &dyn Store) -> TestResult {
+pub(crate) async fn shared(store: &dyn Store) -> TestResult {
     seed(store).await?;
     create_tasks(store, &["One", "Two"]).await?;
 

@@ -17,6 +17,8 @@ use crate::model::{
 };
 use crate::review::{Lens, ReviewTask};
 use crate::roadmap::RoadmapState;
+use crate::usage::MilestoneUsage;
+
 /// Result type for tests.
 type TestResult = Result<(), serde_json::Error>;
 
@@ -908,10 +910,15 @@ fn a_milestone_detail_has_stable_json() -> TestResult {
             milestone: 3,
             ..summary(12, TaskState::Unclaimed)
         }],
+        usage: Some(MilestoneUsage::of(5, [])),
     };
 
     // Act
     let detail_json = serde_json::to_value(&detail)?;
+    let mut older = detail_json.clone();
+    older
+        .as_object_mut()
+        .and_then(|fields| fields.remove("usage"));
 
     // Assert
     assert_eq!(
@@ -929,12 +936,20 @@ fn a_milestone_detail_has_stable_json() -> TestResult {
             "tasks": [{
                 "holder": null, "milestone": 3, "number": 12, "state": "unclaimed",
                 "title": "Task 12", "updated_at_ms": 4000
-            }]
+            }],
+            "usage": { "tasks": 5 }
         })
     );
     assert_eq!(
         serde_json::from_value::<MilestoneDetail>(detail_json)?,
         detail
+    );
+    assert_eq!(
+        serde_json::from_value::<MilestoneDetail>(older)?,
+        MilestoneDetail {
+            usage: None,
+            ..detail
+        }
     );
 
     Ok(())

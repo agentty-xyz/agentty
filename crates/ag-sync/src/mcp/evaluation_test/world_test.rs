@@ -140,6 +140,9 @@ pub(crate) enum Scene {
     UserWait(UserWait),
     /// A task, and what a program counted of a run on it.
     Usage(Counted),
+    /// A milestone of three tasks, two of them with a report of their usage,
+    /// and a question about what the milestone took.
+    MilestoneUsage,
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -911,6 +914,7 @@ impl World {
             Scene::Times => self.seed_times().await?,
             Scene::Unfinished => self.seed_unfinished().await?,
             Scene::Usage(counted) => self.seed_usage(counted).await?,
+            Scene::MilestoneUsage => self.seed_milestone_usage().await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Resume(resume) => Self::taken(self.seed_resume(resume).await?, &mut claim_id),

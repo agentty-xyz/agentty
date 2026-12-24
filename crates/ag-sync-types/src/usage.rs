@@ -339,6 +339,103 @@ impl Totals {
     }
 }
 
+/// What a milestone's tasks reported of one figure.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MilestoneTotal {
+    /// How many of the milestone's tasks reported the figure, at least one.
+    pub tasks: u64,
+    /// The [`Totals`] of those tasks for the figure, added up.
+    pub total: Total,
+}
+
+impl MilestoneTotal {
+    /// Returns `milestone` with one more task's total of the figure, if it
+    /// reported any.
+    fn add(milestone: Option<Self>, task: Option<Total>) -> Option<Self> {
+        let Some(task) = task else {
+            return milestone;
+        };
+        let Some(milestone) = milestone else {
+            return Some(Self {
+                tasks: 1,
+                total: task,
+            });
+        };
+        let total = milestone.total;
+
+        Some(Self {
+            tasks: milestone.tasks + 1,
+            total: Total {
+                estimated: total.estimated + task.estimated,
+                sources: total.sources + task.sources,
+                sum: total.sum.saturating_add(task.sum),
+                unstated: total.unstated + task.unstated,
+            },
+        })
+    }
+}
+
+/// What the tasks of a milestone reported of their usage: their [`Totals`]
+/// added up, each figure on its own, beside how many tasks the milestone has.
+/// A figure that no task reported is none: unknown, not 0.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct MilestoneUsage {
+    /// The total of [`Figures::active_seconds`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_seconds: Option<MilestoneTotal>,
+    /// The total of [`Figures::cached_input_tokens`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_tokens: Option<MilestoneTotal>,
+    /// The total of [`Figures::cpu_seconds`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_seconds: Option<MilestoneTotal>,
+    /// The total of [`Figures::input_tokens`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<MilestoneTotal>,
+    /// The total of [`Figures::memory_gb_seconds`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_gb_seconds: Option<MilestoneTotal>,
+    /// The total of [`Figures::output_tokens`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<MilestoneTotal>,
+    /// How many tasks the milestone has, whatever their state and whether or
+    /// not they reported usage.
+    pub tasks: u64,
+}
+
+impl MilestoneUsage {
+    /// Returns the usage of a milestone that has `tasks` tasks, from the
+    /// reports of each: one item of `reports` per task, where a task without
+    /// a report may be left out.
+    #[must_use]
+    pub fn of<'reports>(
+        tasks: u64,
+        reports: impl IntoIterator<Item = &'reports [SourceUsage]>,
+    ) -> Self {
+        let none = Self {
+            tasks,
+            ..Self::default()
+        };
+
+        reports.into_iter().map(Totals::of).fold(none, Self::add)
+    }
+
+    /// Returns the usage with one more task's `totals`.
+    fn add(self, totals: Totals) -> Self {
+        let add = MilestoneTotal::add;
+
+        Self {
+            active_seconds: add(self.active_seconds, totals.active_seconds),
+            cached_input_tokens: add(self.cached_input_tokens, totals.cached_input_tokens),
+            cpu_seconds: add(self.cpu_seconds, totals.cpu_seconds),
+            input_tokens: add(self.input_tokens, totals.input_tokens),
+            memory_gb_seconds: add(self.memory_gb_seconds, totals.memory_gb_seconds),
+            output_tokens: add(self.output_tokens, totals.output_tokens),
+            tasks: self.tasks,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "usage_test.rs"]
 mod tests;
