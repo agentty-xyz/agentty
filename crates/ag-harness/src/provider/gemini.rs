@@ -32,10 +32,22 @@ const GEMINI_4_PROFILE: ModelProfile = ModelProfile::new(1_048_576)
     .with_estimate_margin(MAX_OUTPUT_TOKENS, ESTIMATE_UNDER_COUNT_PERCENT)
     .with_estimator(HeuristicContextEstimator::DEFAULT.with_output_schema_in_prompt());
 
-/// Returns the documented context profile of a cataloged Gemini model, or
-/// `None` for a model this catalog does not list.
+/// The prefix a gateway such as `OpenRouter` names Google's models under, as
+/// in `google/gemini-4-neon`.
+const GATEWAY_PREFIX: &str = "google/";
+
+/// Returns the native Gemini API id of `model`, which a gateway such as
+/// `OpenRouter` names with a `google/` prefix; the catalog lists that model
+/// under its native id.
+pub(crate) fn native_model(model: &str) -> &str {
+    model.strip_prefix(GATEWAY_PREFIX).unwrap_or(model)
+}
+
+/// Returns the documented context profile of a cataloged Gemini model, also
+/// when named by a gateway as [`native_model`] reads it, or `None` for a
+/// model this catalog does not list.
 pub(crate) fn profile(model: &str) -> Option<ModelProfile> {
-    match model {
+    match native_model(model) {
         GEMINI_4_CARBON | GEMINI_4_NEON => Some(GEMINI_4_PROFILE),
         _ => None,
     }

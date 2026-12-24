@@ -373,6 +373,32 @@ fn gemini_sends_each_models_deepest_effort_schema_prompt_and_no_reasoning_text()
 }
 
 #[test]
+fn gemini_gives_a_gateway_model_id_its_native_ids_options() {
+    // Arrange
+    let cases = [
+        ("google/gemini-4-neon", "gemini-4-neon"),
+        ("google/gemini-4-carbon", "gemini-4-carbon"),
+    ];
+
+    // Act / Assert
+    for (gateway_id, native_id) in cases {
+        let gateway = preset::gemini(BASE_URL, "key", gateway_id);
+        let native = preset::gemini(BASE_URL, "key", native_id);
+        // The request names the model as the gateway knows it.
+        assert_eq!(gateway.model(), Some(gateway_id));
+        assert_eq!(gateway.reasoning, native.reasoning);
+        assert_eq!(gateway.image_input, native.image_input);
+        assert_eq!(gateway.max_tokens_field, native.max_tokens_field);
+    }
+    // Only Google's gateway prefix names a native model.
+    for unknown_id in ["google/gemini-3-flash", "vertex/gemini-4-neon"] {
+        let unknown = preset::gemini(BASE_URL, "key", unknown_id);
+        assert_eq!(unknown.reasoning, ReasoningMapping::None);
+        assert!(!unknown.image_input);
+    }
+}
+
+#[test]
 fn tencent_sends_documented_efforts_schema_prompt_and_replayed_reasoning() {
     // Arrange
     let flash = preset::tencent(BASE_URL, "key", "hy4-flash");
