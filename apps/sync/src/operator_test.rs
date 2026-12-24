@@ -1125,3 +1125,6 @@ async fn text_a_proposal_carries_never_breaks_a_row() {
         text.contains("question\tWhich index?\n") && text.ends_with("task\tAdd search now\n")
     }));
 }
+
+#[path = "operator_rule_test.rs"]
+mod rules;

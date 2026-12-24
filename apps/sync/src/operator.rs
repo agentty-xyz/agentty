@@ -1,10 +1,10 @@
 //! The operator's commands for projects, their ideas, their standing
-//! decisions, and their review schedules. With no web pages, the operator acts
-//! as the owner of a project: the owner is the member of the roster whose
-//! project carries the key, so a command names the project and never the owner.
-//! Each command finds the project, calls the use cases of the core, and prints
-//! the answer; the rules of projects, proposals, decisions, and schedules live
-//! in the core.
+//! decisions, their rules, and their review schedules. With no web pages, the
+//! operator acts as the owner of a project: the owner is the member of the
+//! roster whose project carries the key, so a command names the project and
+//! never the owner. Each command finds the project, calls the use cases of the
+//! core, and prints the answer; what the core allows for projects, proposals,
+//! decisions, and schedules it decides itself.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -14,13 +14,15 @@ use ag_sync::BoxError;
 use ag_sync::body::{
     AcceptIdea, ApplyReviewPreset, ChangeProjectRepositories, CreateProject, IdeaAccepted,
     InviteMember, ProjectMember, RejectIdea, RelatedReason, SetAgentsDecide, SetReviewSchedule,
-    SetStandingDecision, TaskAction,
+    SetRule, SetStandingDecision, TaskAction,
 };
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectKey};
 use ag_sync::domain::refusal::{Refusal, SyncError};
 use ag_sync::domain::roster::RosterMember;
 use ag_sync::roster::Roster;
 use ag_sync::service::SyncService;
+use ag_sync_types::decision_record::DecisionRecord;
+use ag_sync_types::human_input::Topic;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{self, Actor, MemberRole, StandingDecision};
 use ag_sync_types::proposal::ProposedMilestone;
@@ -29,7 +31,7 @@ use serde::Serialize;
 
 use crate::admin::{Refused, reason};
 use crate::config::{
-    DecisionCommand, IdeaCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand,
+    DecisionCommand, IdeaCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand, RuleCommand,
 };
 
 /// What the operator asked for about a project.
@@ -348,13 +350,28 @@ impl Operator<'_> {
         }
     }
 
-    /// Runs a command about the standing decisions of a project.
+    /// Runs a command about the decisions of a project.
     async fn decision(
         &self,
         command: DecisionCommand,
         out: &mut dyn Write,
     ) -> Result<(), BoxError> {
         match command {
+            DecisionCommand::Recorded { project } => {
+                let owned = self.find(&project).await?;
+                let recorded = self
+                    .service
+                    .recorded_decisions(&owned.access)
+                    .await
+                    .map_err(reason)?;
+
+                self.print(out, &recorded.decisions, |out, decisions| {
+                    decisions
+                        .iter()
+                        .try_for_each(|decision| recorded_line(out, decision))
+                })
+            }
+            DecisionCommand::Rule { command } => self.rule(command, out).await,
             DecisionCommand::List { project } => {
                 let owned = self.find(&project).await?;
                 let decisions = self
@@ -405,6 +422,62 @@ impl Operator<'_> {
                     .map_err(reason)
             }
         }
+    }
+
+    /// Runs a command about the rules of a project.
+    async fn rule(&self, command: RuleCommand, out: &mut dyn Write) -> Result<(), BoxError> {
+        let (project, replaces, rule) = match command {
+            RuleCommand::Approve { project, rule } => (project, None, rule),
+            RuleCommand::Replace { project, seq, rule } => (project, Some(seq), rule),
+            RuleCommand::List { project } => {
+                let owned = self.find(&project).await?;
+                let kept = self.service.rules(&owned.access).await.map_err(reason)?;
+
+                return self.print(out, &kept.rules, |out, rules| {
+                    rules.iter().try_for_each(|rule| rule_line(out, rule))
+                });
+            }
+            RuleCommand::Revoke { project, seq } => {
+                let owned = self.find(&project).await?;
+                let request = TaskAction {
+                    actor: owned.actor(),
+                };
+
+                return self
+                    .service
+                    .revoke_rule(&owned.access, seq, &request)
+                    .await
+                    .map(drop)
+                    .map_err(reason);
+            }
+        };
+        let owned = self.find(&project).await?;
+        let request = SetRule {
+            actor: owned.actor(),
+            question: rule.question,
+            replaces,
+            source: rule.source,
+            text: rule.text,
+        };
+        let approved = self
+            .service
+            .set_rule(&owned.access, &request)
+            .await
+            .map_err(reason)?;
+
+        self.print(out, &approved, |out, approved| {
+            rule_line(out, &approved.rule)?;
+            let Some(topic) = approved.standing_topic else {
+                return Ok(());
+            };
+
+            writeln!(
+                out,
+                "standing decision\t{0}\tthe rule only guides agents; decision set {project} {0} \
+                 TEXT answers every question about {0}",
+                topic.as_str()
+            )
+        })
     }
 
     /// Runs a command about the review schedules of a project.
@@ -671,6 +744,34 @@ fn decision_line(out: &mut dyn Write, decision: &StandingDecision) -> std::io::R
         decision.topic.as_str(),
         one_line(&decision.set_by),
         one_line(&decision.text)
+    )
+}
+
+/// Writes the line of a rule: its `seq`, who approved it, its question, and its
+/// text.
+fn rule_line(out: &mut dyn Write, rule: &DecisionRecord) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t{}\t{}",
+        rule.seq,
+        one_line(&rule.by_login),
+        one_line(&rule.question),
+        one_line(&rule.choice)
+    )
+}
+
+/// Writes the line of a decision of a person or an agent: its `seq`, its
+/// basis, its task, its topic or `-`, its question, and its choice.
+fn recorded_line(out: &mut dyn Write, decision: &DecisionRecord) -> std::io::Result<()> {
+    writeln!(
+        out,
+        "{}\t{}\t#{}\t{}\t{}\t{}",
+        decision.seq,
+        decision.basis.as_str(),
+        decision.task.unwrap_or_default(),
+        decision.topic.map_or("-", Topic::as_str),
+        one_line(&decision.question),
+        one_line(&decision.choice)
     )
 }
 

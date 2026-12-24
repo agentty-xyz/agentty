@@ -159,6 +159,12 @@ pub(crate) mod review_case;
 mod review_scene;
 #[path = "evaluation_test/review_script_test.rs"]
 pub(crate) mod review_script;
+#[path = "evaluation_test/rule_case_test.rs"]
+pub(crate) mod rule_case;
+#[path = "evaluation_test/rule_scene_test.rs"]
+mod rule_scene;
+#[path = "evaluation_test/rule_script_test.rs"]
+pub(crate) mod rule_script;
 #[path = "evaluation_test/run_worker_case_test.rs"]
 pub(crate) mod run_worker_case;
 #[path = "evaluation_test/run_worker_script_test.rs"]

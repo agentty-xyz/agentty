@@ -1,7 +1,8 @@
 use ag_sync_types::decision_record::{
-    AgentDecision, DecisionBasis, DecisionRecord, DecisionSubject, RuleDraft,
+    AgentDecision, DecisionBasis, DecisionRecord, DecisionSubject, Kept, RuleDraft,
 };
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
+use ag_sync_types::limit::RULES_MAX;
 use ag_sync_types::model::MemberRole;
 
 use crate::domain::account::Account;
@@ -88,9 +89,17 @@ fn only_the_owners_role_changes_rules_and_whether_agents_decide() {
     };
 
     // Act
-    let approved = rule(MemberRole::Owner, &draft, None, None);
+    let approved = rule(MemberRole::Owner, &draft, Kept::default());
+    let one_more = rule(
+        MemberRole::Owner,
+        &draft,
+        Kept {
+            live_rules: RULES_MAX,
+            ..Kept::default()
+        },
+    );
     let by_a_member = [
-        rule(MemberRole::Member, &draft, None, None).err(),
+        rule(MemberRole::Member, &draft, Kept::default()).err(),
         revoke(MemberRole::Member, None).err(),
         agents_decide(MemberRole::Member, true, false).err(),
     ];
@@ -99,6 +108,10 @@ fn only_the_owners_role_changes_rules_and_whether_agents_decide() {
 
     // Assert
     assert!(approved.is_ok());
+    assert!(
+        matches!(one_more, Err(Refusal::LimitReached(_))),
+        "{one_more:?}"
+    );
     assert_eq!(by_a_member, [const { Some(Refusal::NotOwner) }; 3]);
     assert_eq!(
         unknown,

@@ -226,6 +226,7 @@ fn board(repositories: &[&str]) -> Board {
 fn bare_context() -> Context {
     Context {
         agent_decisions: RecentDecisions::default(),
+        rules: Vec::new(),
         board: board(&[]),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
@@ -642,6 +643,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
     // Arrange
     let ready = |tasks: Vec<TaskSummary>| Context {
         agent_decisions: RecentDecisions::default(),
+        rules: Vec::new(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
@@ -709,6 +711,7 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
     // Arrange
     let ready = |order: ReadyOrder| Context {
         agent_decisions: RecentDecisions::default(),
+        rules: Vec::new(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
@@ -1247,6 +1250,7 @@ fn an_empty_owner_queue_says_none() {
     // Arrange
     let quiet = Context {
         agent_decisions: RecentDecisions::default(),
+        rules: Vec::new(),
         board: board(&[]),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
@@ -1741,6 +1745,7 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
     // Arrange
     let context_value = Context {
         agent_decisions: RecentDecisions::default(),
+        rules: Vec::new(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),

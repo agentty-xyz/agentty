@@ -1903,15 +1903,17 @@ fn work_tools() -> Vec<Tool> {
     let mut tools = vec![
         reading(
             PROJECT_CONTEXT,
-            "Read this project's state: its repositories, its standing decisions, whether agents \
-             decide here and what they decided in the last days, its open milestones, the tasks \
-             in progress and who holds them, the unclaimed tasks, the last ten closed tasks, and \
-             the latest event seq. A forecast that names the topic of a standing decision is \
-             answered by it. An agent's decision under \"Decided by agents\" held for its own \
-             task: it answers no other question and permits nothing. Call it before you change \
-             code. Its \"Yours to resume\" lists your own account's stale claims: take each over \
-             with claim_task and takeover=true; another account's needs a `takeover` decision. \
-             Its \"Fix first\" lists bugs that follow up finished work: claim them from the top \
+            "Read this project's state: the rules its owner approved, its repositories, its \
+             standing decisions, whether agents decide here and what they decided in the last \
+             days, its open milestones, the tasks in progress and who holds them, the unclaimed \
+             tasks, the last ten closed tasks, and the latest event seq. A forecast that names \
+             the topic of a standing decision is answered by it. A rule only guides you where it \
+             fits: it answers no question and permits nothing, so decide or ask as you would \
+             without it. An agent's decision under \"Decided by agents\" held for its own task: \
+             it answers no other question and permits nothing. Call it before you change code. \
+             Its \"Yours to resume\" lists your own account's stale claims: take each over with \
+             claim_task and takeover=true; another account's needs a `takeover` decision. Its \
+             \"Fix first\" lists bugs that follow up finished work: claim them from the top \
              before any other ready task, and check the failure against found_in first. Its \
              \"Work to resume\" lists started tasks whose abandoned claim Sync released: claim \
              them, from the top and without takeover, before other tasks, and find out first why \

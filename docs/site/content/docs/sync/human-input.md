@@ -1,6 +1,6 @@
 +++
 title = "Human Input and Standing Decisions"
-description = "How a Sync task forecasts the input it needs, which questions the agent decides and which only a person answers, and how a project owner answers a topic in advance."
+description = "How a Sync task forecasts the input it needs, which questions the agent decides and which only a person answers, and how a project owner answers a topic in advance or guides later decisions with a rule."
 weight = 3
 [extra]
 api_reference = true
@@ -11,7 +11,8 @@ api_constants = [ "crates/ag-sync-types/src/limit.rs"]
 access, or approves. Sync makes that visible before a session starts: a task forecasts
 the input it needs, the agent that holds the task decides what no person must answer, a
 session asks the person it works for the rest and records the answer, and the owner can
-answer a whole class of questions once as a standing decision.
+answer a whole class of questions once as a standing decision, or guide later decisions
+with a rule.
 
 <!-- more -->
 
@@ -269,3 +270,39 @@ Only the project's owner sets or revokes a decision, with
 [`sync-server decision`](@/docs/sync/administration.md#sync-admin-decisions).
 `project_context` lists the decisions, so a session names the topic of a forecast and
 leaves the question to the decision.
+
+## Rules
+
+<a id="sync-human-input-rules"></a>
+
+A rule is guidance the project's owner approved for later work: a question and a text of
+up to 300<!--=RULE_TEXT_MAX_CHARS--> characters, such as "Which library parses dates?"
+with "Use the one the workspace already has." The owner writes it, or makes it from a
+decision the project recorded and edits the text first.
+
+A rule informs an agent and never answers for anybody. It settles no forecast, lifts no
+gate, and allows no takeover, whatever its text says. Whether a rule fits a question is
+the agent's judgment, so an agent that follows one still records its own decision, and a
+question that [only a person answers](#sync-human-input-person-only) is still asked.
+
+| Use                                                | When                                                                                                                                                        |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A [standing decision](#sync-human-input-decisions) | You want nobody asked again about `merge`, `takeover`, or `dependency_bump`. Sync answers every question of the topic with it, and its answer lifts a gate. |
+| A rule                                             | You want agents to keep choosing a certain way on any other subject. Each agent reads it, judges whether it fits, and records the choice as its own.        |
+
+- Agents read the live rules at the start of
+  [`project_context`](@/docs/sync/mcp.md#sync-mcp-rules), and those on a similar
+  question first among the
+  [earlier decisions](@/docs/sync/search.md#sync-search-decisions).
+- A project keeps at most 20<!--=RULES_MAX--> live rules. Replace or revoke one to make
+  room for another; a replacement needs no free place.
+- A rule takes the topic of the decision it is made from. A decision about a topic that
+  a person always answers makes no rule. When the topic can hold a standing decision,
+  the answer to the approval names it, since that may be what the owner wants.
+- Replacing or revoking a rule ends it for agents at once. It stays in the project's
+  history, and the log gets a `rule_set` or a `rule_revoked`. A replacement names its
+  source anew.
+
+Only the project's owner approves, replaces, or revokes a rule, with
+[`sync-server decision rule`](@/docs/sync/administration.md#sync-admin-rules). No MCP
+tool does: an agent acts with its user's token, so it could approve a text of its own.

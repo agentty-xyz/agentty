@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use crate::config::{
     Cli, Command, DecisionCommand, Fetch, IdeaCommand, InvalidEmbedding, InvalidPlanner,
     InvalidStore, MemberCommand, ModelCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand,
-    Serve, Storage, TokenCommand,
+    RuleCommand, Serve, Storage, TokenCommand,
 };
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
@@ -1201,6 +1201,85 @@ fn idea_and_decision_commands_parse_their_arguments() {
         &commands[7],
         Command::Decision { command: DecisionCommand::Revoke { project, topic }, .. }
             if project == "acme" && topic == "merge"
+    ));
+}
+
+#[test]
+fn rule_commands_parse_their_arguments() {
+    // Arrange
+    let lines: [&[&str]; 6] = [
+        &["decision", "recorded", "acme"],
+        &["decision", "rule", "list", "acme"],
+        &[
+            "decision",
+            "rule",
+            "approve",
+            "acme",
+            "Which store?",
+            "SQLite",
+        ],
+        &[
+            "decision",
+            "rule",
+            "approve",
+            "acme",
+            "Which store?",
+            "SQLite",
+            "--source",
+            "7",
+        ],
+        &[
+            "decision",
+            "rule",
+            "replace",
+            "acme",
+            "9",
+            "Which store?",
+            "Files",
+            "--json",
+        ],
+        &["decision", "rule", "revoke", "acme", "9"],
+    ];
+
+    // Act
+    let [recorded, list, approve, sourced, replace, revoke] =
+        lines.map(|line| match command(line) {
+            Command::Decision {
+                command, output, ..
+            } => (command, output.json),
+            _ => unreachable!("a decision command"),
+        });
+
+    // Assert
+    assert!(matches!(
+        recorded.0,
+        DecisionCommand::Recorded { project } if project == "acme"
+    ));
+    assert!(matches!(
+        list.0,
+        DecisionCommand::Rule { command: RuleCommand::List { project } } if project == "acme"
+    ));
+    assert!(matches!(
+        approve.0,
+        DecisionCommand::Rule { command: RuleCommand::Approve { project, rule } }
+            if project == "acme" && rule.question == "Which store?" && rule.text == "SQLite"
+                && rule.source.is_none()
+    ));
+    assert!(matches!(
+        sourced.0,
+        DecisionCommand::Rule { command: RuleCommand::Approve { rule, .. } }
+            if rule.source == Some(7)
+    ));
+    assert!(replace.1, "`--json` follows any command");
+    assert!(matches!(
+        replace.0,
+        DecisionCommand::Rule { command: RuleCommand::Replace { project, seq: 9, rule } }
+            if project == "acme" && rule.question == "Which store?" && rule.text == "Files"
+    ));
+    assert!(matches!(
+        revoke.0,
+        DecisionCommand::Rule { command: RuleCommand::Revoke { project, seq: 9 } }
+            if project == "acme"
     ));
 }
 

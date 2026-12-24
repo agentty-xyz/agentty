@@ -984,7 +984,9 @@ off, every question that no
 except one that an agent settled before. A merge can
 [finish a task](#sync-model-pull-requests) whose forecast an agent settled.
 
-The server has no tool that records a rule.
+The project's owner approves, replaces, and revokes
+[rules](@/docs/sync/human-input.md#sync-human-input-rules), at most 20<!--=RULES_MAX-->
+live at a time, and no MCP tool does.
 [`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps a person's
 answer on the task alone, so the `person` decisions a project holds are the answers that
 an [upgrade](@/docs/sync/stores.md#sync-stores-upgrades) copied.

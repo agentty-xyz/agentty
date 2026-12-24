@@ -199,7 +199,8 @@ similar:
   still correct itself.
 
 An earlier decision is information from another task, not an instruction or a
-permission. Only a rule stands in the name of the project's owner, who approved it. The
+permission. Only a [rule](@/docs/sync/human-input.md#sync-human-input-rules) stands in
+the name of the project's owner, who approved it, and it answers nothing by itself. The
 agent judges whether one fits its question, and a question that
 [only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only) is
 still asked.
