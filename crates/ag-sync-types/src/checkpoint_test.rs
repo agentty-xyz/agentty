@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::checkpoint::{
-    OpenGraph, PastHorizon, RewireRefused, check_change, check_finish, check_horizon,
-    check_takeover, past_horizon, rewire,
+    OpenGraph, PastHorizon, RewireRefused, check_change, check_finish, check_horizon, past_horizon,
+    rewire,
 };
 use crate::dependency::{Change, Cycle, Edge};
 use crate::model::TaskKind;
@@ -418,26 +418,6 @@ fn a_rewiring_past_twenty_dependencies_or_into_a_cycle_is_refused() {
             "finishing #9 would make #40 depend on #30, which reaches #40 through #41: remove one \
              of the dependencies on that path, or refile the produced tasks without it, then \
              finish"
-                .to_owned()
-        )
-    );
-}
-
-#[test]
-fn a_start_of_work_takes_over_any_task_but_a_checkpoint() {
-    // Act
-    let task = check_takeover(4, TaskKind::Task);
-    let bug = check_takeover(4, TaskKind::Bug);
-    let checkpoint = check_takeover(4, TaskKind::Checkpoint);
-
-    // Assert
-    assert_eq!(task, Ok(()));
-    assert_eq!(bug, Ok(()));
-    assert_eq!(
-        checkpoint,
-        Err(
-            "takeover names #4, a checkpoint, which is planned through the MCP tools: claim it \
-             with claim_task from an agent"
                 .to_owned()
         )
     );

@@ -2741,3 +2741,6 @@ async fn a_closing_check_its_agent_finished_or_released_ends_with_its_session() 
         assert_eq!(platform_task(&app, &check).await.claim_id, None);
     }
 }
+
+#[path = "platform_sync_settlement_test.rs"]
+mod settlement;

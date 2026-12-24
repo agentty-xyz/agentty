@@ -1224,7 +1224,7 @@ async fn explicit_work_rejects_invalid_combinations_and_maps_human_input_require
             }),
         }
         .to_string(),
-        "Task #12 requires a person's input before it can start."
+        "Task #12 requires a person's input first."
     );
 
     // Malformed human_input_required conflict answers map to InvalidResponse

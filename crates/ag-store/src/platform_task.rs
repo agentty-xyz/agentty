@@ -125,7 +125,7 @@ pub struct PlatformTaskName<'a> {
     pub url: Option<&'a str>,
 }
 
-/// A held task's claim, taken from its row so it is sent at most once.
+/// A held task's claim.
 #[derive(Clone, Eq, PartialEq)]
 pub struct PlatformTaskClaim {
     /// Proof that the session held the task.
@@ -150,11 +150,10 @@ impl fmt::Debug for PlatformTaskClaim {
     }
 }
 
-/// A held task whose session reached `Merged`, `Done`, or `Canceled`, with
-/// the claim taken from it.
+/// A held task whose session reached `Merged`, `Done`, or `Canceled`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SettledPlatformTask {
-    /// Claim the session held, now taken from its row.
+    /// Claim the session holds.
     pub claim: PlatformTaskClaim,
     /// Number of the task's milestone, when the platform named one.
     pub milestone_number: Option<u64>,
@@ -245,10 +244,11 @@ pub trait PlatformTaskRepository: Send + Sync {
         platform_url: &str,
     ) -> Result<Option<PlatformTaskClaim>, DbError>;
 
-    /// Takes the claims the platform at `platform_url` issued for sessions
-    /// that reached `Merged`, `Done`, or `Canceled`, so each is used at
-    /// most once, and lists them with their sessions.
-    async fn take_settled_platform_tasks(
+    /// Lists the tasks that sessions which reached `Merged`, `Done`, or
+    /// `Canceled` still hold on the platform at `platform_url`. Each claim
+    /// stays until [`Self::take_platform_task_claim`] takes it, once the
+    /// platform accepted the task's finish or release.
+    async fn load_settled_platform_tasks(
         &self,
         platform_url: &str,
     ) -> Result<Vec<SettledPlatformTask>, DbError>;
@@ -851,11 +851,10 @@ WHERE session_id = ? AND platform_url = ?
         }))
     }
 
-    async fn take_settled_platform_tasks(
+    async fn load_settled_platform_tasks(
         &self,
         platform_url: &str,
     ) -> Result<Vec<SettledPlatformTask>, DbError> {
-        let mut transaction = begin_write(&self.pool, "take settled platform tasks").await?;
         let rows = sqlx::query!(
             r#"
 SELECT task.session_id AS "session_id!: String", session.status, session.title,
@@ -871,21 +870,8 @@ ORDER BY task.session_id
 "#,
             platform_url
         )
-        .fetch_all(&mut *transaction)
+        .fetch_all(&self.pool)
         .await?;
-        for row in &rows {
-            sqlx::query!(
-                r"
-UPDATE session_platform_task
-SET claim_id = NULL
-WHERE session_id = ?
-",
-                row.session_id
-            )
-            .execute(&mut *transaction)
-            .await?;
-        }
-        transaction.commit().await?;
 
         Ok(rows
             .into_iter()

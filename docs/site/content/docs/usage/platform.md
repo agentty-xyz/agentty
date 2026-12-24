@@ -180,6 +180,20 @@ session took it over, its claim was released, or the task was finished or cancel
 session says so and keeps running without it. A task issued by another platform stays
 with its session until Agentty runs with that platform again.
 
+A session keeps its task until Sync accepts the finish or the release. When Sync
+refuses, for example because a person still has to answer a question before the task is
+finished, or cannot be reached, the ended session shows the reason. Agentty asks again
+the next time it checks your account, as each launch does, and the session says so once
+Sync accepts. Deleting the session gives the task back instead.
+
+A session only takes tasks and bugs. A
+[checkpoint](@/docs/sync/model.md#sync-model-checkpoints), a
+[spike](@/docs/sync/model.md#sync-model-spikes), and a [review](@/docs/sync/reviews.md)
+end with something only the agent that did them can record, not with a merge, so Sync
+refuses to give one to a session that names it, and a first message never matches one.
+An agent takes one itself, with the [Sync tools](#usage-platform-sync-tools), in a
+session that holds no task.
+
 Agentty finishes a task without confirming its acceptance criteria, since a merge does
 not show that anyone checked them. A milestone's
 [closing check](@/docs/sync/model.md#sync-model-closing-checks) exists only to confirm

@@ -540,9 +540,9 @@ pub struct StartWork {
     /// The number of a task to claim as a takeover, whatever its title.
     #[serde(default)]
     pub takeover: Option<u64>,
-    /// The number of an open non-checkpoint task to claim explicitly, without
-    /// duplicate matching or task creation. Mutually exclusive with `takeover`
-    /// and `not_duplicates`.
+    /// The number of an open task, of a kind [`ag_sync_types::start::takes`]
+    /// allows, to claim explicitly, without duplicate matching or task
+    /// creation. Mutually exclusive with `takeover` and `not_duplicates`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_number: Option<u64>,
     /// See [`ag_sync_types::model::Task::title`]; it is compared with the

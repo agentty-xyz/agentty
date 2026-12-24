@@ -402,7 +402,7 @@ pub struct SyncWork {
     pub repository: String,
     /// Label of the session for the account's other sessions.
     pub session: String,
-    /// Explicit open non-checkpoint task number to claim directly.
+    /// Number of the open task or bug to claim directly.
     pub task_number: Option<u64>,
     /// Task the session takes over from the session holding it.
     pub takeover: Option<u64>,
@@ -454,8 +454,8 @@ pub struct SyncQueue {
     pub owner_queue: Vec<SyncQueueOwnerItem>,
     /// Key of the Sync project.
     pub project: String,
-    /// Ready unclaimed non-checkpoint tasks ordered by milestone rank and
-    /// number.
+    /// Unclaimed tasks and bugs ready to start, ordered by milestone rank
+    /// and number.
     pub ready: Vec<SyncQueueReadyItem>,
 }
 
@@ -820,12 +820,7 @@ fn milestone_required_text(message: Option<&str>) -> &str {
 /// `message`, or a plain statement naming the gated task when none was sent.
 fn human_input_required_text(message: Option<&str>, task: &SyncTask) -> String {
     message.map_or_else(
-        || {
-            format!(
-                "Task #{} requires a person's input before it can start.",
-                task.number
-            )
-        },
+        || format!("Task #{} requires a person's input first.", task.number),
         str::to_string,
     )
 }

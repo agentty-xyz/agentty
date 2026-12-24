@@ -22,7 +22,7 @@ use crate::app::platform_sign_in::{
     forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
     sign_in_with_device_code, sign_out_on_platform, sign_out_text,
 };
-use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket};
+use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket, TaskSettlement};
 use crate::app::remote_control::{instance_key, saved_instance_id};
 use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
@@ -281,6 +281,29 @@ impl Platform {
         }
     }
 
+    /// Returns how the settlement of the ended session `session_id` stands,
+    /// once it was sent.
+    pub(crate) fn task_settlement(&self, session_id: &str) -> Option<&TaskSettlement> {
+        self.sync.settlements.get(session_id)
+    }
+
+    /// Records how the settlement of the ended session `session_id` stands.
+    pub(crate) fn set_task_settlement(&mut self, session_id: &str, settlement: TaskSettlement) {
+        self.sync
+            .settlements
+            .insert(session_id.to_string(), settlement);
+    }
+
+    /// Forgets and returns how the settlement of `session_id` stood.
+    pub(crate) fn end_task_settlement(&mut self, session_id: &str) -> Option<TaskSettlement> {
+        self.sync.settlements.remove(session_id)
+    }
+
+    /// Forgets and returns how every settlement stood, by session.
+    pub(crate) fn take_task_settlements(&mut self) -> HashMap<String, TaskSettlement> {
+        std::mem::take(&mut self.sync.settlements)
+    }
+
     /// Returns whether the launch enabled the tab, as every launch from the
     /// command line does.
     pub(crate) fn is_enabled(&self) -> bool {
@@ -344,6 +367,9 @@ struct SyncState {
     is_on: bool,
     /// The Sync project each project names.
     projects: SyncProjectChoices,
+    /// How the finish or release of each ended session's task stands, by
+    /// session, from when it is sent until Sync accepts it.
+    settlements: HashMap<String, TaskSettlement>,
     /// Sign-ins ended, so an answer to a request of an ended sign-in never
     /// stores its claim.
     sign_ins: u64,
@@ -772,8 +798,13 @@ impl App {
 
     /// Applies whether the latest account answer enables the platform's
     /// Sync, and once it does, settles the tasks of sessions that ended
-    /// while it did not.
+    /// while it did not, and those whose settlement was refused, again.
     async fn apply_platform_sync(&mut self, sync: bool) {
+        for settlement in self.platform.sync.settlements.values_mut() {
+            if matches!(settlement, TaskSettlement::Refused(_)) {
+                *settlement = TaskSettlement::Due;
+            }
+        }
         self.platform.sync.account_answers += 1;
         self.platform.sync.is_on = sync;
         self.platform.view.set_sync(sync);
@@ -797,6 +828,7 @@ impl App {
         self.platform.sync.is_on = false;
         self.platform.sync.sign_ins += 1;
         self.platform.sync.projects.clear_stale();
+        self.forget_task_settlements();
         self.platform.publish_sync_access();
         let cleared = forget_sign_in(
             self.services.db().settings(),

@@ -551,6 +551,51 @@ fn a_start_ignores_the_words_its_projects_titles_share_but_its_milestone_does_no
 }
 
 #[test]
+fn a_start_takes_no_spike_or_review_by_number_takeover_or_title() -> Result<(), Refusal> {
+    // Arrange: each is ready to take and titled as the start asks.
+    let title = "Fix the oven reconnect";
+    let named = StartWork {
+        task_number: Some(1),
+        ..start(title, None, &[])
+    };
+    let milestones = relay_milestones();
+
+    for (kind, name) in [(TaskKind::Spike, "a spike"), (TaskKind::Review, "a review")] {
+        let mut task = open_task(1, title);
+        task.kind = kind;
+        let tasks = [unheld(task)];
+
+        // Act
+        let by_number = decide(
+            &Work::new(&named, SecretHash::of("clm_new"), now())?,
+            &key()?,
+            &tasks,
+            &milestones,
+        );
+        let by_takeover = decide(&work(title, Some(1), &[])?, &key()?, &tasks, &milestones);
+        let by_title = decide(&work(title, None, &[])?, &key()?, &tasks, &milestones);
+
+        // Assert
+        for (refused, field) in [(by_number, "task_number"), (by_takeover, "takeover")] {
+            assert!(
+                matches!(
+                    &refused,
+                    Err(Refusal::Invalid(message))
+                        if message.starts_with(&format!("{field} names #1, {name}"))
+                ),
+                "{refused:?}"
+            );
+        }
+        assert!(
+            matches!(by_title, Ok(Start::Create { milestone: 1, .. })),
+            "{by_title:?}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
 fn explicit_task_number_validates_exclusivity_checkpoints_missing_closed_and_held_tasks()
 -> Result<(), Refusal> {
     // Arrange
@@ -617,7 +662,7 @@ fn explicit_task_number_validates_exclusivity_checkpoints_missing_closed_and_hel
     );
     assert!(matches!(
         on_checkpoint,
-        Err(Refusal::Invalid(message)) if message.starts_with("task_number cannot claim checkpoint")
+        Err(Refusal::Invalid(message)) if message.starts_with("task_number names #1, a checkpoint")
     ));
     assert!(matches!(
         on_held,
