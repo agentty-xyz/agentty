@@ -4,12 +4,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use ag_sync_types::decision_record::RuleDraft;
 use ag_sync_types::model::TaskKind;
 use async_trait::async_trait;
 use tokio::sync::{Notify, oneshot};
 
 use super::{Round, Worker};
 use crate::body::CreateTask;
+use crate::domain::earlier_decision::EarlierQuery;
 use crate::domain::refusal::SyncError;
 use crate::embedding::engine::Engine;
 use crate::embedding::query::Queries;
@@ -731,6 +733,95 @@ async fn a_query_that_arrives_while_the_worker_waits_for_the_model_goes_after_it
         round,
         Round {
             embedded: 3,
+            ..Round::default()
+        }
+    );
+
+    Ok(())
+}
+
+/// Approves a rule on `question` in `harness`'s project and returns its `seq`.
+async fn approve(harness: &Harness, question: &str) -> Result<u64, SyncError> {
+    let draft = RuleDraft {
+        question: question.to_owned(),
+        replaces: None,
+        source: None,
+        text: "Prefer the smaller one".to_owned(),
+    };
+
+    Ok(harness
+        .store
+        .set_rule(&harness.project, draft, &octocat(), 1)
+        .await?
+        .seq)
+}
+
+#[tokio::test]
+async fn a_round_embeds_a_decision_by_its_question_alone() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    create(&harness, 1).await?;
+    approve(&harness, "Which cache size?").await?;
+    let query = EarlierQuery::new(1, Some(FakeEmbedder::MODEL), 1);
+    let of_the_question = FakeEmbedder
+        .embed("Which cache size?")
+        .await
+        .map_err(|_| SyncError::Internal("the fake never fails".into()))?;
+
+    // Act
+    let round = worker(&harness, Arc::new(FakeEmbedder)).round().await;
+    let compared = harness
+        .store
+        .earlier_decisions(&harness.project, query)
+        .await?;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round {
+            embedded: 2,
+            ..Round::default()
+        }
+    );
+    assert_eq!(compared[0].vector, Some(of_the_question));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_decision_that_ends_while_it_is_embedded_counts_as_changed() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let seq = approve(&harness, "Which cache size?").await?;
+    let (started_tx, started_rx) = oneshot::channel();
+    let (resume_tx, resume_rx) = oneshot::channel();
+    let model = ChangingModel {
+        resume: Mutex::new(Some(resume_rx)),
+        started: Mutex::new(Some(started_tx)),
+    };
+    let worker = worker(&harness, Arc::new(model));
+    let round = tokio::spawn(async move { worker.round().await });
+
+    // Act
+    started_rx
+        .await
+        .map_err(|_| SyncError::Internal("the model never started".into()))?;
+    harness
+        .store
+        .revoke_rule(&harness.project, seq, &octocat(), 2)
+        .await?;
+    resume_tx
+        .send(())
+        .map_err(|()| SyncError::Internal("the model stopped".into()))?;
+    let round = round
+        .await
+        .map_err(|_| SyncError::Internal("the round panicked".into()))?;
+
+    // Assert
+    assert_eq!(
+        round,
+        Round {
+            changed: 1,
             ..Round::default()
         }
     );

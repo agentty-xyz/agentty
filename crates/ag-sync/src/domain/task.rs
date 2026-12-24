@@ -363,6 +363,20 @@ impl Task {
             && owner_queue::queued(self.asked(agents_decide), self.decided_seq)
     }
 
+    /// Returns the question of its forecast that nobody answered yet: one of
+    /// any level above `none`, without a recorded input and without a decision
+    /// that settles it, whoever may answer it.
+    pub fn open_question(&self) -> Option<&str> {
+        self.human_input
+            .as_ref()
+            .filter(|forecast| {
+                forecast.level != Level::None
+                    && self.human_input_recorded.is_none()
+                    && self.decided_seq.is_none()
+            })
+            .and_then(|forecast| forecast.what.as_deref())
+    }
+
     /// Checks that no `required` forecast without a recorded input gates the
     /// task at `when`, as claiming and taking it over, which are due before
     /// start, and finishing it, which is due at landing, require. A task

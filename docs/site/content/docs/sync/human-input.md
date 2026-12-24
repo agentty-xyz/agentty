@@ -142,7 +142,8 @@ A decision is the agent's choice and never a person's answer. `get_task` and
 `claim_task` show it in a block of its own, which names the session and the account and
 gives the choice, the reason, and how to undo it. It applies to its task only and is
 information, not permission. A person can still answer the question with `record_input`,
-which ends the decision.
+which ends the decision. Later tasks may see it among the
+[earlier decisions](@/docs/sync/search.md#sync-search-decisions) on similar questions.
 
 While `agents_decide` is on, only the questions that need a person wait on one: in
 "Waiting on you" and "Waiting on others", in the board's health, and in the count of a

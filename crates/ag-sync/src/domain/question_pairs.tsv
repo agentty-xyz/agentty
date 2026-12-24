@@ -1,0 +1,61 @@
+# Pairs of questions with their cosine similarity by the local model, mxbai-embed-xsmall-v1
+# quantized to 8 bits at revision e6ac24e5: `same` asks one thing in two ways, `other` asks two
+# things about one subject. Columns: similarity, kind, question, question.
+0.401	same	Which eviction policy does the cache use?	How should the search cache drop old entries?
+0.625	same	Which eviction policy does the cache use?	What does the result cache evict first when it is full?
+0.690	same	Which database does the prototype store its data in?	Should the prototype keep its data in SQLite or Postgres?
+0.416	same	May this pull request merge without a review?	Can the change land before a reviewer approves it?
+0.420	same	Which test runner do the end-to-end tests use?	Should the browser tests run on Playwright or Cypress?
+0.644	same	How long is a session token valid?	When should login tokens expire?
+0.500	same	Should the export be CSV or JSON?	Which file format does the report export use?
+0.769	same	What is the retry limit of the webhook sender?	How often do we retry a failed webhook delivery?
+0.580	same	Which name does the new command get?	What should we call the new subcommand?
+0.450	same	Should the old endpoint stay for existing clients?	Do we keep the deprecated route for backwards compatibility?
+0.695	same	Where do the logs of the worker go?	Should the worker write its logs to stdout or to a file?
+0.476	same	Which license does the new crate use?	Under which license do we publish the library?
+0.550	same	Is the feature on by default?	Should the new option default to enabled or disabled?
+0.462	same	Which Node version does the build use?	Should CI build with Node 22 or Node 24?
+0.738	same	Do error messages show the file path?	Should an error name the path of the file that failed?
+0.717	same	How many tasks may one page list?	What page size does the task list use?
+0.741	same	Does the migration run on startup or by hand?	Should the server apply migrations when it starts?
+0.278	same	Which library parses the command line?	Should argument parsing use clap or a hand-written parser?
+0.419	same	Should the empty state show a hint or stay blank?	What does the list show when there are no items?
+0.610	same	Which color marks a failed check?	What color should failing builds have in the dashboard?
+0.667	same	Should the change ship in one pull request or two?	Do we split this work into several pull requests?
+0.793	same	Which time zone do the reports use?	Are report dates shown in UTC or in local time?
+0.720	same	May the upgrade drop support for Python 3.9?	Can we raise the minimum Python version to 3.10?
+0.764	same	Do we update the major version of the HTTP client?	Should we bump the HTTP client dependency to its next major release?
+0.606	same	Should the button say Save or Apply?	What label does the save button of the settings form get?
+0.815	same	Who may delete a project, any member or only its owner?	Is deleting a project limited to the owner?
+0.184	other	Which eviction policy does the cache use?	Which license does the new crate use?
+0.366	other	Which eviction policy does the cache use?	How large may the search cache grow?
+0.416	other	Which eviction policy does the cache use?	Should the cache survive a restart?
+0.470	other	Which database does the prototype store its data in?	Which region does the database run in?
+0.358	other	Which database does the prototype store its data in?	How long do we keep backups of the database?
+0.623	other	May this pull request merge without a review?	Which reviewers does a pull request get by default?
+0.521	other	Which test runner do the end-to-end tests use?	Should the end-to-end tests run on every pull request?
+0.560	other	How long is a session token valid?	Where does the browser store the session token?
+0.490	other	Should the export be CSV or JSON?	Who may export a report?
+0.546	other	What is the retry limit of the webhook sender?	Which events does the webhook send?
+0.692	other	Which name does the new command get?	Which flags does the new command take?
+0.317	other	Should the old endpoint stay for existing clients?	Which status code does the endpoint return for a missing record?
+0.358	other	Where do the logs of the worker go?	How many workers run at the same time?
+0.647	other	Which license does the new crate use?	Which version does the new crate start at?
+0.309	other	Is the feature on by default?	Which feature do we build first?
+0.579	other	Which Node version does the build use?	Which version does the next release get?
+0.502	other	Do error messages show the file path?	Which language are the error messages written in?
+0.715	other	How many tasks may one page list?	In which order does the page list the tasks?
+0.576	other	Does the migration run on startup or by hand?	Which column does the migration drop?
+0.339	other	Which library parses the command line?	Which library renders the charts?
+0.234	other	Should the empty state show a hint or stay blank?	Should the settings page show the current plan?
+0.536	other	Which color marks a failed check?	How long do we keep the results of a failed check?
+0.610	other	Should the change ship in one pull request or two?	Which branch does the pull request target?
+0.669	other	Which time zone do the reports use?	At what hour is the daily report sent?
+0.180	other	May the upgrade drop support for Python 3.9?	Should the scripts be written in Python or in shell?
+0.451	other	Do we update the major version of the HTTP client?	Which timeout does the HTTP client use?
+0.408	other	Should the button say Save or Apply?	Where on the page does the button go?
+0.595	other	Who may delete a project, any member or only its owner?	Who may invite a member to a project?
+0.102	other	How long is a session token valid?	Which color marks a failed check?
+0.420	other	Which registry do we push the image to?	Which base image does the container use?
+0.486	other	Should the parser reject unknown fields?	Should the parser be generated or written by hand?
+0.576	other	Which queue carries the import jobs?	How many times does an import job retry?

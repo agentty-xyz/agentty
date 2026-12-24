@@ -5,12 +5,14 @@
 
 use ag_sync_types::decision_record::{DecisionBasis, DecisionRecord};
 use ag_sync_types::human_input::Topic;
-use sqlx::PgConnection;
 use sqlx::postgres::PgRow;
+use sqlx::{PgConnection, PgPool};
 
 use crate::domain::decision_record::{DecidedTask, DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::notice::{self, DigestKey, Notice};
 use crate::domain::refusal::SyncError;
+use crate::embedding::{PendingDecision, Position};
 use crate::store::postgres::failure::undecodable;
 use crate::store::postgres::record::{self, bound, column, notice_state, topic_of};
 
@@ -202,48 +204,93 @@ pub(super) async fn set_agents_decide(
     Ok(())
 }
 
-/// Stores `vector`, made by `model`, as the vector of the decision `seq` of
-/// the project whose row is `project`, and returns whether it has it.
+/// Returns at most `limit` live decisions of every project that have no vector
+/// `model` made, after `after`, in the order of [`Position`].
+pub(super) async fn pending(
+    pool: &PgPool,
+    model: &str,
+    after: Option<&Position>,
+    limit: usize,
+) -> Result<Vec<PendingDecision>, SyncError> {
+    let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
+        "SELECT d.at_ms, p.key, d.seq, d.question FROM decisions d JOIN projects p ON p.id = \
+         d.project_id WHERE d.ended_seq IS NULL AND (d.embedding IS NULL OR d.embedding_model <> \
+         $1) AND ($2::BIGINT IS NULL OR (d.at_ms, p.key, d.seq) > ($2, $3, $4)) ORDER BY d.at_ms, \
+         p.key, d.seq LIMIT $5",
+    )
+    .bind(model)
+    .bind(after.map(|after| bound(after.created_at_ms)))
+    .bind(after.map(|after| after.project.as_str()))
+    .bind(after.map(|after| bound(after.number)))
+    .bind(record::limit(limit))
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|(at_ms, project, seq, question)| PendingDecision {
+            position: Position {
+                created_at_ms: at_ms.cast_unsigned(),
+                number: seq.cast_unsigned(),
+                project,
+            },
+            question,
+        })
+        .collect())
+}
+
+/// Stores `vector`, made by `model`, as the vector of the decision at
+/// `position` when it is live, and returns whether it did.
 pub(super) async fn embed(
-    connection: &mut PgConnection,
-    project: i64,
-    seq: u64,
+    pool: &PgPool,
+    position: &Position,
     (model, vector): (&str, &[f32]),
 ) -> Result<bool, SyncError> {
     let done = sqlx::query(
         "UPDATE decisions SET embedding = $3::REAL[]::vector, embedding_model = $4 WHERE \
-         project_id = $1 AND seq = $2",
+         project_id = (SELECT id FROM projects WHERE key = $1) AND seq = $2 AND ended_seq IS NULL",
     )
-    .bind(project)
-    .bind(bound(seq))
+    .bind(position.project.as_str())
+    .bind(bound(position.number))
     .bind(vector)
     .bind(model)
-    .execute(connection)
+    .execute(pool)
     .await?;
 
     Ok(done.rows_affected() == 1)
 }
 
-/// Returns the vectors `model` made of the live decisions of the project whose
-/// row is `project`, by `seq`.
-pub(super) async fn embeddings(
+/// Returns the live decisions of the project whose row is `project` that
+/// `query` compares a question with: every rule and the newest others up to
+/// its limit, the latest first, each with the vector its model made.
+pub(super) async fn earlier(
     connection: &mut PgConnection,
     project: i64,
-    model: &str,
-) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
-    let rows: Vec<(i64, Vec<f32>)> = sqlx::query_as(
-        "SELECT seq, embedding::real[] FROM decisions WHERE project_id = $1 AND ended_seq IS NULL \
-         AND embedding_model = $2 ORDER BY seq",
-    )
+    query: EarlierQuery<'_>,
+) -> Result<Vec<Compared>, SyncError> {
+    let rows = sqlx::query(decisions!(
+        ", CASE WHEN embedding_model = $2 THEN embedding::real[] END AS vector",
+        "WHERE project_id = $1 AND ended_seq IS NULL AND (basis = 'rule' OR seq IN (SELECT seq \
+         FROM decisions WHERE project_id = $1 AND ended_seq IS NULL AND task_number <> $3 AND \
+         (basis = 'person' OR (basis = 'agent' AND at_ms >= $4)) ORDER BY seq DESC LIMIT $5)) \
+         ORDER BY seq DESC"
+    ))
     .bind(project)
-    .bind(model)
+    .bind(query.model)
+    .bind(bound(query.task))
+    .bind(bound(query.agents_since_ms))
+    .bind(record::limit(query.limit))
     .fetch_all(connection)
     .await?;
 
-    Ok(rows
-        .into_iter()
-        .map(|(seq, vector)| (seq.cast_unsigned(), vector))
-        .collect())
+    rows.iter()
+        .map(|row| {
+            Ok(Compared {
+                decision: decision_of(row)?,
+                vector: column(row, "vector")?,
+            })
+        })
+        .collect()
 }
 
 /// Inserts the pending digest `digest` of the project whose row is `project`

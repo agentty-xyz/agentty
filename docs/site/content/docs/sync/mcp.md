@@ -271,7 +271,9 @@ owner sees those of every task, and any other member those of the tasks its acco
 created. The group is left out when there is none. `get_task` and `claim_task` show the
 decisions of their task in full: the one that settles its forecast, and the latest
 5<!--=TASK_DECISIONS--> others. `claim_task` shows the forecast too, so the session sees
-a question that is still open.
+a question that is still open, and lists the
+[earlier decisions](@/docs/sync/search.md#sync-search-decisions) of the project on
+similar questions. `record_decision` lists them for the question it recorded.
 
 <a id="sync-mcp-waits"></a>
 

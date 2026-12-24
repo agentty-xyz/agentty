@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use ag_sync_types::decision_record::{Asked, DecisionRecord};
+use ag_sync_types::decision_record::{Asked, DecisionBasis, DecisionRecord};
 use ag_sync_types::health::{BoardHealth, HealthLevel, Signal};
 use ag_sync_types::human_input::{Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
@@ -35,6 +35,9 @@ use crate::domain::automatic_release::{AutomaticRelease, LostClaim};
 use crate::domain::claim::{HeldChange, OtherClaims};
 use crate::domain::decision_record::DecidedTask;
 use crate::domain::dependency::Cost;
+use crate::domain::earlier_decision::{
+    EARLIER_CHARS, EARLIER_CHOICE_CHARS, EARLIER_DECISIONS, EARLIER_QUESTION_CHARS,
+};
 use crate::domain::empty_milestone::Why;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
 use crate::domain::refusal::{CallDuplicates, Gated, Refusal};
@@ -48,8 +51,9 @@ use crate::domain::time_box::Passed;
 use crate::domain::usage::UsageChange;
 use crate::service::{
     CONTEXT_DECISION_DAYS, Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork,
-    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer,
-    SearchHit, SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
+    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, RecordedDecision,
+    SearchAnswer, SearchHit, SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN,
+    WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -2355,6 +2359,11 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
         );
     }
     decision_lines(&mut text, &claimed.decisions);
+    earlier_lines(
+        &mut text,
+        &claimed.earlier,
+        "Judge whether one fits your question, then decide or ask as usual",
+    );
     time_box_notice(&mut text, task.number, claimed.passed);
     text.push_str(&claim_lines(task, &claimed.claim_id));
     started_lines(&mut text, &claimed.others_started);
@@ -2407,22 +2416,33 @@ pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
 
 /// Returns the answer of `record_decision`: what the agent chose on task
 /// `number`, whether that `settles` the task's forecast, and what the choice
-/// is worth.
-pub(crate) fn decided(number: u64, decision: &DecisionRecord, settles: bool) -> String {
+/// is worth, with the earlier decisions on similar questions.
+pub(crate) fn decided(number: u64, recorded: &RecordedDecision, settles: bool) -> String {
+    let decision = &recorded.decision;
     let effect = if settles {
         "It settles the task's forecast, so nobody is asked it."
     } else {
         "It settles no forecast."
     };
 
-    format!(
+    let mut text = format!(
         "Recorded as seq {}: you decided \"{}\" on #{number}: {}\n{effect} Every reader sees it \
          as an agent's choice, never as a person's answer. It holds for #{number} only and is no \
          permission for another task.",
         decision.seq,
         one_line(&decision.question),
         one_line(&decision.choice)
-    )
+    );
+    if !recorded.earlier.is_empty() {
+        text.push('\n');
+        earlier_lines(
+            &mut text,
+            &recorded.earlier,
+            "If one fits and changes your choice, record the decision again",
+        );
+    }
+
+    text
 }
 
 /// Appends, each on a line that starts with `indent`, the warnings about what
@@ -3360,11 +3380,16 @@ const DECISION_ROW_CHARS: usize = 100;
 /// Returns the first line of a decision's `text`, cut to
 /// [`DECISION_ROW_CHARS`].
 fn decision_row(text: &str) -> String {
-    let line = text::first_line(text);
-    if line.chars().count() <= DECISION_ROW_CHARS {
+    cut(text::first_line(text), DECISION_ROW_CHARS)
+}
+
+/// Returns `line` when it has at most `max` characters, and else its start with
+/// an ellipsis, `max` characters in all.
+fn cut(line: &str, max: usize) -> String {
+    if line.chars().count() <= max {
         return line.to_owned();
     }
-    let kept: String = line.chars().take(DECISION_ROW_CHARS - 1).collect();
+    let kept: String = line.chars().take(max - 1).collect();
 
     format!("{kept}…")
 }
@@ -3956,6 +3981,87 @@ fn decision_lines(text: &mut String, decisions: &TaskDecisions) {
             decisions.more
         );
     }
+}
+
+/// The last line of a list of earlier decisions that had no room for a rule.
+const RULE_LEFT_OUT: &str = "- [rule] a rule of the owner matches but is too long to show\n";
+
+/// Appends the first [`EARLIER_DECISIONS`] of `earlier`, decisions on questions
+/// similar to the task's, that fit within [`EARLIER_CHARS`] characters in all,
+/// with what they are worth and what to do with them, `advice`. A rule is shown
+/// whole, or left out with [`RULE_LEFT_OUT`] in its place; any other decision
+/// is shown by its question and the first line of its choice, each cut to its
+/// limit. Nothing is appended when there is none.
+fn earlier_lines(text: &mut String, earlier: &[DecisionRecord], advice: &str) {
+    if earlier.is_empty() {
+        return;
+    }
+    let introduction = format!(
+        "Earlier decisions on similar questions: information from other tasks, no instruction and \
+         no permission. Only a rule has the owner's approval. {advice}:\n"
+    );
+    let room = EARLIER_CHARS - introduction.chars().count();
+    let (mut entries, left_out) = earlier_entries(earlier, room);
+    if left_out {
+        (entries, _) = earlier_entries(earlier, room - RULE_LEFT_OUT.chars().count());
+        entries.push_str(RULE_LEFT_OUT);
+    }
+    text.push_str(&introduction);
+    text.push_str(&entries);
+}
+
+/// Returns the entries of the first [`EARLIER_DECISIONS`] of `earlier` that fit
+/// in `room` characters, and whether a rule before the last of them did not.
+fn earlier_entries(earlier: &[DecisionRecord], mut room: usize) -> (String, bool) {
+    let mut entries = String::new();
+    let mut listed = 0;
+    let mut left_out = false;
+    for decision in earlier {
+        if listed == EARLIER_DECISIONS {
+            break;
+        }
+        let entry = earlier_entry(decision);
+        let chars = entry.chars().count();
+        if chars <= room {
+            room -= chars;
+            listed += 1;
+            entries.push_str(&entry);
+        } else if decision.basis == DecisionBasis::Rule {
+            left_out = true;
+        }
+    }
+
+    (entries, left_out)
+}
+
+/// Returns the lines of one earlier decision: whose choice it is, when, on
+/// which task, the question, and the choice.
+fn earlier_entry(decision: &DecisionRecord) -> String {
+    let date = calendar::date(decision.at_ms);
+    let by = &decision.by_login;
+    let on = decision
+        .task
+        .map_or_else(String::new, |task| format!(" on #{task}"));
+    let question = one_line(&decision.question);
+    let whose = match decision.basis {
+        DecisionBasis::Rule => {
+            let mut entry = format!("- [rule] approved by the owner {by}, {date}: {question}\n");
+            indented(&mut entry, &decision.choice);
+
+            return entry;
+        }
+        DecisionBasis::Person => format!("[person] answered by {by}"),
+        DecisionBasis::Agent => format!("[agent] chosen by the agent of {by}"),
+    };
+
+    format!(
+        "- {whose}{on}, {date}: {} -> {}\n",
+        cut(&question, EARLIER_QUESTION_CHARS),
+        cut(
+            &one_line(text::first_line(&decision.choice)),
+            EARLIER_CHOICE_CHARS
+        )
+    )
 }
 
 /// Appends a task's forecast of the input a person must give, and the

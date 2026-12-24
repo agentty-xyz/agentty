@@ -41,6 +41,12 @@ pub(crate) mod decision_script;
 pub(crate) mod dependency_case;
 #[path = "evaluation_test/dependency_script_test.rs"]
 pub(crate) mod dependency_script;
+#[path = "evaluation_test/earlier_decision_case_test.rs"]
+pub(crate) mod earlier_decision_case;
+#[path = "evaluation_test/earlier_decision_scene_test.rs"]
+mod earlier_decision_scene;
+#[path = "evaluation_test/earlier_decision_script_test.rs"]
+pub(crate) mod earlier_decision_script;
 #[path = "evaluation_test/empty_case_test.rs"]
 pub(crate) mod empty_case;
 #[path = "evaluation_test/empty_scene_test.rs"]

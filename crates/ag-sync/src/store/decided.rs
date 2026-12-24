@@ -10,9 +10,11 @@ use crate::domain::account::Account;
 use crate::domain::decision_record::{
     self, DecidedTask, DecisionQuery, RecentDecisions, RecentQuery,
 };
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::event::Subject;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
+use crate::embedding::{PendingDecision, Position};
 use crate::store::memory::Ledger;
 
 /// A recorded decision with what may change beside its text.
@@ -22,6 +24,16 @@ pub(super) struct KeptDecision {
     pub(super) embedding: Option<(String, Vec<f32>)>,
     /// The decision.
     pub(super) record: DecisionRecord,
+}
+
+impl KeptDecision {
+    /// Returns the vector of its question, if `model` made it.
+    fn vector_of(&self, model: &str) -> Option<&[f32]> {
+        self.embedding
+            .as_ref()
+            .filter(|(made_by, _)| made_by == model)
+            .map(|(_, vector)| vector.as_slice())
+    }
 }
 
 impl Ledger {
@@ -154,10 +166,31 @@ impl Ledger {
         })
     }
 
+    /// Returns the live decisions that have no vector `model` made, as the
+    /// embedder reads them.
+    pub(super) fn pending_decisions(&self, model: &str) -> Vec<PendingDecision> {
+        self.records
+            .iter()
+            .filter(|kept| kept.record.ended_seq.is_none() && kept.vector_of(model).is_none())
+            .map(|kept| PendingDecision {
+                position: Position {
+                    created_at_ms: kept.record.at_ms,
+                    number: kept.record.seq,
+                    project: self.project.id.key.as_str().to_owned(),
+                },
+                question: kept.record.question.clone(),
+            })
+            .collect()
+    }
+
     /// Stores `vector`, made by `model`, as the vector of the decision `seq`,
-    /// and returns whether the project has the decision.
+    /// and returns whether the project has it live.
     pub(super) fn embed_decision(&mut self, seq: u64, model: &str, vector: &[f32]) -> bool {
-        let Some(kept) = self.records.iter_mut().find(|kept| kept.record.seq == seq) else {
+        let Some(kept) = self
+            .records
+            .iter_mut()
+            .find(|kept| kept.record.seq == seq && kept.record.ended_seq.is_none())
+        else {
             return false;
         };
         kept.embedding = Some((model.to_owned(), vector.to_vec()));
@@ -165,16 +198,29 @@ impl Ledger {
         true
     }
 
-    /// Returns the vectors `model` made of the live decisions, by `seq`.
-    pub(super) fn decision_embeddings(&self, model: &str) -> Vec<(u64, Vec<f32>)> {
+    /// Returns the decisions `query` compares a question with, as
+    /// [`crate::store::Store::earlier_decisions`] describes.
+    pub(super) fn earlier_decisions(&self, query: EarlierQuery<'_>) -> Vec<Compared> {
+        let mut others = 0;
+
         self.records
             .iter()
-            .filter(|kept| kept.record.ended_seq.is_none())
-            .filter_map(|kept| {
-                kept.embedding
-                    .as_ref()
-                    .filter(|(made_by, _)| made_by == model)
-                    .map(|(_, vector)| (kept.record.seq, vector.clone()))
+            .rev()
+            .filter(|kept| query.matches(&kept.record))
+            .filter(|kept| {
+                if kept.record.basis == DecisionBasis::Rule {
+                    return true;
+                }
+                others += 1;
+
+                others <= query.limit
+            })
+            .map(|kept| Compared {
+                decision: kept.record.clone(),
+                vector: query
+                    .model
+                    .and_then(|model| kept.vector_of(model))
+                    .map(<[f32]>::to_vec),
             })
             .collect()
     }

@@ -2210,6 +2210,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     };
     let fresh = GrantedClaim {
         decisions: TaskDecisions::default(),
+        earlier: Vec::new(),
         claim_id: "clm_0123".to_owned(),
         passed: passed(2 * 3_600_000),
         released: None,
@@ -2811,6 +2812,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
     };
     let fresh = GrantedClaim {
         decisions: TaskDecisions::default(),
+        earlier: Vec::new(),
         claim_id: claim_id.to_owned(),
         passed: None,
         released: None,
@@ -2878,6 +2880,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
     // Arrange
     let granted = |kind| GrantedClaim {
         decisions: TaskDecisions::default(),
+        earlier: Vec::new(),
         claim_id: "clm_0123".to_owned(),
         passed: None,
         released: None,
@@ -4574,6 +4577,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
     };
     let granted = GrantedClaim {
         decisions: TaskDecisions::default(),
+        earlier: Vec::new(),
         claim_id: "clm_0123".to_owned(),
         passed: None,
         released: None,
@@ -4930,6 +4934,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
     };
     let granted = GrantedClaim {
         decisions: TaskDecisions::default(),
+        earlier: Vec::new(),
         claim_id: "clm_1".to_owned(),
         passed: None,
         released: None,

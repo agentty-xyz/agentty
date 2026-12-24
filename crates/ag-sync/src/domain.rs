@@ -12,6 +12,7 @@ pub mod closing_check;
 pub mod decision;
 pub mod decision_record;
 pub mod dependency;
+pub mod earlier_decision;
 pub mod empty_milestone;
 pub mod event;
 pub mod funnel;

@@ -38,6 +38,7 @@ use crate::domain::claim::{
 };
 use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{self, DependencyChange};
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::Subject;
 use crate::domain::funnel::Window;
@@ -69,7 +70,7 @@ use crate::domain::wait::{self, AccountWaits, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap, usage};
-use crate::embedding::{Pending, Position, Source};
+use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::notice::count_undelivered;
@@ -1545,30 +1546,33 @@ impl Store for PostgresStore {
         })
     }
 
+    async fn pending_decision_embeddings(
+        &self,
+        model: &str,
+        after: Option<&Position>,
+        limit: usize,
+    ) -> Result<Vec<PendingDecision>, SyncError> {
+        decided::pending(&self.pool, model, after, limit).await
+    }
+
     async fn store_decision_embedding(
         &self,
-        project: &ProjectAccess,
-        seq: u64,
+        pending: &PendingDecision,
         model: &str,
         vector: &[f32],
     ) -> Result<bool, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let (connection, id) = ledger.connection();
-        let stored = decided::embed(connection, id, seq, (model, vector)).await?;
-        ledger.commit().await?;
-
-        Ok(stored)
+        decided::embed(&self.pool, &pending.position, (model, vector)).await
     }
 
-    async fn decision_embeddings(
+    async fn earlier_decisions(
         &self,
         project: &ProjectAccess,
-        model: &str,
-    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        query: EarlierQuery<'_>,
+    ) -> Result<Vec<Compared>, SyncError> {
         let mut read = self.read().await?;
         let stored = record::existing_project(&mut read, project).await?;
 
-        decided::embeddings(&mut read, stored.id, model).await
+        decided::earlier(&mut read, stored.id, query).await
     }
 
     async fn review_schedules(

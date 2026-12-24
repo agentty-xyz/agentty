@@ -259,14 +259,16 @@ pub struct Pairs {
 /// How strongly a candidate matched, for ordering: meaning first, by
 /// similarity, then shared words, by how many.
 #[derive(Clone, Copy, Debug)]
-enum Strength {
+pub(crate) enum Strength {
+    /// The cosine similarity of the two vectors.
     Meaning(f64),
+    /// How many words the two share.
     Words(usize),
 }
 
 impl Strength {
     /// Orders the stronger first.
-    fn stronger_first(self, other: Self) -> Ordering {
+    pub(crate) fn stronger_first(self, other: Self) -> Ordering {
         match (self, other) {
             (Self::Meaning(left), Self::Meaning(right)) => right.total_cmp(&left),
             (Self::Words(left), Self::Words(right)) => right.cmp(&left),
@@ -462,7 +464,7 @@ pub fn conflicting_pairs(
 }
 
 /// Returns the words of `title` outside `common`.
-fn uncommon_words(title: &str, common: &BTreeSet<String>) -> Vec<String> {
+pub(crate) fn uncommon_words(title: &str, common: &BTreeSet<String>) -> Vec<String> {
     guard::without(&guard::words(title), common)
 }
 
@@ -491,7 +493,10 @@ fn compare(
 /// there are at least [`SHARED_WORDS`] of them. Each word of `theirs`
 /// matches at most one word of `new_words`, so that one word never counts
 /// twice.
-fn shares_words(new_words: &[String], mut theirs: Vec<String>) -> Option<(Strength, Reason)> {
+pub(crate) fn shares_words(
+    new_words: &[String],
+    mut theirs: Vec<String>,
+) -> Option<(Strength, Reason)> {
     let mut shared: Vec<String> = Vec::new();
     for word in new_words {
         if let Some(position) = theirs.iter().position(|other| words_match(word, other)) {

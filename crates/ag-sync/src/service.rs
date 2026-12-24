@@ -58,6 +58,7 @@ use crate::domain::claim::{
 };
 use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{Cost, DependencyChange};
+use crate::domain::earlier_decision::{self, EarlierQuery};
 use crate::domain::empty_milestone::Why;
 use crate::domain::event::Event;
 use crate::domain::idea::IdeaId;
@@ -540,6 +541,10 @@ pub struct GrantedClaim {
     pub claim_id: String,
     /// What agents decided on the task.
     pub decisions: TaskDecisions,
+    /// The decisions of other tasks, and the rules, whose question is similar
+    /// to the task's open one, as [`earlier_decision::similar`] picks them;
+    /// empty when nothing is open or the store did not answer.
+    pub earlier: Vec<DecisionRecord>,
     /// The other started milestones whose work can start now, when the claim
     /// is the first in its milestone; empty otherwise.
     pub others_started: StartedMilestones,
@@ -554,6 +559,17 @@ pub struct GrantedClaim {
     /// The tasks it depends on that are not done, by number. They never
     /// refuse the claim.
     pub waits_on: Vec<TaskSummary>,
+}
+
+/// A decision an agent recorded.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordedDecision {
+    /// The decision, as the project keeps it.
+    pub decision: DecisionRecord,
+    /// The decisions of other tasks, and the rules, whose question is similar,
+    /// as [`earlier_decision::similar`] picks them; empty when the store did
+    /// not answer.
+    pub earlier: Vec<DecisionRecord>,
 }
 
 /// A note added to a task.
@@ -963,7 +979,8 @@ pub struct SyncService {
     /// until [`Self::with_claim_release`].
     claim_release: ClaimRelease,
     clock: Arc<dyn Clock>,
-    /// Wakes the embedder after a write that may change a task's text.
+    /// Wakes the embedder after a write that may change a task's text or
+    /// records a decision.
     embedding_wake: Arc<Notify>,
     entropy: Arc<dyn Entropy>,
     /// Wakes the question notifier after a write; none until
@@ -991,7 +1008,8 @@ impl SyncService {
     /// Returns the service over `store`, reading the time from `clock` and
     /// secrets from `entropy`; a claim quiet for longer than
     /// `stale_after_ms` reads as stale. Every write that may change a task's
-    /// title, brief, or summary notifies `embedding_wake` once it succeeds.
+    /// title, brief, or summary, or records an agent's decision, notifies
+    /// `embedding_wake` once it succeeds.
     pub fn new(
         store: Arc<dyn Store>,
         clock: Arc<dyn Clock>,
@@ -4639,10 +4657,15 @@ impl SyncService {
             .others_started(project, &milestones, claimed.entry.task.milestone)
             .await;
         let decisions = self.claimed_decisions(project, &claimed.entry.task).await;
+        let earlier = match claimed.entry.task.open_question() {
+            Some(question) => self.earlier_decisions(project, number, question).await,
+            None => Vec::new(),
+        };
 
         Ok(GrantedClaim {
             claim_id,
             decisions,
+            earlier,
             others_started,
             passed: claimed.passed,
             released: claimed.released,
@@ -4754,7 +4777,8 @@ impl SyncService {
 
     /// Records `decision` on task `number` with the claim `claim_id`, as the
     /// choice of the agent that holds it, and returns it as the project keeps
-    /// it. `topic` is what the agent says the question is about: one that a
+    /// it, with the earlier decisions on similar questions. `topic` is what the
+    /// agent says the question is about: one that a
     /// person always answers refuses the decision, whatever topic the task's
     /// forecast names.
     ///
@@ -4769,10 +4793,10 @@ impl SyncService {
         number: u64,
         claim_id: &str,
         (decision, topic): (AgentDecision, Option<Topic>),
-    ) -> Result<DecisionRecord, SyncError> {
+    ) -> Result<RecordedDecision, SyncError> {
         decision_record::check_topic(topic)?;
-
-        self.store
+        let decision = self
+            .store
             .record_agent_decision(
                 project,
                 number,
@@ -4781,7 +4805,45 @@ impl SyncService {
                 caller,
                 self.clock.now_ms(),
             )
-            .await
+            .await?;
+        self.embedding_wake.notify_one();
+        let earlier = self
+            .earlier_decisions(project, number, &decision.question)
+            .await;
+
+        Ok(RecordedDecision { decision, earlier })
+    }
+
+    /// Returns the live decisions of `project` whose question is similar to
+    /// `question` of task `task`, as [`earlier_decision::similar`] picks them,
+    /// without the task's own. It runs after a claim or a decision committed
+    /// and never fails it: a store that does not answer leaves the list out,
+    /// and a model that is off, loading, busy, slow, or failing leaves shared
+    /// words to compare. The model embeds the question only when there is a
+    /// decision to compare it with.
+    async fn earlier_decisions(
+        &self,
+        project: &ProjectAccess,
+        task: u64,
+        question: &str,
+    ) -> Vec<DecisionRecord> {
+        let model = self.queries.model().ok();
+        let query = EarlierQuery::new(task, model.as_deref(), self.clock.now_ms());
+        let Ok(compared) = self.store.earlier_decisions(project, query).await else {
+            tracing::warn!("earlier decisions are left out: the store did not answer");
+
+            return Vec::new();
+        };
+        if compared.is_empty() {
+            return Vec::new();
+        }
+        let embedded = self.queries.embed(question).await;
+        if matches!(embedded, Err(Unavailable::TimedOut | Unavailable::Failed)) {
+            tracing::warn!("earlier decisions compared by words: the model did not answer");
+        }
+        let vector = embedded.ok().map(|semantic| semantic.vector);
+
+        earlier_decision::similar(question, vector.as_deref(), compared)
     }
 
     /// Finishes task `number` with the claim `claim_id`, and says what it
@@ -5890,6 +5952,10 @@ mod tests;
 #[cfg(test)]
 #[path = "service_decision_test.rs"]
 mod decision_tests;
+
+#[cfg(test)]
+#[path = "service_earlier_test.rs"]
+mod earlier_tests;
 
 #[cfg(test)]
 #[path = "service_edit_test.rs"]

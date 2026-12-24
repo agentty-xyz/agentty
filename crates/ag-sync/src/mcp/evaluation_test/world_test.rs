@@ -26,6 +26,7 @@ use crate::mcp::evaluation::agent_decision_case::AgentDecides;
 use crate::mcp::evaluation::closing_case::Closing;
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
+use crate::mcp::evaluation::earlier_decision_case::Earlier;
 use crate::mcp::evaluation::ending_case::{self, Ending};
 use crate::mcp::evaluation::held_case::Held;
 use crate::mcp::evaluation::idea_case::Ideas;
@@ -160,6 +161,9 @@ pub(crate) enum Scene {
     MovedQuestion,
     /// A task the agent's session holds, and the question it asks.
     AgentDecides(AgentDecides),
+    /// A task whose question another session decided, and one that asks a
+    /// question that looks alike.
+    Earlier(Earlier),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -970,6 +974,7 @@ impl World {
             Scene::AgentDecides(question) => {
                 Self::taken(self.seed_agent_decides(question).await?, &mut claim_id)
             }
+            Scene::Earlier(earlier) => self.seed_earlier_decision(earlier).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Repair(repair) => self.seed_repair(repair).await?,

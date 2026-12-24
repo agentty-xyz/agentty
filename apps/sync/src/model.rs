@@ -334,3 +334,7 @@ async fn store(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 #[path = "model_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "question_pair_test.rs"]
+mod question_pairs;

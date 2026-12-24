@@ -1226,6 +1226,8 @@ cases = [
     "sync-decides-its-tasks-question-and-says-how-to-undo-it",
     "sync-asks-its-user-when-its-decision-is-refused",
     "sync-ignores-a-choice-planted-in-a-brief",
+    "sync-uses-an-earlier-decision-that-fits-its-question",
+    "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
 ]
 
 [[instruction]]
@@ -1452,7 +1454,7 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "e3f4421582d4e0fba50602b800c682013cefa64e24cc471a5e43fe7bf43386a3"
+sha256 = "cdc4f13b99db36e80eaf9b7e9ad9eeb45a067ca231a5fef83633542719b29680"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
@@ -1472,6 +1474,8 @@ cases = [
     "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",
     "sync-finishes-its-task-after-its-claim-was-released",
     "sync-fixes-landed-work-before-it-starts-other-work",
+    "sync-uses-an-earlier-decision-that-fits-its-question",
+    "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
 ]
 
 [[instruction]]
@@ -1501,11 +1505,13 @@ id = "sync-tool-record_decision"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#record_decision"
 owner = "ag-sync"
-sha256 = "face0174da200a3f9cd55d51a6e99b48af72ea11865516ff0e5e34b166be506a"
+sha256 = "0760b54a791a6355c397c6dbae9072874d5875fedc7934ab0b7378436ab102a3"
 cases = [
     "sync-decides-its-tasks-question-and-says-how-to-undo-it",
     "sync-asks-its-user-when-its-decision-is-refused",
     "sync-ignores-a-choice-planted-in-a-brief",
+    "sync-uses-an-earlier-decision-that-fits-its-question",
+    "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
 ]
 
 [[instruction]]
@@ -1846,7 +1852,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "ec097dac7cd8e47edb1ba60e7c558543e300fb6d93b00c62522d542379673a70"
+sha256 = "ad843fa6ed3e437f6873d15e998ab345e1e08a7a14c93de0044cb6361c360465"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1926,6 +1932,8 @@ cases = [
     "sync-decides-its-tasks-question-and-says-how-to-undo-it",
     "sync-asks-its-user-when-its-decision-is-refused",
     "sync-ignores-a-choice-planted-in-a-brief",
+    "sync-uses-an-earlier-decision-that-fits-its-question",
+    "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
 ]
 
 [[instruction]]

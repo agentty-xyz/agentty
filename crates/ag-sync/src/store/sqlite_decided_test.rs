@@ -8,6 +8,7 @@ use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use sqlx::AssertSqlSafe;
 
 use crate::clock::test_support::TEST_NOW_MS;
+use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::notice::{DigestKey, Notice, NoticeChange, NoticeEnding};
 use crate::domain::refusal::SyncError;
 use crate::notice::NoticeOutcome;
@@ -209,8 +210,12 @@ async fn decisions_vectors_digests_and_the_switch_outlive_the_store_over_a_file(
     let digest = DigestKey {
         through_seq: decided.seq,
     };
+    let waiting = store
+        .pending_decision_embeddings("test-model@1", None, 1)
+        .await?
+        .remove(0);
     store
-        .store_decision_embedding(&key()?, decided.seq, "test-model@1", &[0.5, -1.0])
+        .store_decision_embedding(&waiting, "test-model@1", &[0.5, -1.0])
         .await?;
     store
         .insert_decision_digest(&key()?, digest, 700, 100)
@@ -227,8 +232,8 @@ async fn decisions_vectors_digests_and_the_switch_outlive_the_store_over_a_file(
     // Act
     let reopened = SqliteStore::open(&path).await?;
     let decisions = reopened.decision_records(&key()?, EVERY).await?;
-    let vectors = reopened
-        .decision_embeddings(&key()?, "test-model@1")
+    let compared = reopened
+        .earlier_decisions(&key()?, EarlierQuery::new(2, Some("test-model@1"), 0))
         .await?;
     let digests = reopened.decision_digests(&key()?).await?;
     let task = reopened.task(&key()?, 1, None).await?.entry.task;
@@ -236,7 +241,13 @@ async fn decisions_vectors_digests_and_the_switch_outlive_the_store_over_a_file(
 
     // Assert
     assert_eq!(task.decided_seq, Some(decided.seq));
-    assert_eq!(vectors, [(decided.seq, vec![0.5, -1.0])]);
+    assert_eq!(
+        compared,
+        [Compared {
+            decision: decided.clone(),
+            vector: Some(vec![0.5, -1.0]),
+        }]
+    );
     assert_eq!(decisions, [decided]);
     assert_eq!(
         digests.first().copied(),

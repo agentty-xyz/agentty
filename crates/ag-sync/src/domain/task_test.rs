@@ -11,7 +11,7 @@ use super::test_support::{held, now, open_task, unheld};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
-    Cancellation, Draft, Finish, Hold, TaskEntry, TaskStatus, Wording, block_request,
+    Cancellation, Draft, Finish, Hold, Task, TaskEntry, TaskStatus, Wording, block_request,
     check_claimable, check_filing, check_kind, check_not_review, check_not_spike, check_open,
     check_spike_editor, check_takes_input, held_by_state, longest_blocked, require_human_input,
 };
@@ -1246,4 +1246,46 @@ fn a_blocks_wait_and_the_login_it_names_are_cleaned_as_one_line() {
         })
     );
     assert_eq!(date.map(|blocked| blocked.waits_on), Some(Wait::Date));
+}
+
+#[test]
+fn a_question_is_open_until_a_person_or_a_decision_answers_it() {
+    // Arrange
+    let forecast = |level: Level| HumanInput {
+        kind: Some(Kind::Decision),
+        level,
+        set_at_ms: 0,
+        topic: None,
+        what: Some("Which store?".to_owned()),
+        when: Some(When::AtLanding),
+    };
+    let asked = Task {
+        human_input: Some(forecast(Level::Required)),
+        ..open_task(1, "Pick a store")
+    };
+    let settled = Task {
+        decided_seq: Some(4),
+        ..asked.clone()
+    };
+    let answered = Task {
+        human_input_recorded: Some(HumanInputRecorded {
+            at_ms: 1,
+            by: "octocat".to_owned(),
+            text: "SQLite".to_owned(),
+            topic: None,
+        }),
+        ..asked.clone()
+    };
+    let nothing = Task {
+        human_input: Some(forecast(Level::None)),
+        ..asked.clone()
+    };
+
+    // Act
+    let open = asked.open_question();
+    let closed = [settled, answered, nothing, open_task(2, "Unset")];
+
+    // Assert
+    assert_eq!(open, Some("Which store?"));
+    assert!(closed.iter().all(|task| task.open_question().is_none()));
 }

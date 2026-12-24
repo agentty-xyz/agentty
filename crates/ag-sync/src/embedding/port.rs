@@ -136,15 +136,16 @@ impl Source {
     }
 }
 
-/// Where a task stands in the order the worker embeds in: oldest first,
-/// then by project key in byte order, then by number.
+/// Where a task, or a recorded decision, stands in the order the worker
+/// embeds in: oldest first, then by project key in byte order, then by number.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Position {
-    /// When the task was created, in Unix epoch milliseconds.
+    /// When the task was created or the decision made, in Unix epoch
+    /// milliseconds.
     pub created_at_ms: u64,
-    /// The key of the task's project.
+    /// The key of its project.
     pub project: String,
-    /// The task's number.
+    /// The task's number, or the `seq` that names the decision.
     pub number: u64,
 }
 
@@ -156,4 +157,14 @@ pub struct Pending {
     pub position: Position,
     /// The text the task has now.
     pub source: Source,
+}
+
+/// A live recorded decision whose vector is missing or of another model, with
+/// its question, which is all of it that is embedded and never changes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingDecision {
+    /// Where the decision stands in the order.
+    pub position: Position,
+    /// The question it answers.
+    pub question: String,
 }
