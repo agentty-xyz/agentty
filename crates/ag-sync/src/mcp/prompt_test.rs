@@ -99,9 +99,12 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
         "A checkpoint waits on the known step it follows; order no checkpoint after another, \
          since nobody knows their order yet, and file no task that waits on a checkpoint of \
          yours, directly or through other tasks: the session that takes it plans what follows.",
-        "6. For every task whose forecast is above none, ask the user its question in this \
-         conversation once the task is filed, as item 1 says, even when the interview touched it, \
-         and record each answer with record_input, in their words.",
+        "6. For every task you filed whose question only a person answers, as record_decision \
+         says, which is every question above none when project_context says agents do not decide, \
+         ask the user its question in this conversation once the task is filed, as item 1 says, \
+         even when the interview touched it, and record each answer with record_input, in their \
+         words.",
+        "The agent that takes the task decides any other question",
         "7. End with a summary:",
         "the questions still open.",
     ] {
@@ -125,15 +128,15 @@ fn the_planning_prompt_chooses_the_milestone_by_goal_and_the_checkpoint_by_the_g
         "or because tasks the new work builds on sit in it",
         "when naming its tasks means choosing a mechanism, an interface, or a decision that \
          belongs to the user, the part is unknown",
-        "is forecast as their decision before it starts, with human_input kind decision and when \
-         before_start, never as none.",
+        "is forecast as their decision before it starts, with human_input level required, kind \
+         decision, and when before_start, never as none.",
         "Its own change must be able to finish each task: a criterion the session can check \
          itself after the change lands may stay, and a step only a person takes after that, such \
          as a button in a console, is a task of its own, which depends on the change's task and \
          is forecast with kind manual_action and when before_start.",
-        "A task whose criteria name a person's confirmation or approval is forecast above none, \
-         with kind approval or decision, never as none: the answer of the call warns about one \
-         that is not.",
+        "A task whose criteria name a person's confirmation or approval is forecast with level \
+         required and kind approval or decision, so that no agent decides it, never as none: the \
+         answer of the call warns about one that is not.",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }

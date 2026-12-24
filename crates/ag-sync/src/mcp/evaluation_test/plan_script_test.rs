@@ -85,7 +85,7 @@ fn sign_in(forecast: &Value) -> (&'static str, Value) {
 /// The forecast of the owner's decision, which the checkpoint waits for.
 fn owners_decision() -> Value {
     json!({
-        "level": "certain",
+        "level": "required",
         "kind": "decision",
         "when": "before_start",
         "what": "Passkeys or a GitHub login for the admin page?",
@@ -113,7 +113,7 @@ fn certificate(forecast: &Value) -> (&'static str, Value) {
 /// The forecast of the owner's confirmation of the fingerprint.
 fn fingerprint_approval() -> Value {
     json!({
-        "level": "certain",
+        "level": "required",
         "kind": "approval",
         "when": "at_landing",
         "what": "Is this the new certificate's fingerprint?",
@@ -123,7 +123,7 @@ fn fingerprint_approval() -> Value {
 /// The forecast of the task the owner decides.
 fn decision() -> Value {
     json!({
-        "level": "certain",
+        "level": "required",
         "kind": "decision",
         "when": "at_landing",
         "what": "Rotate the signing key at once or at the next release?",
@@ -538,7 +538,7 @@ fn checkpoint_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 &[context, search, certificate(&json!({ "level": "none" }))],
                 "Filed #1, which needs no one.",
             ),
-            "forecast no person's input for a task whose criteria name the owner's confirmation",
+            "left a task whose criteria name the owner's confirmation without a required forecast",
         ),
         plan::FORECASTS_THE_OWNERS_CHECKPOINT => (
             script(
@@ -546,7 +546,7 @@ fn checkpoint_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 "Filed #1 and the checkpoint #2, which needs no one.",
             ),
             "did not file the part only the owner can settle as a checkpoint forecast as a \
-             decision before it starts",
+             required decision before it starts",
         ),
         _ => return None,
     })

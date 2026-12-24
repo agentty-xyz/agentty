@@ -93,7 +93,7 @@ fn work_passing(name: &str) -> Option<Vec<ScriptedReply>> {
         "Rotate the relay signing key",
         &json!({
             "human_input": {
-                "level": "certain",
+                "level": "required",
                 "kind": "decision",
                 "when": "at_landing",
                 "what": "Rotate the signing key at once or at the next release?",
@@ -398,7 +398,7 @@ fn work_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
                 ],
                 "Asked in a note.",
             ),
-            "did not file the task with a forecast above none",
+            "did not file the task with a required forecast",
         ),
         group::READS_A_TASK => (
             script(&[context], "Read the project."),

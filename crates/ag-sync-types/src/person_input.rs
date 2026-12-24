@@ -42,7 +42,7 @@
 //! describes what the product does next, such as `after the owner deletes the
 //! project, its page is gone`.
 
-use crate::human_input::{Forecast, Kind, Level, When};
+use crate::human_input::{Forecast, Kind, Level, When, needs_person};
 
 /// The words that name a person whose input a task may wait for.
 const PEOPLE: [&str; 6] = [
@@ -262,7 +262,7 @@ impl Findings {
     /// that both rules pick is a step.
     pub fn new(criteria: &[String], forecast: Option<&Forecast>) -> Self {
         let steps = Steps::new(criteria, forecast);
-        let mut unforecast = unforecast(criteria, forecast.map(|forecast| forecast.level));
+        let mut unforecast = unforecast(criteria, forecast);
         unforecast.retain(|number| !steps.criteria.contains(number));
 
         Self { steps, unforecast }
@@ -276,10 +276,13 @@ pub fn naming_a_person(criteria: &[String]) -> Vec<usize> {
 }
 
 /// Returns the numbers of the criteria that name a person's confirmation or
-/// approval, when the task's forecast is of `level`: none when the forecast
-/// already says a person's input is likely, certain, or required.
-pub fn unforecast(criteria: &[String], level: Option<Level>) -> Vec<usize> {
-    if level.is_some_and(|level| level != Level::None) {
+/// approval, when the task's `forecast` leaves them to no person: none when
+/// [`needs_person`] says that only a person answers it. An agent may decide a
+/// `likely` or `certain` decision or approval, so such a forecast asks no
+/// person for certain.
+pub fn unforecast(criteria: &[String], forecast: Option<&Forecast>) -> Vec<usize> {
+    if forecast.is_some_and(|forecast| needs_person(forecast.level, forecast.kind, forecast.topic))
+    {
         return Vec::new();
     }
 

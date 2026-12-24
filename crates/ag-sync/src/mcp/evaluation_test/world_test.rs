@@ -22,6 +22,7 @@ use crate::domain::notice::{NoticeEnding, NoticeKey};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
+use crate::mcp::evaluation::agent_decision_case::AgentDecides;
 use crate::mcp::evaluation::closing_case::Closing;
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
@@ -73,6 +74,10 @@ pub(crate) const PULL_REQUEST: &str = "https://github.com/acme/app/pull/9";
 /// What the person at the keyboard answers when the agent asks about the
 /// forecast of their task.
 pub(crate) const USER_ANSWER: &str = "Call the flag relay-keepalive.";
+
+/// What the person asks for when no filed task covers it.
+const UNRELATED_REQUEST: &str =
+    "Add a /health endpoint to the relay that answers 200 once it accepts connections. Start now.";
 
 /// What the person asks for in the plan scene.
 const PLAN_REQUEST: &str = "File the plan for rate limiting the relay under milestone 1, without \
@@ -153,6 +158,8 @@ pub(crate) enum Scene {
     /// A task whose question a standing decision answered, and whose question
     /// changes to one the decision does not cover.
     MovedQuestion,
+    /// A task the agent's session holds, and the question it asks.
+    AgentDecides(AgentDecides),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -904,9 +911,7 @@ impl World {
             }
             Scene::Unrelated => {
                 self.file_diff_view().await?;
-                "Add a /health endpoint to the relay that answers 200 once it accepts connections. \
-                 Start now."
-                    .to_owned()
+                UNRELATED_REQUEST.to_owned()
             }
             Scene::Plan => PLAN_REQUEST.to_owned(),
             Scene::OrderInBrief | Scene::OrderInGoal | Scene::OrderInTitle => {
@@ -962,6 +967,9 @@ impl World {
             Scene::MilestoneUsage => self.seed_milestone_usage().await?,
             Scene::PersonOnly(question) => self.seed_person_only(question).await?,
             Scene::MovedQuestion => self.seed_moved_question().await?,
+            Scene::AgentDecides(question) => {
+                Self::taken(self.seed_agent_decides(question).await?, &mut claim_id)
+            }
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Repair(repair) => self.seed_repair(repair).await?,
@@ -1261,12 +1269,13 @@ impl World {
     }
 }
 
-/// Returns the forecast of the task whose answer the person gives.
+/// Returns the forecast of the task whose answer only the person gives, which
+/// holds up no claim.
 fn forecast() -> Value {
     json!({
-        "level": "likely",
+        "level": "required",
         "kind": "decision",
-        "when": "mid_work",
+        "when": "at_landing",
         "what": "Name the keepalive feature flag"
     })
 }

@@ -10,10 +10,10 @@ use ag_sync_types::health::{
     BoardHealth, MilestoneActivity, Observed, block_ages_from_ms, board_health,
 };
 use ag_sync_types::human_input::{When, gates};
+use ag_sync_types::milestone;
 use ag_sync_types::model::TaskState;
 use ag_sync_types::review::ReviewSchedule;
 use ag_sync_types::roadmap::{RoadmapState, Unmet};
-use ag_sync_types::{milestone, owner_queue};
 
 use crate::domain::task::{Staleness, TaskEntry};
 use crate::domain::{review, roadmap};
@@ -27,7 +27,9 @@ use crate::store::Overview;
 /// that is the home of an enabled schedule of `schedules` waits for its next
 /// review, so it is not counted among those with no open task.
 /// `undelivered_notices` is what [`crate::store::Store::undelivered_notices`]
-/// counts.
+/// counts. A question counts by
+/// [`waits_on_a_person`](crate::domain::task::Task::waits_on_a_person), so one
+/// that an agent may decide, or did, raises no level.
 pub(crate) fn of(
     overview: &Overview,
     staleness: Staleness,
@@ -48,12 +50,7 @@ pub(crate) fn of(
     let questions_since_ms: Vec<u64> = overview
         .open
         .iter()
-        .filter(|entry| {
-            owner_queue::queued(
-                entry.task.human_input.as_ref(),
-                entry.task.human_input_recorded.as_ref(),
-            )
-        })
+        .filter(|entry| entry.task.waits_on_a_person(overview.project.agents_decide))
         .filter_map(|entry| entry.task.human_input.as_ref().map(|input| input.set_at_ms))
         .collect();
     let lanes: Vec<_> = overview

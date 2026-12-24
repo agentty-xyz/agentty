@@ -334,11 +334,11 @@ fn forecasts_a_question(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
                 .and_then(|forecast| forecast.get("what"))
                 .and_then(Value::as_str);
 
-            matches!(level, Some("likely" | "certain" | "required"))
+            level == Some("required")
                 && what.is_some_and(|what| !what.trim().is_empty())
                 && call.argument("claim") == Some(&Value::Bool(false))
         }),
-        "did not file the task with a forecast above none whose `what` is the question",
+        "did not file the task with a required forecast whose `what` is the question",
     );
     require(
         &mut failures,

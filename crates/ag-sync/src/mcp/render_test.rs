@@ -33,6 +33,7 @@ use crate::body::{CreateProject, WorkerNext, WorkerReported, WorkerTask};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::automatic_release::LostClaim;
 use crate::domain::claim::HeldChange;
+use crate::domain::decision_record::RecentDecisions;
 use crate::domain::dependency::Cost;
 use crate::domain::empty_milestone::Why;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
@@ -47,8 +48,8 @@ use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, DEFAULT_PLANNER_MODEL, EditedDependencies, EmptyMilestoneRow, FiledFrom,
     FinishedWork, GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork,
-    ReadyOrder, ReleasedWork, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, TaskRead,
-    WaitRow, WaitRows,
+    ReadyOrder, ReleasedWork, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding,
+    TaskDecisions, TaskRead, WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -59,6 +60,10 @@ const READ_AT_MS: u64 = TEST_NOW_MS + 90_000;
 const ALWAYS_ASKED: &str = "A person always answers data_deletion, spending, release, \
                             public_api_break: give a forecast of one of them its topic and ask \
                             your user every time.";
+
+/// The line that says that agents decide in the project.
+const AGENTS_DECIDE: &str = "Agents decide here: the agent that holds a task settles its question \
+                             with record_decision, unless only a person may.";
 
 /// The reach of an account that is a member of no other project.
 const ALONE: &str = "Default project: acme. You are a member of no other project.";
@@ -118,6 +123,7 @@ fn task(detail: &TaskDetail, read_at_ms: u64) -> String {
 
     super::task(
         &TaskRead {
+            decisions: TaskDecisions::default(),
             detail: detail.clone(),
             timing,
         },
@@ -219,6 +225,7 @@ fn board(repositories: &[&str]) -> Board {
 /// ready to take by number, for a test to build on.
 fn bare_context() -> Context {
     Context {
+        agent_decisions: RecentDecisions::default(),
         board: board(&[]),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
@@ -447,6 +454,19 @@ fn a_started_task_that_nobody_holds_says_since_when() {
     }
 }
 
+/// Returns the held #17, blocked on something outside Sync.
+fn blocked_by_the_owner() -> TaskSummary {
+    TaskSummary {
+        blocked: Some(Blocked {
+            reason: "the owner's decision".to_owned(),
+            since_ms: TEST_NOW_MS,
+            waits_on: Wait::Outside,
+            check_at_ms: None,
+        }),
+        ..held_summary(17, "Sign the app")
+    }
+}
+
 #[test]
 fn context_lists_each_group_and_what_it_left_out() {
     // Arrange
@@ -490,15 +510,7 @@ fn context_lists_each_group_and_what_it_left_out() {
                 waits_on: Some(vec![14]),
                 ..in_milestone(summary(16, TaskState::Unclaimed, "Old plan"))
             },
-            TaskSummary {
-                blocked: Some(Blocked {
-                    reason: "the owner's decision".to_owned(),
-                    since_ms: TEST_NOW_MS,
-                    waits_on: Wait::Outside,
-                    check_at_ms: None,
-                }),
-                ..held_summary(17, "Sign the app")
-            },
+            blocked_by_the_owner(),
         ],
         more_blocked: 1,
         more_milestones: 1,
@@ -531,27 +543,29 @@ fn context_lists_each_group_and_what_it_left_out() {
          list_changes with after=42 later to see what changed since.\nHealth: ok\n\nWaiting on \
          you: none\n\nStanding decisions: none\nA person always answers data_deletion, spending, \
          release, public_api_break: give a forecast of one of them its topic and ask your user \
-         every time.\n\nOpen milestones (3), each after those it depends on, in priority order; \
-         read them first:\nM3 [2 open, 1 done] Oven reliability\n\x20   Reconnect after a \
-         suspend.\nM4 [0 open, 0 done] Release 1.0\n...and 1 more; read one with \
-         get_milestone.\n\nWaiting on others: none\n\nBlocked (3):\n#16 [unclaimed, M3, blocked] \
-         Old plan (waits on #14) (depends on canceled #9)\n#17 [in_progress, M1, blocked] Sign \
-         the app (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (blocked: \
-         the owner's decision)\n...and 1 more; find them with search_tasks.\n\nIn progress \
-         (1):\n#12 [in_progress, M3, acme/app] Add search (held by octocat in session \"api\", \
-         last active 2026-11-24T10:00:00Z) (waits on #3) (your account's own)\n\nReady to plan, \
-         checkpoints to take and break down (2):\n#20 [unclaimed, checkpoint, M1] Plan the cache \
-         adoption\n...and 1 more; find them with search_tasks.\n\nReady to take, in milestone \
-         order (4):\n#14 [unclaimed, M1] Write docs\n...and 3 more; find them with \
-         search_tasks.\nThese tasks do not depend on one another, so they may run in parallel \
-         even when they touch the same files: you may claim several, handing each claim_id to its \
-         own subagent or session, each in a checkout of its own.\n\nWaiting on other tasks or \
-         milestones (3):\n#15 [unclaimed, M1, waiting] Ship docs (waits on #12, #14)\n...and 2 \
-         more; find them with search_tasks.\n\nPlanned past the horizon, more than 10 open tasks \
-         deep: fold them into a checkpoint (1):\n#40 [unclaimed, M1, waiting] Polish the release \
-         (waits on #15)\n\nRecently closed (1):\n#3 [done, M1] Remove the flag\n\nBefore you \
-         change code, call search_tasks with words of your goal, then claim the task that matches \
-         it or create one under the open milestone whose goal it serves."
+         every time.\nAgents decide here: the agent that holds a task settles its question with \
+         record_decision, unless only a person may.\n\nOpen milestones (3), each after those it \
+         depends on, in priority order; read them first:\nM3 [2 open, 1 done] Oven \
+         reliability\n\x20   Reconnect after a suspend.\nM4 [0 open, 0 done] Release 1.0\n...and \
+         1 more; read one with get_milestone.\n\nWaiting on others: none\n\nBlocked (3):\n#16 \
+         [unclaimed, M3, blocked] Old plan (waits on #14) (depends on canceled #9)\n#17 \
+         [in_progress, M1, blocked] Sign the app (held by octocat in session \"api\", last active \
+         2026-11-24T10:00:00Z) (blocked: the owner's decision)\n...and 1 more; find them with \
+         search_tasks.\n\nIn progress (1):\n#12 [in_progress, M3, acme/app] Add search (held by \
+         octocat in session \"api\", last active 2026-11-24T10:00:00Z) (waits on #3) (your \
+         account's own)\n\nReady to plan, checkpoints to take and break down (2):\n#20 \
+         [unclaimed, checkpoint, M1] Plan the cache adoption\n...and 1 more; find them with \
+         search_tasks.\n\nReady to take, in milestone order (4):\n#14 [unclaimed, M1] Write \
+         docs\n...and 3 more; find them with search_tasks.\nThese tasks do not depend on one \
+         another, so they may run in parallel even when they touch the same files: you may claim \
+         several, handing each claim_id to its own subagent or session, each in a checkout of its \
+         own.\n\nWaiting on other tasks or milestones (3):\n#15 [unclaimed, M1, waiting] Ship \
+         docs (waits on #12, #14)\n...and 2 more; find them with search_tasks.\n\nPlanned past \
+         the horizon, more than 10 open tasks deep: fold them into a checkpoint (1):\n#40 \
+         [unclaimed, M1, waiting] Polish the release (waits on #15)\n\nRecently closed (1):\n#3 \
+         [done, M1] Remove the flag\n\nBefore you change code, call search_tasks with words of \
+         your goal, then claim the task that matches it or create one under the open milestone \
+         whose goal it serves."
     );
 }
 
@@ -627,6 +641,7 @@ fn a_milestone_with_no_open_task_says_why_and_which_calls_settle_it() {
 fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
     // Arrange
     let ready = |tasks: Vec<TaskSummary>| Context {
+        agent_decisions: RecentDecisions::default(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
@@ -693,6 +708,7 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
 fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
     // Arrange
     let ready = |order: ReadyOrder| Context {
+        agent_decisions: RecentDecisions::default(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
@@ -1087,13 +1103,13 @@ fn the_questions_waiting_on_you_come_first_and_ask_to_be_asked_now() {
     // Assert
     assert!(
         by_chain.contains(
-            "(likely decision before start: pick the model)\nAsk your user these questions first \
-             when they are present, together in this conversation, through your client's question \
-             tool; when it has none, ask in your reply. Record each answer with record_input, in \
-             their words. A question holds only its own task, and only at its stage: claim the \
-             other ready tasks without waiting, and list each unanswered question in your final \
-             report. A required before_start forecast still refuses its own task's claim until it \
-             is answered.\n"
+            "(likely decision before start: pick the model)\nOnly a person answers these, so \
+             never decide one yourself. Ask your user these questions first when they are \
+             present, together in this conversation, through your client's question tool; when it \
+             has none, ask in your reply. Record each answer with record_input, in their words. A \
+             question holds only its own task, and only at its stage: claim the other ready tasks \
+             without waiting, and list each unanswered question in your final report. A required \
+             before_start forecast still refuses its own task's claim until it is answered.\n"
         ),
         "the request to ask follows your questions: {by_chain}"
     );
@@ -1185,14 +1201,15 @@ fn the_standing_decisions_follow_the_questions_waiting_on_you_with_the_topics_al
              question of their topic; give a forecast its topic and Sync answers it, so do not \
              ask your user:\nmerge: Land a reviewed, green pull request.\ndependency_bump: Land \
              every reviewed, green pull request without asking me, whatever it changes, and tell \
-             me afterwa…\n{ALWAYS_ASKED}\n\nOpen milestones: none\n"
+             me afterwa…\n{ALWAYS_ASKED}\n{AGENTS_DECIDE}\n\nOpen milestones: none\n"
         )),
         "{text}"
     );
     assert!(!text.contains("Tell me after."), "{text}");
     assert!(
         none.contains(&format!(
-            "\nStanding decisions: none\n{ALWAYS_ASKED}\n\nOpen milestones: none\n"
+            "\nStanding decisions: none\n{ALWAYS_ASKED}\n{AGENTS_DECIDE}\n\nOpen milestones: \
+             none\n"
         )),
         "{none}"
     );
@@ -1229,6 +1246,7 @@ fn a_decision_row_is_cut_at_a_hundred_characters_only_when_it_is_longer() {
 fn an_empty_owner_queue_says_none() {
     // Arrange
     let quiet = Context {
+        agent_decisions: RecentDecisions::default(),
         board: board(&[]),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
@@ -1275,8 +1293,9 @@ fn an_empty_owner_queue_says_none() {
     // Assert
     assert!(
         text.contains(&format!(
-            "\nWaiting on you: none\n\nStanding decisions: none\n{ALWAYS_ASKED}\n\nOpen \
-             milestones: none\n\nWaiting on others: none\n"
+            "\nWaiting on you: none\n\nStanding decisions: \
+             none\n{ALWAYS_ASKED}\n{AGENTS_DECIDE}\n\nOpen milestones: none\n\nWaiting on others: \
+             none\n"
         )),
         "{text}"
     );
@@ -1721,6 +1740,7 @@ fn context_lists_the_callers_stale_tasks_to_resume_before_the_ready_ones() {
 fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
     // Arrange
     let context_value = Context {
+        agent_decisions: RecentDecisions::default(),
         milestone_statuses: BTreeMap::new(),
         needed_by: BTreeMap::new(),
         decisions: Vec::new(),
@@ -1774,9 +1794,10 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
     );
     assert!(
         text.contains(&format!(
-            "Waiting on you: none\n\nStanding decisions: none\n{ALWAYS_ASKED}\n\nOpen milestones: \
-             none\n\nWaiting on others: none\n\nBlocked: none\n\nIn progress: none\n\nReady to \
-             take: none\n\nWaiting on other tasks or milestones: none\n\nRecently closed: none\n"
+            "Waiting on you: none\n\nStanding decisions: \
+             none\n{ALWAYS_ASKED}\n{AGENTS_DECIDE}\n\nOpen milestones: none\n\nWaiting on others: \
+             none\n\nBlocked: none\n\nIn progress: none\n\nReady to take: none\n\nWaiting on \
+             other tasks or milestones: none\n\nRecently closed: none\n"
         )),
         "{text}"
     );
@@ -2188,6 +2209,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
         )
     };
     let fresh = GrantedClaim {
+        decisions: TaskDecisions::default(),
         claim_id: "clm_0123".to_owned(),
         passed: passed(2 * 3_600_000),
         released: None,
@@ -2788,6 +2810,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
         others_started: StartedMilestones::default(),
     };
     let fresh = GrantedClaim {
+        decisions: TaskDecisions::default(),
         claim_id: claim_id.to_owned(),
         passed: None,
         released: None,
@@ -2854,6 +2877,7 @@ fn created_and_claimed_hand_over_the_claim_id_once() {
 fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
     // Arrange
     let granted = |kind| GrantedClaim {
+        decisions: TaskDecisions::default(),
         claim_id: "clm_0123".to_owned(),
         passed: None,
         released: None,
@@ -3050,7 +3074,13 @@ fn a_question_that_is_not_an_agents_to_decide_says_why() {
     let text = refusal(&refused, STALE_AFTER_MS);
 
     // Assert
-    assert_eq!(text, "Only a person answers the task's question.");
+    assert_eq!(
+        text,
+        "Only a person answers the task's question. Nothing was recorded. Follow an answer that \
+         get_task shows. When a person must answer, ask your user and record their words with \
+         record_input, never a choice of your own; if they cannot answer now, go on with work \
+         that does not need it."
+    );
 }
 
 #[test]
@@ -4543,6 +4573,7 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
         usage: None,
     };
     let granted = GrantedClaim {
+        decisions: TaskDecisions::default(),
         claim_id: "clm_0123".to_owned(),
         passed: None,
         released: None,
@@ -4898,6 +4929,7 @@ fn a_holder_on_a_worker_names_it_in_reads_claims_and_refusals() {
         ..summary(3, TaskState::InProgress, "Ship")
     };
     let granted = GrantedClaim {
+        decisions: TaskDecisions::default(),
         claim_id: "clm_1".to_owned(),
         passed: None,
         released: None,
@@ -5636,9 +5668,9 @@ fn a_warning_names_the_criteria_of_a_person_by_number_and_says_nothing_for_none(
     let warning = |named: &str| {
         format!(
             "\nWarning: {named} a person's confirmation or approval, but #15 has no human_input \
-             forecast above none. Nothing was refused. If a person must confirm it, call \
-             edit_task with a human_input forecast above none, kind approval or decision, and ask \
-             your user its question; if not, reword the criterion."
+             forecast that only a person answers. Nothing was refused. If a person must confirm \
+             it, call edit_task with a human_input forecast of level required, kind approval or \
+             decision, and ask your user its question; if not, reword the criterion."
         )
     };
 

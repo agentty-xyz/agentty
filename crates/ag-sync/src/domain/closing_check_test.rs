@@ -99,7 +99,7 @@ fn a_check_forecasts_the_approval_its_criteria_name() {
         forecast,
         Some(Forecast {
             kind: Some(Kind::Approval),
-            level: Level::Certain,
+            level: Level::Required,
             what: Some(
                 "Confirm what M4 achieved, as these of its criteria ask of a person: 2, 3"
                     .to_owned()

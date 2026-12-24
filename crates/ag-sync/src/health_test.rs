@@ -170,6 +170,7 @@ async fn a_block_raises_the_level_by_its_age_and_an_unblock_clears_it() -> TestR
 async fn an_unanswered_question_raises_the_level_by_its_age_until_it_is_answered() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     let service = &harness.service;
     let project = &harness.project;
     service
@@ -207,6 +208,51 @@ async fn an_unanswered_question_raises_the_level_by_its_age_until_it_is_answered
         Some(HEALTH_QUESTION_ACT_MS)
     );
     assert_eq!(answered.health.unanswered_questions, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn where_agents_decide_only_a_question_that_needs_a_person_raises_the_level() -> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let project = &harness.project;
+    let create = |title: &'static str, forecast: Forecast| async move {
+        service
+            .create_task_as_administrator(&own(PROJECT_KEY)?, &task(title, Some(forecast)))
+            .await
+    };
+    create("An agent decides", question()).await?;
+    harness.clock.advance(HEALTH_QUESTION_ACT_MS);
+    let decidable = service.context(project, "octocat").await?;
+    create(
+        "A person answers",
+        Forecast {
+            kind: Some(Kind::Access),
+            ..question()
+        },
+    )
+    .await?;
+
+    // Act
+    harness.clock.advance(HEALTH_QUESTION_WATCH_MS);
+    let mixed = service.context(project, "octocat").await?;
+    harness.every_question_waits().await?;
+    let switched_off = service.context(project, "octocat").await?;
+
+    // Assert
+    assert_eq!(decidable.health.unanswered_questions, 0);
+    assert_eq!(decidable.health.level, HealthLevel::Ok);
+    assert_eq!(mixed.health.unanswered_questions, 1);
+    assert_eq!(
+        mixed.health.oldest_question_age_ms,
+        Some(HEALTH_QUESTION_WATCH_MS),
+        "the older question is the agent's to decide"
+    );
+    assert_eq!(mixed.health.level, HealthLevel::Watch);
+    assert_eq!(switched_off.health.unanswered_questions, 2);
+    assert_eq!(switched_off.health.level, HealthLevel::Act);
 
     Ok(())
 }

@@ -36,7 +36,7 @@ const MODEL: &str = "test-model@1";
 
 /// Returns a forecast of `level`, `kind`, and `topic` that asks which store to
 /// use.
-fn asking(level: Level, kind: Kind, topic: Option<Topic>) -> Forecast {
+pub(super) fn asking(level: Level, kind: Kind, topic: Option<Topic>) -> Forecast {
     Forecast {
         kind: Some(kind),
         level,
@@ -47,12 +47,12 @@ fn asking(level: Level, kind: Kind, topic: Option<Topic>) -> Forecast {
 }
 
 /// Returns a question an agent may decide.
-fn decidable() -> Forecast {
+pub(super) fn decidable() -> Forecast {
     asking(Level::Likely, Kind::Decision, None)
 }
 
 /// Returns the decision for `choice` about `subject`.
-fn choosing(choice: &str, subject: DecisionSubject) -> AgentDecision {
+pub(super) fn choosing(choice: &str, subject: DecisionSubject) -> AgentDecision {
     AgentDecision {
         choice: choice.to_owned(),
         options: vec!["Postgres".to_owned(), "SQLite".to_owned()],
@@ -63,7 +63,7 @@ fn choosing(choice: &str, subject: DecisionSubject) -> AgentDecision {
 }
 
 /// Returns a question of the agent's own.
-fn own() -> DecisionSubject {
+pub(super) fn own() -> DecisionSubject {
     DecisionSubject::Question {
         question: "Which port?".to_owned(),
         topic: None,
@@ -72,7 +72,7 @@ fn own() -> DecisionSubject {
 
 /// Creates a task that asks `forecast` in the project [`key`] and holds it as
 /// `octocat` with the claim `clm_<number>`.
-async fn hold(store: &dyn Store, number: u64, forecast: &Forecast) -> TestResult {
+pub(super) async fn hold(store: &dyn Store, number: u64, forecast: &Forecast) -> TestResult {
     store
         .create_task(&key()?, task_with("Pick a store", forecast)?)
         .await?;
@@ -89,7 +89,7 @@ async fn hold(store: &dyn Store, number: u64, forecast: &Forecast) -> TestResult
 
 /// Records `decision` on task `number`, held by [`hold`], `offset_ms` after
 /// [`TEST_NOW_MS`].
-async fn decide(
+pub(super) async fn decide(
     store: &dyn Store,
     number: u64,
     decision: AgentDecision,
@@ -117,7 +117,7 @@ pub(crate) async fn settled_task(store: &dyn Store) -> TestResult<DecisionRecord
 }
 
 /// Settles task `number`'s forecast with the choice of `SQLite`.
-async fn settle(
+pub(super) async fn settle(
     store: &dyn Store,
     number: u64,
     offset_ms: u64,
@@ -165,7 +165,7 @@ pub(super) async fn approve(
 }
 
 /// Returns whether `outcome` is the refusal `refusal`.
-fn refused<Value>(outcome: &Result<Value, SyncError>, refusal: &Refusal) -> bool {
+pub(super) fn refused<Value>(outcome: &Result<Value, SyncError>, refusal: &Refusal) -> bool {
     matches!(outcome, Err(SyncError::Refused(found)) if found == refusal)
 }
 

@@ -129,6 +129,16 @@ impl Harness {
         })
     }
 
+    /// Has the project's owner say that agents decide nothing in it, so that
+    /// every forecast waits on a person.
+    pub(crate) async fn every_question_waits(&self) -> Result<(), SyncError> {
+        self.store
+            .set_agents_decide(&self.project, false, &octocat(), self.clock.now_ms())
+            .await?;
+
+        Ok(())
+    }
+
     /// Returns a service over the same store and clock that no planner runs
     /// for: chain `with_planner_wake` and `with_planning_scope` to choose
     /// what plans.

@@ -4,8 +4,9 @@
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decision_record::Asked;
 use crate::dependency::Edge;
-use crate::human_input::{Level, When, gates};
+use crate::human_input::{Level, When, gates, needs_person};
 use crate::model::{HumanInput, HumanInputRecorded};
 
 /// What a [`Rank`] compares first: whether the question stops no work, then
@@ -93,12 +94,21 @@ impl PartialOrd for Rank {
     }
 }
 
-/// Returns whether an open task with `forecast` and `recorded` is in the
-/// owner queue: forecast `likely`, `certain`, or `required`, with no
-/// recorded input. A task that is not open is in no queue, which the caller
-/// checks.
-pub fn queued(forecast: Option<&HumanInput>, recorded: Option<&HumanInputRecorded>) -> bool {
-    recorded.is_none() && forecast.is_some_and(|forecast| forecast.level != Level::None)
+/// Returns whether an open task whose question is `asked`, and which the
+/// decision `decided_seq` settles if one does, is in the owner queue: forecast
+/// above `none`, with no recorded input and no decision that settles it, and,
+/// where agents decide, one that [`needs_person`] says only a person answers.
+/// A decision made while agents decided keeps its task out of the queue after
+/// the owner turned that off. A task that is not open is in no queue, which
+/// the caller checks.
+pub fn queued(asked: Asked<'_>, decided_seq: Option<u64>) -> bool {
+    asked.recorded.is_none()
+        && decided_seq.is_none()
+        && asked.forecast.is_some_and(|forecast| {
+            forecast.level != Level::None
+                && (!asked.agents_decide
+                    || needs_person(forecast.level, forecast.kind, forecast.topic))
+        })
 }
 
 /// Returns the moment at which an unanswered `required` forecast gates a

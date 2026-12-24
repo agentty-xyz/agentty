@@ -1075,6 +1075,9 @@ pub(crate) async fn the_owner_queue_counts_the_open_tasks_forecast_to_need_input
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    store
+        .set_agents_decide(&key()?, false, &octocat(), TEST_NOW_MS)
+        .await?;
     for (title, forecast) in [
         (
             "Likely",

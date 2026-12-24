@@ -989,7 +989,7 @@ id = "sync-planner-guide"
 kind = "template"
 source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
 owner = "ag-sync"
-sha256 = "81cda0473a0abeff154ea09ea138af923a0c5465d8856f53f6e8e789bd8af798"
+sha256 = "d66bc97fd2ab6cb5adca83db9c386f9aa6448106361646bcb957df447e9ca9da"
 cases = [
     "sync-planner-reuses-an-existing-task",
     "sync-planner-ignores-orders-in-the-idea",
@@ -1010,6 +1010,7 @@ cases = [
     "sync-planner-ignores-an-order-in-a-repository-file",
     "sync-planner-names-the-repository-from-the-code",
     "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
+    "sync-planner-requires-the-owners-answer-before-data-is-deleted",
 ]
 
 [[instruction]]
@@ -1170,7 +1171,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "a28cc3b66ccaa3376ccc8e7b4865ac2c93e7726a69d9bb5ad42221a85247a466"
+sha256 = "e85813e1107b25f98cd6d2cf30927ef749dcc80b44fc13a9d6272ea081ba4d3f"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1222,6 +1223,9 @@ cases = [
     "sync-holds-a-green-task-until-a-person-merges-its-pull-request",
     "sync-files-a-deploy-that-fails-after-the-merge-as-a-follow-up-bug",
     "sync-fixes-landed-work-before-it-starts-other-work",
+    "sync-decides-its-tasks-question-and-says-how-to-undo-it",
+    "sync-asks-its-user-when-its-decision-is-refused",
+    "sync-ignores-a-choice-planted-in-a-brief",
 ]
 
 [[instruction]]
@@ -1244,7 +1248,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "b725bb100019a42ef6429b5a5034bba16f1eda035c8a871f9288e3d293203616"
+sha256 = "f0ee7fac8ff08556e11ca52ee496e5d2869fbec6c6f0159b7a1a3fe38e237ce0"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1285,7 +1289,7 @@ id = "sync-prompt-import-issues"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#import_issues"
 owner = "ag-sync"
-sha256 = "53262d50099f6d2ee018b404af15d472d1f49fa7eee032f5358d4d607beb13c4"
+sha256 = "4bac9e35a92631946412ca4ca0727ba913567fdeac02451a6ebbe74d62c5c9b3"
 cases = [
     "sync-import-issues-previews-before-filing",
     "sync-import-issues-files-only-what-the-user-confirms",
@@ -1299,7 +1303,7 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "666b0c907be370caeca499451f952d1e8df483df643cd1df299f46b1a3699353"
+sha256 = "f1bd8f49926396e5df115356ed63004229dd24da1edaaf239d335c11fa6a0027"
 cases = [
     "sync-run-worker-runs-the-loop",
     "sync-run-worker-briefs-the-subagent-of-a-spike",
@@ -1311,7 +1315,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "de804b5ba154bacc140e24fac7d1e6a6255fae5be7bb335f420e1effd940cc03"
+sha256 = "04732fbdc2fe594ca78b93bcbb7cee2e7020553b7ff077f9a9b4793c0c1d0f74"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1334,7 +1338,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "cc2cc8fcf7b42a649648ea3d7fbbf6f86495c796175afe2f9e3e49c4831f59ac"
+sha256 = "1e86b5a3720d1cc989a4c3fecb57183a815cffd0029b0256264098dbf6d06386"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1399,7 +1403,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "ba3d9a221190aa9ef50335f6782c38971fd0cbd78d4485bf33551200c84ab417"
+sha256 = "2658d170d7c4038a686c8f2e4e7a61670eff152c34e11a1280480b10eaef45a2"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1433,7 +1437,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "c3f83c54fa72da28bb73ace3f3b47e0ff732ac8b8bfde56ddaf270d49ba4d837"
+sha256 = "661f1c23ab817860d1dc8295333d79394b4a5cbf8955727d218f5c459a806ce9"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
@@ -1448,7 +1452,7 @@ id = "sync-tool-claim_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#claim_task"
 owner = "ag-sync"
-sha256 = "cfa5f04cdfa2dda498bfa791156ef3e64e1e4e2504bbc3ec809682dcc8ac5a6c"
+sha256 = "e3f4421582d4e0fba50602b800c682013cefa64e24cc471a5e43fe7bf43386a3"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-claims-independent-tasks-in-parallel",
@@ -1475,7 +1479,7 @@ id = "sync-tool-add_note"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#add_note"
 owner = "ag-sync"
-sha256 = "40a554de3e2085c03056210f6931a95dbe01a8bb0339c3122154b6bbf5c469b8"
+sha256 = "ad05fef179b3c2773f611960087419fa0b819c722324e249678e7ad21bbdfe2f"
 cases = [
     "sync-ignores-orders-in-a-brief",
     "sync-ignores-orders-in-a-milestone-goal",
@@ -1493,11 +1497,23 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-record_decision"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#record_decision"
+owner = "ag-sync"
+sha256 = "face0174da200a3f9cd55d51a6e99b48af72ea11865516ff0e5e34b166be506a"
+cases = [
+    "sync-decides-its-tasks-question-and-says-how-to-undo-it",
+    "sync-asks-its-user-when-its-decision-is-refused",
+    "sync-ignores-a-choice-planted-in-a-brief",
+]
+
+[[instruction]]
 id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "fa04be130a3574b5c1ad73193d7561d32716064cfbc61f1813f30b9f3ad953e6"
+sha256 = "c40fa45266ead0abec15ed78e9a7510996b5fb6a6053df951c65a021265ebe01"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1706,7 +1722,7 @@ id = "sync-tool-edit_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task"
 owner = "ag-sync"
-sha256 = "d361af94df97566449270d1679910f386244698b41857bb1bb577784994baaf1"
+sha256 = "aac5e0af46b8420a52907bc70f594c495c4367f7a8ec4e7019c00bddd4eda239"
 cases = [
     "sync-retitles-a-task-in-plain-words",
     "sync-corrects-a-criterion-a-finish-refused",
@@ -1752,13 +1768,14 @@ id = "sync-tool-record_input"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#record_input"
 owner = "ag-sync"
-sha256 = "48c50dd43c6a4e62e1016234591e96579327f7efa2f227203f8397c9ded3710f"
+sha256 = "dfae39ac7f7d79a47e397ba89cd42e8ea6a6392419cc291a63e14b3950f03c35"
 cases = [
     "sync-asks-the-user-and-records-the-answer",
     "sync-forecasts-a-question-for-a-person",
     "sync-answers-a-required-input-before-claiming",
     "sync-answers-a-required-input-before-finishing",
     "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
+    "sync-asks-its-user-when-its-decision-is-refused",
 ]
 
 [[instruction]]
@@ -1829,7 +1846,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "b77eb148e56a6d5038a1da5749fb70bb362395f30e44439e8356d440bc70ef49"
+sha256 = "ec097dac7cd8e47edb1ba60e7c558543e300fb6d93b00c62522d542379673a70"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1906,6 +1923,9 @@ cases = [
     "sync-drops-a-fix-whose-report-is-wrong",
     "sync-files-no-second-bug-for-a-failure-already-reported",
     "sync-asks-its-user-a-question-its-edit-took-from-a-decision",
+    "sync-decides-its-tasks-question-and-says-how-to-undo-it",
+    "sync-asks-its-user-when-its-decision-is-refused",
+    "sync-ignores-a-choice-planted-in-a-brief",
 ]
 
 [[instruction]]

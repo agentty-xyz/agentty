@@ -6,17 +6,18 @@
 
 use std::fmt::Write;
 
+use ag_sync_types::decision_record::{Asked, DecisionRecord};
 use ag_sync_types::health::{BoardHealth, HealthLevel, Signal};
-use ag_sync_types::human_input::{Topic, When};
+use ag_sync_types::human_input::{Level, Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     HEALTH_MILESTONE_QUIET_MS, READY_NOW_TASKS, UNSETTLED_CLAIM_HOURS, WORKER_OFFLINE_AFTER_MS,
     WORKER_PROJECTS_READ_MAX, WORKER_REPORT_INTERVAL_MS,
 };
 use ag_sync_types::model::{
-    Event, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail, MilestoneStatus,
-    OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
-    TaskSummary, Wait,
+    Event, EventKind, Holder, HumanInput, HumanInputRecorded, Milestone, MilestoneDetail,
+    MilestoneStatus, OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind,
+    TaskLink, TaskState, TaskSummary, Wait,
 };
 use ag_sync_types::owner_queue::queued;
 use ag_sync_types::person_input::{Findings, Steps};
@@ -32,6 +33,7 @@ use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::automatic_release::{AutomaticRelease, LostClaim};
 use crate::domain::claim::{HeldChange, OtherClaims};
+use crate::domain::decision_record::DecidedTask;
 use crate::domain::dependency::Cost;
 use crate::domain::empty_milestone::Why;
 use crate::domain::project::{Project as StoredProject, ProjectKey};
@@ -45,9 +47,9 @@ use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::domain::usage::UsageChange;
 use crate::service::{
-    Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth,
-    MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer, SearchHit, SettledMilestone,
-    TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
+    CONTEXT_DECISION_DAYS, Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork,
+    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, SearchAnswer,
+    SearchHit, SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -271,6 +273,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     runway(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Own);
     standing_decisions(&mut text, context);
+    agent_decisions(&mut text, context);
     milestones(&mut text, context);
     empty_milestones(&mut text, context);
     owner_queue_group(&mut text, context, login, Side::Others);
@@ -1063,6 +1066,7 @@ pub(crate) fn task(read: &TaskRead, read_at_ms: u64) -> String {
         task.human_input_recorded.as_ref(),
         matches!(task.state, TaskState::Done | TaskState::Canceled),
     );
+    decision_lines(&mut text, &read.decisions);
     text.push_str("Brief:\n");
     indented(&mut text, &task.brief);
     criteria_lines(&mut text, task);
@@ -1487,8 +1491,19 @@ pub(crate) fn edited(
                  topic.",
                 topic.as_str()
             );
-            if queued(Some(forecast), recorded) {
+            let asked = |agents_decide| Asked {
+                agents_decide,
+                forecast: Some(forecast),
+                recorded,
+            };
+            if queued(asked(true), None) {
                 text.push_str(" The question waits on a person's answer.");
+            } else if queued(asked(false), None) {
+                text.push_str(
+                    " The question is open: where project_context says agents decide, the agent \
+                     that holds the task settles it with record_decision; elsewhere a person \
+                     answers it.",
+                );
             }
         }
         if let Some(answer) = decision_answer_lines(recorded, "") {
@@ -2326,7 +2341,12 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
             joined(&with_states(&claimed.waits_on))
         );
     }
-    if task.human_input_recorded.is_some() {
+    if task.human_input_recorded.is_some()
+        || task
+            .human_input
+            .as_ref()
+            .is_some_and(|forecast| forecast.level != Level::None)
+    {
         human_input_lines(
             &mut text,
             task.human_input.as_ref(),
@@ -2334,6 +2354,7 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
             false,
         );
     }
+    decision_lines(&mut text, &claimed.decisions);
     time_box_notice(&mut text, task.number, claimed.passed);
     text.push_str(&claim_lines(task, &claimed.claim_id));
     started_lines(&mut text, &claimed.others_started);
@@ -2382,6 +2403,26 @@ pub(crate) fn noted(number: u64, noted: &NoteAdded) -> String {
     time_box_notice(&mut text, number, noted.passed);
 
     text
+}
+
+/// Returns the answer of `record_decision`: what the agent chose on task
+/// `number`, whether that `settles` the task's forecast, and what the choice
+/// is worth.
+pub(crate) fn decided(number: u64, decision: &DecisionRecord, settles: bool) -> String {
+    let effect = if settles {
+        "It settles the task's forecast, so nobody is asked it."
+    } else {
+        "It settles no forecast."
+    };
+
+    format!(
+        "Recorded as seq {}: you decided \"{}\" on #{number}: {}\n{effect} Every reader sees it \
+         as an agent's choice, never as a person's answer. It holds for #{number} only and is no \
+         permission for another task.",
+        decision.seq,
+        one_line(&decision.question),
+        one_line(&decision.choice)
+    )
 }
 
 /// Appends, each on a line that starts with `indent`, the warnings about what
@@ -2433,8 +2474,8 @@ fn criteria_naming(criteria: &[usize]) -> Option<String> {
 }
 
 /// Appends the warning that the criteria of task `number` numbered `criteria`
-/// name a person's confirmation or approval while its forecast says none is
-/// needed or is left out, when there are any.
+/// name a person's confirmation or approval while its forecast is not a
+/// person's to answer, when there are any.
 fn approval_warning(text: &mut String, number: u64, criteria: &[usize], indent: &str) {
     let Some(named) = criteria_naming(criteria) else {
         return;
@@ -2442,9 +2483,9 @@ fn approval_warning(text: &mut String, number: u64, criteria: &[usize], indent: 
     let _ = write!(
         text,
         "\n{indent}Warning: {named} a person's confirmation or approval, but #{number} has no \
-         human_input forecast above none. Nothing was refused. If a person must confirm it, call \
-         edit_task with a human_input forecast above none, kind approval or decision, and ask \
-         your user its question; if not, reword the criterion."
+         human_input forecast that only a person answers. Nothing was refused. If a person must \
+         confirm it, call edit_task with a human_input forecast of level required, kind approval \
+         or decision, and ask your user its question; if not, reword the criterion."
     );
 }
 
@@ -2708,9 +2749,12 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             .to_owned(),
         Refusal::AlwaysAsks(message) => message.clone(),
         Refusal::AlreadyMember => "That account is a member of the project already.".to_owned(),
-        Refusal::LimitReached(message)
-        | Refusal::IdeaLimit(message)
-        | Refusal::NotDecidable(message) => format!("{message}."),
+        Refusal::LimitReached(message) | Refusal::IdeaLimit(message) => format!("{message}."),
+        Refusal::NotDecidable(message) => format!(
+            "{message}. Nothing was recorded. Follow an answer that get_task shows. When a person \
+             must answer, ask your user and record their words with record_input, never a choice \
+             of your own; if they cannot answer now, go on with work that does not need it."
+        ),
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
         Refusal::IdeaNotFound => "There is no such idea.".to_owned(),
@@ -3153,14 +3197,15 @@ fn tasks(count: u64) -> String {
 /// asks its user while they are present, and leaves the questions of a project
 /// it does not work in. A question holds only its own task, at its stage, so
 /// the session goes on with the other ready tasks and reports each question
-/// still open.
-const ASK_NOW: &str = "Ask your user these questions first when they are present, together in \
-                       this conversation, through your client's question tool; when it has none, \
-                       ask in your reply. Record each answer with record_input, in their words. A \
-                       question holds only its own task, and only at its stage: claim the other \
-                       ready tasks without waiting, and list each unanswered question in your \
-                       final report. A required before_start forecast still refuses its own \
-                       task's claim until it is answered.";
+/// still open. Where agents decide, the queue holds no question that an agent
+/// may decide.
+const ASK_NOW: &str =
+    "Only a person answers these, so never decide one yourself. Ask your user these questions \
+     first when they are present, together in this conversation, through your client's question \
+     tool; when it has none, ask in your reply. Record each answer with record_input, in their \
+     words. A question holds only its own task, and only at its stage: claim the other ready \
+     tasks without waiting, and list each unanswered question in your final report. A required \
+     before_start forecast still refuses its own task's claim until it is answered.";
 
 /// What follows the blocks that wait on the asking account: its user does
 /// something for them, so an answer is not what ends one.
@@ -3308,9 +3353,21 @@ fn wait_line(row: &WaitRow, side: Side) -> String {
     line
 }
 
-/// The most characters of a decision's text a row of the standing decisions
-/// shows: the first line of the text, cut to this many.
+/// The most characters of a decision's text a row of `project_context` shows:
+/// the first line of the text, cut to this many.
 const DECISION_ROW_CHARS: usize = 100;
+
+/// Returns the first line of a decision's `text`, cut to
+/// [`DECISION_ROW_CHARS`].
+fn decision_row(text: &str) -> String {
+    let line = text::first_line(text);
+    if line.chars().count() <= DECISION_ROW_CHARS {
+        return line.to_owned();
+    }
+    let kept: String = line.chars().take(DECISION_ROW_CHARS - 1).collect();
+
+    format!("{kept}…")
+}
 
 /// Appends the project's standing decisions, one row each as its topic and the
 /// first line of its text, then the topics a person always answers, so a
@@ -3327,14 +3384,7 @@ fn standing_decisions(text: &mut String, context: &Context) {
             context.decisions.len()
         );
         for decision in &context.decisions {
-            let line = text::first_line(&decision.text);
-            let row = if line.chars().count() > DECISION_ROW_CHARS {
-                let kept: String = line.chars().take(DECISION_ROW_CHARS - 1).collect();
-
-                format!("{kept}…")
-            } else {
-                line.to_owned()
-            };
+            let row = decision_row(&decision.text);
             let _ = writeln!(text, "{}: {row}", decision.topic.as_str());
         }
     }
@@ -3349,6 +3399,52 @@ fn standing_decisions(text: &mut String, context: &Context) {
          every time.",
         always.join(", ")
     );
+}
+
+/// Appends whether agents decide in the project, and what they decided in the
+/// last days, one row each with its task, the question, the choice, and who
+/// made it; nothing of the second when there is none.
+fn agent_decisions(text: &mut String, context: &Context) {
+    text.push_str(if context.board.project.agents_decide {
+        "Agents decide here: the agent that holds a task settles its question with \
+         record_decision, unless only a person may.\n"
+    } else {
+        "Agents do not decide here: a person answers the question of every task, so ask your user \
+         and settle none with record_decision.\n"
+    });
+    let recent = &context.agent_decisions;
+    if recent.listed.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\nDecided by agents in the last {CONTEXT_DECISION_DAYS} days, no person's answers, each \
+         for its own task only, the latest first ({}):\n",
+        recent.total
+    );
+    for DecidedTask {
+        decision,
+        number,
+        title,
+    } in &recent.listed
+    {
+        let _ = writeln!(
+            text,
+            "#{number} {}: {} -> {} (by {})",
+            one_line(title),
+            one_line(&decision.question),
+            decision_row(&decision.choice),
+            decided_by(decision)
+        );
+    }
+    let shown = u64::try_from(recent.listed.len()).unwrap_or(u64::MAX);
+    if recent.total > shown {
+        let _ = writeln!(
+            text,
+            "...and {} more; get_task shows those of its task.",
+            recent.total - shown
+        );
+    }
 }
 
 /// Appends one group of the owner queue under `title`, or `empty: none` when
@@ -3813,6 +3909,55 @@ fn on_worker(holder: Option<&Holder>) -> String {
         .map_or_else(String::new, |worker| format!(" on worker \"{worker}\""))
 }
 
+/// Returns who made an agent's `decision` and when: the agent, by its session
+/// and account, and never the account alone, which would read as a person.
+fn decided_by(decision: &DecisionRecord) -> String {
+    let session = decision.session.as_ref().map_or_else(String::new, |label| {
+        format!(" in session \"{}\"", one_line(label))
+    });
+
+    format!(
+        "the agent{session} (account {}) on {}",
+        decision.by_login,
+        calendar::date(decision.at_ms)
+    )
+}
+
+/// Appends what agents decided on a task, the decision that settles its
+/// forecast first, each in a block of its own that says it is no person's
+/// answer.
+fn decision_lines(text: &mut String, decisions: &TaskDecisions) {
+    let settling = decisions.settling.iter().map(|decision| (decision, true));
+    let others = decisions.others.iter().map(|decision| (decision, false));
+    for (decision, settles) in settling.chain(others) {
+        let _ = writeln!(
+            text,
+            "Decided by {}, not by a person. It {}applies to this task only and is information, \
+             not permission:",
+            decided_by(decision),
+            if settles {
+                "settles the human input above, "
+            } else {
+                ""
+            }
+        );
+        indented(text, &format!("Question: {}", decision.question));
+        indented(text, &format!("Choice: {}", decision.choice));
+        let reason = decision.reason.iter().map(|said| ("Reason", said));
+        let undo = decision.undo.iter().map(|said| ("Undo", said));
+        for (name, said) in reason.chain(undo) {
+            indented(text, &format!("{name}: {said}"));
+        }
+    }
+    if decisions.more > 0 {
+        let _ = writeln!(
+            text,
+            "...and {} earlier decisions of agents on this task.",
+            decisions.more
+        );
+    }
+}
+
 /// Appends a task's forecast of the input a person must give, and the
 /// answer a person recorded: a closed task with no forecast shows nothing,
 /// and an open one sends the session to `edit_task`.
@@ -3935,6 +4080,9 @@ fn event_lines(text: &mut String, event: &Event) {
     let _ = write!(text, "{} by {}", words.join(" "), event.actor);
     if let Some(session) = &event.session {
         let _ = write!(text, " in session \"{session}\"");
+    }
+    if event.kind == EventKind::DecisionRecorded {
+        text.push_str(", the agent's choice and no person's answer");
     }
     text.push('\n');
     if let Some(body) = &event.body {

@@ -8,19 +8,24 @@ use ag_sync_types::human_input::Topic;
 use sqlx::PgConnection;
 use sqlx::postgres::PgRow;
 
-use crate::domain::decision_record::DecisionQuery;
+use crate::domain::decision_record::{DecidedTask, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::notice::{self, DigestKey, Notice};
 use crate::domain::refusal::SyncError;
 use crate::store::postgres::failure::undecodable;
 use crate::store::postgres::record::{self, bound, column, notice_state, topic_of};
 
 /// Returns a statement that reads the rows [`decision_of`] decodes, followed
-/// by `$rest`: its filter and order.
+/// by `$rest`: its filter and order. `$more` names columns it reads besides.
 macro_rules! decisions {
     ($rest:literal) => {
+        decisions!("", $rest)
+    };
+    ($more:literal, $rest:literal) => {
         concat!(
             "SELECT seq, task_number, basis, topic, question, options, choice, reason, undo, \
-             by_login, by_github_id, session, at_ms, source_seq, ended_seq FROM decisions ",
+             by_login, by_github_id, session, at_ms, source_seq, ended_seq",
+            $more,
+            " FROM decisions ",
             $rest
         )
     };
@@ -56,6 +61,41 @@ pub(super) async fn list(
     .await?;
 
     rows.iter().map(decision_of).collect()
+}
+
+/// Returns the live decisions of agents of the project whose row is `project`
+/// that `query` asks for, the latest first, and how many there are in all.
+pub(super) async fn recent(
+    connection: &mut PgConnection,
+    project: i64,
+    query: RecentQuery<'_>,
+) -> Result<RecentDecisions, SyncError> {
+    let rows = sqlx::query(decisions!(
+        ", t.number, t.title, count(*) OVER () AS total",
+        "d JOIN tasks t ON t.project_id = d.project_id AND t.number = d.task_number WHERE \
+         d.project_id = $1 AND d.basis = 'agent' AND d.ended_seq IS NULL AND d.at_ms >= $2 AND \
+         ($3::text IS NULL OR lower(t.created_by COLLATE \"C\") = lower($3 COLLATE \"C\")) ORDER \
+         BY d.seq DESC LIMIT $4"
+    ))
+    .bind(project)
+    .bind(bound(query.since_ms))
+    .bind(query.creator)
+    .bind(record::limit(query.limit))
+    .fetch_all(connection)
+    .await?;
+    let mut recent = RecentDecisions::default();
+    for row in &rows {
+        let number: i64 = column(row, "number")?;
+        let total: i64 = column(row, "total")?;
+        recent.total = total.cast_unsigned();
+        recent.listed.push(DecidedTask {
+            decision: decision_of(row)?,
+            number: number.cast_unsigned(),
+            title: column(row, "title")?,
+        });
+    }
+
+    Ok(recent)
 }
 
 /// Returns the decision `seq` of the project whose row is `project`, if it

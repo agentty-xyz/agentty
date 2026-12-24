@@ -2,7 +2,9 @@ use ag_sync_types::model::Actor;
 
 use crate::body::SetAgentsDecide;
 use crate::domain::refusal::{Refusal, SyncError};
-use crate::service::test_support::{Harness, actor};
+use crate::domain::task::test_support::open_task;
+use crate::service::TaskDecisions;
+use crate::service::test_support::{Harness, actor, failing_service};
 
 #[tokio::test]
 async fn the_owner_says_whether_agents_decide_and_reads_the_project_back() -> Result<(), SyncError>
@@ -39,6 +41,23 @@ async fn the_owner_says_whether_agents_decide_and_reads_the_project_back() -> Re
         matches!(refused, Err(SyncError::Refused(Refusal::Invalid(_)))),
         "{refused:?}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_whose_decisions_cannot_be_read_goes_without_them() -> Result<(), SyncError> {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = failing_service(None);
+
+    // Act
+    let decisions = service
+        .claimed_decisions(&harness.project, &open_task(1, "Cache results"))
+        .await;
+
+    // Assert
+    assert_eq!(decisions, TaskDecisions::default());
 
     Ok(())
 }

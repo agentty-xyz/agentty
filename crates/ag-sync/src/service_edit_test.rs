@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ag_sync_types::human_input::Forecast;
+use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::model::{MemberRole, MilestoneStatus, TaskKind, TaskLink};
 use ag_sync_types::review::{Lens, ScheduleEdit};
 use tokio::sync::Notify;
@@ -16,7 +16,7 @@ use super::{SyncService, TaskRequest, runway_of};
 use crate::body::{
     ApplyReviewPreset, ChangeMilestoneDependencies, ChangeProjectRepositories,
     ChangeTaskDependencies, ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMilestone,
-    CreateToken, EditMilestone, InviteMember, MoveMilestone, SetReviewSchedule,
+    CreateToken, EditMilestone, InviteMember, MoveMilestone, RecordHumanInput, SetReviewSchedule,
     SetStandingDecision, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, SubmitIdea,
     TaskAction,
 };
@@ -937,6 +937,59 @@ async fn a_milestone_read_shows_closed_tasks_even_when_open_ones_fill_the_group(
     assert_eq!(read.more_open, super::MILESTONE_GROUP_ROWS + 1);
     assert_eq!(read.closed.len(), 1);
     assert_eq!(read.more_closed, 0);
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_criterion_that_names_a_person_is_listed_until_the_tasks_question_is_answered()
+-> TestResult {
+    // Arrange
+    let harness = Harness::new().await?;
+    let service = &harness.service;
+    let owner = octocat();
+    let project = &harness.project;
+    let criteria = ["The owner confirms the design".to_owned()];
+    let asking = TaskRequest {
+        acceptance_criteria: criteria.to_vec(),
+        human_input: Some(Forecast {
+            kind: Some(Kind::Approval),
+            level: Level::Certain,
+            topic: None,
+            what: Some("Confirm the design?".to_owned()),
+            when: Some(When::AtLanding),
+        }),
+        ..plain("Draw the seed chart")
+    };
+    service.create_task(project, &owner, &asking).await?;
+    let edit = || {
+        service.edit_task(
+            project,
+            &owner,
+            1,
+            (None, None, Some(&criteria)),
+            (None, None),
+            None,
+        )
+    };
+
+    // Act
+    let open = edit().await?;
+    service
+        .record_human_input_for(
+            project,
+            1,
+            &RecordHumanInput {
+                actor: actor(),
+                text: "Confirmed".to_owned(),
+            },
+        )
+        .await?;
+    let answered = edit().await?;
+
+    // Assert
+    assert_eq!(open.person_findings.unforecast, [1]);
+    assert_eq!(answered.person_findings.unforecast, Vec::<usize>::new());
 
     Ok(())
 }

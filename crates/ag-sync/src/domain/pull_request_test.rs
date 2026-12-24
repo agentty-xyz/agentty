@@ -88,6 +88,14 @@ fn with_forecast(kind: Kind, answered: bool) -> Task {
     }
 }
 
+/// Returns [`task`] with a forecast of `kind` that an agent's decision settled.
+fn settled_by_an_agent(kind: Kind) -> Task {
+    Task {
+        decided_seq: Some(9),
+        ..with_forecast(kind, false)
+    }
+}
+
 /// Returns [`task`] with a decision on `asked`, last set at `TEST_NOW_MS`,
 /// and an answer recorded at `at_ms`, by the standing decision on `decided`
 /// when there is one.
@@ -165,6 +173,8 @@ fn a_merge_finishes_a_task_with_ordinary_criteria_left_unconfirmed() {
             ..task()
         },
         with_forecast(Kind::Decision, true),
+        settled_by_an_agent(Kind::Decision),
+        settled_by_an_agent(Kind::Approval),
         with_forecast(Kind::Approval, true),
         with_answer(Some(Topic::Merge), TEST_NOW_MS + 1, None),
         with_answer(Some(Topic::Merge), TEST_NOW_MS - 1, Some(Topic::Merge)),

@@ -128,8 +128,9 @@ each criterion with what landed. Sync files it, so a plan needs no closing task.
   project's owner as its creator. Its `task_created` event carries the session label
   `closing check`, by which Sync recognizes it: no caller may take that label, and a
   check moved to another milestone is an ordinary task there. When a criterion names a
-  person's confirmation or approval, its forecast is a `certain` `approval` due
-  `at_landing`.
+  person's confirmation or approval, its forecast is a `required` `approval` due
+  `at_landing`, so no agent decides it and the check finishes only after a person
+  answered.
 - Finishing it with `criteria_met` closes the milestone as `done`, its criteria
   confirmed.
 - For a gap, its holder files the missing tasks under the milestone, makes the check
@@ -702,7 +703,9 @@ A merge finishes the task, held or not, when all of these hold:
 - The task is a `task` or a `bug`, and it is not blocked.
 - None of its acceptance criteria names a person's confirmation or approval.
 - Its [human input](@/docs/sync/human-input.md) forecast is unset or `none`, or is a
-  `decision` or an `approval` that has an answer to its current question.
+  `decision` or an `approval` that has an answer to its current question, a person's, a
+  standing decision's, or the choice of the
+  [agent that decided it](@/docs/sync/human-input.md#sync-human-input-agent).
 
 The finished task keeps the pull request as its result and a summary that starts with
 `Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and when no
@@ -871,15 +874,15 @@ nothing is stored for the answer itself; the `board` lens keeps
 `watch` or `act` at its threshold, and the board's level is the highest of them, `ok`
 when none reaches `watch`.
 
-| Signal              | Reads                                                                                                                | `watch`                                                           | `act`                                           |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------- |
-| stale claims        | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more        |
-| unheld work         | started open tasks that no session holds and that could start now                                                    | 1<!--=HEALTH_UNHELD_TASKS_WATCH--> or more                        | 3<!--=HEALTH_UNHELD_TASKS_ACT--> or more        |
-| block               | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                           | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days             |
-| question            | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days          |
-| drift               | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones            |
-| chain               | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                           | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks                |
-| undelivered notices | notices of the project that Sync gave up on after the latest one it sent                                             | never                                                             | 1<!--=HEALTH_UNDELIVERED_NOTICES_ACT--> or more |
+| Signal              | Reads                                                                                                                                    | `watch`                                                           | `act`                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------- |
+| stale claims        | held tasks that read `stale`                                                                                                             | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more        |
+| unheld work         | started open tasks that no session holds and that could start now                                                                        | 1<!--=HEALTH_UNHELD_TASKS_WATCH--> or more                        | 3<!--=HEALTH_UNHELD_TASKS_ACT--> or more        |
+| block               | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                                               | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days             |
+| question            | the oldest open question that waits on a person; one that an [agent decides](@/docs/sync/human-input.md#sync-human-input-agent) does not | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days          |
+| drift               | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days                     | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones            |
+| chain               | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                                               | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks                |
+| undelivered notices | notices of the project that Sync gave up on after the latest one it sent                                                                 | never                                                             | 1<!--=HEALTH_UNDELIVERED_NOTICES_ACT--> or more |
 
 A block ages from its `check_at` once that passed, and from when the task was first
 blocked when it has none. A block whose `check_at` is still ahead was put off on purpose
@@ -973,12 +976,18 @@ person's answer settles opens the question again too. The change that opens a qu
 ends the decision that settled it, and so does a person's new answer. A standing
 decision set later leaves a settled forecast alone. A rule settles nothing.
 
-The server has no tool that records a decision or a rule, so every question that no
-[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions) answers waits
-for a person, whatever `agents_decide` says, and the setting takes effect with such a
-tool. [`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps a
-person's answer on the task alone. The decisions a project holds are the answers that an
-[upgrade](@/docs/sync/stores.md#sync-stores-upgrades) copied.
+The agent that holds a task records its decisions with
+[`record_decision`](@/docs/sync/human-input.md#sync-human-input-agent). While
+`agents_decide` is on, a question that needs no person waits on none, and while it is
+off, every question that no
+[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions) answers does,
+except one that an agent settled before. A merge can
+[finish a task](#sync-model-pull-requests) whose forecast an agent settled.
+
+The server has no tool that records a rule.
+[`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps a person's
+answer on the task alone, so the `person` decisions a project holds are the answers that
+an [upgrade](@/docs/sync/stores.md#sync-stores-upgrades) copied.
 
 ## Events
 

@@ -1,6 +1,6 @@
 +++
 title = "Human Input and Standing Decisions"
-description = "How a Sync task forecasts the person's input it needs, how a session records the answer, and how a project owner answers a topic in advance."
+description = "How a Sync task forecasts the input it needs, which questions the agent decides and which only a person answers, and how a project owner answers a topic in advance."
 weight = 3
 [extra]
 api_reference = true
@@ -9,8 +9,9 @@ api_constants = [ "crates/ag-sync-types/src/limit.rs"]
 
 <a id="sync-human-input"></a> Some work cannot go on until a person decides, grants
 access, or approves. Sync makes that visible before a session starts: a task forecasts
-the input it needs, a session asks the person it works for and records the answer, and
-the owner can answer a whole class of questions once as a standing decision.
+the input it needs, the agent that holds the task decides what no person must answer, a
+session asks the person it works for the rest and records the answer, and the owner can
+answer a whole class of questions once as a standing decision.
 
 <!-- more -->
 
@@ -43,15 +44,17 @@ A `required` forecast gates the task until an answer is recorded:
   [after the merge](@/docs/sync/model.md#sync-model-landing).
 
 A forecast of any other level never refuses anything: it tells the next session what to
-expect. `edit_task` corrects a forecast on an open task, within the limits that protect
-a [question only a person answers](#sync-human-input-person-only).
+expect. Use `required` only when a person insists on answering, or when the choice
+cannot be undone. `edit_task` corrects a forecast on an open task, within the limits
+that protect a [question only a person answers](#sync-human-input-person-only).
 
 <a id="sync-human-input-warning"></a>
 
 `create_task`, `create_tasks`, and `edit_task` warn, and never refuse, when a task's
-acceptance criteria name a person's confirmation or approval while its forecast is
-`none` or left out: the answer names the criteria by number. The warning is not a gate,
-so a person must still be asked.
+acceptance criteria name a person's confirmation or approval while its forecast is left
+out, is `none`, or is one that no [person must answer](#sync-human-input-person-only),
+such as a `certain` `approval`: the answer names the criteria by number. The warning is
+not a gate, so a person must still be asked.
 
 A criterion is named when it has either of these:
 
@@ -71,8 +74,10 @@ land without the owner's approval". "Tests confirm the owner is set", whose subj
 no person, and "the owner confirmation dialog", which names a part of a page, do not
 warn.
 
-`edit_task` warns only when it sets criteria or a forecast. `plan_goal` forecasts such a
-task above `none`.
+`edit_task` warns only when it sets criteria or a forecast, and not once the task's
+question has its answer. `plan_goal` forecasts such a task as `required`, since an agent
+may decide an approval of another level. The same holds for the gate of an experiment or
+a change of direction: its checkpoint asks a `required` decision.
 
 ## Questions Only a Person Answers
 
@@ -101,6 +106,49 @@ standing decision's, which no person gave for this task.
 
 Sync reads only the fields. It cannot tell when a question is filed with the wrong kind
 or without its topic, so whoever files a task names both correctly.
+
+## Questions the Agent Decides
+
+<a id="sync-human-input-agent"></a>
+
+Where [`agents_decide`](@/docs/sync/model.md#sync-model-decisions) is on, which it is
+for every project until its owner turns it off, the agent that holds a task decides
+every question that needs no person, an approval too. It calls `record_decision` with
+`settles_forecast=true`, and nobody is asked:
+
+| Argument           | Holds                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `options`          | What it chose from: 2<!--=DECISION_OPTIONS_MIN--> to 5<!--=DECISION_OPTIONS_MAX--> texts                                      |
+| `choice`           | One of the options                                                                                                            |
+| `reason`           | Why                                                                                                                           |
+| `undo`             | How to undo the choice                                                                                                        |
+| `settles_forecast` | Whether the choice answers the task's forecast, whose question and topic are then taken                                       |
+| `question`         | The agent's own question, when the choice settles no forecast                                                                 |
+| `topic`            | Optional: what the question is about. A topic a person always answers refuses the decision, whatever topic the forecast names |
+
+The call is refused, and records nothing, when:
+
+- the forecast needs a person, or the given `topic` always asks one;
+- a person or a standing decision answered the forecast already;
+- `agents_decide` is off;
+- `undo` is missing. A choice that cannot be undone is a person's: the agent raises the
+  forecast to `required` and asks;
+- the `claim_id` does not hold the task.
+
+Without `settles_forecast`, the call records a choice the agent would otherwise have
+asked about and settles nothing. That works with `agents_decide` off too.
+
+A decision is the agent's choice and never a person's answer. `get_task` and
+`claim_task` show it in a block of its own, which names the session and the account and
+gives the choice, the reason, and how to undo it. It applies to its task only and is
+information, not permission. A person can still answer the question with `record_input`,
+which ends the decision.
+
+While `agents_decide` is on, only the questions that need a person wait on one: in
+"Waiting on you" and "Waiting on others", in the board's health, and in the count of a
+project's list. When it is off, every unanswered question does, except one that an agent
+settled before. Changing the question, kind, or topic of a settled forecast
+[opens it again](@/docs/sync/model.md#sync-model-decisions).
 
 ## A Person's Step After Landing
 
@@ -148,9 +196,10 @@ step after a landing as its own task.
 
 <a id="sync-human-input-record"></a>
 
-A session asks its own user the question in the conversation, through its client's
-question tool, while the user is present. When the client has no question tool, it asks
-in its reply. It then calls `record_input` with the user's words, 1 to
+A session asks its own user each question that
+[needs a person](#sync-human-input-person-only) in the conversation, through its
+client's question tool, while the user is present. When the client has no question tool,
+it asks in its reply. It then calls `record_input` with the user's words, 1 to
 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of Markdown. It never answers for the
 user, and a new answer replaces the one before. A person's answer stays on the task and
 lifts the gate of a `required` forecast, whatever the forecast became afterwards. A
@@ -210,8 +259,10 @@ owner who set it, and the task's history says it came from the standing decision
 - Revoking a decision withdraws its answers, so a person is asked again.
 - Changing a forecast to another topic, to none, or to the level `none` withdraws the
   answer of the old topic's decision. The decision of the new topic, if the project
-  keeps one, then answers the changed question; otherwise it waits on a person. The
-  reply of `edit_task` says what was withdrawn, and shows the answer a decision gives.
+  keeps one, then answers the changed question; otherwise it is open again, for a person
+  or, when [no person must answer it](#sync-human-input-agent), for the agent that holds
+  the task. The reply of `edit_task` says what was withdrawn, and shows the answer a
+  decision gives.
 
 Only the project's owner sets or revokes a decision, with
 [`sync-server decision`](@/docs/sync/administration.md#sync-admin-decisions).

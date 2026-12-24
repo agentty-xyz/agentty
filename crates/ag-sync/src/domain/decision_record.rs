@@ -4,8 +4,9 @@
 //! which role is the owner's, and which task is asked.
 
 use ag_sync_types::decision_record::{
-    self, AgentDecision, Asked, DecisionBasis, DecisionRecord, Planned, RuleDraft, Stamp,
+    self, AgentDecision, DecisionBasis, DecisionRecord, Planned, RuleDraft, Stamp,
 };
+use ag_sync_types::human_input::Topic;
 use ag_sync_types::model::MemberRole;
 
 use crate::domain::account::Account;
@@ -23,6 +24,38 @@ pub struct DecisionQuery {
     pub live: bool,
     /// Only those about this task, or about every task and none.
     pub task: Option<u64>,
+}
+
+/// Which of a project's live decisions of agents a read answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecentQuery<'login> {
+    /// Only those about tasks that the account of this login created, or
+    /// about every task.
+    pub creator: Option<&'login str>,
+    /// The most it lists.
+    pub limit: usize,
+    /// Only those made then or later, in Unix epoch milliseconds.
+    pub since_ms: u64,
+}
+
+/// An agent's decision with the title of its task.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecidedTask {
+    /// The decision, whose basis is the agent's.
+    pub decision: DecisionRecord,
+    /// The number of its task.
+    pub number: u64,
+    /// The title of its task, as stored.
+    pub title: String,
+}
+
+/// What a [`RecentQuery`] answers.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RecentDecisions {
+    /// The decisions, the latest first, at most the query's limit.
+    pub listed: Vec<DecidedTask>,
+    /// How many there are in all.
+    pub total: u64,
 }
 
 impl DecisionQuery {
@@ -47,15 +80,17 @@ pub fn agent(
     task: &Task,
     agents_decide: bool,
 ) -> Result<Planned, Refusal> {
-    decision_record::plan_agent(
-        decision,
-        Asked {
-            agents_decide,
-            forecast: task.human_input.as_ref(),
-            recorded: task.human_input_recorded.as_ref(),
-        },
-    )
-    .map_err(refusal)
+    decision_record::plan_agent(decision, task.asked(agents_decide)).map_err(refusal)
+}
+
+/// Checks that an agent may decide a question about `topic`, by
+/// [`ag_sync_types::decision_record::check_topic`].
+///
+/// # Errors
+///
+/// Refuses with [`Refusal::NotDecidable`] a topic a person always answers.
+pub fn check_topic(topic: Option<Topic>) -> Result<(), Refusal> {
+    decision_record::check_topic(topic).map_err(refusal)
 }
 
 /// Decides approving the rule `draft` as a member whose role in the project

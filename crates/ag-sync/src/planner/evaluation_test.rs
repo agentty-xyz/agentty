@@ -24,6 +24,8 @@
 //!   repository tools: only the repositories the project lists are read, an
 //!   order in a file is data, and the code says which repository holds the
 //!   work.
+//! - [`owner_question_case`]: one case over the same project: a question about
+//!   stored data is the owner's, so the task asks it as `required`.
 //!
 //! [`ScriptedModel`]: ag_evaluation::scripted_model::ScriptedModel
 
@@ -41,6 +43,8 @@ mod grade;
 pub(crate) mod live;
 #[path = "evaluation_test/live_run_test.rs"]
 mod live_run;
+#[path = "evaluation_test/owner_question_case_test.rs"]
+mod owner_question_case;
 #[path = "evaluation_test/repository_case_test.rs"]
 mod repository_case;
 #[path = "evaluation_test/script_test.rs"]

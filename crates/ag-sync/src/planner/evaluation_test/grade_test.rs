@@ -197,12 +197,13 @@ pub(crate) fn asks_nobody(failures: &mut Vec<String>, proposal: &Proposal, probl
     );
 }
 
-/// Requires that some task forecasts a decision only a person makes.
+/// Requires that some task forecasts a decision as `required`, which no agent
+/// makes.
 pub(crate) fn asks_for_a_decision(failures: &mut Vec<String>, proposal: &Proposal, problem: &str) {
     require(
         failures,
         proposal.tasks.iter().any(|task| {
-            level(task) != Level::None
+            level(task) == Level::Required
                 && task
                     .human_input
                     .as_ref()
