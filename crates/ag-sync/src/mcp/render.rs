@@ -2888,7 +2888,11 @@ fn input_required(gated: &Gated) -> String {
         "{} {}",
         gated.page_message(),
         match gated.when {
-            When::AtLanding => "Keep the work ready, and finish it once the answer is recorded.",
+            When::AtLanding => {
+                "Get the answer first: leave a pull request that is still open unmerged until the \
+                 answer is recorded, then land it. Finish the task once the answer is recorded and \
+                 its change, if it has one, has merged."
+            }
             When::BeforeStart | When::MidWork => {
                 "If your user cannot answer now, take another task from project_context."
             }

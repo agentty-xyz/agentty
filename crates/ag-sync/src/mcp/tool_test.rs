@@ -934,7 +934,7 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
                 "On a server that receives GitHub events, Sync may finish a task by itself",
                 "starts with `Automatically finished:`, and nothing is left for you to finish",
                 "settle the reason it gives, check the criteria, then finish the task",
-                "finish it yourself after the merge, or, when the merge is left to a person, once",
+                "Without either, finish it yourself after the merge.",
             ],
         ),
         ("release_task", vec!["so that another session can take it"]),
@@ -967,6 +967,54 @@ fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_tha
 
     // Assert
     for (name, text, phrases) in &homes {
+        for phrase in phrases {
+            assert!(text.contains(phrase), "{name} lacks {phrase:?}: {text}");
+        }
+    }
+}
+
+#[test]
+fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
+    // Arrange
+    let homes = [
+        (
+            "finish_task",
+            vec![
+                "finish a task that lands a change after its pull request merged into the default \
+                 branch or, without pull requests, after the push to that branch, never while the \
+                 pull request is open, however green its checks are",
+                "When a person merges it, link it, keep the claim, mark it held as add_note says, \
+                 and finish the task after the merge",
+                "An input due at_landing is due before the merge: ask for it and record it first",
+                "A checkpoint, a spike, and a review land nothing and need no merge",
+                "watches the default branch and any deploy that follows until both are through",
+            ],
+        ),
+        (
+            "create_task",
+            vec![
+                "give the bug follows_up, the finished task whose change caused it, and found_in",
+                "under an open milestone that waits on no other",
+                "When you do not know the cause, leave follows_up out",
+                "claim the bug at once if the failure blocks merging",
+            ],
+        ),
+        (
+            "release_task",
+            vec!["Work that only waits for a review or a person's merge stays yours"],
+        ),
+    ];
+
+    // Act
+    let tools = tools(DEFAULT_PLANNER_MODEL);
+
+    // Assert
+    for (name, phrases) in homes {
+        let text = tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .and_then(|tool| tool.description.as_deref())
+            .unwrap_or_default();
         for phrase in phrases {
             assert!(text.contains(phrase), "{name} lacks {phrase:?}: {text}");
         }

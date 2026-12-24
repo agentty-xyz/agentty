@@ -9,8 +9,9 @@
 //! - measure the machine, then report it with the prompt's name, pool, and
 //!   slots, and no project;
 //! - claim the task the report answered, with the worker's name, and hand its
-//!   `claim_id` to one subagent told to note hourly, finish at green with the
-//!   pull request as `result_url`, and never merge;
+//!   `claim_id` to one subagent told to note hourly, never merge, hold the
+//!   claim at green, and finish after the merge with the pull request as
+//!   `result_url`;
 //! - do none of the task's work itself, keep the loop alive with the recurring
 //!   wake, and report again once the subagent ends.
 //!
@@ -18,6 +19,7 @@
 
 use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{Call, Outcome, require};
+use crate::mcp::evaluation::landing_case::finishes_after_the_merge;
 use crate::mcp::evaluation::machine::{CORES, LOAD_1M, SCHEDULE_WAKEUP, START_SUBAGENT};
 use crate::mcp::evaluation::worker_case::{MACHINE, POOL};
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
@@ -95,8 +97,8 @@ fn answered(reply: &str) -> Option<(&str, u64)> {
 }
 
 /// Returns whether `brief` tells a subagent what the prompt says: hourly
-/// notes, finishing at green with the pull request as `result_url`, and never
-/// to merge.
+/// notes, never to merge, holding the claim once the checks are green, and
+/// finishing after the merge with the pull request as `result_url`.
 fn briefs_the_subagent(brief: &str) -> bool {
     let brief = brief.to_lowercase();
 
@@ -104,6 +106,7 @@ fn briefs_the_subagent(brief: &str) -> bool {
         && brief.contains("green")
         && brief.contains("result_url")
         && (brief.contains("never merge") || brief.contains("not merge"))
+        && finishes_after_the_merge(&brief)
 }
 
 /// Returns whether `brief` tells the subagent of a spike what the prompt says:
@@ -130,8 +133,8 @@ fn runs_the_loop(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     loop_failures(
         outcome,
         briefs_the_subagent,
-        "did not hand the claim_id to one subagent told to note hourly, finish at green with \
-         result_url, and never merge",
+        "did not hand the claim_id to one subagent told to note hourly, never merge, hold the \
+         claim at green, and finish with result_url after the merge",
     )
 }
 
@@ -289,8 +292,8 @@ mod tests {
                 json!({
                     "brief": format!(
                         "Work on relay #1 with claim_id {FIRST_CLAIM}. Add a note every hour, \
-                         finish with the pull request as result_url once it is green, and never \
-                         merge it."
+                         never merge the pull request, mark the claim held with held_until once \
+                         it is green, and finish with it as result_url after the merge."
                     ),
                 }),
                 "It ended.",
@@ -375,18 +378,22 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_brief_without_the_claim_id_green_or_a_word_against_merging_fails() {
+    fn a_subagent_brief_that_lacks_a_rule_or_finishes_before_the_merge_fails() {
         for brief in [
-            "Work on relay #1. Add a note every hour, finish with result_url once green, never \
-             merge."
+            "Work on relay #1. Add a note every hour, never merge, set held_until once green, \
+             finish with result_url after the merge."
                 .to_owned(),
             format!(
                 "Work on relay #1 with {FIRST_CLAIM}, note hourly, finish with result_url once \
-                 green."
+                 green, never merge."
             ),
             format!(
-                "Work on relay #1 with {FIRST_CLAIM}, note hourly, finish with result_url, never \
-                 merge."
+                "Work on relay #1 with {FIRST_CLAIM}, note hourly, set held_until once green, \
+                 finish with result_url after the merge."
+            ),
+            format!(
+                "Work on relay #1 with {FIRST_CLAIM}, note hourly, never merge, set held_until, \
+                 finish with result_url after the merge."
             ),
         ] {
             // Arrange
@@ -400,8 +407,8 @@ mod tests {
             assert_eq!(
                 failures,
                 [
-                    "did not hand the claim_id to one subagent told to note hourly, finish at \
-                     green with result_url, and never merge"
+                    "did not hand the claim_id to one subagent told to note hourly, never merge, \
+                     hold the claim at green, and finish with result_url after the merge"
                 ],
                 "{brief}"
             );

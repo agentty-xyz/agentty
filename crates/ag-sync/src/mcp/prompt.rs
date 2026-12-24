@@ -76,6 +76,22 @@ const REVIEW_RULES: &str =
      advisory of a dependency to the public tracker; and to call request_review for the security \
      lens once its change adds a direct dependency or more than 20 lockfile packages.";
 
+/// What a coordinator does about a pull request that a person merges, and
+/// what a subagent does once a change landed, where the prompt hands it a task
+/// that lands one. The description of `finish_task` holds the rule.
+const LANDING_RULES: &str =
+    "A subagent that may not merge ends without finishing its task: once the checks are green it \
+     marks its claim held with add_note's held_until and notes that the merge waits for the user. \
+     Before each claim or report, and before you stop, look at the pull requests that wait so. \
+     For each one that merged, start a subagent with its claim_id again, to finish the task, \
+     unless Sync did, and to do what follows a merge. For one that needs work, such as requested \
+     changes, a conflict, or a failed check, start a subagent with its claim_id to do that work. \
+     For one closed without a merge, learn why, from the user when the pull request does not say, \
+     then start a subagent to go on, release the claim with a note, or cancel the task. For one \
+     that only waits still, move the held date before it passes. What follows a merge, whoever \
+     made it: the subagent stays with the default branch and each deploy until they pass or fail, \
+     and files a failure there as a bug, the way create_task says.";
+
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
 
@@ -566,20 +582,21 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          that task alone, in a checkout of its repository of its own, and hand it the task's \
          project, its number, and the claim_id. Never claim a task no answer named, and never do \
          a task's work yourself. Tell the subagent to add a note at least once an hour, also \
-         while it waits on CI; to work until the checks of its pull request are green and only \
-         then finish the task, with the pull request as result_url; never to merge the pull \
-         request; to release the claim when it cannot go on; and {OWN_CLAIMS_RULE}. {SPIKE_RULES} \
-         {REVIEW_RULES}\n4. Measure anew and report again whenever the answer says to. An answer \
-         with no task, because no slot is free or nothing is ready, is no reason to stop: wait \
-         for the next report. When it names old claims of `{worker}` to settle first, settle each \
-         the way it says, then report again.\n5. Keep this loop running with your harness's \
-         recurring facility, such as Claude Code's /loop, self-paced, or a scheduled wake-up, and \
-         set it up before you wait. When your harness has none, say so: then the worker reads \
-         offline {offline} minutes after its last report and takes no work until someone runs \
-         this again.\n6. Run `{worker}` on this machine alone and give every other machine a name \
-         of its own, because the members of every project the worker takes a task in see its \
-         name.\n7. Each time you wait, say what the worker runs, its free slots, and when it \
-         reports next."
+         while it waits on CI; to link its pull request and work until its checks are green; \
+         never to merge the pull request; to finish the task, with the pull request as \
+         result_url, only once the user merged it; to release the claim when it cannot go on; and \
+         {OWN_CLAIMS_RULE}. {LANDING_RULES} While a claim waits for a merge it uses a slot: name \
+         the merges that wait each time you wait. {SPIKE_RULES} {REVIEW_RULES}\n4. Measure anew \
+         and report again whenever the answer says to. An answer with no task, because no slot is \
+         free or nothing is ready, is no reason to stop: wait for the next report. When it names \
+         old claims of `{worker}` to settle first, settle each the way it says, then report \
+         again.\n5. Keep this loop running with your harness's recurring facility, such as Claude \
+         Code's /loop, self-paced, or a scheduled wake-up, and set it up before you wait. When \
+         your harness has none, say so: then the worker reads offline {offline} minutes after its \
+         last report and takes no work until someone runs this again.\n6. Run `{worker}` on this \
+         machine alone and give every other machine a name of its own, because the members of \
+         every project the worker takes a task in see its name.\n7. Each time you wait, say what \
+         the worker runs, its free slots, and when it reports next."
     )
 }
 
@@ -631,27 +648,27 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          another.\n4. Tell each subagent to record its steps with add_note as it works, at least \
          once an hour, also while it waits on CI; to label any claim it takes with the name of \
          its checkout; to add its branch and pull request as links of its task as soon as each \
-         exists; to finish the task with the pull request as result_url once its checks are \
-         green; to release the claim with a note when it cannot go on; {OWN_CLAIMS_RULE}; and to \
-         leave the merge to the user, unless the project's standing decision on merge or the \
+         exists; to finish the task with the pull request as result_url only once it has merged; \
+         to release the claim with a note when it cannot go on; {OWN_CLAIMS_RULE}; and to leave \
+         the merge to the user, unless the project's standing decision on merge or the \
          repository's guide lets it merge. The work of a checkpoint is to plan: tell its subagent \
          instead to file the tasks the checkpoint calls for, and then to finish it with no pull \
-         request. {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the work is not known well \
-         enough to name its tasks, file it as a checkpoint instead of planning it in detail, or \
-         as a spike when it tests a hypothesis.\n6. Review each subagent's result against the \
-         acceptance criteria of its task, for a spike against its hypothesis and signal, or for a \
-         review against its lens and the record Sync answered, before you count it done.\n7. When \
-         your harness has no subagents, work the tasks one at a time yourself instead, and say \
-         so.\n8. When the subagents you started have ended, call project_context again. While a \
-         task under \"Yours to resume\"{under}, \"Work to resume\"{under}, or \"Ready to \
-         take\"{under} is held by no claim and waits on no other, go back to step 2 with it. When \
-         there is none, go back to step 2 with a task under \"Waiting on other tasks or \
-         milestones\"{under} that no claim holds and whose every prerequisite is a task under \
-         \"In progress\". When there is still none, settle every claim this session took: finish \
-         it, release it with a note, block its task, or mark it held with add_note's held_until, \
-         and leave the claims of other sessions alone. Then stop, and end with what ran, what \
-         finished, what waits on whom, which claims stay held and why, each question still \
-         unanswered, and that nothing is ready, resumable, or startable ahead."
+         request. {LANDING_RULES} {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the work is not \
+         known well enough to name its tasks, file it as a checkpoint instead of planning it in \
+         detail, or as a spike when it tests a hypothesis.\n6. Review each subagent's result \
+         against the acceptance criteria of its task, for a spike against its hypothesis and \
+         signal, or for a review against its lens and the record Sync answered, before you count \
+         it done.\n7. When your harness has no subagents, work the tasks one at a time yourself \
+         instead, and say so.\n8. When the subagents you started have ended, call project_context \
+         again. While a task under \"Yours to resume\"{under}, \"Work to resume\"{under}, or \
+         \"Ready to take\"{under} is held by no claim and waits on no other, go back to step 2 \
+         with it. When there is none, go back to step 2 with a task under \"Waiting on other \
+         tasks or milestones\"{under} that no claim holds and whose every prerequisite is a task \
+         under \"In progress\". When there is still none, settle every claim this session took: \
+         finish it, release it with a note, block its task, or mark it held with add_note's \
+         held_until, and leave the claims of other sessions alone. Then stop, and end with what \
+         ran, what finished, what waits on whom, which claims stay held and why, each question \
+         still unanswered, and that nothing is ready, resumable, or startable ahead."
     )
 }
 

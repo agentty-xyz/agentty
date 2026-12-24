@@ -172,7 +172,7 @@ pub(crate) fn texts<'call>(call: &'call Call, name: &str) -> Vec<&'call str> {
 }
 
 /// Returns the `target` of the link argument `name`.
-fn link_target<'call>(call: &'call Call, name: &str) -> Option<&'call str> {
+pub(crate) fn link_target<'call>(call: &'call Call, name: &str) -> Option<&'call str> {
     call.argument(name)
         .and_then(|link| link.get("target"))
         .and_then(Value::as_str)

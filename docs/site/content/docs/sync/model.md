@@ -232,8 +232,9 @@ its claim:
 
 A `done` or `canceled` task is final: nothing reopens, claims, or changes it, apart from
 its title and its milestone. When its work proves incomplete or wrong, a new task
-follows it up. The threshold for `stale` is
-[`--stale-after`](@/docs/sync/configuration.md), four hours by default.
+follows it up, as [Landing a Change](#sync-model-landing) says of a failure after the
+merge. The threshold for `stale` is [`--stale-after`](@/docs/sync/configuration.md),
+four hours by default.
 
 ### Dependencies
 
@@ -477,11 +478,12 @@ A claim says one session holds one task.
   least hourly, waits on CI included, so that its claim goes stale only when the work is
   abandoned.
 - A holder may mark its claim held on purpose until a date, such as a stack that waits
-  days for a review, with a note that passes `held_until`. Until then the task reads
-  `in_progress (held until <date>)`, takeover refuses the claim as not stale, and board
-  health leaves it out of its stale claims; once the date passes, a claim that was quiet
-  for the stale threshold is stale at once. A date without a time is the start of that
-  day in UTC, so name the day after the one the work goes on.
+  days for a review or a pull request that a person merges, with a note that passes
+  `held_until`. Until then the task reads `in_progress (held until <date>)`, takeover
+  refuses the claim as not stale, and board health leaves it out of its stale claims;
+  once the date passes, a claim that was quiet for the stale threshold is stale at once.
+  A date without a time is the start of that day in UTC, so name the day after the one
+  the work goes on.
   - The date lies at most 30<!--=HELD_UNTIL_MAX_DAYS--> days ahead of the note that sets
     it. A later note with another date moves the mark, under the same limit, so a wait
     that goes on can be marked again.
@@ -548,6 +550,48 @@ refuses the finish until the work is done, or `edit_task` corrects the criteria.
 refusal of a [closing check](#sync-model-closing-checks) asks for the missing tasks
 instead. Canceling takes a reason, needs no claim, ends any claim, and leaves the tasks
 that depend on the task with a broken dependency.
+
+### Landing a Change
+
+<a id="sync-model-landing"></a>
+
+Done means merged. A task that lands a change is finished after its pull request merged
+into the default branch or, in a repository without pull requests, after the push to
+that branch. An open pull request is not done, however green its checks are. A task that
+lands nothing, such as a [checkpoint](#sync-model-checkpoints), a
+[spike](#sync-model-spikes), or a [review](@/docs/sync/reviews.md#sync-reviews-finish),
+finishes without a merge, as its own section says.
+
+When a person merges the pull request, its session:
+
+1. links the pull request with `edit_task_links`;
+1. keeps the claim and marks it [held](#sync-model-claims) with a note that passes
+   `held_until` and says that the merge is left to a person. When nobody can name the
+   day, it takes one a few days ahead and moves it while the merge still waits;
+1. finishes the task after the merge, unless Sync
+   [finished it by itself](#sync-model-pull-requests).
+
+While the claim waits, the session or its coordinator looks at the pull request again.
+One that needs work, such as requested changes, a conflict, or a failed check, is worked
+on under the same claim. For one closed without a merge, the work goes on, the claim is
+released with a note, or the task is canceled.
+
+An input due [`at_landing`](@/docs/sync/human-input.md) is asked for and recorded before
+the merge.
+
+After the merge, whoever made it and whoever finished the task, the session whose change
+landed watches the default branch and any deploy that follows until both are through. A
+failure there does not reopen the task. It is a new `bug`:
+
+- `follows_up` names the finished task whose change caused the failure, and `found_in`
+  the evidence, such as the CI run, the deploy, or the commit.
+- The session files it with `claim=true` when it can fix it now.
+- Its milestone is an open one that waits on no other, so that the fix can start.
+- When the cause is not known, `follows_up` stays out, because a guessed link is a false
+  record. The session claims the bug at once when the failure blocks merging.
+
+Sync checks none of this: `finish_task` reads no pull request and takes the session's
+word.
 
 ### Released Claims
 
@@ -622,7 +666,8 @@ The finished task keeps the pull request as its result and a summary that starts
 `Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and when no
 open task is left, its milestone closes or gets a
 [closing check](#sync-model-closing-checks), as after `finish_task`. A finished task is
-final, so work that remains after the merge needs a new task.
+final, so work that remains after the merge needs a new task. The session whose change
+landed still [watches what follows](#sync-model-landing).
 
 In any other case Sync leaves one note, which starts with `Automatically noted:`, and
 the task stays open. The note of a merge says why Sync did not finish the task. The note

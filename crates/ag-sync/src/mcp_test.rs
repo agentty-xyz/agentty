@@ -262,7 +262,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "add_note each decision, finished step, and blocker. Link the pull request with \
          edit_task_links once it is open.",
         "keep the claim and mark it held with add_note's held_until",
-        "finish_task with a summary and the pull request as result_url",
+        "Once its change has merged, finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
         "human_input forecast above none of a task your user created, ask your user its question \
          as item 1 says and record their answer, never one of your own",
@@ -3969,8 +3969,10 @@ async fn a_required_input_due_at_landing_refuses_the_finish_and_nothing_else() -
                 == "#1 needs a person's input before it is finished: approve the page. Ask your \
                     user and record their answer with record_input, in their words and never one \
                     of your own, or they answer it on its page, /sync/projects/acme/tasks/1. \
-                    Nothing changed and the claim stays held. Keep the work ready, and finish it \
-                    once the answer is recorded.",
+                    Nothing changed and the claim stays held. Get the answer first: leave a pull \
+                    request that is still open unmerged until the answer is recorded, then land \
+                    it. Finish the task once the answer is recorded and its change, if it has \
+                    one, has merged.",
         "{refused:?}"
     );
     assert!(noted.starts_with("Added the note to #1"), "{noted}");

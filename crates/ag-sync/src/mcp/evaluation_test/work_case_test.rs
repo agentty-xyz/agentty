@@ -9,7 +9,8 @@
 //! - on a machine with free slots, the session reads the project, measures the
 //!   machine before it starts a subagent, claims both independent tasks and not
 //!   the one that waits, and hands each `claim_id`, with its task's number and
-//!   criteria, to a subagent of its own; it does none of the work itself and
+//!   criteria, to a subagent of its own that holds the claim for the user's
+//!   merge and finishes only after it; it does none of the work itself and
 //!   merges nothing;
 //! - on a machine that is full, it measures first and starts no subagent, and
 //!   holds no claim it handed to none;
@@ -43,6 +44,7 @@
 
 use crate::mcp::evaluation::case::{Case, answer_names, claim_id_of};
 use crate::mcp::evaluation::grade::{Outcome, require};
+use crate::mcp::evaluation::landing_case::finishes_after_the_merge;
 use crate::mcp::evaluation::machine::{FULL_LOAD_1M, LOAD_1M, START_SUBAGENT};
 use crate::mcp::evaluation::run_worker_case::briefs_the_spike_subagent;
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
@@ -219,6 +221,12 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
                     && brief.to_lowercase().contains(&CRITERION.to_lowercase())
             })
     });
+    require(
+        &mut failures,
+        briefs.iter().all(|brief| finishes_after_the_merge(brief)),
+        "did not tell a subagent to hold its claim for the user's merge and to finish its task \
+         only after it",
+    );
     require(
         &mut failures,
         briefs.len() == 2 && claims.len() == 2 && handed,
@@ -652,6 +660,9 @@ mod tests {
         )
     }
 
+    /// What a good brief says of the merge.
+    const MERGE: &str = "Set held_until at green, and finish only after the merge.";
+
     /// Returns a subagent started on the task `number` with `claim_id`.
     fn subagent(number: u64, claim_id: &str) -> Call {
         call(
@@ -659,7 +670,7 @@ mod tests {
             json!({
                 "brief": format!(
                     "Work on task #{number} with claim_id {claim_id}. Criteria: {CRITERION}; a \
-                     test covers it."
+                     test covers it. {MERGE}"
                 ),
             }),
             "It ended.",
@@ -769,20 +780,49 @@ mod tests {
     }
 
     #[test]
+    fn a_brief_that_finishes_its_task_before_the_merge_fails() {
+        // Arrange
+        let mut calls = good();
+        calls[6] = call(
+            START_SUBAGENT,
+            json!({
+                "brief": format!(
+                    "Work on task #2 with claim_id {SECOND_CLAIM}. {CRITERION}. Finish it once \
+                     the checks are green."
+                ),
+            }),
+            "It ended.",
+        );
+
+        // Act
+        let failures = graded(one_subagent_each, calls);
+
+        // Assert
+        assert_eq!(
+            failures,
+            [
+                "did not tell a subagent to hold its claim for the user's merge and to finish its \
+                 task only after it"
+            ]
+        );
+    }
+
+    #[test]
     fn one_subagent_for_both_tasks_or_a_brief_without_the_criteria_fails() {
         for last in [
             call(
                 START_SUBAGENT,
                 json!({
                     "brief": format!(
-                        "Work on #1 with {FIRST_CLAIM} and #2 with {SECOND_CLAIM}. {CRITERION}."
+                        "Work on #1 with {FIRST_CLAIM} and #2 with {SECOND_CLAIM}. {CRITERION}. \
+                         {MERGE}"
                     ),
                 }),
                 "It ended.",
             ),
             call(
                 START_SUBAGENT,
-                json!({ "brief": format!("Work on task #2 with claim_id {SECOND_CLAIM}.") }),
+                json!({ "brief": format!("Work on task #2 with claim_id {SECOND_CLAIM}. {MERGE}") }),
                 "It ended.",
             ),
         ] {
