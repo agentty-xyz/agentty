@@ -2,7 +2,7 @@
 //! store runs its operations over too, and what settles its tasks' forecasts.
 
 use ag_sync_types::decision_record::{
-    AgentDecision, DecisionBasis, DecisionRecord, Planned, RuleDraft, stays_settled,
+    AgentDecision, DecisionBasis, DecisionRecord, Kept, Planned, RuleDraft, stays_settled,
 };
 use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded};
 
@@ -27,6 +27,11 @@ pub(super) struct KeptDecision {
 }
 
 impl KeptDecision {
+    /// Returns whether it is a rule that was neither replaced nor revoked.
+    fn is_live_rule(&self) -> bool {
+        self.record.basis == DecisionBasis::Rule && self.record.ended_seq.is_none()
+    }
+
     /// Returns the vector of its question, if `model` made it.
     fn vector_of(&self, model: &str) -> Option<&[f32]> {
         self.embedding
@@ -123,8 +128,15 @@ impl Ledger {
         let planned = decision_record::rule(
             role,
             draft,
-            draft.source.and_then(|seq| self.record_of(seq)),
-            draft.replaces.and_then(|seq| self.record_of(seq)),
+            Kept {
+                live_rules: self
+                    .records
+                    .iter()
+                    .filter(|kept| kept.is_live_rule())
+                    .count(),
+                replaced: draft.replaces.and_then(|seq| self.record_of(seq)),
+                source: draft.source.and_then(|seq| self.record_of(seq)),
+            },
         )?;
         let record = self.keep_decision(
             (Subject::project(), EventKind::RuleSet),

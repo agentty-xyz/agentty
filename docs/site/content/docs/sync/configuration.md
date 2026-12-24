@@ -25,7 +25,7 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 | `sync-server token`       | Manages access tokens, as [Tokens](@/docs/sync/administration.md#sync-admin-tokens) describes. |
 | `sync-server project`     | Manages projects, their repositories, and their members.                                       |
 | `sync-server idea`        | Lists ideas and decides on their proposals.                                                    |
-| `sync-server decision`    | Manages a project's standing decisions.                                                        |
+| `sync-server decision`    | Manages a project's standing decisions and rules.                                              |
 | `sync-server review`      | Manages a project's review schedules.                                                          |
 
 `--help` works on every command, and `--version` on `sync-server` itself.

@@ -1397,8 +1397,8 @@ pub trait Store: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`, `NotOwner`, or `Invalid` naming the
-    /// field.
+    /// Refuses with `ProjectNotFound`, `NotOwner`, `Invalid` naming the field,
+    /// or `LimitReached` for one live rule too many.
     async fn set_rule(
         &self,
         project: &ProjectAccess,

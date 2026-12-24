@@ -116,6 +116,22 @@ pub(super) async fn find(
     row.as_ref().map(decision_of).transpose()
 }
 
+/// Returns how many live rules the project whose row is `project` has.
+pub(super) async fn live_rules(
+    connection: &mut PgConnection,
+    project: i64,
+) -> Result<usize, SyncError> {
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM decisions WHERE project_id = $1 AND basis = 'rule' AND ended_seq IS \
+         NULL",
+    )
+    .bind(project)
+    .fetch_one(connection)
+    .await?;
+
+    Ok(usize::try_from(live).unwrap_or(usize::MAX))
+}
+
 /// Inserts `record`, live, into the project whose row is `project`. The event
 /// it names is in the log already.
 pub(super) async fn insert(

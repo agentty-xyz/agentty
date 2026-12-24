@@ -297,6 +297,9 @@ pub const AGENT_CHOICE_MAX_CHARS: usize = 500;
 /// Most characters of a rule's text.
 pub const RULE_TEXT_MAX_CHARS: usize = 300;
 
+/// Most live rules of one project.
+pub const RULES_MAX: usize = 20;
+
 /// Most characters of the reason of a decision.
 pub const DECISION_REASON_MAX_CHARS: usize = 1_000;
 

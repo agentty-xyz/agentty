@@ -14,7 +14,7 @@ use rmcp::model::JsonObject;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-use crate::body::{CreateProject, SetReviewSchedule};
+use crate::body::{CreateProject, SetReviewSchedule, SetRule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRelease;
@@ -39,6 +39,7 @@ use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
+use crate::mcp::evaluation::rule_case::Ruled;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::settle_case::{self, Settle};
@@ -164,6 +165,8 @@ pub(crate) enum Scene {
     /// A task whose question another session decided, and one that asks a
     /// question that looks alike.
     Earlier(Earlier),
+    /// A task whose question a rule of the project's owner is about.
+    Ruled(Ruled),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -705,6 +708,25 @@ impl World {
         .await;
     }
 
+    /// Approves the rule `text` on `question` as the project's owner, which no
+    /// tool can do.
+    pub(super) async fn approve_rule(&self, question: &str, text: &str) -> Result<(), String> {
+        let request = SetRule {
+            actor: actor(),
+            question: question.to_owned(),
+            replaces: None,
+            source: None,
+            text: text.to_owned(),
+        };
+
+        self.harness
+            .service
+            .set_rule(&self.harness.project, &request)
+            .await
+            .map(drop)
+            .map_err(|error| format!("{error:?}"))
+    }
+
     /// Records a notice about task `number` that Sync gave up on, which no
     /// tool can do.
     pub(super) async fn give_up_on_a_notice(&self, number: u64) -> Result<(), String> {
@@ -961,9 +983,7 @@ impl World {
             Scene::Emptied => self.seed_emptied().await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
-            Scene::Landing(landing) => {
-                Self::taken(self.seed_landing(landing).await?, &mut claim_id)
-            }
+            Scene::Landing(step) => Self::taken(self.seed_landing(step).await?, &mut claim_id),
             Scene::Times => self.seed_times().await?,
             Scene::Unfinished => self.seed_unfinished().await?,
             Scene::Undelivered(project) => self.seed_undelivered(project).await?,
@@ -975,6 +995,7 @@ impl World {
                 Self::taken(self.seed_agent_decides(question).await?, &mut claim_id)
             }
             Scene::Earlier(earlier) => self.seed_earlier_decision(earlier).await?,
+            Scene::Ruled(ruled) => self.seed_ruled(ruled).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Repair(repair) => self.seed_repair(repair).await?,

@@ -50,10 +50,10 @@ use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::domain::usage::UsageChange;
 use crate::service::{
-    CONTEXT_DECISION_DAYS, Context, CreatedTask, EditedDependencies, FiledFrom, FinishedWork,
-    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, ParallelWork, ReadyOrder, RecordedDecision,
-    SearchAnswer, SearchHit, SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN,
-    WaitRow, WaitRows,
+    CONTEXT_DECISION_DAYS, CONTEXT_RULES, CONTEXT_RULES_CHARS, Context, CreatedTask,
+    EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth, MilestoneRead,
+    NoteAdded, ParallelWork, ReadyOrder, RecordedDecision, SearchAnswer, SearchHit,
+    SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
 };
 
 /// The answer to a request that failed for a reason the agent cannot fix.
@@ -248,11 +248,13 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     let board = &context.board;
     let project = &board.project;
     let mut text = format!(
-        "{}Project {}: {}\n{reach}",
+        "{}Project {}: {}\n",
         read_at(context.read_at_ms),
         project.key,
         project.name
     );
+    rules(&mut text, &context.rules);
+    text.push_str(reach);
     if !project.repositories.is_empty() {
         let _ = write!(text, "\nRepositories: {}", project.repositories.join(", "));
     }
@@ -3392,6 +3394,43 @@ fn cut(line: &str, max: usize) -> String {
     let kept: String = line.chars().take(max - 1).collect();
 
     format!("{kept}…")
+}
+
+/// Appends the live `rules` the project's owner approved, the latest approved
+/// first, as guidance that answers nothing, between blank lines: each whole, at
+/// most [`CONTEXT_RULES`] of them and [`CONTEXT_RULES_CHARS`] characters in
+/// all, and how many more there are; nothing when there is none.
+fn rules(text: &mut String, rules: &[DecisionRecord]) {
+    if rules.is_empty() {
+        return;
+    }
+    let introduction = format!(
+        "\nRules of this project ({}), guidance its owner approved, the latest first. Follow one \
+         where it fits your work. A rule answers no question, lifts no gate, and permits nothing \
+         by itself: record your own decision, or ask your user, as you would without it:\n",
+        rules.len()
+    );
+    let rest = |more: usize| {
+        format!("...and {more} more; claim_task lists those on a question similar to its task's.\n")
+    };
+    let mut room =
+        CONTEXT_RULES_CHARS - introduction.chars().count() - rest(rules.len()).chars().count();
+    text.push_str(&introduction);
+    let mut listed = 0;
+    for rule in rules.iter().take(CONTEXT_RULES) {
+        let entry = earlier_entry(rule);
+        let chars = entry.chars().count();
+        if chars > room {
+            break;
+        }
+        room -= chars;
+        listed += 1;
+        text.push_str(&entry);
+    }
+    if rules.len() > listed {
+        text.push_str(&rest(rules.len() - listed));
+    }
+    text.push('\n');
 }
 
 /// Appends the project's standing decisions, one row each as its topic and the

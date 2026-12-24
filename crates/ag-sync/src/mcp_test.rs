@@ -2182,6 +2182,8 @@ mod projects;
 mod released;
 #[path = "mcp/repair_test.rs"]
 mod repair;
+#[path = "mcp/rule_test.rs"]
+mod rules;
 #[path = "mcp/settle_test.rs"]
 mod settle;
 #[path = "mcp/started_test.rs"]

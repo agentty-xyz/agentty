@@ -3,7 +3,8 @@
 //! values they carry, such as a task or a milestone, are those of
 //! [`ag_sync_types::model`].
 
-use ag_sync_types::human_input::Forecast;
+use ag_sync_types::decision_record::DecisionRecord;
+use ag_sync_types::human_input::{Forecast, Topic};
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{
     Actor, HumanInputRecorded, MemberRole, Milestone, MilestoneStatus, Project, StandingDecision,
@@ -814,6 +815,56 @@ pub struct SetAgentsDecide {
     /// Whether an agent may settle a question of its task that does not need
     /// a person.
     pub agents_decide: bool,
+}
+
+/// The latest decisions of people and agents that still stand in a project, the
+/// latest first, at most
+/// [`RECORDED_DECISIONS`](crate::service::RECORDED_DECISIONS).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RecordedDecisions {
+    /// The decisions, none of them a rule.
+    pub decisions: Vec<DecisionRecord>,
+}
+
+/// Approves a rule, or replaces one, for the project's owner. It answers a
+/// [`RuleApproved`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SetRule {
+    /// The person who approves it, whom the event and `by_login` name.
+    pub actor: Actor,
+    /// The question it guides, one line of 1 to
+    /// [`DECISION_QUESTION_MAX_CHARS`](ag_sync_types::limit::DECISION_QUESTION_MAX_CHARS)
+    /// characters.
+    pub question: String,
+    /// The `seq` of the live rule it replaces, which ends; none for a new one.
+    #[serde(default)]
+    pub replaces: Option<u64>,
+    /// The `seq` of the decision it is made from, if any.
+    #[serde(default)]
+    pub source: Option<u64>,
+    /// The guidance as the owner approves it, Markdown of 1 to
+    /// [`RULE_TEXT_MAX_CHARS`](ag_sync_types::limit::RULE_TEXT_MAX_CHARS)
+    /// characters.
+    pub text: String,
+}
+
+/// The rule a [`SetRule`] approved.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RuleApproved {
+    /// The rule as the project keeps it, named by its `seq`.
+    pub rule: DecisionRecord,
+    /// The topic of its source when a standing decision can answer that topic,
+    /// which may be what the owner wants instead.
+    #[serde(default)]
+    pub standing_topic: Option<Topic>,
+}
+
+/// The live rules of a project, the latest approved first, at most
+/// [`RULES_MAX`](ag_sync_types::limit::RULES_MAX).
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Rules {
+    /// The rules.
+    pub rules: Vec<DecisionRecord>,
 }
 
 /// The standing decisions a project keeps, ordered by

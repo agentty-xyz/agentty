@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use ag_sync_types::block::WaitInput;
 use ag_sync_types::checkpoint::OpenGraph;
-use ag_sync_types::decision_record::{AgentDecision, DecisionBasis, DecisionRecord};
+use ag_sync_types::decision_record::{AgentDecision, DecisionBasis, DecisionRecord, RuleDraft};
 use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -19,7 +19,7 @@ use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
     OTHER_CLAIMS_LISTED, OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES,
-    REVIEW_REASON_MAX_CHARS, SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
+    REVIEW_REASON_MAX_CHARS, RULES_MAX, SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
@@ -119,6 +119,16 @@ pub const CONTEXT_DECISIONS: usize = 5;
 
 /// How many days back a project's context lists decisions of agents.
 pub const CONTEXT_DECISION_DAYS: u64 = 7;
+
+/// Most of the owner's rules a project's context shows.
+pub const CONTEXT_RULES: usize = 10;
+
+/// Most characters the owner's rules take in a project's context, with what
+/// introduces them and the count of the rest.
+pub const CONTEXT_RULES_CHARS: usize = 3_000;
+
+/// Decisions of people and agents that a listing for the owner answers.
+pub const RECORDED_DECISIONS: usize = 50;
 
 /// Most sources of a task's usage that `get_task` lists, the latest reports
 /// first.
@@ -292,6 +302,9 @@ pub struct Context {
     pub more_blocked: usize,
     /// Held tasks left out of the board.
     pub more_in_progress: usize,
+    /// The live rules the project's owner approved as guidance, the latest
+    /// approved first.
+    pub rules: Vec<DecisionRecord>,
     /// The asking account's own stale tasks, ordered like the tasks ready
     /// to take, at most [`CONTEXT_GROUP_ROWS`]: the board's held tasks leave
     /// them out, and the account may take each over.
@@ -1986,6 +1999,112 @@ impl SyncService {
         Ok(project.to_api())
     }
 
+    /// Returns the latest [`RECORDED_DECISIONS`] decisions of people and agents
+    /// that still stand in the project `project` names, the latest first, for
+    /// its owner to make a rule of one. Every member may read them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: [`Refusal::ProjectNotFound`] for an account that
+    /// is no member, or an internal failure of the store.
+    pub async fn recorded_decisions(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<body::RecordedDecisions, SyncError> {
+        let query = DecisionQuery {
+            basis: None,
+            limit: RECORDED_DECISIONS + RULES_MAX,
+            live: true,
+            task: None,
+        };
+        let mut decisions = self.store.decision_records(project, query).await?;
+        decisions.retain(|decision| decision.basis != DecisionBasis::Rule);
+        decisions.truncate(RECORDED_DECISIONS);
+
+        Ok(body::RecordedDecisions { decisions })
+    }
+
+    /// Returns the live rules of the project `project` names, the latest
+    /// approved first. Every member may read them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: [`Refusal::ProjectNotFound`] for an account that
+    /// is no member, or an internal failure of the store.
+    pub async fn rules(&self, project: &ProjectAccess) -> Result<body::Rules, SyncError> {
+        let query = DecisionQuery {
+            basis: Some(DecisionBasis::Rule),
+            limit: RULES_MAX,
+            live: true,
+            task: None,
+        };
+
+        Ok(body::Rules {
+            rules: self.store.decision_records(project, query).await?,
+        })
+    }
+
+    /// Approves a rule for the project `project` names, as `request` asks, for
+    /// its owner, and ends the rule it replaces. Returns the rule the project
+    /// keeps, which agents read as guidance and which answers nothing by
+    /// itself. No MCP tool calls this: an agent holds its user's token, so it
+    /// could approve a text of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: [`Refusal::NotOwner`] for any member but the
+    /// owner; [`Refusal::Invalid`] naming `question` or `text` for one outside
+    /// its limits, `source` for one that names no decision of the project or
+    /// one whose topic a person always answers, and `replaces` for one that
+    /// names no live rule; [`Refusal::LimitReached`] for one more than
+    /// [`RULES_MAX`] live rules; another refusal by the store; or an internal
+    /// failure of the store.
+    pub async fn set_rule(
+        &self,
+        project: &ProjectAccess,
+        request: &body::SetRule,
+    ) -> Result<body::RuleApproved, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let draft = RuleDraft {
+            question: request.question.clone(),
+            replaces: request.replaces,
+            source: request.source,
+            text: request.text.clone(),
+        };
+        let rule = self
+            .store
+            .set_rule(project, draft, &actor, self.clock.now_ms())
+            .await?;
+        self.embedding_wake.notify_one();
+
+        Ok(body::RuleApproved {
+            standing_topic: rule.standing_topic(),
+            rule,
+        })
+    }
+
+    /// Revokes the live rule `seq` of the project `project` names, as `request`
+    /// asks, for its owner, and returns it as it ended. It stays in the
+    /// project's history.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: [`Refusal::NotOwner`] for any member but the
+    /// owner, [`Refusal::Invalid`] naming `rule` for a `seq` of no live rule,
+    /// another refusal by the store, or an internal failure of the store.
+    pub async fn revoke_rule(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        request: &TaskAction,
+    ) -> Result<DecisionRecord, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+
+        self.store
+            .revoke_rule(project, seq, &actor, self.clock.now_ms())
+            .await
+    }
+
     /// Returns the review schedules of the project `project` names, ordered
     /// by lens.
     ///
@@ -3329,17 +3448,12 @@ impl SyncService {
         Ok(Context {
             agent_decisions: self.agent_decisions(project, login, staleness).await?,
             queue_creators: queue_creators(&overview, &queue.rows),
-            board: Board {
-                closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
-                events: Vec::new(),
-                in_progress,
-                latest_seq: overview.latest_seq,
+            board: context_board(
+                (&overview, staleness),
+                (in_progress, unclaimed),
                 milestones,
-                owner_queue_more: count(queue.left_out()),
-                owner_queue: queue.rows,
-                project: overview.project.to_api(),
-                unclaimed,
-            },
+                (count(queue.left_out()), queue.rows),
+            ),
             blocked,
             decisions: self.store.decisions(project).await?,
             empty_milestones: empty,
@@ -3369,6 +3483,7 @@ impl SyncService {
             released,
             resume,
             reviews: self.lens_health(project, &schedules).await?,
+            rules: self.rules(project).await?.rules,
             runway_what: soonest_question(&overview, &runway),
             runway,
             spike_findings,
@@ -5379,6 +5494,28 @@ fn summaries(entries: &[TaskEntry], staleness: Staleness) -> Vec<TaskSummary> {
         .collect()
 }
 
+/// Returns the board of a project's context as `overview` holds it: the tasks
+/// `in_progress` and `unclaimed`, the open `milestones`, and the rows of the
+/// owner queue with how many it leaves out, without events.
+fn context_board(
+    (overview, staleness): (&Overview, Staleness),
+    (in_progress, unclaimed): (Vec<TaskSummary>, Vec<TaskSummary>),
+    milestones: Vec<MilestoneSummary>,
+    (owner_queue_more, owner_queue): (u64, Vec<OwnerQueueTask>),
+) -> Board {
+    Board {
+        closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
+        events: Vec::new(),
+        in_progress,
+        latest_seq: overview.latest_seq,
+        milestones,
+        owner_queue,
+        owner_queue_more,
+        project: overview.project.to_api(),
+        unclaimed,
+    }
+}
+
 /// Returns `entries` as list rows that say what each waits on, by
 /// `unmet`.
 fn waiting_summaries(
@@ -5952,6 +6089,10 @@ mod tests;
 #[cfg(test)]
 #[path = "service_decision_test.rs"]
 mod decision_tests;
+
+#[cfg(test)]
+#[path = "service_rule_test.rs"]
+mod rule_tests;
 
 #[cfg(test)]
 #[path = "service_earlier_test.rs"]

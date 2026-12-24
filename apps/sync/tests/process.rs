@@ -1338,6 +1338,34 @@ fn a_sqlite_file_keeps_the_review_schedules_of_a_project() -> TestResult {
 }
 
 #[test]
+fn a_sqlite_file_keeps_the_rules_of_a_project() -> TestResult {
+    // Arrange
+    let roster = Roster::new()?;
+    let rule = |arguments: &[&str]| roster.run(&[&["decision", "rule"][..], arguments].concat());
+
+    // Act
+    let approved = rule(&["approve", "acme", "Which store?", "SQLite"])?;
+    let seq = approved.split('\t').next().unwrap_or_default();
+    let listed = rule(&["list", "acme"])?;
+    let recorded = roster.run(&["decision", "recorded", "acme"])?;
+    let revoked = rule(&["revoke", "acme", seq])?;
+    let none = rule(&["list", "acme"])?;
+    let again = roster.refused(&["decision", "rule", "revoke", "acme", seq])?;
+
+    // Assert
+    assert_eq!(approved, format!("{seq}\talice\tWhich store?\tSQLite\n"));
+    assert_eq!(listed, approved);
+    assert_eq!(
+        recorded, "",
+        "a rule is no recorded decision to make one of"
+    );
+    assert_eq!((revoked.as_str(), none.as_str()), ("", ""));
+    assert!(again.contains("rule must name a live rule"), "{again}");
+
+    Ok(())
+}
+
+#[test]
 fn a_sqlite_file_keeps_the_standing_decisions_of_a_project() -> TestResult {
     // Arrange
     let roster = Roster::new()?;

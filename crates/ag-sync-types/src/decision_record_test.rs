@@ -1,11 +1,11 @@
 use crate::decision_record::{
-    AgentDecision, Asked, DecisionBasis, DecisionRecord, DecisionSubject, Refusal, RuleDraft,
+    AgentDecision, Asked, DecisionBasis, DecisionRecord, DecisionSubject, Kept, Refusal, RuleDraft,
     Stamp, check_topic, plan_agent, plan_agents_decide, plan_revoke, plan_rule, stays_settled,
 };
 use crate::human_input::{Forecast, Kind, Level, Topic, When, needs_person};
 use crate::limit::{
     AGENT_CHOICE_MAX_CHARS, DECISION_QUESTION_MAX_CHARS, DECISION_REASON_MAX_CHARS,
-    DECISION_UNDO_MAX_CHARS, HUMAN_INPUT_WHAT_MAX_CHARS, RULE_TEXT_MAX_CHARS,
+    DECISION_UNDO_MAX_CHARS, HUMAN_INPUT_WHAT_MAX_CHARS, RULE_TEXT_MAX_CHARS, RULES_MAX,
 };
 use crate::model::{HumanInput, HumanInputRecorded};
 
@@ -388,8 +388,13 @@ fn a_rule_is_the_owners_and_takes_the_topic_of_its_source() {
     };
 
     // Act
-    let refused = plan_rule(false, &draft, Some(&source), Some(&source));
-    let planned = plan_rule(true, &draft, Some(&source), Some(&source)).expect("allowed");
+    let kept = Kept {
+        live_rules: 1,
+        replaced: Some(&source),
+        source: Some(&source),
+    };
+    let refused = plan_rule(false, &draft, kept);
+    let planned = plan_rule(true, &draft, kept).expect("allowed");
     let record = planned.recorded(None, stamp());
 
     // Assert
@@ -440,11 +445,90 @@ fn a_rule_keeps_to_its_limits_and_names_only_what_the_project_has() {
 
     for (draft, replaced, expected) in cases {
         // Act
-        let refused = plan_rule(true, draft, None, replaced);
+        let refused = plan_rule(
+            true,
+            draft,
+            Kept {
+                replaced,
+                ..Kept::default()
+            },
+        );
 
         // Assert
         assert_eq!(refused, Err(Refusal::Invalid(expected.to_owned())));
     }
+}
+
+#[test]
+fn no_rule_is_made_from_a_decision_whose_topic_always_asks_a_person() {
+    // Arrange
+    let draft = RuleDraft {
+        source: Some(3),
+        ..draft()
+    };
+    let refused = |topic: Topic| {
+        Err(Refusal::Invalid(format!(
+            "source must not be a decision about {}, which a person answers every time",
+            topic.as_str()
+        )))
+    };
+
+    for topic in Topic::ALL {
+        let source = DecisionRecord {
+            basis: DecisionBasis::Person,
+            topic: Some(topic),
+            ..rule()
+        };
+
+        // Act
+        let planned = plan_rule(
+            true,
+            &draft,
+            Kept {
+                source: Some(&source),
+                ..Kept::default()
+            },
+        );
+
+        // Assert
+        if topic.always_asks() {
+            assert_eq!(planned, refused(topic));
+            assert_eq!(source.standing_topic(), None);
+        } else {
+            assert!(planned.is_ok(), "{planned:?}");
+            assert_eq!(source.standing_topic(), Some(topic));
+        }
+    }
+}
+
+#[test]
+fn a_project_takes_no_rule_past_its_limit_but_replaces_one_at_it() {
+    // Arrange
+    let live = rule();
+    let replacing = RuleDraft {
+        replaces: Some(3),
+        ..draft()
+    };
+    let kept = |live_rules| Kept {
+        live_rules,
+        replaced: Some(&live),
+        source: None,
+    };
+
+    // Act
+    let last = plan_rule(true, &draft(), kept(RULES_MAX - 1));
+    let one_more = plan_rule(true, &draft(), kept(RULES_MAX));
+    let replaced = plan_rule(true, &replacing, kept(RULES_MAX));
+
+    // Assert
+    assert!(last.is_ok(), "{last:?}");
+    assert_eq!(
+        one_more,
+        Err(Refusal::LimitReached(
+            "A project keeps at most 20 live rules: replace or revoke one first".to_owned()
+        ))
+    );
+    assert!(replaced.is_ok(), "{replaced:?}");
 }
 
 #[test]

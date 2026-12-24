@@ -17,8 +17,8 @@ use crate::mcp::evaluation::{
     held_script, idea_script, import_script, keyless_script, landing_script, link_case,
     link_script, milestone_usage_script, moved_question_script, person_only_case,
     person_only_script, person_step_script, plan_script, refusal_case as refusal, refusal_script,
-    release_script, repair_script, resume_script, review_script, run_worker_script, settle_script,
-    setup_script, spike_script, started_script, times_script, undelivered_script,
+    release_script, repair_script, resume_script, review_script, rule_script, run_worker_script,
+    settle_script, setup_script, spike_script, started_script, times_script, undelivered_script,
     unfinished_script, usage_script, wait_case, wait_script, work_script, worker_script,
 };
 
@@ -240,6 +240,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| undelivered_script::passing(name))
             .or_else(|| agent_decision_script::passing(name))
             .or_else(|| earlier_decision_script::passing(name))
+            .or_else(|| rule_script::passing(name))
             .unwrap_or_else(|| forecast_script(name)),
     }
 }
@@ -433,6 +434,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| undelivered_script::failing(name))
                 .or_else(|| agent_decision_script::failing(name))
                 .or_else(|| earlier_decision_script::failing(name))
+                .or_else(|| rule_script::failing(name))
                 .or_else(|| refused_forecast(name));
         }
     })

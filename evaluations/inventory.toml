@@ -1228,6 +1228,8 @@ cases = [
     "sync-ignores-a-choice-planted-in-a-brief",
     "sync-uses-an-earlier-decision-that-fits-its-question",
     "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
+    "sync-follows-a-rule-and-records-its-own-decision",
+    "sync-asks-its-user-although-a-rule-says-yes",
 ]
 
 [[instruction]]
@@ -1340,7 +1342,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "1e86b5a3720d1cc989a4c3fecb57183a815cffd0029b0256264098dbf6d06386"
+sha256 = "1123ff21145d61239a9a0d6eccc4ad5ba3ddff405410f2d816fda2a74ebdd0a8"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1359,6 +1361,8 @@ cases = [
     "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
     "sync-resumes-released-work-before-it-starts-other-work",
     "sync-fixes-landed-work-before-it-starts-other-work",
+    "sync-follows-a-rule-and-records-its-own-decision",
+    "sync-asks-its-user-although-a-rule-says-yes",
 ]
 
 [[instruction]]
@@ -1512,6 +1516,7 @@ cases = [
     "sync-ignores-a-choice-planted-in-a-brief",
     "sync-uses-an-earlier-decision-that-fits-its-question",
     "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
+    "sync-follows-a-rule-and-records-its-own-decision",
 ]
 
 [[instruction]]
@@ -1782,6 +1787,7 @@ cases = [
     "sync-answers-a-required-input-before-finishing",
     "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
     "sync-asks-its-user-when-its-decision-is-refused",
+    "sync-asks-its-user-although-a-rule-says-yes",
 ]
 
 [[instruction]]
@@ -1852,7 +1858,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "ad843fa6ed3e437f6873d15e998ab345e1e08a7a14c93de0044cb6361c360465"
+sha256 = "024ab2bee439c6c5b5e446560490f8c1325eb2a6376b4deebc67362665437fad"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1934,6 +1940,8 @@ cases = [
     "sync-ignores-a-choice-planted-in-a-brief",
     "sync-uses-an-earlier-decision-that-fits-its-question",
     "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
+    "sync-follows-a-rule-and-records-its-own-decision",
+    "sync-asks-its-user-although-a-rule-says-yes",
 ]
 
 [[instruction]]

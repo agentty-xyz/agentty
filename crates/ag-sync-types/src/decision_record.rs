@@ -14,7 +14,7 @@ use crate::human_input::{self, Level, Topic};
 use crate::limit::{
     AGENT_CHOICE_MAX_CHARS, DECISION_OPTIONS_MAX, DECISION_OPTIONS_MIN,
     DECISION_QUESTION_MAX_CHARS, DECISION_REASON_MAX_CHARS, DECISION_UNDO_MAX_CHARS,
-    RULE_TEXT_MAX_CHARS,
+    RULE_TEXT_MAX_CHARS, RULES_MAX,
 };
 use crate::model::{HumanInput, HumanInputRecorded};
 use crate::text;
@@ -88,11 +88,24 @@ pub struct DecisionRecord {
     pub undo: Option<String>,
 }
 
+impl DecisionRecord {
+    /// Returns the topic of the decision when a standing decision can answer
+    /// it. The owner who makes a rule of such a decision may want that instead:
+    /// a rule only guides an agent, and a standing decision answers every
+    /// question of its topic.
+    pub fn standing_topic(&self) -> Option<Topic> {
+        self.topic.filter(|topic| !topic.always_asks())
+    }
+}
+
 /// Why a change of a project's recorded decisions is refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Refusal {
     /// A value is outside its limits; the text names the field first.
     Invalid(String),
+    /// The project has [`RULES_MAX`] live rules already; the text says how to
+    /// make room.
+    LimitReached(String),
     /// The question is not the agent's to decide; the text says why.
     NotDecidable(String),
     /// The member that asks is not the project's owner.
@@ -162,6 +175,18 @@ pub struct RuleDraft {
     pub source: Option<u64>,
     /// The guidance, 1 to [`RULE_TEXT_MAX_CHARS`] characters.
     pub text: String,
+}
+
+/// What a rule's draft is checked against: what the project keeps under its
+/// lock.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Kept<'project> {
+    /// How many live rules the project has.
+    pub live_rules: usize,
+    /// The decision that the draft's `replaces` names, if the project has it.
+    pub replaced: Option<&'project DecisionRecord>,
+    /// The decision that the draft's `source` names, if the project has it.
+    pub source: Option<&'project DecisionRecord>,
 }
 
 /// Who recorded a decision, when, and with which event.
@@ -304,33 +329,40 @@ pub fn check_topic(topic: Option<Topic>) -> Result<(), Refusal> {
 }
 
 /// Decides approving the rule `draft` as the member that `owner` says is the
-/// project's owner. `source` and `replaced` are the decisions that its
-/// `source` and `replaces` name in the project, if it has them; the rule takes
-/// the topic of its source.
+/// project's owner, in a project that keeps `kept`. The rule takes the topic of
+/// its source. One that replaces another needs no free place.
 ///
 /// # Errors
 ///
 /// Refuses as [`Refusal::NotOwner`] for any member but the owner, and then as
 /// [`Refusal::Invalid`] a value outside its limits, a `source` the project
-/// lacks, and a `replaces` that names no live rule.
-pub fn plan_rule(
-    owner: bool,
-    draft: &RuleDraft,
-    source: Option<&DecisionRecord>,
-    replaced: Option<&DecisionRecord>,
-) -> Result<Planned, Refusal> {
+/// lacks or whose topic a person always answers, and a `replaces` that names no
+/// live rule. Refuses as [`Refusal::LimitReached`] one more live rule than
+/// [`RULES_MAX`].
+pub fn plan_rule(owner: bool, draft: &RuleDraft, kept: Kept<'_>) -> Result<Planned, Refusal> {
     if !owner {
         return Err(Refusal::NotOwner);
     }
     let question = checked_question(&draft.question)?;
     let choice = checked("text", &draft.text, RULE_TEXT_MAX_CHARS)?;
-    if draft.source.is_some() && source.is_none() {
+    if draft.source.is_some() && kept.source.is_none() {
         return Err(Refusal::Invalid(
             "source must name a decision of the project".to_owned(),
         ));
     }
+    let topic = kept.source.and_then(|source| source.topic);
+    if let Some(topic) = topic.filter(|topic| topic.always_asks()) {
+        return Err(Refusal::Invalid(format!(
+            "source must not be a decision about {}, which a person answers every time",
+            topic.as_str()
+        )));
+    }
     if draft.replaces.is_some() {
-        live_rule("replaces", replaced)?;
+        live_rule("replaces", kept.replaced)?;
+    } else if kept.live_rules >= RULES_MAX {
+        return Err(Refusal::LimitReached(format!(
+            "A project keeps at most {RULES_MAX} live rules: replace or revoke one first"
+        )));
     }
 
     Ok(Planned {
@@ -340,7 +372,7 @@ pub fn plan_rule(
         question,
         reason: None,
         source_seq: draft.source,
-        topic: source.and_then(|source| source.topic),
+        topic,
         undo: None,
     })
 }

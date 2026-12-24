@@ -106,8 +106,9 @@ use crate::mcp::evaluation::{
     earlier_decision_case, empty_case, ending_case, group_case, held_case, idea_case, import_case,
     keyless_case, landing_case, link_case, milestone_usage_case, moved_question_case,
     person_only_case, person_step_case, plan_case, refusal_case, release_case, repair_case,
-    resume_case, review_case, run_worker_case, settle_case, setup_case, spike_case, started_case,
-    times_case, undelivered_case, unfinished_case, usage_case, wait_case, work_case, worker_case,
+    resume_case, review_case, rule_case, run_worker_case, settle_case, setup_case, spike_case,
+    started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case, work_case,
+    worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -238,6 +239,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(undelivered_case::cases());
     cases.extend(agent_decision_case::cases());
     cases.extend(earlier_decision_case::cases());
+    cases.extend(rule_case::cases());
 
     cases
 }

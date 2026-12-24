@@ -4,7 +4,7 @@
 //! which role is the owner's, and which task is asked.
 
 use ag_sync_types::decision_record::{
-    self, AgentDecision, DecisionBasis, DecisionRecord, Planned, RuleDraft, Stamp,
+    self, AgentDecision, DecisionBasis, DecisionRecord, Kept, Planned, RuleDraft, Stamp,
 };
 use ag_sync_types::human_input::Topic;
 use ag_sync_types::model::MemberRole;
@@ -94,21 +94,16 @@ pub fn check_topic(topic: Option<Topic>) -> Result<(), Refusal> {
 }
 
 /// Decides approving the rule `draft` as a member whose role in the project
-/// is `role`, by [`ag_sync_types::decision_record::plan_rule`]; `source` and
-/// `replaced` are the decisions it names, if the project has them.
+/// is `role`, by [`ag_sync_types::decision_record::plan_rule`], in a project
+/// that keeps `kept`.
 ///
 /// # Errors
 ///
-/// Refuses with [`Refusal::NotOwner`] for any role but the owner's and with
+/// Refuses with [`Refusal::NotOwner`] for any role but the owner's, with
 /// [`Refusal::Invalid`] a value outside its limits or a decision it cannot
-/// name.
-pub fn rule(
-    role: MemberRole,
-    draft: &RuleDraft,
-    source: Option<&DecisionRecord>,
-    replaced: Option<&DecisionRecord>,
-) -> Result<Planned, Refusal> {
-    decision_record::plan_rule(role == MemberRole::Owner, draft, source, replaced).map_err(refusal)
+/// name, and with [`Refusal::LimitReached`] one live rule too many.
+pub fn rule(role: MemberRole, draft: &RuleDraft, kept: Kept<'_>) -> Result<Planned, Refusal> {
+    decision_record::plan_rule(role == MemberRole::Owner, draft, kept).map_err(refusal)
 }
 
 /// Decides revoking `kept` as a member whose role in the project is `role`,
@@ -155,6 +150,7 @@ pub fn stamp(actor: &Account, session: Option<String>, seq: u64, at_ms: u64) -> 
 fn refusal(refused: decision_record::Refusal) -> Refusal {
     match refused {
         decision_record::Refusal::Invalid(message) => Refusal::Invalid(message),
+        decision_record::Refusal::LimitReached(message) => Refusal::LimitReached(message),
         decision_record::Refusal::NotDecidable(message) => Refusal::NotDecidable(message),
         decision_record::Refusal::NotOwner => Refusal::NotOwner,
     }

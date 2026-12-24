@@ -8,7 +8,9 @@ use std::time::Duration;
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{outdated, sort};
-use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft, stays_settled};
+use ag_sync_types::decision_record::{
+    AgentDecision, DecisionRecord, Kept, RuleDraft, stays_settled,
+};
 use ag_sync_types::dependency::{Edge, Status as RuleStatus};
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -1496,8 +1498,12 @@ impl Store for PostgresStore {
             }
         }
         let [source, replaced] = named;
-        let planned =
-            decision_record::rule(ledger.role(), &draft, source.as_ref(), replaced.as_ref())?;
+        let kept = Kept {
+            live_rules: decided::live_rules(connection, id).await?,
+            replaced: replaced.as_ref(),
+            source: source.as_ref(),
+        };
+        let planned = decision_record::rule(ledger.role(), &draft, kept)?;
         let record = ledger
             .keep_decision(
                 (Subject::project(), EventKind::RuleSet),

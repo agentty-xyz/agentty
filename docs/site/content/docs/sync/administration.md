@@ -1,10 +1,10 @@
 +++
 title = "Members, Tokens, and Operator Commands"
-description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas, standing decisions, and review schedules with the sync-server command."
+description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas, standing decisions, rules, and review schedules with the sync-server command."
 weight = 9
 [extra]
 api_reference = true
-api_constants = [ "crates/ag-sync-types/src/limit.rs"]
+api_constants = [ "crates/ag-sync-types/src/limit.rs", "crates/ag-sync/src/service.rs"]
 +++
 
 <a id="sync-admin"></a> The server has no web pages and no sign-in. The operator manages
@@ -134,6 +134,25 @@ new task that some open tasks were compared with by title alone. See
 The [human input page](@/docs/sync/human-input.md#sync-human-input-decisions) says what
 a decision answers, and
 [which questions only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only).
+
+## Rules
+
+<a id="sync-admin-rules"></a>
+
+A [rule](@/docs/sync/human-input.md#sync-human-input-rules) guides agents and answers
+nothing by itself. To have Sync answer every question of a topic, set a
+[standing decision](#sync-admin-decisions) instead.
+
+| Command                                                       | Does                                                                                                                                                      |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync-server decision recorded PROJECT`                       | Lists the latest 50<!--=RECORDED_DECISIONS--> decisions of people and agents that still stand, as `seq`, basis, task, topic or `-`, question, and choice. |
+| `sync-server decision rule list PROJECT`                      | Lists the live rules, the latest approved first, as `seq`, who approved it, question, and text.                                                           |
+| `sync-server decision rule approve PROJECT QUESTION TEXT`     | Approves a rule with exactly this question and text, and prints it. `--source SEQ` names the decision it is made from.                                    |
+| `sync-server decision rule replace PROJECT SEQ QUESTION TEXT` | Approves the rule in place of the live rule `SEQ`, which ends. `--source` works as above.                                                                 |
+| `sync-server decision rule revoke PROJECT SEQ`                | Revokes the live rule `SEQ`, so agents read it no more.                                                                                                   |
+
+When a standing decision can answer the topic of the source, `approve` and `replace`
+print a second line that starts with `standing decision` and names the topic.
 
 ## Review Schedules
 

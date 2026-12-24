@@ -93,7 +93,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: IdeaCommand,
     },
-    /// Manages the standing decisions of a project as its owner.
+    /// Manages the standing decisions and the rules of a project as its owner.
     Decision {
         /// Where the decisions are kept.
         #[command(flatten)]
@@ -267,11 +267,17 @@ pub(crate) enum IdeaCommand {
 
 /// What `sync-server decision` does. A standing decision answers one topic for
 /// every question of a project that asks about it, so an agent does not wait
-/// for a person to answer again.
+/// for a person to answer again. A rule guides agents and answers nothing.
 #[derive(Subcommand)]
 pub(crate) enum DecisionCommand {
     /// Lists the standing decisions of a project, ordered by topic.
     List {
+        /// The project's key.
+        project: String,
+    },
+    /// Lists the latest decisions of people and agents that still stand, each
+    /// with the `seq` that `rule approve --source` takes.
+    Recorded {
         /// The project's key.
         project: String,
     },
@@ -292,6 +298,62 @@ pub(crate) enum DecisionCommand {
         /// The topic.
         topic: String,
     },
+    /// Manages the rules, guidance for agents that the owner approved.
+    Rule {
+        /// What to do with them.
+        #[command(subcommand)]
+        command: RuleCommand,
+    },
+}
+
+/// What `sync-server decision rule` does. A rule is named by its `seq`, which
+/// `list` shows.
+#[derive(Subcommand)]
+pub(crate) enum RuleCommand {
+    /// Approves a rule, which agents read as the owner's guidance.
+    Approve {
+        /// The project's key.
+        project: String,
+        /// The rule.
+        #[command(flatten)]
+        rule: ApprovedRule,
+    },
+    /// Lists the live rules of a project, the latest approved first.
+    List {
+        /// The project's key.
+        project: String,
+    },
+    /// Approves a rule in place of a live one, which ends.
+    Replace {
+        /// The project's key.
+        project: String,
+        /// The `seq` of the live rule to replace.
+        seq: u64,
+        /// The new rule.
+        #[command(flatten)]
+        rule: ApprovedRule,
+    },
+    /// Revokes a live rule, so that agents read it no more.
+    Revoke {
+        /// The project's key.
+        project: String,
+        /// The `seq` of the live rule to revoke.
+        seq: u64,
+    },
+}
+
+/// A rule as the owner approves it.
+#[derive(Args)]
+pub(crate) struct ApprovedRule {
+    /// The question the rule guides, one line.
+    pub(crate) question: String,
+    /// The guidance, Markdown of at most 300 characters.
+    pub(crate) text: String,
+    /// The `seq` of the decision the rule is made from, which `decision
+    /// recorded` shows. A decision about a topic that a person always answers
+    /// makes no rule.
+    #[arg(long, value_name = "SEQ")]
+    pub(crate) source: Option<u64>,
 }
 
 /// What `sync-server review` does. A review schedule says how often a lens of

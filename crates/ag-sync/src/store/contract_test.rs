@@ -100,6 +100,8 @@ pub(crate) mod review_schedule_test;
 pub(crate) mod roadmap_test;
 #[path = "contract_test/roster_test.rs"]
 pub(crate) mod roster_test;
+#[path = "contract_test/rule_test.rs"]
+pub(crate) mod rule_test;
 #[path = "contract_test/settle_test.rs"]
 pub(crate) mod settle_test;
 #[path = "contract_test/spike_test.rs"]
@@ -438,6 +440,7 @@ macro_rules! scenarios {
             recorded_decision_test::recorded_decisions_are_read_latest_first_by_what_a_query_asks,
             recorded_decision_test::a_rule_is_approved_replaced_and_revoked_and_settles_no_question,
             recorded_decision_test::a_rule_names_only_a_decision_and_a_live_rule_of_the_project,
+            rule_test::a_project_keeps_a_limited_number_of_live_rules,
             recorded_decision_test::agents_decide_in_a_project_until_its_owner_turns_it_off,
             earlier_decision_test::a_live_decision_waits_for_the_vector_of_its_question_in_the_embedders_order,
             earlier_decision_test::a_question_is_compared_with_every_rule_and_the_newest_other_live_decisions,
