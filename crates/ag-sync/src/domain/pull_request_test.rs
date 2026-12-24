@@ -139,6 +139,7 @@ fn finished(result_url: &str, summary: &str) -> Outcome {
         review: None,
         result_url: Some(result_url.to_owned()),
         summary: summary.to_owned(),
+        work_follows_change: false,
     })
 }
 
@@ -182,7 +183,7 @@ fn a_merge_finishes_a_task_with_ordinary_criteria_left_unconfirmed() {
 
     for task in allowed {
         // Act
-        let outcome = merge().decide(&task, &links(), &[]);
+        let outcome = merge().decide(&task, &links(), &[], &[]);
 
         // Assert
         assert_eq!(outcome, expected, "{task:?}");
@@ -234,7 +235,7 @@ fn a_finish_keeps_the_linked_address_and_names_no_criteria_when_there_are_none()
     let target = "https://github.com/Acme/App/pull/12/files";
 
     // Act
-    let outcome = merge().decide(&task, &[link(target)], &[]);
+    let outcome = merge().decide(&task, &[link(target)], &[], &[]);
 
     // Assert
     assert_eq!(
@@ -348,7 +349,7 @@ fn a_merge_that_fails_one_condition_leaves_a_note_with_its_reason() {
 
     for (event, task, reason) in cases {
         // Act
-        let outcome = event.decide(&task, &links(), &[]);
+        let outcome = event.decide(&task, &links(), &[], &[]);
 
         // Assert
         assert_eq!(outcome, Outcome::Note(format!("{MERGED}{reason}.")));
@@ -369,7 +370,7 @@ fn a_note_names_only_the_first_reason() {
     };
 
     // Act
-    let outcome = event.decide(&task, &links(), &[]);
+    let outcome = event.decide(&task, &links(), &[], &[]);
 
     // Assert
     assert_eq!(
@@ -383,7 +384,7 @@ fn a_note_names_only_the_first_reason() {
 #[test]
 fn a_close_without_merging_only_leaves_a_note() {
     // Act
-    let outcome = close().decide(&task(), &links(), &[]);
+    let outcome = close().decide(&task(), &links(), &[], &[]);
 
     // Assert
     assert_eq!(
@@ -407,14 +408,14 @@ fn a_repeated_event_does_nothing() {
     };
 
     for (first, event_again) in [(merge(), merge()), (close(), close()), (close(), respelled)] {
-        let body = note(first.decide(&blocked, &links(), &[])).expect("a first note");
+        let body = note(first.decide(&blocked, &links(), &[], &[])).expect("a first note");
         let events = [
             event(EventKind::TaskClaimed, None),
             event(EventKind::NoteAdded, Some(&body)),
         ];
 
         // Act
-        let outcome = event_again.decide(&blocked, &links(), &events);
+        let outcome = event_again.decide(&blocked, &links(), &events, &[]);
 
         // Assert
         assert_eq!(outcome, Outcome::Nothing);
@@ -439,7 +440,7 @@ fn any_event_after_a_note_of_the_merge_does_nothing() {
 
     for next in [merge(), close(), respelled, later] {
         // Act
-        let outcome = next.decide(&task(), &links(), std::slice::from_ref(&merged));
+        let outcome = next.decide(&task(), &links(), std::slice::from_ref(&merged), &[]);
 
         // Assert
         assert_eq!(outcome, Outcome::Nothing, "{next:?}");
@@ -449,7 +450,7 @@ fn any_event_after_a_note_of_the_merge_does_nothing() {
 #[test]
 fn an_earlier_note_of_something_else_stops_no_event() {
     // Arrange
-    let closed = note(close().decide(&task(), &links(), &[])).expect("a note of the close");
+    let closed = note(close().decide(&task(), &links(), &[], &[])).expect("a note of the close");
     let merge_text = format!("{MERGED}it is blocked.");
     let events = [
         event(EventKind::NoteAdded, Some(&closed)),
@@ -466,8 +467,8 @@ fn an_earlier_note_of_something_else_stops_no_event() {
     };
 
     // Act
-    let merged = merge().decide(&task(), &links(), &events);
-    let again = closed_again.decide(&task(), &links(), &events);
+    let merged = merge().decide(&task(), &links(), &events, &[]);
+    let again = closed_again.decide(&task(), &links(), &events, &[]);
 
     // Assert
     assert!(matches!(merged, Outcome::Finish(_)), "{merged:?}");
@@ -488,7 +489,7 @@ fn a_note_of_the_merge_gives_the_linked_address_whatever_its_reason_and_spelling
     let blocked = with_forecast(Kind::Access, false);
 
     for merged in [merge(), other_branch] {
-        let body = note(merged.decide(&blocked, &links(), &[])).expect("a note of the merge");
+        let body = note(merged.decide(&blocked, &links(), &[], &[])).expect("a note of the merge");
         let events = [
             event(EventKind::TaskClaimed, None),
             event(EventKind::NoteAdded, Some("Opened the pull request")),
@@ -508,7 +509,7 @@ fn a_note_of_the_merge_gives_the_linked_address_whatever_its_reason_and_spelling
 #[test]
 fn no_merged_pull_request_is_named_without_a_note_of_the_linked_ones_merge() {
     // Arrange
-    let closed = note(close().decide(&task(), &links(), &[])).expect("a note of the close");
+    let closed = note(close().decide(&task(), &links(), &[], &[])).expect("a note of the close");
     let merged = format!("{MERGED}it is blocked.");
     let noted = |body: &str| vec![event(EventKind::NoteAdded, Some(body))];
     let cases = [
@@ -573,7 +574,7 @@ fn an_event_on_a_closed_task_does_nothing() {
         let task = Task { status, ..task() };
 
         // Act
-        let outcomes = [merge(), close()].map(|event| event.decide(&task, &links(), &[]));
+        let outcomes = [merge(), close()].map(|event| event.decide(&task, &links(), &[], &[]));
 
         // Assert
         assert_eq!(outcomes, [Outcome::Nothing, Outcome::Nothing]);
@@ -593,7 +594,7 @@ fn an_event_of_a_pull_request_the_task_does_not_link_does_nothing() {
 
     for links in others {
         // Act
-        let outcome = merge().decide(&task(), &links, &[]);
+        let outcome = merge().decide(&task(), &links, &[], &[]);
 
         // Assert
         assert_eq!(outcome, Outcome::Nothing, "{links:?}");

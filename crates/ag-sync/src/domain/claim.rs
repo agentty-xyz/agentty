@@ -19,7 +19,7 @@ use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
-use crate::domain::{closing_check, text};
+use crate::domain::{closing_check, decision_change, text};
 
 /// A note a claim's holder adds to its task, and what it does to the time the
 /// claim is marked held until.
@@ -260,12 +260,14 @@ fn other_worker(hold: &Hold, request: &ClaimRequest) -> bool {
 /// # Errors
 ///
 /// Returns [`Refusal::Invalid`] naming `session` when the label is too long
-/// or is [`closing_check::SESSION`] or [`RELEASE_SESSION`], which tell what
-/// Sync does by itself from what a session does.
+/// or is [`closing_check::SESSION`], [`decision_change::SESSION`], or
+/// [`RELEASE_SESSION`], which tell what Sync does by itself from what a session
+/// does.
 pub fn session_label(session: Option<&str>) -> Result<Option<String>, Refusal> {
     let label = text::optional_line("session", session, SESSION_MAX_CHARS)?;
     let reserved = match label.as_deref() {
         Some(closing_check::SESSION) => "the checks Sync files itself",
+        Some(decision_change::SESSION) => "the follow-ups Sync files itself",
         Some(RELEASE_SESSION) => "the claims Sync releases itself",
         _ => return Ok(label),
     };

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::model::{Actor, MilestoneStatus};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Extensions,
@@ -855,6 +856,7 @@ impl SyncMcp {
                 (
                     Some(&arguments.criteria_met),
                     arguments.review.map(ReviewArgument::report),
+                    arguments.work_follows_change,
                 ),
             )
             .await;
@@ -1204,14 +1206,18 @@ impl SyncMcp {
             .record_input(
                 &caller.project,
                 arguments.number,
-                &arguments.text,
+                &PersonAnswer {
+                    decision: arguments.decision,
+                    session: arguments.session,
+                    text: arguments.text,
+                },
                 &caller.account,
             )
             .await;
 
         self.reply(
             recorded
-                .map(|detail| render::input_recorded(&detail.task, &caller.account.github_login)),
+                .map(|answered| render::input_recorded(&answered, &caller.account.github_login)),
         )
     }
 

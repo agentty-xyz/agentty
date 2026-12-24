@@ -24,10 +24,10 @@ pub mod postgres;
 pub mod sqlite;
 
 pub use port::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
-    EmptiedMilestone, Filing, FinishedSpike, Found, Listed, MilestoneEntry, MilestoneLimits,
-    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
-    ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
+    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife,
+    Edited, EmptiedMilestone, Filing, FinishedSpike, Found, Listed, MilestoneEntry,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
+    Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
     TIMING_EVENT_KINDS, TakenIdea, TaskView,
 };
 

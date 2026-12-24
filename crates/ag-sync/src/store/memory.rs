@@ -10,11 +10,12 @@ use ag_sync_types::block::{self, Change, Request as BlockRequest};
 use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{self as standing, sort};
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::{self, OnboardingFunnel};
-use ag_sync_types::human_input::{self, Topic, When};
+use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
@@ -80,13 +81,14 @@ use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{
-    checkpoint, closing_check, decision, guard, idea, project, repository, review, roadmap,
+    checkpoint, closing_check, decision, decision_change, guard, idea, project, repository, review,
+    roadmap,
 };
 use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::decided::KeptDecision;
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
-    EmptiedMilestone, Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits,
+    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife,
+    Edited, EmptiedMilestone, Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits,
     MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
     ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
     TIMING_EVENT_KINDS, TakenIdea, TaskView,
@@ -1778,33 +1780,17 @@ impl Store for MemoryStore {
         &self,
         project: &ProjectAccess,
         number: u64,
-        text: &str,
+        answer: &PersonAnswer,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        task::check_takes_input(&ledger.entry(number)?.task)?;
-        let text = human_input::answer(text).map_err(Refusal::Invalid)?;
-        for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
-            stored.human_input_recorded = Some(HumanInputRecorded {
-                at_ms,
-                by: actor.github_login.clone(),
-                text: text.clone(),
-                topic: None,
-            });
-        }
-        let seq = ledger.append(
-            Subject::task(number),
-            EventKind::HumanInputRecorded,
+    ) -> Result<AnswerRecorded, SyncError> {
+        self.state().ledger_mut(project)?.record_answer(
+            project.member,
+            number,
+            answer,
             actor,
-            None,
-            Some(text),
             at_ms,
-        );
-        ledger.end_settling(number, seq);
-
-        Ok(ledger.entry(number)?)
+        )
     }
 
     async fn milestones(&self, project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError> {
@@ -2012,18 +1998,7 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         milestone::check_closed(ledger.existing_milestone(number)?)?;
-        let found = ledger.existing_milestone_mut(number)?;
-        found.status = MilestoneStatus::Open;
-        found.closed_at_ms = None;
-        found.criteria_confirmed = false;
-        ledger.append(
-            Subject::milestone(number),
-            EventKind::MilestoneReopened,
-            actor,
-            None,
-            None,
-            at_ms,
-        );
+        ledger.reopen(number, (actor, None), None, at_ms);
 
         Ok(ledger.existing_milestone(number)?.clone())
     }
@@ -2145,6 +2120,11 @@ impl Store for MemoryStore {
             checkpoint::rewire(number, &open, &ledger.open_graph().edges)?
         };
         task.check_gate(&project.project.key, When::AtLanding)?;
+        decision_change::check_followed(
+            number,
+            &ledger.decisions_about(number),
+            finish.work_follows_change,
+        )?;
         if let (Some(report), Some(plan)) = (review, planned) {
             let earlier = ledger.lens_open_tasks(plan.lens);
             let proposed: Vec<u64> = plan
@@ -2249,7 +2229,12 @@ impl Store for MemoryStore {
             .filter(|event| event.task == Some(number))
             .cloned()
             .collect();
-        let outcome = pull_request.decide(&task, &ledger.links_of(number), &events);
+        let outcome = pull_request.decide(
+            &task,
+            &ledger.links_of(number),
+            &events,
+            &ledger.decisions_about(number),
+        );
         let actor = ledger.holder_or_owner(hold);
         let (applied, kind, body) = match outcome {
             PullRequestOutcome::Nothing => return Ok(Applied::Unchanged),
@@ -4360,6 +4345,34 @@ impl Ledger {
         })
     }
 
+    /// Opens closed milestone `number` again and appends `milestone_reopened`
+    /// with `body`, as `actor` with the session label at `at_ms`.
+    pub(super) fn reopen(
+        &mut self,
+        number: u64,
+        (actor, session): (&Account, Option<String>),
+        body: Option<String>,
+        at_ms: u64,
+    ) {
+        for stored in self
+            .milestones
+            .iter_mut()
+            .filter(|stored| stored.number == number)
+        {
+            stored.status = MilestoneStatus::Open;
+            stored.closed_at_ms = None;
+            stored.criteria_confirmed = false;
+        }
+        self.append(
+            Subject::milestone(number),
+            EventKind::MilestoneReopened,
+            actor,
+            session,
+            body,
+            at_ms,
+        );
+    }
+
     /// Files the closing check of milestone `number` as the project's owner at
     /// `at_ms` and returns its number, or `None` when there is no such
     /// milestone.
@@ -4490,7 +4503,7 @@ impl Ledger {
     }
 
     /// Returns milestone `number`.
-    fn existing_milestone(&self, number: u64) -> Result<&Milestone, Refusal> {
+    pub(super) fn existing_milestone(&self, number: u64) -> Result<&Milestone, Refusal> {
         self.milestone(number)
             .ok_or(Refusal::MilestoneNotFound(number))
     }
@@ -4754,7 +4767,7 @@ impl Ledger {
 
     /// Stores `task` as the project's next task, appending `task_created`,
     /// claims it when `task.claim` asks, and returns its number.
-    fn insert(&mut self, task: NewTask) -> u64 {
+    pub(super) fn insert(&mut self, task: NewTask) -> u64 {
         let now_ms = task.staleness.now_ms;
         let session = task.event_session();
         let body = task.event_body();

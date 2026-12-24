@@ -14,6 +14,9 @@ use crate::domain::refusal::SyncError;
 use crate::notice::NoticeOutcome;
 use crate::service::test_support::{OWNER, octocat};
 use crate::store::Store;
+use crate::store::contract::change_decision_test::{
+    a_change_that_cannot_file_its_follow_up_is_not_kept, done_with_a_decision,
+};
 use crate::store::contract::human_input_test::{record, set, task_with};
 use crate::store::contract::recorded_decision_test::{
     EVERY, a_copied_answer_ends_when_a_person_answers_again,
@@ -256,4 +259,22 @@ async fn decisions_vectors_digests_and_the_switch_outlive_the_store_over_a_file(
     assert_eq!(project.map(|project| project.agents_decide), Some(false));
 
     Ok(())
+}
+
+#[tokio::test]
+async fn a_change_whose_follow_up_the_file_refuses_is_not_kept() -> TestResult {
+    // Arrange
+    let store = SqliteStore::open(Path::new(":memory:")).await?;
+    let decided = done_with_a_decision(&store).await?;
+    run(
+        &store,
+        &[
+            "CREATE TRIGGER no_more_tasks BEFORE INSERT ON task WHEN NEW.number > 1 BEGIN SELECT \
+             RAISE(ABORT, 'full'); END",
+        ],
+    )
+    .await?;
+
+    // Act and assert
+    a_change_that_cannot_file_its_follow_up_is_not_kept(&store, decided).await
 }

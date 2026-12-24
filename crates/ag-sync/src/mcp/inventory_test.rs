@@ -1,18 +1,20 @@
 //! The instructions Sync's MCP server builds at run time, compared with the
 //! evaluation inventory: its instructions, the lines naming the reachable
 //! projects, every tool with its schema, the prompts, and the brief of the
-//! closing check. The inventory
+//! closing check and of the follow-up of a changed decision. The inventory
 //! lists the file that writes the answers and refusals as a whole, so the
 //! repository's inventory test compares that one.
 
 use std::path::Path;
 
 use ag_evaluation::inventory::{self, Discovered, Inventory};
+use ag_sync_types::decision_record::{DecisionBasis, DecisionRecord};
 use rmcp::model::JsonObject;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::domain::closing_check;
+use crate::domain::decision_change::{self, DecisionChange};
 use crate::domain::project::ProjectKey;
 use crate::mcp::evaluation::case::case_names;
 use crate::mcp::prompt::{
@@ -33,6 +35,10 @@ const CRATE: &str = "crates/ag-sync/src/mcp/";
 /// The `source` of the entry for the brief of a closing check, which the tests
 /// here compare too.
 const CLOSING_CHECK: &str = "crates/ag-sync/src/domain/closing_check.rs#brief";
+
+/// The `source` of the entry for the brief of the follow-up of a changed
+/// decision, which the tests here compare too.
+const CHANGED_DECISION: &str = "crates/ag-sync/src/domain/decision_change.rs#brief";
 
 /// The goal the rendered planning prompt carries.
 const GOAL: &str = "Ship the goal.";
@@ -88,6 +94,46 @@ fn instruction(file: &str, name: &str, text: &str) -> Discovered {
         sha256: inventory::digest(text.as_bytes()),
         source: format!("{file}#{name}"),
     }
+}
+
+/// Returns the briefs of the follow-ups of a decision that a person changed
+/// once and then again.
+fn change_briefs() -> String {
+    let decision = |basis, choice: &str, undo: Option<&str>| DecisionRecord {
+        at_ms: 1,
+        basis,
+        by_github_id: None,
+        by_login: "octocat".to_owned(),
+        choice: choice.to_owned(),
+        ended_seq: None,
+        options: Vec::new(),
+        question: "Which store?".to_owned(),
+        reason: None,
+        seq: 1,
+        session: Some("web".to_owned()),
+        source_seq: None,
+        task: Some(1),
+        topic: None,
+        undo: undo.map(str::to_owned),
+    };
+    let agents = decision(DecisionBasis::Agent, "SQLite", Some("Change the flag"));
+    let first = decision(DecisionBasis::Person, "Postgres", None);
+    let second = decision(DecisionBasis::Person, "Files", None);
+
+    [
+        (first.clone(), Vec::new(), [].as_slice()),
+        (second, vec![first], [2].as_slice()),
+    ]
+    .map(|(answer, earlier, outdated)| {
+        let change = DecisionChange {
+            answer,
+            decided: agents.clone(),
+            earlier,
+        };
+
+        decision_change::brief(1, &change, outdated)
+    })
+    .join("\n")
 }
 
 /// Returns every instruction the server builds, as the inventory lists them.
@@ -183,6 +229,10 @@ fn runtime_instructions() -> Vec<Discovered> {
             sha256: inventory::digest(closing_check::brief(1).as_bytes()),
             source: CLOSING_CHECK.to_owned(),
         },
+        Discovered {
+            sha256: inventory::digest(change_briefs().as_bytes()),
+            source: CHANGED_DECISION.to_owned(),
+        },
     ];
     found.extend(tool::tools(DEFAULT_PLANNER_MODEL).iter().map(|tool| {
         instruction(
@@ -208,7 +258,7 @@ fn problems(inventory: &Inventory, found: &[Discovered]) -> Vec<String> {
             .entries
             .iter()
             .filter(|entry| {
-                entry.source == CLOSING_CHECK
+                [CLOSING_CHECK, CHANGED_DECISION].contains(&entry.source.as_str())
                     || entry.source.starts_with(CRATE) && entry.source.contains(".rs")
             })
             .cloned()
@@ -248,7 +298,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
     let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
 
     // Assert
-    assert_eq!(sources.len(), 8 + tool::tools(DEFAULT_PLANNER_MODEL).len());
+    assert_eq!(sources.len(), 9 + tool::tools(DEFAULT_PLANNER_MODEL).len());
     for source in [
         "crates/ag-sync/src/mcp/server.rs#instructions",
         "crates/ag-sync/src/mcp/render.rs#reach",
@@ -258,6 +308,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
         "crates/ag-sync/src/mcp/prompt.rs#run_worker",
         "crates/ag-sync/src/mcp/prompt.rs#work_tasks",
         CLOSING_CHECK,
+        CHANGED_DECISION,
         "crates/ag-sync/src/mcp/tool.rs#claim_task",
     ] {
         assert!(sources.contains(&source), "{source}");

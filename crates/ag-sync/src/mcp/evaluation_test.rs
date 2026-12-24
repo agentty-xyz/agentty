@@ -19,6 +19,12 @@ pub(crate) mod agent_decision_script;
 mod bridge;
 #[path = "evaluation_test/case_test.rs"]
 pub(crate) mod case;
+#[path = "evaluation_test/change_decision_case_test.rs"]
+pub(crate) mod change_decision_case;
+#[path = "evaluation_test/change_decision_scene_test.rs"]
+mod change_decision_scene;
+#[path = "evaluation_test/change_decision_script_test.rs"]
+pub(crate) mod change_decision_script;
 #[path = "evaluation_test/client_test.rs"]
 pub(crate) mod client;
 #[path = "evaluation_test/closing_case_test.rs"]

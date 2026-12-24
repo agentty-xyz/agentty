@@ -675,6 +675,7 @@ async fn a_task_a_review_filed_answers_the_lens_and_severity_of_its_finding() ->
                     }],
                     ..Report::default()
                 }),
+                false,
             ),
         )
         .await

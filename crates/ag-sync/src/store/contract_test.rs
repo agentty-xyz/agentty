@@ -10,6 +10,8 @@ pub(crate) mod agent_decision_test;
 pub(crate) mod block_test;
 #[path = "contract_test/call_test.rs"]
 pub(crate) mod call_test;
+#[path = "contract_test/change_decision_test.rs"]
+pub(crate) mod change_decision_test;
 #[path = "contract_test/checkpoint_test.rs"]
 pub(crate) mod checkpoint_test;
 #[path = "contract_test/claim_release_test.rs"]
@@ -449,6 +451,14 @@ macro_rules! scenarios {
             recorded_decision_test::recorded_decisions_do_not_exist_for_an_account_that_is_no_member,
             agent_decision_test::only_a_question_that_needs_a_person_waits_where_agents_decide,
             agent_decision_test::recent_decisions_are_the_live_ones_of_agents_by_the_tasks_creator,
+            change_decision_test::each_answer_of_a_person_is_a_decision_that_ends_the_one_before,
+            change_decision_test::an_open_task_finishes_only_once_its_work_follows_the_change,
+            change_decision_test::a_merge_leaves_a_task_open_whose_decision_a_person_changed,
+            change_decision_test::a_change_on_a_done_task_files_one_follow_up_and_reopens_its_milestone,
+            change_decision_test::a_second_change_on_a_done_task_files_the_work_of_the_latest_answer,
+            change_decision_test::a_follow_up_names_no_earlier_one_that_was_never_filed_or_is_closed,
+            change_decision_test::a_change_on_a_canceled_task_is_only_recorded,
+            change_decision_test::a_change_that_names_no_standing_decision_of_the_task_changes_nothing,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,
@@ -488,6 +498,7 @@ macro_rules! joinable_scenarios {
     ($adapter:ident) => {
         $adapter! {
             claim_worker_test::worker_claims_are_the_accounts_own_in_its_projects_quiet_ones_included,
+            change_decision_test::only_the_owner_and_the_creator_change_what_an_agent_decided,
             member_test::a_member_finds_a_joined_project_by_its_key_and_no_other,
             member_test::no_account_creates_a_project_under_a_taken_key,
             member_test::an_owner_without_its_row_creates_its_project_again_nowhere,

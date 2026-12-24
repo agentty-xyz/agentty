@@ -8,19 +8,19 @@ use std::time::Duration;
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{outdated, sort};
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{
     AgentDecision, DecisionRecord, Kept, RuleDraft, stays_settled,
 };
 use ag_sync_types::dependency::{Edge, Status as RuleStatus};
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::OnboardingFunnel;
-use ag_sync_types::human_input;
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::Idea;
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
-    DoneWork, EventKind, HumanInputRecorded, MilestoneStatus, RoadmapScope, SpikeOutcome,
-    StandingDecision, TaskKind, TaskState,
+    DoneWork, EventKind, MilestoneStatus, RoadmapScope, SpikeOutcome, StandingDecision, TaskKind,
+    TaskState,
 };
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
@@ -79,10 +79,10 @@ use crate::store::postgres::notice::count_undelivered;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{decided, invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
-    FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
-    Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started,
-    Status, StatusLimits, StatusRead, Store, TakenIdea, TaskView,
+    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, Edited,
+    Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone,
+    NewTask, Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed,
+    Started, Status, StatusLimits, StatusRead, Store, TakenIdea, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -1203,39 +1203,17 @@ impl Store for PostgresStore {
         &self,
         project: &ProjectAccess,
         number: u64,
-        text: &str,
+        answer: &PersonAnswer,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<AnswerRecorded, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
-        task::check_takes_input(&ledger.entry(number).await?.task)?;
-        let text = human_input::answer(text).map_err(Refusal::Invalid)?;
-        let seq = ledger
-            .append(
-                Subject::task(number),
-                EventKind::HumanInputRecorded,
-                actor,
-                None,
-                Some(text.clone()),
-                at_ms,
-            )
+        let recorded = ledger
+            .record_answer((project.member, number), answer, actor, at_ms)
             .await?;
-        ledger.end_settling(number, seq).await?;
-        ledger
-            .set_recorded_input(
-                number,
-                &HumanInputRecorded {
-                    at_ms,
-                    by: actor.github_login.clone(),
-                    text,
-                    topic: None,
-                },
-            )
-            .await?;
-        let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(entry)
+        Ok(recorded)
     }
 
     async fn set_task_repository(
@@ -2521,19 +2499,7 @@ impl Store for PostgresStore {
     ) -> Result<Milestone, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         milestone::check_closed(&ledger.milestone(number).await?)?;
-        ledger
-            .store_milestone_status(number, MilestoneStatus::Open, None, false)
-            .await?;
-        ledger
-            .append(
-                Subject::milestone(number),
-                EventKind::MilestoneReopened,
-                actor,
-                None,
-                None,
-                at_ms,
-            )
-            .await?;
+        ledger.reopen(number, (actor, None), None, at_ms).await?;
         let reopened = ledger.milestone(number).await?;
         ledger.commit().await?;
 
@@ -2652,6 +2618,7 @@ impl Store for PostgresStore {
             checkpoint::rewire(number, &checkpoint::open_numbers(&produced), &graph.edges)?
         };
         task.check_gate(&project.project.key, When::AtLanding)?;
+        ledger.check_followed(number, &finish).await?;
         if let (Some(report), Some(plan)) = (review, planned) {
             let earlier = ledger.lens_open_tasks(plan.lens).await?;
             let mut proposed = Vec::with_capacity(plan.proposals.len());
@@ -2757,7 +2724,12 @@ impl Store for PostgresStore {
             return Ok(Applied::Unchanged);
         }
         let links = ledger.links(number).await?;
-        let outcome = pull_request.decide(&task, &links, &ledger.notes(number).await?);
+        let outcome = pull_request.decide(
+            &task,
+            &links,
+            &ledger.notes(number).await?,
+            &ledger.decisions_about(number).await?,
+        );
         let owner = project.project.owner;
         let actor = ledger.holder_or_owner(hold, owner).await?;
         let (applied, kind, body) = match outcome {

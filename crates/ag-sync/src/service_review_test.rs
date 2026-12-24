@@ -177,7 +177,7 @@ async fn a_review_is_finished_with_its_record_and_the_context_reads_how_each_len
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, None),
+            (None, None, false),
         )
         .await;
     let finished = service
@@ -187,7 +187,7 @@ async fn a_review_is_finished_with_its_record_and_the_context_reads_how_each_len
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, Some(report)),
+            (None, Some(report), false),
         )
         .await?;
     let context = service.context(project, "octocat").await?;
@@ -269,7 +269,7 @@ async fn a_lens_that_is_off_and_never_reviewed_is_not_listed_and_a_reviewed_one_
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, Some(Report::default())),
+            (None, Some(Report::default()), false),
         )
         .await?;
 
@@ -302,6 +302,7 @@ async fn a_claimed_review_is_finished_over_the_internal_api_with_its_report() ->
         review,
         result_url: None,
         summary: "Reviewed".to_owned(),
+        work_follows_change: false,
     };
 
     // Act
@@ -371,7 +372,7 @@ async fn a_task_that_follows_up_a_review_lists_what_earlier_reviews_filed_and_a_
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, Some(filed_report(&[2, 3], Severity::High))),
+            (None, Some(filed_report(&[2, 3], Severity::High)), false),
         )
         .await?;
     harness
@@ -466,7 +467,7 @@ async fn a_review_asked_for_early_names_the_earlier_findings_still_open_like_a_s
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, Some(filed_report(&[2], Severity::High))),
+            (None, Some(filed_report(&[2], Severity::High)), false),
         )
         .await?;
 
@@ -600,7 +601,7 @@ async fn search_marks_the_tasks_a_review_filed_with_its_lens_and_severity() -> T
             1,
             &claim,
             ("Reviewed", None, false, None),
-            (None, Some(filed_report(&[2], Severity::Medium))),
+            (None, Some(filed_report(&[2], Severity::Medium)), false),
         )
         .await?;
     let after = service

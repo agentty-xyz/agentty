@@ -59,6 +59,17 @@ pub struct RecentDecisions {
 }
 
 impl DecisionQuery {
+    /// Returns the query for every decision about task `number`, the ended
+    /// ones too.
+    pub fn about(number: u64) -> Self {
+        Self {
+            basis: None,
+            limit: usize::MAX,
+            live: false,
+            task: Some(number),
+        }
+    }
+
     /// Returns whether the query answers `record`, its limit aside.
     pub fn matches(&self, record: &DecisionRecord) -> bool {
         self.basis.is_none_or(|basis| basis == record.basis)

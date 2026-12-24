@@ -282,7 +282,10 @@ decisions of their task in full: the one that settles its forecast, and the late
 5<!--=TASK_DECISIONS--> others. `claim_task` shows the forecast too, so the session sees
 a question that is still open, and lists the
 [earlier decisions](@/docs/sync/search.md#sync-search-decisions) of the project on
-similar questions. `record_decision` lists them for the question it recorded.
+similar questions. `record_decision` lists them for the question it recorded. A decision
+that a person [changed](@/docs/sync/human-input.md#sync-human-input-change) follows
+their answer, as the choice it replaced, and `finish_task` then needs
+`work_follows_change=true`.
 
 <a id="sync-mcp-waits"></a>
 
@@ -482,7 +485,7 @@ end, and to say in the summary what it did not read; a review's box is not raise
 | `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                                    |
 | `set_task_milestone`     | Moves a task to another open milestone.                                                                                                               |
 | `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                                     |
-| `record_input`           | Records the user's answer to a task's forecast.                                                                                                       |
+| `record_input`           | Records the user's answer to a forecast, or their [change](@/docs/sync/human-input.md#sync-human-input-change) of an agent's decision.                |
 
 ### Milestones, Repositories, and Ideas
 

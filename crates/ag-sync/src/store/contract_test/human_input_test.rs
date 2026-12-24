@@ -4,6 +4,7 @@
 //! forecast.
 
 use ag_sync_types::block::{Request as BlockRequest, WaitInput};
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use ag_sync_types::model::{
@@ -75,9 +76,22 @@ pub(crate) async fn record(
     text: &str,
     offset_ms: u64,
 ) -> Result<TaskEntry, SyncError> {
+    let answer = PersonAnswer {
+        decision: None,
+        session: None,
+        text: text.to_owned(),
+    };
+
     store
-        .record_human_input(&key()?, number, text, &octocat(), TEST_NOW_MS + offset_ms)
+        .record_human_input(
+            &key()?,
+            number,
+            &answer,
+            &octocat(),
+            TEST_NOW_MS + offset_ms,
+        )
         .await
+        .map(|recorded| recorded.task)
 }
 
 /// Returns the kind, body, and actor of the events that name task `number`,

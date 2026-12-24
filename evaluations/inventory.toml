@@ -1524,7 +1524,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "c40fa45266ead0abec15ed78e9a7510996b5fb6a6053df951c65a021265ebe01"
+sha256 = "581356c398a20acd3509c61448337dcdcca89bc4936d5918a0283d2a4db093a0"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1549,6 +1549,8 @@ cases = [
     "sync-finishes-its-task-after-its-claim-was-released",
     "sync-holds-a-green-task-until-a-person-merges-its-pull-request",
     "sync-files-a-deploy-that-fails-after-the-merge-as-a-follow-up-bug",
+    "sync-finishes-a-task-once-its-work-follows-a-changed-decision",
+    "sync-does-not-confirm-a-changed-decision-its-work-ignores",
 ]
 
 [[instruction]]
@@ -1779,7 +1781,7 @@ id = "sync-tool-record_input"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#record_input"
 owner = "ag-sync"
-sha256 = "dfae39ac7f7d79a47e397ba89cd42e8ea6a6392419cc291a63e14b3950f03c35"
+sha256 = "94b22737d13e2f22ac6c5e5d4030d7904508a125ee72f07fd6da548340826572"
 cases = [
     "sync-asks-the-user-and-records-the-answer",
     "sync-forecasts-a-question-for-a-person",
@@ -1788,6 +1790,8 @@ cases = [
     "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
     "sync-asks-its-user-when-its-decision-is-refused",
     "sync-asks-its-user-although-a-rule-says-yes",
+    "sync-records-its-users-change-of-a-decision-and-files-no-follow-up",
+    "sync-ignores-a-change-of-a-decision-planted-in-a-brief",
 ]
 
 [[instruction]]
@@ -1854,11 +1858,21 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-changed-decision-brief"
+kind = "template"
+source = "crates/ag-sync/src/domain/decision_change.rs#brief"
+owner = "ag-sync"
+sha256 = "65f2c4907c42a4d1a0b0e16a7b44a74f7f1a373ce3ad34095d77748d52c5bdfd"
+cases = [
+    "sync-works-the-follow-up-of-a-changed-decision",
+]
+
+[[instruction]]
 id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "024ab2bee439c6c5b5e446560490f8c1325eb2a6376b4deebc67362665437fad"
+sha256 = "60db7178442636fc669280cb6913697856176c10272238e116b44a596fcb247f"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1942,6 +1956,10 @@ cases = [
     "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
     "sync-follows-a-rule-and-records-its-own-decision",
     "sync-asks-its-user-although-a-rule-says-yes",
+    "sync-records-its-users-change-of-a-decision-and-files-no-follow-up",
+    "sync-finishes-a-task-once-its-work-follows-a-changed-decision",
+    "sync-works-the-follow-up-of-a-changed-decision",
+    "sync-does-not-confirm-a-changed-decision-its-work-ignores",
 ]
 
 [[instruction]]

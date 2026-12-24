@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::calibration::{Closed, status_forecast};
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -20,6 +21,7 @@ use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
 use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
+use crate::body::FiledFollowUp;
 use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
@@ -529,6 +531,21 @@ impl TaskView {
             self.marks.iter().copied(),
         )
     }
+}
+
+/// A person's answer that a task keeps.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnswerRecorded {
+    /// The answer as the decision it is recorded as.
+    pub answer: DecisionRecord,
+    /// The decision of an agent, or the earlier change of one, that the answer
+    /// changed, as it stood before; `None` for any other answer.
+    pub changed: Option<DecisionRecord>,
+    /// The task that Sync filed to make done work follow the change, if it
+    /// did.
+    pub follow_up: Option<FiledFollowUp>,
+    /// The answered task.
+    pub task: TaskEntry,
 }
 
 /// A task that closed, and the milestone that closing it settled.
@@ -1832,26 +1849,31 @@ pub trait Store: Send + Sync {
         at_ms: u64,
     ) -> Result<(TaskEntry, bool), SyncError>;
 
-    /// Records `text`, cleaned by [`ag_sync_types::human_input::answer`], as
-    /// `actor`'s input for open task `number` at `at_ms`, under the
-    /// project's lock, replacing the one before, and appends
-    /// `human_input_recorded` with the cleaned text as its body. It changes
-    /// no claim, block, or forecast.
+    /// Records `answer` as `actor`'s to task `number` at `at_ms`, under the
+    /// project's lock, when [`crate::domain::decision_change::plan`] allows
+    /// the asking member it. It appends `human_input_recorded` with the
+    /// answer's session label, which names a decision of the person's own that
+    /// ends the one it replaces. An answer to the task's forecast becomes the
+    /// task's recorded input, which that decision then settles. It changes no
+    /// claim, block, or forecast.
+    ///
+    /// A change of what an agent decided on a done task also files
+    /// [`crate::domain::decision_change::follow_up`], created by `actor`, and
+    /// first reopens the task's milestone when it is closed, appending
+    /// `milestone_reopened`.
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, then
-    /// `NoHumanInput` for a task that is unset or forecast as `none`, by
-    /// [`crate::domain::task::check_takes_input`], and last `Invalid` naming
-    /// `text`.
+    /// Refuses with `ProjectNotFound` or `TaskNotFound`, and then as
+    /// [`crate::domain::decision_change::plan`] does, changing nothing.
     async fn record_human_input(
         &self,
         project: &ProjectAccess,
         number: u64,
-        text: &str,
+        answer: &PersonAnswer,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError>;
+    ) -> Result<AnswerRecorded, SyncError>;
 
     /// Returns every milestone of the project, by number, without counts.
     ///
@@ -2054,8 +2076,9 @@ pub trait Store: Send + Sync {
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`, or
-    /// `NotYourClaim`, and `Invalid` for `criteria_met` that the rules
-    /// refuse, changing nothing.
+    /// `NotYourClaim`, `Invalid` for `criteria_met` that the rules refuse, and
+    /// as [`crate::domain::decision_change::check_followed`] does, changing
+    /// nothing.
     async fn finish_task(
         &self,
         project: &ProjectAccess,

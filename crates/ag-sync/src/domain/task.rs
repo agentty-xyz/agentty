@@ -521,6 +521,9 @@ pub struct Finish {
     pub result_url: Option<String>,
     /// What the work did, or for a spike, what it found.
     pub summary: String,
+    /// Whether the finishing session says that the work follows what a person
+    /// changed of an agent's decisions on the task.
+    pub work_follows_change: bool,
 }
 
 impl Finish {
@@ -542,6 +545,7 @@ impl Finish {
                 .map(Self::result_url)
                 .transpose()?,
             summary: text::text("summary", summary, 1, SUMMARY_MAX_CHARS)?,
+            work_follows_change: false,
         })
     }
 
@@ -674,6 +678,7 @@ impl Cancellation {
             review: None,
             result_url: None,
             summary: self.reason.clone(),
+            work_follows_change: false,
         }
     }
 }

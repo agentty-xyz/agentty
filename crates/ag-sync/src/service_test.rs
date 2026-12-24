@@ -3247,6 +3247,7 @@ async fn holders_report_activity_finish_and_release_with_their_claim() -> TestRe
         claim_id: claim_id.to_owned(),
         result_url: Some("https://github.com/acme/app/pull/1".to_owned()),
         summary: "Fixed it".to_owned(),
+        work_follows_change: false,
     };
     let release = |claim_id: &str| ReleaseClaim {
         actor: actor(),
@@ -3343,6 +3344,7 @@ async fn the_holders_use_cases_need_an_actor_and_a_project() -> TestResult {
         claim_id: held.claim_id.clone(),
         result_url: None,
         summary: "Fixed it".to_owned(),
+        work_follows_change: false,
     };
     let release = ReleaseClaim {
         actor: anonymous,

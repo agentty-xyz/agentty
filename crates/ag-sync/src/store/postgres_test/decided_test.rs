@@ -13,6 +13,9 @@ use super::database_test::{CHECK_VIOLATION, database_test, sqlstate};
 use crate::domain::refusal::SyncError;
 use crate::service::test_support::OWNER;
 use crate::store::Store;
+use crate::store::contract::change_decision_test::{
+    a_change_that_cannot_file_its_follow_up_is_not_kept, done_with_a_decision,
+};
 use crate::store::contract::recorded_decision_test::{
     EVERY, a_copied_answer_ends_when_a_person_answers_again,
     a_copied_answer_ends_when_its_question_changes, settled_task,
@@ -286,6 +289,25 @@ async fn the_database_settles_no_question_that_needs_a_person_by_an_agent(option
     }
     assert_eq!(unknown.as_deref(), Some(FOREIGN_KEY_VIOLATION));
     assert_eq!(persons, None, "a person's decision settles any question");
+
+    Ok(())
+}
+}
+
+database_test! {
+async fn a_change_whose_follow_up_the_database_refuses_is_not_kept(options) -> TestResult {
+    // Arrange
+    let store = PostgresStore::connect_with(options.clone()).await?;
+    let decided = done_with_a_decision(&store).await?;
+    let mut connection = PgConnection::connect_with(&options).await?;
+    sqlx::raw_sql("ALTER TABLE tasks ADD CONSTRAINT no_more_tasks CHECK (number < 2)")
+        .execute(&mut connection)
+        .await?;
+    connection.close().await?;
+
+    // Act and assert
+    a_change_that_cannot_file_its_follow_up_is_not_kept(&store, decided).await?;
+    store.close().await;
 
     Ok(())
 }

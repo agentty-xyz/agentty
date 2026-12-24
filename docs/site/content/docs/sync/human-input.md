@@ -142,8 +142,8 @@ asked about and settles nothing. That works with `agents_decide` off too.
 A decision is the agent's choice and never a person's answer. `get_task` and
 `claim_task` show it in a block of its own, which names the session and the account and
 gives the choice, the reason, and how to undo it. It applies to its task only and is
-information, not permission. A person can still answer the question with `record_input`,
-which ends the decision. Later tasks may see it among the
+information, not permission. The project's owner or the task's creator can
+[change it](#sync-human-input-change) at any time. Later tasks may see it among the
 [earlier decisions](@/docs/sync/search.md#sync-search-decisions) on similar questions.
 
 While `agents_decide` is on, only the questions that need a person wait on one: in
@@ -151,6 +151,55 @@ While `agents_decide` is on, only the questions that need a person wait on one: 
 project's list. When it is off, every unanswered question does, except one that an agent
 settled before. Changing the question, kind, or topic of a settled forecast
 [opens it again](@/docs/sync/model.md#sync-model-decisions).
+
+## Changing What an Agent Decided
+
+<a id="sync-human-input-change"></a>
+
+The project's owner or the task's creator can change what an agent decided, at any time
+and in any state of the task, and the work follows the change. The person tells a
+session, which calls `record_input` with their words as `text`, the `seq` of the
+decision as `decision`, and its own label as `session`. `get_task` shows the `seq` of
+each decision.
+
+- With `decision`, the call also works on a closed task and on one without a forecast.
+  Without it, an answer to a forecast that an agent settled is the same change.
+- `decision` names a decision that still stands: an agent's, or a person's earlier
+  change of one. One that was replaced already is refused with the `seq` of the decision
+  that stands, so a repeated call changes nothing twice.
+- An answer stops standing when the task's forecast is edited afterwards, since the
+  question changed. On an open task a plain answer then takes its place; on a closed
+  one, file a follow-up.
+- Any other member is refused, and so is a `text` that repeats the choice, with or
+  without `decision`.
+
+The answer becomes a `person` decision, ends the one it replaces, and, when that one
+settled the forecast, becomes the task's recorded answer, all in one step. `get_task`
+and `claim_task` show it first, as recorded by the session as the words of the account,
+then the agent's choice, its reason, and how to undo it, and after a second change the
+earlier answer too. Sync knows which account and session recorded the words, not who
+said them, and says so when a session gave no label. It never shows a decision that
+nobody changed as approved.
+
+What the change does depends on the task:
+
+| Task     | Effect                                                                                                                                                                                                                                              |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open     | `finish_task` is refused, and prints the new answer, until the call says with `work_follows_change=true` that the work follows it. A [merge](@/docs/sync/model.md#sync-model-pull-requests) does not finish the task by itself and leaves its note. |
+| Done     | Sync files one task that [follows it up](@/docs/sync/model.md#sync-model-tasks), in the same milestone, which it reopens when closed. Its brief holds the old choice, the new answer with its author, and how the agent said to undo the choice.    |
+| Canceled | The change is only recorded.                                                                                                                                                                                                                        |
+
+The task Sync files is ordinary work, not a bug, so it never comes under
+["Fix first"](@/docs/sync/model.md#sync-model-repairs). A second change of a done task
+files another one, whose brief names the earlier one as out of date while that is open.
+Editing the forecast after a change does not lift the confirmation that `finish_task`
+asks for. The confirmation covers every answer recorded until then, so the reply of
+`finish_task` lists them.
+
+An agent inside an Agentty session cannot confirm a change on the task its session
+holds: Agentty finishes that task itself, without `work_follows_change`, and Sync
+refuses it. Delete the session, which releases the task, and finish it from a session
+that calls Sync directly.
 
 ## A Person's Step After Landing
 
@@ -203,8 +252,11 @@ A session asks its own user each question that
 client's question tool, while the user is present. When the client has no question tool,
 it asks in its reply. It then calls `record_input` with the user's words, 1 to
 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of Markdown. It never answers for the
-user, and a new answer replaces the one before. A person's answer stays on the task and
-lifts the gate of a `required` forecast, whatever the forecast became afterwards. A
+user, and a new answer replaces the one before. With `session`, the label of the
+session, readers see which session recorded the words; without it, they see that the
+session gave no label. A person's answer stays on the task and is kept as a
+[decision](@/docs/sync/model.md#sync-model-decisions). It lifts the gate of a `required`
+forecast, whatever the forecast became afterwards. A
 [standing decision](#sync-human-input-decisions)'s answer holds only while the forecast
 names the decision's topic.
 
@@ -222,8 +274,9 @@ that works in another project than its address's default reads that project's co
 with `project=<key>` and leaves the default project's questions for a session that works
 there. `claim_task` and `get_task` show the recorded answer, and a session follows it.
 
-The server has no web pages, so `record_input` is the one way to answer. It is refused
-for a closed task and for a task whose forecast is `none` or unset.
+The server has no web pages, so `record_input` is the one way to answer. Unless it
+[changes a decision](#sync-human-input-change), it is refused for a closed task and for
+a task whose forecast is `none` or unset.
 
 ## Standing Decisions
 
