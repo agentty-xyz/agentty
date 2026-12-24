@@ -178,6 +178,10 @@ pub const STARTED_MILESTONES_SHOWN: usize = 3;
 /// Most tasks a finish names as ready to take now; the rest are counted.
 pub const READY_NOW_TASKS: usize = 10;
 
+/// Most repairs, open bugs that follow up work that landed, that come before
+/// all other ready work at once, those a session works on counted.
+pub const REPAIRS_FIRST_MAX: usize = 3;
+
 /// Most task numbers a creation's `not_duplicates` names.
 pub const NOT_DUPLICATES_MAX: usize = 50;
 

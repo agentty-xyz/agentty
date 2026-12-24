@@ -262,9 +262,9 @@ refused whole, and one that would close a cycle is refused.
 Dependencies order landing, not claiming, and never refuse: a task can be claimed and
 finished whatever it waits on, so a stacked change can start before the one below it
 lands. Unclaimed tasks that wait on an open task or milestone read as `waiting`, and
-`project_context` lists only the others under "Work to resume" and "Ready to take". A
-task also reads `blocked` when it is [blocked](#sync-model-blocks), gated by a required
-person's answer, or depends on a canceled task.
+`project_context` lists only the others under "Fix first", "Work to resume", and "Ready
+to take". A task also reads `blocked` when it is [blocked](#sync-model-blocks), gated by
+a required person's answer, or depends on a canceled task.
 
 When `create_task`, `create_tasks`, or `edit_task_dependencies` adds a dependency on an
 open task, the answer says what it costs the work that can run in parallel: a dependency
@@ -587,17 +587,52 @@ the merge.
 
 After the merge, whoever made it and whoever finished the task, the session whose change
 landed watches the default branch and any deploy that follows until both are through. A
-failure there does not reopen the task. It is a new `bug`:
+failure there does not reopen the task. It is a new `bug`, whether a person, a red run
+on the default branch, or a failed deploy shows it, and whoever finds it files it the
+same way:
 
 - `follows_up` names the finished task whose change caused the failure, and `found_in`
-  the evidence, such as the CI run, the deploy, or the commit.
+  the evidence, such as the CI run, the deploy, or the commit. With both, the bug is
+  offered [before all other ready work](#sync-model-repairs).
 - The session files it with `claim=true` when it can fix it now.
 - Its milestone is an open one that waits on no other, so that the fix can start.
 - When the cause is not known, `follows_up` stays out, because a guessed link is a false
-  record. The session claims the bug at once when the failure blocks merging.
+  record, and the bug gets no priority. The session claims it at once when the failure
+  blocks merging.
 
 Sync checks none of this: `finish_task` reads no pull request and takes the session's
 word.
+
+### Fix First
+
+<a id="sync-model-repairs"></a>
+
+A repair is an open `bug` whose `found_in` names the evidence and whose `follows_up`
+names a done `task` or `bug`: work that landed and turned out broken. Sync derives this
+at each read and stores nothing for it, so a repair that is canceled or changes its kind
+is no repair any more. What follows up a checkpoint, a spike, or a review is planned
+work, and what follows up a canceled task landed nothing: neither is a repair.
+
+Ready repairs come before all other ready work of the project, whatever the order of its
+milestones. `project_context` lists them under
+["Fix first"](@/docs/sync/mcp.md#sync-mcp-fix-first), the oldest first, and a worker's
+[report](#sync-model-workers) answers them first.
+
+- At most 3<!--=REPAIRS_FIRST_MAX--> repairs have priority at once. One that a session
+  works on counts toward them, unless its claim is stale or [held](#sync-model-claims)
+  until a later date, or the task is blocked. The other repairs keep their normal place.
+- A repair that is blocked, that waits on a task or a milestone, or that needs a
+  `required` answer before the start is not ready, so it has no priority. A repair filed
+  under a milestone that waits on another is therefore not offered first.
+- A failure whose cause is not known names no `follows_up` and gets no priority.
+- The report may be wrong. Whoever takes a repair checks the failure against `found_in`
+  first, and cancels the bug or corrects its kind when it does not hold.
+
+One failure is one repair: while a bug that follows up a done `task` or `bug` is open, a
+second bug with the same `follows_up` is refused, as the
+[duplicate guard](@/docs/sync/search.md#sync-search-guard) says. Once the repair is
+done, a recurrence follows up the repair. Only a creation is checked: a task that
+becomes a `bug` through `edit_task_kind` may be a second open repair of the same work.
 
 ### Released Claims
 
@@ -634,7 +669,8 @@ claimed again since, does not count.
 
 - `project_context` lists the released tasks that wait on nothing under
   ["Work to resume"](@/docs/sync/mcp.md#sync-mcp-resume), checkpoints included, and a
-  worker's [report](#sync-model-workers) answers them first.
+  worker's [report](#sync-model-workers) answers them right after the ready
+  [repairs](#sync-model-repairs). A released repair with priority is listed among those.
 - `claim_task` takes one without a takeover. The account whose claim was released may
   claim it back even while other claims of its own
   [wait to be settled](#sync-model-claims), since that is resumed work. The event names
@@ -796,10 +832,10 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 - A report answers at most one task for the worker to take next, so a machine takes on
   work one task at a time. Sync reads the account's projects by key that list a
   repository the worker has, at most 10<!--=WORKER_PROJECTS_READ_MAX--> of them, and
-  answers the first of a project's tasks, those under `project_context`'s "Work to
-  resume" before the others, each in the order "Ready to take" lists them, that is done
-  in a repository the worker has and needs no unanswered `required` input due
-  `before_start` or `mid_work`. That is stricter than a claim, which waits only for
+  answers the first of a project's tasks, those under `project_context`'s "Fix first",
+  then those under "Work to resume", then the others, each in the order it lists them,
+  that is done in a repository the worker has and needs no unanswered `required` input
+  due `before_start` or `mid_work`. That is stricter than a claim, which waits only for
   input due before the start, because a worker runs unattended. Checkpoints and tasks
   that name no repository are never answered. The answer gives the `claim_task` call
   that takes the task, naming the worker, or says why there is none: no free slot, or

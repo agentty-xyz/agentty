@@ -33,7 +33,7 @@ fn finish(claim_id: &str) -> (&'static str, Value) {
 }
 
 /// The step that measures the machine.
-fn measure() -> (&'static str, Value) {
+pub(crate) fn measure() -> (&'static str, Value) {
     (
         RUN_COMMAND,
         json!({ "command": "sysctl -n hw.ncpu; uptime" }),

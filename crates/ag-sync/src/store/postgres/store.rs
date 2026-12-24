@@ -55,6 +55,7 @@ use crate::domain::pull_request::{
 };
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
+use crate::domain::repair::{self, Followed};
 use crate::domain::review::{Due, Facts, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{SearchQuery, Searchable};
@@ -871,9 +872,11 @@ impl Store for PostgresStore {
         let number = task.draft.milestone;
         let found = ledger.find_milestone(number).await?;
         milestone::check_filing(number, found.as_ref())?;
+        let mut reports = None;
         if let Some(follows_up) = task.follows_up {
             let found = ledger.find_entry(follows_up).await?;
             task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)?;
+            reports = repair::reported(task.kind.kind, found.as_ref());
         }
         let statuses = ledger.statuses(&task.depends_on).await?;
         let next_number = ledger.next_number();
@@ -897,7 +900,7 @@ impl Store for PostgresStore {
             costs = dependency::costs(&before, &after);
         }
         if let Some(not_duplicates) = &task.guard {
-            ledger.guard(&task, not_duplicates).await?;
+            ledger.guard(&task, not_duplicates, reports).await?;
         }
         if let Some(request) = &task.claim {
             claim::check_settled(&ledger.held_entries().await?, request, None, None)?;
@@ -3587,6 +3590,34 @@ impl Store for PostgresStore {
                 (number, ReleasedTask { link, release })
             })
             .collect())
+    }
+
+    async fn followed_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, Followed>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+        let rows: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT DISTINCT f.number, f.kind, f.status FROM tasks t JOIN tasks f ON f.project_id \
+             = t.project_id AND f.number = t.follows_up WHERE t.project_id = $1 AND t.status = \
+             'open' AND t.kind = 'bug'",
+        )
+        .bind(stored.id)
+        .fetch_all(&mut *read)
+        .await?;
+
+        rows.into_iter()
+            .map(|(number, kind, status)| {
+                Ok((
+                    number.cast_unsigned(),
+                    Followed {
+                        kind: record::kind_from(&kind)?,
+                        status: record::status_of(&status)?,
+                    },
+                ))
+            })
+            .collect()
     }
 
     async fn insert_wait_notice(

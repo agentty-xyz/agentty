@@ -16,7 +16,7 @@ use crate::service::test_support::STALE_AFTER_MS;
 use crate::store::Store;
 
 /// The repository of the suite's tasks.
-const WIDGETS: &str = "octo/widgets";
+pub(super) const WIDGETS: &str = "octo/widgets";
 
 /// What the row of a released task says of a claim `octocat` took at the
 /// suite's start.
@@ -29,7 +29,7 @@ const LOST: &str = "Sync released the claim on #1 by itself at 2026-11-27T14:00:
 impl Fixture {
     /// Files the task `title` in [`WIDGETS`] with `extra` arguments, without
     /// a claim.
-    async fn file(&self, title: &str, extra: &Value) -> TestResult {
+    pub(super) async fn file(&self, title: &str, extra: &Value) -> TestResult {
         let mut arguments = json!({
             "acceptance_criteria": ["It works"],
             "brief": "Goal",
@@ -48,7 +48,7 @@ impl Fixture {
     }
 
     /// Claims task `number` as `octocat` and returns its `claim_id`.
-    async fn hold(&self, number: u64) -> TestResult<String> {
+    pub(super) async fn hold(&self, number: u64) -> TestResult<String> {
         let claimed = self.ok("claim_task", json!({ "number": number })).await?;
 
         claim_id_of(&claimed)
@@ -56,7 +56,7 @@ impl Fixture {
 
     /// Lets the claims of the tasks `numbers`, taken now, stay quiet until
     /// Sync has warned of and released each.
-    async fn abandon(&self, numbers: &[u64]) -> TestResult {
+    pub(super) async fn abandon(&self, numbers: &[u64]) -> TestResult {
         for (passes_ms, step) in [
             (STALE_AFTER_MS + CLAIM_WARNING_MS, ReleaseStep::Warn),
             (CLAIM_WARNING_NOTICE_MS, ReleaseStep::Release),
@@ -92,7 +92,7 @@ impl Fixture {
 }
 
 /// Returns a fixture whose project lists [`WIDGETS`].
-async fn fixture() -> TestResult<Fixture> {
+pub(super) async fn fixture() -> TestResult<Fixture> {
     let fixture = Fixture::new().await?;
     fixture
         .ok("edit_project_repositories", json!({ "add": [WIDGETS] }))
@@ -312,7 +312,7 @@ fn the_tools_that_offer_released_work_say_how_to_take_it() {
         ),
         (
             "report_worker",
-            "in each the work to resume before the rest",
+            "in each the bugs to fix first, then the work to resume, then the rest",
         ),
     ];
 

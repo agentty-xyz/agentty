@@ -409,6 +409,7 @@ fn guarded<'call>(
         depends_on,
         kind: TaskKind::Task,
         milestone: 1,
+        reports: None,
     }
 }
 
@@ -428,6 +429,8 @@ const fn open(number: u64, title: &str, milestone: u64) -> OpenTask<'_> {
         number,
         title,
         milestone,
+        follows_up: None,
+        kind: TaskKind::Task,
     }
 }
 

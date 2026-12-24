@@ -169,35 +169,40 @@ const CREATE_TASK_DESCRIPTION: &str =
      other tasks, since the session that takes it plans what follows. A task more than 10 open \
      tasks deep must be a checkpoint. File a defect found in merged code, in CI, or by a user as \
      kind=bug with found_in; a finding on unmerged work is a note on that work's task. When the \
-     default branch or a deploy fails after a change landed, give the bug follows_up, the \
-     finished task whose change caused it, and found_in, the run, the deploy, or the commit that \
-     shows it, under an open milestone that waits on no other, so that the fix can start, and \
-     with claim=true if you can fix it now. When you do not know the cause, leave follows_up out, \
-     since a guessed link is a false record, and claim the bug at once if the failure blocks \
-     merging. File research that tests a hypothesis as kind=spike, never as a checkpoint, with a \
-     spike object: a one-line hypothesis, the signal that will show whether it holds, a \
-     time_box_hours, and out_of_scope. It takes no acceptance_criteria, and the cost of a live \
-     model it calls is forecast as a `spending` input, which a person always answers. Work a \
-     spike on a branch `spike/<slug>` that you push and link with edit_task_links under the label \
-     `spike branch`, never open a pull request for it, and stop at its time box. File what a \
-     review you hold finds with follows_up naming the review, under the open milestone whose goal \
-     it fits best, else the review's own: a defect as a bug, a question to test as a spike, the \
-     rest as tasks. Sync alone files a review: ask for one with request_review. A done or \
-     canceled task never reopens: file a follow-up with follows_up naming it, under an open \
-     milestone: reopen_milestone the task's first if Sync closed it. It is refused while open \
-     tasks look similar: read them, then claim one, or call again with their numbers in \
-     not_duplicates. With claim=true it is also refused while your account has old claims to \
-     settle, as claim_task says. A created task's answer may add `Possibly related`: at most 3 \
-     open tasks that no task dependency orders with it, each close in meaning or sharing uncommon \
-     title words. It never refuses a task: depend on, link, or follow up one that is the same \
-     work, depend on or reconcile one whose idea this task's needs or conflicts with, and leave \
-     one that only touches the same files parallel. The answer may also add `Prior findings`: at \
-     most 3 finished spikes of any milestone, each with its outcome and the first line of its \
-     findings, close in meaning or sharing uncommon title words; for a task that follows up a \
-     review, also the tasks earlier reviews filed, open, done, or canceled, each with its lens, \
-     severity, and state, and for a canceled one why. It refuses nothing: build on a confirmed \
-     finding, do not file again what a refuted spike found out, and when an open review finding \
-     is the same, cancel the task you filed and report that finding as still_open with its number.";
+     default branch or a deploy fails after a change landed, whether a person or a red run on the \
+     default branch shows it, give the bug follows_up, the finished task whose change caused it, \
+     and found_in, the run, the deploy, or the commit that shows it, under an open milestone that \
+     waits on no other, so that the fix can start, and with claim=true if you can fix it now. \
+     Sync offers such a bug before all other ready work, at most 3 at once, under `Fix first` in \
+     project_context. When you do not know the cause, leave follows_up out, since a guessed link \
+     is a false record; the bug then gets no priority, so claim it at once if the failure blocks \
+     merging. A second bug that follows up the same finished task is refused while the first is \
+     open: name the first in not_duplicates only for a separate defect. When a fixed failure \
+     comes back, follow up the bug that fixed it. File research that tests a hypothesis as \
+     kind=spike, never as a checkpoint, with a spike object: a one-line hypothesis, the signal \
+     that will show whether it holds, a time_box_hours, and out_of_scope. It takes no \
+     acceptance_criteria, and the cost of a live model it calls is forecast as a `spending` \
+     input, which a person always answers. Work a spike on a branch `spike/<slug>` that you push \
+     and link with edit_task_links under the label `spike branch`, never open a pull request for \
+     it, and stop at its time box. File what a review you hold finds with follows_up naming the \
+     review, under the open milestone whose goal it fits best, else the review's own: a defect as \
+     a bug, a question to test as a spike, the rest as tasks. Sync alone files a review: ask for \
+     one with request_review. A done or canceled task never reopens: file a follow-up with \
+     follows_up naming it, under an open milestone: reopen_milestone the task's first if Sync \
+     closed it. It is refused while open tasks look similar: read them, then claim one, or call \
+     again with their numbers in not_duplicates. With claim=true it is also refused while your \
+     account has old claims to settle, as claim_task says. A created task's answer may add \
+     `Possibly related`: at most 3 open tasks that no task dependency orders with it, each close \
+     in meaning or sharing uncommon title words. It never refuses a task: depend on, link, or \
+     follow up one that is the same work, depend on or reconcile one whose idea this task's needs \
+     or conflicts with, and leave one that only touches the same files parallel. The answer may \
+     also add `Prior findings`: at most 3 finished spikes of any milestone, each with its outcome \
+     and the first line of its findings, close in meaning or sharing uncommon title words; for a \
+     task that follows up a review, also the tasks earlier reviews filed, open, done, or \
+     canceled, each with its lens, severity, and state, and for a canceled one why. It refuses \
+     nothing: build on a confirmed finding, do not file again what a refuted spike found out, and \
+     when an open review finding is the same, cancel the task you filed and report that finding \
+     as still_open with its number.";
 
 /// What `finish_task` says: when a task of each kind is done, and what follows
 /// a merge.
@@ -1770,19 +1775,19 @@ fn report_worker_tool() -> Tool {
              its letter case, and an account keeps at most {WORKERS_MAX} workers; choose a \
              neutral name, not the hostname. A report never lists the tasks the machine runs. \
              With a free slot, a report answers at most one task: the first ready task, in your \
-             projects by key and in each the work to resume before the rest, done in a repository \
-             the machine has, that needs no person's answer before it starts or while it runs, \
-             with the claim_task call that takes it. Make that call and start one session on the \
-             task; if the claim is refused because another session took the task first, report \
-             again for another and never take it over with `takeover=true`, even when that \
-             session is your own account's. A report answers no task of a project where the \
-             worker's own claims have been stale for over {UNSETTLED_CLAIM_HOURS} hours; when \
-             nothing else is ready it names them and how to settle them: do that, then report \
-             again. Report when you start, again when a task starts or ends on the machine, and \
-             otherwise every {} minutes; retry once if a report times out. A worker that stays \
-             silent for {} minutes reads offline and takes no work. It works with any token that \
-             is not limited to one project, takes no project argument, and works on the address \
-             that names no project.",
+             projects by key and in each the bugs to fix first, then the work to resume, then the \
+             rest, done in a repository the machine has, that needs no person's answer before it \
+             starts or while it runs, with the claim_task call that takes it. Make that call and \
+             start one session on the task; if the claim is refused because another session took \
+             the task first, report again for another and never take it over with \
+             `takeover=true`, even when that session is your own account's. A report answers no \
+             task of a project where the worker's own claims have been stale for over \
+             {UNSETTLED_CLAIM_HOURS} hours; when nothing else is ready it names them and how to \
+             settle them: do that, then report again. Report when you start, again when a task \
+             starts or ends on the machine, and otherwise every {} minutes; retry once if a \
+             report times out. A worker that stays silent for {} minutes reads offline and takes \
+             no work. It works with any token that is not limited to one project, takes no \
+             project argument, and works on the address that names no project.",
             free_slot_rule(&format!(
                 "`disk_floor_gb`, {DISK_FLOOR_GB} GB unless you set it"
             )),
@@ -1803,7 +1808,9 @@ fn work_tools() -> Vec<Tool> {
              ten closed tasks, and the latest event seq. A forecast that names the topic of a \
              standing decision is answered by it. Call it before you change code. Its \"Yours to \
              resume\" lists your own account's stale claims: take each over with claim_task and \
-             takeover=true; another account's needs a `takeover` decision. Its \"Work to resume\" \
+             takeover=true; another account's needs a `takeover` decision. Its \"Fix first\" \
+             lists bugs that follow up finished work: claim them from the top before any other \
+             ready task, and check the failure against found_in first. Its \"Work to resume\" \
              lists started tasks whose abandoned claim Sync released: claim them, from the top \
              and without takeover, before other tasks, and find out first why the work stopped. \
              Its \"Ready to take\" lists the other tasks to claim, in milestone order: take the \
@@ -1880,9 +1887,12 @@ fn filing_tools() -> Vec<Tool> {
              most 64 KiB, about 15 tasks with full briefs: file a larger plan in its order across \
              calls, and name the tasks of earlier calls in depends_on. It is refused whole while \
              open tasks look similar to any task of it: read them, then claim or depend on one, \
-             or call again with each task's own not_duplicates. Each created task's answer may \
-             add `Possibly related`, as create_task does, which also compares the tasks of this \
-             call that neither waits on, and `Prior findings`, as create_task does.",
+             or call again with each task's own not_duplicates. Two bugs of one call that follow \
+             up the same finished task are refused too, and a bug that follows up the same \
+             finished task as an open bug passes only with not_duplicates, not with depends_on. \
+             Each created task's answer may add `Possibly related`, as create_task does, which \
+             also compares the tasks of this call that neither waits on, and `Prior findings`, as \
+             create_task does.",
             schema_for_type::<CreateTasksArguments>(),
         ),
     ]

@@ -66,6 +66,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, AppliedCounts, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{self, Related};
+use crate::domain::repair::{self, Repair};
 use crate::domain::review::{Requested, Requester, Standing};
 use crate::domain::roster::same_login;
 use crate::domain::search::{self, Scope, SearchQuery, Semantic};
@@ -249,6 +250,11 @@ pub struct Context {
     /// enabled review schedule, by position, at most
     /// [`CONTEXT_EMPTY_MILESTONES`].
     pub empty_milestones: Vec<EmptyMilestoneRow>,
+    /// The ready repairs that come before all other ready work, the oldest
+    /// first, at most [`REPAIRS_FIRST_MAX`](ag_sync_types::limit::REPAIRS_FIRST_MAX),
+    /// one whose claim Sync released included: the tasks ready to take and the
+    /// work to resume leave them out.
+    pub fix_first: Vec<Repair>,
     /// How the board reads, derived by Sync alone from the state this
     /// context holds.
     pub health: BoardHealth,
@@ -2972,8 +2978,9 @@ impl SyncService {
     /// no project and answers why. Otherwise it reads the account's projects
     /// by key that list a repository the worker has, at most
     /// [`WORKER_PROJECTS_READ_MAX`], and answers the first task of a
-    /// project's ready tasks, those whose abandoned claim Sync released before
-    /// the others, each in the order its context lists them, that the worker
+    /// project's ready tasks, the repairs that come first, then those whose
+    /// abandoned claim Sync released, then the others, each in the order its
+    /// context lists them, that the worker
     /// takes by [`worker_rule::takes`]. It skips a project where the
     /// worker has claims to settle first, by [`claim::unsettled`], and names
     /// those claims when no other project has a task.
@@ -3008,12 +3015,18 @@ impl SyncService {
                 });
                 continue;
             }
-            let ReadyTasks { mut tasks, .. } = self
+            let ReadyTasks {
+                fix_first,
+                mut tasks,
+                ..
+            } = self
                 .ready_tasks(&access, &overview, staleness, RoadmapLimits::ANSWER)
                 .await?;
             let releases = self.store.released_tasks(&access).await?;
-            if let Some(task) = take_released(&mut tasks, &releases)
+            if let Some(task) = fix_first
                 .into_iter()
+                .map(|repair| repair.task)
+                .chain(take_released(&mut tasks, &releases))
                 .chain(tasks)
                 .find(|task| worker_rule::takes(report, task))
             {
@@ -3220,9 +3233,9 @@ impl SyncService {
             mut ready_to_plan,
             mut waiting,
         } = open_groups(&overview, staleness, Some(login));
-        let mut past_horizon = past_horizon(&overview.open, staleness, &overview.unmet);
-        let more_past_horizon = cut_group(&mut past_horizon);
+        let (past_horizon, more_past_horizon) = past_horizon(&overview, staleness);
         let ReadyTasks {
+            fix_first,
             order,
             parallel,
             ranks,
@@ -3247,7 +3260,6 @@ impl SyncService {
         let [more_ready_to_plan, more_resume, more_unclaimed] =
             [&mut ready_to_plan, &mut resume, &mut unclaimed].map(cut_group);
         let (milestones, more_milestones) = context_milestones(&overview);
-        let queue_creators = queue_creators(&overview, &queue.rows);
         let (spikes, more_spikes, spike_findings) =
             self.spike_groups(project, &overview, staleness).await?;
         let (waits_on_own, waits_on_others) = self
@@ -3258,6 +3270,7 @@ impl SyncService {
             self.empty_milestones(project, login).await?;
 
         Ok(Context {
+            queue_creators: queue_creators(&overview, &queue.rows),
             board: Board {
                 closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
                 events: Vec::new(),
@@ -3272,6 +3285,7 @@ impl SyncService {
             blocked,
             decisions: self.store.decisions(project).await?,
             empty_milestones,
+            fix_first,
             health: health::of(&overview, staleness, &parallel, &schedules, undelivered),
             milestone_statuses: milestone_statuses(&overview),
             more_blocked,
@@ -3289,7 +3303,6 @@ impl SyncService {
             parallel,
             past_horizon,
             read_at_ms: staleness.now_ms,
-            queue_creators,
             queue_more_others: queue.left_out_others,
             queue_more_own: queue.left_out_own,
             ready_to_plan,
@@ -3478,8 +3491,9 @@ impl SyncService {
     /// `overview` at `staleness`, with the order they follow: the unclaimed
     /// tasks that are neither blocked nor waiting nor checkpoints, none cut,
     /// sorted by the [`MilestoneRank`] of their milestones, then by
-    /// [`ReadyOrder`], with how much of the open work can run at once. The
-    /// second read that derives both is skipped when no open task waits on
+    /// [`ReadyOrder`], apart from the repairs that come before them by
+    /// [`repair::take_first`], with how much of the open work can run at once.
+    /// The second read that derives both is skipped when no open task waits on
     /// another, and how much can run at once is not given when the project
     /// has more open tasks than `limits` lets a roadmap read.
     async fn ready_tasks(
@@ -3491,10 +3505,18 @@ impl SyncService {
     ) -> Result<ReadyTasks, SyncError> {
         let (order, parallel) = self.parallel_work(project, overview, limits).await?;
         let ranks = milestone_ranks(overview);
-        let mut tasks = open_groups(overview, staleness, None).ready;
+        let OpenGroups {
+            in_progress: held,
+            ready: mut tasks,
+            ..
+        } = open_groups(overview, staleness, None);
+        let followed = self.store.followed_tasks(project).await?;
+        let evidence = repair::evidence(&overview.open, &followed);
+        let fix_first = repair::take_first(&evidence, &held, &mut tasks);
         sort_ready(&mut tasks, &order, &ranks);
 
         Ok(ReadyTasks {
+            fix_first,
             order,
             parallel,
             ranks,
@@ -5209,16 +5231,13 @@ fn open_graph(open: &[TaskEntry], unmet: &BTreeMap<u64, Unmet>) -> OpenGraph {
     }
 }
 
-/// Returns the open tasks of `open` that are no checkpoint and are deeper
-/// than [`PLANNING_HORIZON`], by number, with what each waits on by
-/// `unmet`, which holds every open task the open tasks wait on.
-fn past_horizon(
-    open: &[TaskEntry],
-    staleness: Staleness,
-    unmet: &BTreeMap<u64, Unmet>,
-) -> Vec<TaskSummary> {
-    let depths = open_graph(open, unmet).depths();
-    let past: Vec<TaskEntry> = open
+/// Returns the open tasks of `overview` that are no checkpoint and are deeper
+/// than [`PLANNING_HORIZON`], by number, with what each waits on, cut by
+/// [`cut_group`], and how many the cut left out.
+fn past_horizon(overview: &Overview, staleness: Staleness) -> (Vec<TaskSummary>, usize) {
+    let depths = open_graph(&overview.open, &overview.unmet).depths();
+    let past: Vec<TaskEntry> = overview
+        .open
         .iter()
         .filter(|entry| {
             entry.task.kind != model::TaskKind::Checkpoint
@@ -5227,7 +5246,10 @@ fn past_horizon(
         .cloned()
         .collect();
 
-    waiting_summaries(&past, staleness, unmet)
+    let mut past = waiting_summaries(&past, staleness, &overview.unmet);
+    let more = cut_group(&mut past);
+
+    (past, more)
 }
 
 /// Returns the ones of `dependencies` that are not done yet.
@@ -5571,13 +5593,15 @@ struct OpenGroups {
 
 /// The tasks ready to take, ordered, with what ordered them.
 struct ReadyTasks {
+    /// The repairs that come before every other ready task, the oldest first.
+    fix_first: Vec<Repair>,
     /// How the tasks are ordered.
     order: ReadyOrder,
     /// How much of the open work can run at once.
     parallel: ParallelWork,
     /// The rank of each milestone.
     ranks: BTreeMap<u64, MilestoneRank>,
-    /// Every task ready to take, none cut.
+    /// Every other task ready to take, none cut.
     tasks: Vec<TaskSummary>,
 }
 

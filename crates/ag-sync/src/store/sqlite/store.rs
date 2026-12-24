@@ -47,6 +47,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
+use crate::domain::repair::Followed;
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
@@ -1579,6 +1580,18 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             released_tasks(project)
+        )
+    }
+
+    async fn followed_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, Followed>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            followed_tasks(project)
         )
     }
 

@@ -39,7 +39,7 @@ use crate::domain::related::{Basis, Pairs, Reason, SHARED_WORDS};
 use crate::domain::review::Requested;
 use crate::domain::roster::same_login;
 use crate::domain::started::StartedMilestones;
-use crate::domain::task::TaskStatus;
+use crate::domain::task::{TaskStatus, clean_link};
 use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::domain::usage::UsageChange;
@@ -285,6 +285,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         (&board.in_progress, context.more_in_progress),
         |task| format!("{}{}", own_text(task, login), release_text(context, task)),
     );
+    fix_first_group(&mut text, context);
     spike_groups(&mut text, context);
     if !context.ready_to_plan.is_empty() {
         group(
@@ -3035,14 +3036,49 @@ fn released_group(text: &mut String, context: &Context) {
         "Work to resume, started tasks whose abandoned claim Sync released: call claim_task \
          without takeover, from the top, before the tasks ready to take",
         (&released.tasks, released.more),
-        |task| {
-            let link = task.link.as_ref().map_or_else(String::new, |link| {
-                format!(" (latest link {})", link_text(link))
-            });
-
-            format!("{}{link}", released_text(context, task))
-        },
+        |task| resumed_text(context, task),
     );
+}
+
+/// Appends the repairs of `context` that come before all other ready work,
+/// each with where its failure was found and, when Sync released its claim,
+/// what the work to resume says, when there are any.
+fn fix_first_group(text: &mut String, context: &Context) {
+    if context.fix_first.is_empty() {
+        return;
+    }
+    let _ = write!(
+        text,
+        "\nFix first, bugs that follow up finished work, which broke after it landed: claim them \
+         from the top, before any other ready task. Check the failure against its found_in before \
+         you fix anything; when the report is wrong, cancel the bug with cancel_task or change \
+         its kind with edit_task_kind ({}):\n",
+        context.fix_first.len()
+    );
+    for repair in &context.fix_first {
+        let _ = writeln!(
+            text,
+            "{} (found_in {}){}",
+            task_line(&repair.task),
+            link_text(&repair.found_in),
+            resumed_text(context, &repair.task)
+        );
+    }
+}
+
+/// Returns what [`released_text`] says of `task`, followed by the latest link
+/// of released work, if it has one.
+fn resumed_text(context: &Context, task: &TaskSummary) -> String {
+    let link = context
+        .released
+        .releases
+        .get(&task.number)
+        .and_then(|released| released.link.as_ref())
+        .map_or_else(String::new, |link| {
+            format!(" (latest link {})", link_text(&clean_link(link)))
+        });
+
+    format!("{}{link}", released_text(context, task))
 }
 
 /// Returns whose claim on `task` Sync released and since when it was quiet, in
@@ -3968,6 +4004,24 @@ fn held(
     )
 }
 
+/// What a refused creation adds when it lists a bug that follows up another
+/// task: such a bug is refused for the failure it shares, not for its title.
+const SAME_FAILURE: &str = "An open bug that follows up the finished task your bug follows up \
+                            counts as the same failure, whatever its title and even when your bug \
+                            depends on it.";
+
+/// Returns the note a refused creation that lists `tasks` adds, or nothing
+/// when no bug among them follows up another task.
+fn same_failure_note<'task>(mut tasks: impl Iterator<Item = &'task TaskSummary>) -> String {
+    let follows_up = tasks.any(|task| task.kind == TaskKind::Bug && task.follows_up.is_some());
+
+    if follows_up {
+        format!("{SAME_FAILURE}\n")
+    } else {
+        String::new()
+    }
+}
+
 /// Returns the text of a creation the duplicate guard refused: the similar
 /// tasks it did not name, those it named, the request to judge each, and
 /// only then the `not_duplicates` that names them all.
@@ -3985,6 +4039,7 @@ fn duplicates(blocking: &[TaskSummary], named: &[TaskSummary]) -> String {
             text.push('\n');
         }
     }
+    text.push_str(&same_failure_note(blocking.iter()));
     let numbers: Vec<String> = blocking
         .iter()
         .chain(named)
@@ -4044,6 +4099,9 @@ fn call_duplicates(blocked: &[CallDuplicates]) -> String {
             ));
         }
     }
+    text.push_str(&same_failure_note(
+        blocked.iter().flat_map(|task| &task.blocking),
+    ));
     text.push_str(
         "Judge each one first: if one of them is the same work, claim it with claim_task or \
          depend on it instead of creating a task.",

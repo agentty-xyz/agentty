@@ -82,6 +82,8 @@ pub(crate) mod quota_test;
 pub(crate) mod recorded_decision_test;
 #[path = "contract_test/released_test.rs"]
 pub(crate) mod released_test;
+#[path = "contract_test/repair_test.rs"]
+pub(crate) mod repair_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
 #[path = "contract_test/review_due_test.rs"]
@@ -239,6 +241,11 @@ macro_rules! scenarios {
             released_test::only_open_tasks_that_an_automatic_release_left_unclaimed_wait_to_be_resumed,
             released_test::a_call_with_a_released_claim_is_told_of_the_release_and_records_nothing,
             released_test::the_former_holder_claims_a_released_task_back_while_its_other_claims_are_old,
+            repair_test::the_tasks_that_open_bugs_follow_up_are_answered_as_they_stand,
+            repair_test::a_second_open_bug_on_a_finished_task_is_refused_unless_it_names_the_first,
+            repair_test::bugs_that_follow_up_no_finished_work_are_compared_by_title_alone,
+            repair_test::a_call_with_two_bugs_on_one_finished_task_files_nothing,
+            repair_test::simultaneous_reports_of_one_failure_make_one_repair,
             concurrency_test::simultaneous_creations_of_one_key_make_one_project,
             concurrency_test::simultaneous_claims_grant_exactly_one,
             concurrency_test::simultaneous_guarded_creates_make_one_task,

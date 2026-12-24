@@ -81,13 +81,22 @@ A creation that finds similar open tasks is refused, and the refusal names up to
   different work, at most 50<!--=NOT_DUPLICATES_MAX--> of them.
 
 `create_tasks` checks each task against the tasks that exist before the call, never
-against another task of the call, and `not_duplicates` exempts nothing for another task.
-The whole call is refused when one task is blocked. An open task whose title equals a
-new one without regard to case is named apart, and two tasks of one call must not share
-a title. The task a new one `follows_up` never counts as its duplicate, and the tasks it
-names in `depends_on` or `depends_on_new` never count as its similar tasks: a task is
-not a duplicate of a step it waits on. In `create_tasks`, a task it depends on whose
-title equals its own is still named apart.
+against the title of another task of the call, and `not_duplicates` exempts nothing for
+another task. The whole call is refused when one task is blocked. An open task whose
+title equals a new one without regard to case is named apart, and two tasks of one call
+must not share a title. The task a new one `follows_up` never counts as its duplicate,
+and the tasks it names in `depends_on` or `depends_on_new` never count as its similar
+tasks: a task is not a duplicate of a step it waits on. In `create_tasks`, a task it
+depends on whose title equals its own is still named apart.
+
+A new `bug` whose `follows_up` names a done `task` or `bug` is also refused while
+another open bug follows up the same task, whatever their titles: one failure is one
+[repair](@/docs/sync/model.md#sync-model-repairs). The refusal lists that bug first, and
+only `not_duplicates` lets a second, separate defect pass, even when the new bug depends
+on the open one. Two bugs of one `create_tasks` call that follow up the same task are
+refused as well: a second, separate defect is filed in a later call that names the first
+in `not_duplicates`. Bugs that follow up a checkpoint, a spike, a review, or a canceled
+task are compared by title alone, since one review may find several defects.
 
 A checkpoint stands for its milestone's unplanned work, so a new checkpoint is compared
 only with the open tasks of its own milestone: checkpoints of different milestones may

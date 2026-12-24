@@ -90,7 +90,15 @@ const LANDING_RULES: &str =
      then start a subagent to go on, release the claim with a note, or cancel the task. For one \
      that only waits still, move the held date before it passes. What follows a merge, whoever \
      made it: the subagent stays with the default branch and each deploy until they pass or fail, \
-     and files a failure there as a bug, the way create_task says.";
+     and files a failure there, such as a red run on the default branch, as a bug, the way \
+     create_task says.";
+
+/// What a subagent working a repair is told, where the prompt hands it a task
+/// that may be one: the report may be wrong, or already fixed.
+const REPAIR_RULE: &str = "For a task of kind bug that follows up a finished task, tell it to \
+                           check the failure against found_in before it fixes anything, and, when \
+                           the report is wrong, to cancel the bug with the reason or to change \
+                           its kind with edit_task_kind.";
 
 /// The characters a goal may have.
 const GOAL_LIMITS: std::ops::RangeInclusive<usize> = 1..=2_000;
@@ -585,18 +593,19 @@ fn run_worker(worker: &str, pool: &str, slots: u32) -> String {
          while it waits on CI; to link its pull request and work until its checks are green; \
          never to merge the pull request; to finish the task, with the pull request as \
          result_url, only once the user merged it; to release the claim when it cannot go on; and \
-         {OWN_CLAIMS_RULE}. {LANDING_RULES} While a claim waits for a merge it uses a slot: name \
-         the merges that wait each time you wait. {SPIKE_RULES} {REVIEW_RULES}\n4. Measure anew \
-         and report again whenever the answer says to. An answer with no task, because no slot is \
-         free or nothing is ready, is no reason to stop: wait for the next report. When it names \
-         old claims of `{worker}` to settle first, settle each the way it says, then report \
-         again.\n5. Keep this loop running with your harness's recurring facility, such as Claude \
-         Code's /loop, self-paced, or a scheduled wake-up, and set it up before you wait. When \
-         your harness has none, say so: then the worker reads offline {offline} minutes after its \
-         last report and takes no work until someone runs this again.\n6. Run `{worker}` on this \
-         machine alone and give every other machine a name of its own, because the members of \
-         every project the worker takes a task in see its name.\n7. Each time you wait, say what \
-         the worker runs, its free slots, and when it reports next."
+         {OWN_CLAIMS_RULE}. {LANDING_RULES} {REPAIR_RULE} While a claim waits for a merge it uses \
+         a slot: name the merges that wait each time you wait. {SPIKE_RULES} {REVIEW_RULES}\n4. \
+         Measure anew and report again whenever the answer says to. An answer with no task, \
+         because no slot is free or nothing is ready, is no reason to stop: wait for the next \
+         report. When it names old claims of `{worker}` to settle first, settle each the way it \
+         says, then report again.\n5. Keep this loop running with your harness's recurring \
+         facility, such as Claude Code's /loop, self-paced, or a scheduled wake-up, and set it up \
+         before you wait. When your harness has none, say so: then the worker reads offline \
+         {offline} minutes after its last report and takes no work until someone runs this \
+         again.\n6. Run `{worker}` on this machine alone and give every other machine a name of \
+         its own, because the members of every project the worker takes a task in see its \
+         name.\n7. Each time you wait, say what the worker runs, its free slots, and when it \
+         reports next."
     )
 }
 
@@ -628,11 +637,12 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          wait until a subagent ends or a few minutes pass, then measure again.\n3. Claim first \
          each task under \"Yours to resume\"{under}, the stale claims of your own account, which \
          need no standing decision, with claim_task and takeover=true, then claim from the top of \
-         \"Work to resume\"{under}, work somebody started and left, without takeover, then from \
-         the top of \"Ready to take\"{under}, and never one that another account holds. Tell the \
-         subagent of a task under \"Work to resume\" what the answer of claim_task says of the \
-         work that stopped, so that it finds out first why it did. When no ready task is left and \
-         a slot is free, claim ahead: take a task under \"Waiting on other tasks or \
+         \"Fix first\"{under}, bugs in work that landed, then from the top of \"Work to \
+         resume\"{under}, work somebody started and left, without takeover, then from the top of \
+         \"Ready to take\"{under}, and never one that another account holds. Tell the subagent of \
+         a task whose claim Sync released, in any group, what the answer of claim_task says of \
+         the work that stopped, so that it finds out first why it did. When no ready task is left \
+         and a slot is free, claim ahead: take a task under \"Waiting on other tasks or \
          milestones\"{under} whose every prerequisite is a task under \"In progress\". Never \
          claim ahead a task that waits on a milestone, on a canceled task, or on a task that \
          nobody holds. A task claimed ahead builds on the branch of its prerequisite, or on the \
@@ -653,22 +663,23 @@ fn work_tasks(milestone: Option<u64>, max_parallel: Option<u32>) -> String {
          the merge to the user, unless the project's standing decision on merge or the \
          repository's guide lets it merge. The work of a checkpoint is to plan: tell its subagent \
          instead to file the tasks the checkpoint calls for, and then to finish it with no pull \
-         request. {LANDING_RULES} {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of the work is not \
-         known well enough to name its tasks, file it as a checkpoint instead of planning it in \
-         detail, or as a spike when it tests a hypothesis.\n6. Review each subagent's result \
-         against the acceptance criteria of its task, for a spike against its hypothesis and \
-         signal, or for a review against its lens and the record Sync answered, before you count \
-         it done.\n7. When your harness has no subagents, work the tasks one at a time yourself \
-         instead, and say so.\n8. When the subagents you started have ended, call project_context \
-         again. While a task under \"Yours to resume\"{under}, \"Work to resume\"{under}, or \
-         \"Ready to take\"{under} is held by no claim and waits on no other, go back to step 2 \
-         with it. When there is none, go back to step 2 with a task under \"Waiting on other \
-         tasks or milestones\"{under} that no claim holds and whose every prerequisite is a task \
-         under \"In progress\". When there is still none, settle every claim this session took: \
-         finish it, release it with a note, block its task, or mark it held with add_note's \
-         held_until, and leave the claims of other sessions alone. Then stop, and end with what \
-         ran, what finished, what waits on whom, which claims stay held and why, each question \
-         still unanswered, and that nothing is ready, resumable, or startable ahead."
+         request. {LANDING_RULES} {REPAIR_RULE} {SPIKE_RULES} {REVIEW_RULES}\n5. When a part of \
+         the work is not known well enough to name its tasks, file it as a checkpoint instead of \
+         planning it in detail, or as a spike when it tests a hypothesis.\n6. Review each \
+         subagent's result against the acceptance criteria of its task, for a spike against its \
+         hypothesis and signal, or for a review against its lens and the record Sync answered, \
+         before you count it done.\n7. When your harness has no subagents, work the tasks one at \
+         a time yourself instead, and say so.\n8. When the subagents you started have ended, call \
+         project_context again. While a task under \"Yours to resume\"{under}, \"Fix \
+         first\"{under}, \"Work to resume\"{under}, or \"Ready to take\"{under} is held by no \
+         claim and waits on no other, go back to step 2 with it. When there is none, go back to \
+         step 2 with a task under \"Waiting on other tasks or milestones\"{under} that no claim \
+         holds and whose every prerequisite is a task under \"In progress\". When there is still \
+         none, settle every claim this session took: finish it, release it with a note, block its \
+         task, or mark it held with add_note's held_until, and leave the claims of other sessions \
+         alone. Then stop, and end with what ran, what finished, what waits on whom, which claims \
+         stay held and why, each question still unanswered, and that nothing is ready, resumable, \
+         or startable ahead."
     )
 }
 

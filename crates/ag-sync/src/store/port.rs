@@ -44,6 +44,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Filed, Finished};
+use crate::domain::repair::Followed;
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::{Ranking, SearchQuery};
@@ -678,6 +679,21 @@ impl NewTask {
             .as_ref()
             .map_or_else(|| self.session.clone(), |claim| claim.session.clone())
     }
+
+    /// Returns the task as [`crate::domain::guard`] reads it: `reports` is the
+    /// finished task whose failure it reports, by
+    /// [`crate::domain::repair::reported`].
+    pub fn guarded(&self, reports: Option<u64>) -> guard::Guarded<'_> {
+        guard::Guarded {
+            title: self.draft.title.as_str(),
+            not_duplicates: self.guard.as_deref().unwrap_or_default(),
+            follows_up: self.follows_up,
+            depends_on: self.depends_on.as_slice(),
+            kind: self.kind.kind,
+            milestone: self.draft.milestone,
+            reports,
+        }
+    }
 }
 
 /// A task of one `create_tasks` call.
@@ -688,20 +704,6 @@ pub struct PlannedTask {
     pub depends_on_new: Vec<u64>,
     /// The task, unclaimed, behind its own duplicate guard.
     pub task: NewTask,
-}
-
-impl PlannedTask {
-    /// Returns the task as [`crate::domain::guard::bulk`] reads it.
-    pub fn guarded(&self) -> guard::Guarded<'_> {
-        guard::Guarded {
-            title: self.task.draft.title.as_str(),
-            not_duplicates: self.task.guard.as_deref().unwrap_or_default(),
-            follows_up: self.task.follows_up,
-            depends_on: self.task.depends_on.as_slice(),
-            kind: self.task.kind.kind,
-            milestone: self.task.draft.milestone,
-        }
-    }
 }
 
 /// What a change that may add dependencies wrote, with what each dependency
@@ -1063,13 +1065,11 @@ pub trait Store: Send + Sync {
     /// session, appending `task_claimed`. A claim that names a worker
     /// records it as [`crate::domain::claim::check_worker`] spells it from
     /// the names of the creator's workers, read in the same step. When
-    /// `task.guard` is set, it first compares the title with every open task
-    /// but those [`crate::domain::guard::exempt`] leaves out, the task it
-    /// follows up and the tasks it depends on, and, for a new checkpoint,
-    /// those of other milestones, which [`crate::domain::guard::compared`]
-    /// leaves out, by [`crate::domain::guard::similar`] and refuses while
-    /// [`crate::domain::guard::blocking`] says so, all under the project's
-    /// lock, so two sessions cannot both create the same work. Comparing
+    /// `task.guard` is set, it first compares the task with every open task by
+    /// [`crate::domain::guard::single`], its title and, for a bug, the
+    /// finished task whose failure it reports, and refuses while that finds
+    /// one the guard does not name, all under the project's lock, so two
+    /// sessions cannot both create the same work or the same repair. Comparing
     /// reads every open task's title; an index of title words replaces that
     /// scan when a project outgrows it.
     ///
@@ -1102,7 +1102,9 @@ pub trait Store: Send + Sync {
     /// checks one, its dependencies decided by
     /// [`crate::domain::dependency::plan_call`], and the duplicate guard
     /// applied by [`crate::domain::guard::bulk`] against the open titles and
-    /// their milestones, read once before the first is created. Each appends
+    /// their milestones, read once before the first is created. Two bugs of the
+    /// call that report one failure are refused by
+    /// [`crate::domain::guard::check_reported`]. Each appends
     /// its own `task_created`; none is claimed. Returns the created tasks in
     /// order, with what the call's dependencies cost, as [`Store::create_task`]
     /// answers it.
@@ -2627,6 +2629,18 @@ pub trait Store: Send + Sync {
         &self,
         project: &ProjectAccess,
     ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError>;
+
+    /// Returns the tasks of the project that its open bugs follow up, by
+    /// number, for [`crate::domain::repair::evidence`] to tell which of those
+    /// bugs repair work that landed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn followed_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, Followed>, SyncError>;
 
     /// Records the wait notice `key` of the project as pending, inserted and
     /// due at `now_ms`, and returns whether it did: `false` changes nothing,
