@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::human_input::{Forecast, Kind, Level, Topic, When};
 use ag_sync_types::limit::STALE_CLAIM_REMINDER_MS;
 use ag_sync_types::model::{MilestoneStatus, TaskKind, TaskLink};
@@ -182,7 +183,16 @@ async fn an_answer_in_the_grace_ends_the_notice_without_a_call() -> TestResult {
     worker.round().await;
     harness
         .service
-        .record_input(&harness.project, 1, "The small one", &octocat())
+        .record_input(
+            &harness.project,
+            1,
+            &PersonAnswer {
+                decision: None,
+                session: None,
+                text: "The small one".to_owned(),
+            },
+            &octocat(),
+        )
         .await?;
 
     // Act

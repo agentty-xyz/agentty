@@ -817,7 +817,14 @@ fn the_tool_that_records_input_takes_the_users_words_and_no_author() {
     assert_eq!(recording, ["record_decision", "record_input"]);
     assert_eq!(
         properties,
-        ["number", "project", "text", "working_repository"]
+        [
+            "decision",
+            "number",
+            "project",
+            "session",
+            "text",
+            "working_repository"
+        ]
     );
     assert!(
         description.contains("ask your user") || description.contains("Ask your user"),

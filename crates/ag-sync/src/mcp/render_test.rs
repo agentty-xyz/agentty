@@ -2921,6 +2921,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
 fn notes_finishes_and_releases_confirm_what_changed() {
     // Arrange
     let finished_task = FinishedWork {
+        followed: Vec::new(),
         settled: None,
         review: None,
         dependents: Vec::new(),
@@ -3599,6 +3600,7 @@ fn a_finish_or_close_that_confirmed_its_criteria_says_so_and_one_without_says_no
             .collect::<Vec<String>>()
     };
     let work = |task: Task| FinishedWork {
+        followed: Vec::new(),
         settled: None,
         review: None,
         dependents: Vec::new(),
@@ -3673,6 +3675,7 @@ fn a_finish_or_a_cancel_that_closed_its_milestone_says_so_and_what_the_close_con
         ..oven_milestone()
     };
     let finished_task = |milestone: Option<Milestone>| FinishedWork {
+        followed: Vec::new(),
         settled: milestone.map(|milestone| SettledMilestone {
             check: None,
             milestone,
@@ -4080,6 +4083,7 @@ fn a_checkpoint_names_its_kind_lists_what_it_produced_and_finishes_with_its_depe
         usage: None,
     };
     let finished_work = FinishedWork {
+        followed: Vec::new(),
         settled: None,
         review: None,
         dependents: vec![TaskSummary {
@@ -4523,8 +4527,9 @@ fn a_task_shows_its_forecast_and_the_answer_a_person_recorded() {
     // Assert
     assert!(
         answered_text.contains(
-            "Human input: required decision before start: pick the model\nAnswered by octocat at \
-             2026-11-24T10:00:00Z; follow it:\n\x20   Use Opus\n\x20   Not Sonnet\nBrief:"
+            "Human input: required decision before start: pick the model\nRecorded as the words \
+             of octocat at 2026-11-24T10:00:00Z; follow it:\n\x20   Use Opus\n\x20   Not \
+             Sonnet\nBrief:"
         ),
         "{answered_text}"
     );
@@ -4611,8 +4616,10 @@ fn a_task_a_standing_decision_answered_names_the_decision_and_who_set_it() {
         "{read}"
     );
     assert!(
-        by_person
-            .contains("Answered by octocat at 2026-11-24T10:00:00Z; follow it:\n\x20   Merge it\n"),
+        by_person.contains(
+            "Recorded as the words of octocat at 2026-11-24T10:00:00Z; follow it:\n\x20   Merge \
+             it\n"
+        ),
         "{by_person}"
     );
     assert!(claim.contains(heading), "{claim}");
@@ -5614,6 +5621,7 @@ fn the_health_line_reads_how_each_lens_stands_after_the_board() {
 fn a_finished_review_says_what_it_recorded_what_stays_open_and_what_waits_for_the_owner() {
     // Arrange
     let work = |review: ReviewRecord| FinishedWork {
+        followed: Vec::new(),
         settled: None,
         review: Some(review),
         dependents: Vec::new(),

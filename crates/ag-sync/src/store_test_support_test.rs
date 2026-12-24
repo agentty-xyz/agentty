@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -19,10 +20,10 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
-    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
-    Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea,
-    TaskView,
+    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited,
+    FinishedSpike, Listed, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
+    PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits,
+    Store, TakenIdea, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
@@ -617,10 +618,10 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
         _number: u64,
-        _text: &str,
+        _answer: &PersonAnswer,
         _actor: &Account,
         _at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<AnswerRecorded, SyncError> {
         Err(unavailable())
     }
 

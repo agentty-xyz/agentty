@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ag_sync_types::block::{self, Change};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision as standing;
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{DecisionRecord, Planned};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Kind, Topic, When};
@@ -25,10 +26,13 @@ use ag_sync_types::roadmap::Unmet;
 use sqlx::types::Json;
 use sqlx::{PgConnection, Postgres, Transaction};
 
+use crate::body::FiledFollowUp;
 use crate::domain::account::Account;
 use crate::domain::automatic_release::CLAIM_EVENTS_READ;
 use crate::domain::block_wait::{self, Standing};
 use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
+use crate::domain::decision_change::{DecisionChange, Filed};
+use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::Cost;
 use crate::domain::event::{Event, Subject};
 use crate::domain::idea::IdeaId;
@@ -37,14 +41,15 @@ use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey, WaitK
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
-use crate::domain::task::{self, Finish, Hold, KindChange, TaskEntry, TaskStatus};
+use crate::domain::task::{self, Finish, Hold, KindChange, Task, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
 use crate::domain::{
-    checkpoint, closing_check, decision_record, dependency, guard, pull_request, repair, repository,
+    checkpoint, closing_check, decision_change, decision_record, dependency, guard, pull_request,
+    repair, repository,
 };
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
 use crate::store::postgres::{decided, invitation};
-use crate::store::{Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
+use crate::store::{AnswerRecorded, Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
 
 /// A project's change in progress. Dropping it without
 /// [`Ledger::commit`] rolls everything back.
@@ -1140,6 +1145,30 @@ impl Ledger {
         Ok(())
     }
 
+    /// Opens closed milestone `number` again and appends `milestone_reopened`
+    /// with `body`, as `actor` with the session label at `at_ms`.
+    pub(crate) async fn reopen(
+        &mut self,
+        number: u64,
+        (actor, session): (&Account, Option<String>),
+        body: Option<String>,
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        self.store_milestone_status(number, MilestoneStatus::Open, None, false)
+            .await?;
+        self.append(
+            Subject::milestone(number),
+            EventKind::MilestoneReopened,
+            actor,
+            session,
+            body,
+            at_ms,
+        )
+        .await?;
+
+        Ok(())
+    }
+
     /// Files task `number` under milestone `milestone`.
     pub(crate) async fn store_task_milestone(
         &mut self,
@@ -1801,6 +1830,164 @@ impl Ledger {
         }
 
         Ok(())
+    }
+
+    /// Records a person's `answer` to task `number` as the member `member`, as
+    /// [`crate::store::Store::record_human_input`] describes.
+    pub(crate) async fn record_answer(
+        &mut self,
+        (member, number): (u64, u64),
+        answer: &PersonAnswer,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<AnswerRecorded, SyncError> {
+        let task = self.entry(number).await?.task;
+        let records = self.decisions_about(number).await?;
+        let planned = decision_change::plan(&task, answer, &records, (member, self.role))?;
+        let recorded = self
+            .keep_decision(
+                (Subject::task(number), EventKind::HumanInputRecorded),
+                planned.decision,
+                (actor, answer.session.clone()),
+                at_ms,
+            )
+            .await?;
+        if planned.answers_forecast {
+            self.end_settling(number, recorded.seq).await?;
+            self.set_recorded_input(
+                number,
+                &HumanInputRecorded {
+                    at_ms,
+                    by: recorded.by_login.clone(),
+                    text: recorded.choice.clone(),
+                    topic: None,
+                },
+            )
+            .await?;
+            // Last, since the table lets a person's decision settle a forecast
+            // only beside the recorded input.
+            decided::settle(
+                &mut self.transaction,
+                self.project,
+                number,
+                Some(recorded.seq),
+            )
+            .await?;
+        }
+        let mut follow_up = None;
+        if let Some(replaced) = &planned.changed {
+            decided::end(
+                &mut self.transaction,
+                self.project,
+                replaced.seq,
+                recorded.seq,
+            )
+            .await?;
+            let change =
+                decision_change::change_by(&self.decisions_about(number).await?, recorded.seq);
+            if let Some(change) = change.filter(|_| task.status == TaskStatus::Done) {
+                follow_up = Some(self.file_follow_up(&task, &change, actor, at_ms).await?);
+            }
+        }
+
+        Ok(AnswerRecorded {
+            answer: recorded,
+            changed: planned.changed,
+            follow_up,
+            task: self.entry(number).await?,
+        })
+    }
+
+    /// Files the task that makes the work of `task`, which is done, follow
+    /// `change`, as `actor`, after opening its milestone again when that is
+    /// closed.
+    async fn file_follow_up(
+        &mut self,
+        task: &Task,
+        change: &DecisionChange,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<FiledFollowUp, SyncError> {
+        let milestone = task.milestone;
+        let reopened = self.milestone(milestone).await?.status != MilestoneStatus::Open;
+        if reopened {
+            self.reopen(
+                milestone,
+                (actor, change.answer.session.clone()),
+                Some(decision_change::reopened_body(task.number)),
+                at_ms,
+            )
+            .await?;
+        }
+        let repositories = self.project().await?.repositories;
+        let outdated = decision_change::outdated(change, &self.filed_changes(task.number).await?);
+        let filed = decision_change::follow_up(
+            task,
+            (change, &outdated),
+            actor.clone(),
+            &repositories,
+            at_ms,
+        );
+
+        Ok(FiledFollowUp {
+            milestone,
+            number: self.insert_task(&filed).await?,
+            reopened,
+        })
+    }
+
+    /// Returns the open follow-ups of task `number` that Sync filed for changed
+    /// decisions.
+    async fn filed_changes(&mut self, number: u64) -> Result<Vec<Filed>, SyncError> {
+        let filed: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT e.at_ms, t.number, e.seq FROM tasks t JOIN events e ON e.project_id = \
+             t.project_id AND e.task_number = t.number AND e.kind = 'task_created' WHERE \
+             t.project_id = $1 AND t.follows_up = $2 AND t.status = 'open' AND e.session = $3",
+        )
+        .bind(self.project)
+        .bind(bound(number))
+        .bind(decision_change::SESSION)
+        .fetch_all(&mut *self.transaction)
+        .await?;
+
+        Ok(filed
+            .into_iter()
+            .map(|(at_ms, number, seq)| Filed {
+                at_ms: at_ms.cast_unsigned(),
+                number: number.cast_unsigned(),
+                seq: seq.cast_unsigned(),
+            })
+            .collect())
+    }
+
+    /// Checks, by [`decision_change::check_followed`], that task `number`
+    /// as `finish` ends it follows what a person changed on it.
+    pub(crate) async fn check_followed(
+        &mut self,
+        number: u64,
+        finish: &Finish,
+    ) -> Result<(), SyncError> {
+        let records = self.decisions_about(number).await?;
+
+        Ok(decision_change::check_followed(
+            number,
+            &records,
+            finish.work_follows_change,
+        )?)
+    }
+
+    /// Returns every decision about task `number`, the ended ones too, the
+    /// latest first.
+    pub(crate) async fn decisions_about(
+        &mut self,
+        number: u64,
+    ) -> Result<Vec<DecisionRecord>, SyncError> {
+        decided::list(
+            &mut self.transaction,
+            self.project,
+            DecisionQuery::about(number),
+        )
+        .await
     }
 
     /// Appends the event of `planned`, which `event` gives with its subject,

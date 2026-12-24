@@ -6,6 +6,7 @@
 
 use std::fmt::Write;
 
+use ag_sync_types::decision_change::DecisionChange;
 use ag_sync_types::decision_record::{Asked, DecisionBasis, DecisionRecord};
 use ag_sync_types::health::{BoardHealth, HealthLevel, Signal};
 use ag_sync_types::human_input::{Level, Topic, When};
@@ -29,10 +30,11 @@ use ag_sync_types::usage::{MilestoneUsage, SourceUsage, Total, Totals, UsageRepo
 use ag_sync_types::worker::{NoSlots, Worker, no_slots};
 use ag_sync_types::{block, calendar, time_box};
 
-use crate::body::{UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
+use crate::body::{FiledFollowUp, UnsettledClaim, UnsettledClaims, WorkerNext, WorkerReported};
 use crate::clock::rfc3339;
 use crate::domain::automatic_release::{AutomaticRelease, LostClaim};
 use crate::domain::claim::{HeldChange, OtherClaims};
+use crate::domain::decision_change::recorded_by;
 use crate::domain::decision_record::DecidedTask;
 use crate::domain::dependency::Cost;
 use crate::domain::earlier_decision::{
@@ -50,7 +52,7 @@ use crate::domain::text;
 use crate::domain::time_box::Passed;
 use crate::domain::usage::UsageChange;
 use crate::service::{
-    CONTEXT_DECISION_DAYS, CONTEXT_RULES, CONTEXT_RULES_CHARS, Context, CreatedTask,
+    AnsweredTask, CONTEXT_DECISION_DAYS, CONTEXT_RULES, CONTEXT_RULES_CHARS, Context, CreatedTask,
     EditedDependencies, FiledFrom, FinishedWork, GrantedClaim, LensHealth, MilestoneRead,
     NoteAdded, ParallelWork, ReadyOrder, RecordedDecision, SearchAnswer, SearchHit,
     SettledMilestone, TaskDecisions, TaskRead, USAGE_SOURCES_SHOWN, WaitRow, WaitRows,
@@ -1066,13 +1068,15 @@ pub(crate) fn task(read: &TaskRead, read_at_ms: u64) -> String {
         usage_total_lines(&mut text, sources);
         usage_source_lines(&mut text, sources);
     }
+    let closed = matches!(task.state, TaskState::Done | TaskState::Canceled);
     human_input_lines(
         &mut text,
         task.human_input.as_ref(),
         task.human_input_recorded.as_ref(),
-        matches!(task.state, TaskState::Done | TaskState::Canceled),
+        &read.decisions,
+        closed,
     );
-    decision_lines(&mut text, &read.decisions);
+    decision_lines(&mut text, &read.decisions, closed);
     text.push_str("Brief:\n");
     indented(&mut text, &task.brief);
     criteria_lines(&mut text, task);
@@ -1547,26 +1551,100 @@ pub(crate) fn blocked(task: &Task) -> String {
     format!("#{} is blocked: {reason}. {next}.", task.number)
 }
 
-/// Returns the answer of `record_input`: the task and who gave the answer
-/// that every session reads from it on, and, for a task that another account
-/// than `login` created, who did, since a session asks only a task's creator
-/// by default.
-pub(crate) fn input_recorded(task: &Task, login: &str) -> String {
-    let by = task
-        .human_input_recorded
-        .as_ref()
-        .map_or("", |recorded| recorded.by.as_str());
-    let mut text = format!(
-        "Recorded {by}'s answer to #{}'s forecast: every session that takes it reads the answer.",
-        task.number
-    );
-    if !task.created_by.eq_ignore_ascii_case(login) {
+/// Returns the answer of `record_input`: the task and whose answer every
+/// session reads from it on, what a change of an agent's decision does, and,
+/// for a task that another account than `login` created, who did, since a
+/// session asks only a task's creator by default.
+pub(crate) fn input_recorded(answered: &AnsweredTask, login: &str) -> String {
+    let task = &answered.detail.task;
+    let Some(changed) = &answered.changed else {
+        let mut text = format!(
+            "Recorded {}: the answer to #{}'s forecast, which every session that takes it reads.",
+            one_line(&recorded_by(&answered.answer)),
+            task.number
+        );
+        if !task.created_by.eq_ignore_ascii_case(login) {
+            let _ = write!(
+                text,
+                " #{} was created by {}, not you: by default, ask only a task's creator.",
+                task.number, task.created_by
+            );
+        }
+
+        return text;
+    };
+
+    format!(
+        "Recorded as seq {} {}: this answer to \"{}\" on #{} replaces decision {}, and every \
+         reader sees it first. {}",
+        answered.answer.seq,
+        one_line(&recorded_by(&answered.answer)),
+        one_line(&answered.answer.question),
+        task.number,
+        changed.seq,
+        change_effect(task, answered.follow_up.as_ref())
+    )
+}
+
+/// Returns what a changed decision does to `task`, for whose finished work
+/// Sync filed `follow_up`, if it did.
+fn change_effect(task: &Task, follow_up: Option<&FiledFollowUp>) -> String {
+    let number = task.number;
+    match follow_up {
+        Some(filed) => format!(
+            "#{number} is done, so Sync filed #{} in M{} to make its work follow the answer{}: do \
+             not file another.",
+            filed.number,
+            filed.milestone,
+            if filed.reopened {
+                ", and reopened that milestone"
+            } else {
+                ""
+            }
+        ),
+        None if task.state == TaskState::Canceled => {
+            format!("#{number} is canceled, so there is no work to change.")
+        }
+        None => format!(
+            "The work of #{number} must follow it: finish_task refuses #{number} until its \
+             session passes work_follows_change=true. If you hold it, change the work now; if \
+             another session does, it reads the answer in get_task."
+        ),
+    }
+}
+
+/// Appends the answers of a person that the session of a finished task said the
+/// work follows, since one may have come after the session last read them.
+fn followed_lines(text: &mut String, followed: &[DecisionChange]) {
+    if followed.is_empty() {
+        return;
+    }
+    text.push_str("\nYou confirmed that the work follows what a person changed:");
+    for change in followed {
         let _ = write!(
             text,
-            " #{} was created by {}, not you: by default, ask only a task's creator.",
-            task.number, task.created_by
+            "\n- {}: {}",
+            one_line(&change.answer.question),
+            one_line(&change.answer.choice)
         );
     }
+    text.push_str("\nIf the work does not follow one of them, file a follow-up of the task now.");
+}
+
+/// Returns the text of a finish of task `number` refused because a person
+/// changed what an agent decided on it: each new answer, and what to do.
+fn decision_changed(number: u64, changes: &[DecisionChange]) -> String {
+    let mut text = format!(
+        "#{number} is not finished, and its claim stays held, since a person changed what an \
+         agent decided on it.\n"
+    );
+    for change in changes {
+        change_lines(&mut text, change, None);
+    }
+    text.push_str(
+        "Make the work follow each answer, land that, and then call finish_task again with \
+         work_follows_change=true. Never pass it for work that still follows the old choice.",
+    );
 
     text
 }
@@ -2086,7 +2164,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
 fn decision_answer_lines(recorded: Option<&HumanInputRecorded>, indent: &str) -> Option<String> {
     let recorded = recorded.filter(|recorded| recorded.topic.is_some())?;
     let mut lines = String::new();
-    answer_lines(&mut lines, recorded);
+    answer_lines(&mut lines, recorded, None);
 
     Some(
         lines
@@ -2357,10 +2435,11 @@ pub(crate) fn claimed(claimed: &GrantedClaim) -> String {
             &mut text,
             task.human_input.as_ref(),
             task.human_input_recorded.as_ref(),
+            &claimed.decisions,
             false,
         );
     }
-    decision_lines(&mut text, &claimed.decisions);
+    decision_lines(&mut text, &claimed.decisions, false);
     earlier_lines(
         &mut text,
         &claimed.earlier,
@@ -2564,6 +2643,7 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
     if task.criteria_confirmed {
         let _ = write!(text, "\n{}", confirmed_line(task.acceptance_criteria.len()));
     }
+    followed_lines(&mut text, &finished.followed);
     if !finished.ready.is_empty() {
         let named: Vec<String> = finished
             .ready
@@ -2776,6 +2856,12 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             "{message}. Nothing was recorded. Follow an answer that get_task shows. When a person \
              must answer, ask your user and record their words with record_input, never a choice \
              of your own; if they cannot answer now, go on with work that does not need it."
+        ),
+        Refusal::DecisionChanged { changes, number } => decision_changed(*number, changes),
+        Refusal::NotDecisionChanger(number) => format!(
+            "Only the project's owner or the creator of #{number} changes what an agent decided \
+             on it, and your account is neither. Nothing was recorded. Tell your user who they \
+             are, or put the objection in a note or a task."
         ),
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
@@ -3987,10 +4073,20 @@ fn decided_by(decision: &DecisionRecord) -> String {
     )
 }
 
-/// Appends what agents decided on a task, the decision that settles its
-/// forecast first, each in a block of its own that says it is no person's
-/// answer.
-fn decision_lines(text: &mut String, decisions: &TaskDecisions) {
+/// Appends what was decided on a task: first what a person changed, then what
+/// agents decided and nobody changed, the decision that settles its forecast
+/// first, each in a block of its own that says it is no person's answer. Each
+/// names its `seq`, which `record_input` takes to change it.
+fn decision_lines(text: &mut String, decisions: &TaskDecisions, closed: bool) {
+    for change in &decisions.changes {
+        change_lines(text, change, decisions.answer.as_ref());
+    }
+    if !decisions.changes.is_empty() && !closed {
+        text.push_str(
+            "Make the work follow each change before you finish the task: finish_task takes it \
+             only with work_follows_change=true.\n",
+        );
+    }
     let settling = decisions.settling.iter().map(|decision| (decision, true));
     let others = decisions.others.iter().map(|decision| (decision, false));
     for (decision, settles) in settling.chain(others) {
@@ -4012,6 +4108,7 @@ fn decision_lines(text: &mut String, decisions: &TaskDecisions) {
         for (name, said) in reason.chain(undo) {
             indented(text, &format!("{name}: {said}"));
         }
+        indented(text, &format!("Seq: {}", decision.seq));
     }
     if decisions.more > 0 {
         let _ = writeln!(
@@ -4089,7 +4186,7 @@ fn earlier_entry(decision: &DecisionRecord) -> String {
 
             return entry;
         }
-        DecisionBasis::Person => format!("[person] answered by {by}"),
+        DecisionBasis::Person => format!("[person] recorded as the words of {by}"),
         DecisionBasis::Agent => format!("[agent] chosen by the agent of {by}"),
     };
 
@@ -4103,6 +4200,56 @@ fn earlier_entry(decision: &DecisionRecord) -> String {
     )
 }
 
+/// Appends what a person changed of an agent's decision: the new answer to
+/// follow, unless it is `shown`, the task's recorded answer, which the reader
+/// saw just before, and then the choice it replaced.
+fn change_lines(text: &mut String, change: &DecisionChange, shown: Option<&DecisionRecord>) {
+    let DecisionChange {
+        answer,
+        decided,
+        earlier,
+    } = change;
+    if shown.map(|shown| shown.seq) != Some(answer.seq) {
+        let _ = writeln!(
+            text,
+            "A person changed what an agent decided on \"{}\", recorded {} at {}; follow it:",
+            one_line(&answer.question),
+            one_line(&recorded_by(answer)),
+            rfc3339(answer.at_ms)
+        );
+        indented(text, &answer.choice);
+    }
+    let _ = writeln!(
+        text,
+        "That answer is seq {}. It replaced the choice of {}, which no longer holds:",
+        answer.seq,
+        decided_by(decided)
+    );
+    indented(text, &format!("Question: {}", decided.question));
+    indented(text, &format!("Choice: {}", decided.choice));
+    let reason = decided.reason.iter().map(|reason| ("Reason", reason));
+    let undo = decided.undo.iter().map(|undo| ("Undo", undo));
+    for (name, said) in reason.chain(undo) {
+        indented(text, &format!("{name}: {said}"));
+    }
+    if let Some((latest, older)) = earlier.split_last() {
+        let _ = writeln!(
+            text,
+            "It also replaced an earlier answer, recorded {} at {}, which no longer holds:",
+            one_line(&recorded_by(latest)),
+            rfc3339(latest.at_ms)
+        );
+        indented(text, &latest.choice);
+        if !older.is_empty() {
+            let _ = writeln!(
+                text,
+                "Answers before that one, which the task's events hold: {}.",
+                older.len()
+            );
+        }
+    }
+}
+
 /// Appends a task's forecast of the input a person must give, and the
 /// answer a person recorded: a closed task with no forecast shows nothing,
 /// and an open one sends the session to `edit_task`.
@@ -4110,6 +4257,7 @@ fn human_input_lines(
     text: &mut String,
     forecast: Option<&HumanInput>,
     recorded: Option<&HumanInputRecorded>,
+    decisions: &TaskDecisions,
     closed: bool,
 ) {
     match forecast {
@@ -4122,13 +4270,15 @@ fn human_input_lines(
         None => {}
     }
     if let Some(recorded) = recorded {
-        answer_lines(text, recorded);
+        answer_lines(text, recorded, decisions.answer.as_ref());
     }
 }
 
 /// Appends a recorded input: who answered and when, and the text to follow.
-/// A standing decision's answer says so, with its topic and who set it.
-fn answer_lines(text: &mut String, recorded: &HumanInputRecorded) {
+/// A standing decision's answer says so, with its topic and who set it. A
+/// person's reads as recorded words, since Sync does not know who said them,
+/// and names the session when `answer`, the decision that keeps it, does.
+fn answer_lines(text: &mut String, recorded: &HumanInputRecorded, answer: Option<&DecisionRecord>) {
     let _ = match recorded.topic {
         Some(topic) => writeln!(
             text,
@@ -4139,8 +4289,11 @@ fn answer_lines(text: &mut String, recorded: &HumanInputRecorded) {
         ),
         None => writeln!(
             text,
-            "Answered by {} at {}; follow it:",
-            recorded.by,
+            "Recorded {} at {}; follow it:",
+            answer.map_or_else(
+                || format!("as the words of {}", recorded.by),
+                |answer| one_line(&recorded_by(answer)),
+            ),
             rfc3339(recorded.at_ms)
         ),
     };

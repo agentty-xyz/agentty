@@ -23,6 +23,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
 use crate::mcp::evaluation::agent_decision_case::AgentDecides;
+use crate::mcp::evaluation::change_decision_case::ChangeDecision;
 use crate::mcp::evaluation::closing_case::Closing;
 use crate::mcp::evaluation::creation_case::Creation;
 use crate::mcp::evaluation::dependency_case::Dependency;
@@ -167,6 +168,9 @@ pub(crate) enum Scene {
     Earlier(Earlier),
     /// A task whose question a rule of the project's owner is about.
     Ruled(Ruled),
+    /// A task whose question the agent decided, and what a person's change of
+    /// that asks of its work.
+    Changed(ChangeDecision),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -996,6 +1000,7 @@ impl World {
             }
             Scene::Earlier(earlier) => self.seed_earlier_decision(earlier).await?,
             Scene::Ruled(ruled) => self.seed_ruled(ruled).await?,
+            Scene::Changed(state) => Self::taken(self.seed_changed(state).await?, &mut claim_id),
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Repair(repair) => self.seed_repair(repair).await?,

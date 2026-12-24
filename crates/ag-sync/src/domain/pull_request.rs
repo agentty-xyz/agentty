@@ -5,6 +5,8 @@
 //! Sync finishes one only when nothing about it still asks for a person, and
 //! leaves a note in every other case.
 
+use ag_sync_types::decision_change::changes;
+use ag_sync_types::decision_record::DecisionRecord;
 use ag_sync_types::human_input::{Kind, Level, answers_forecast};
 use ag_sync_types::model::{EventKind, TaskKind, TaskLink};
 use ag_sync_types::{link, person_input, repository};
@@ -95,14 +97,21 @@ impl AppliedCounts {
 }
 
 impl ClosedPullRequest {
-    /// Decides what the pull request does to `task`, whose links are `links`
-    /// and whose events so far are `events`.
+    /// Decides what the pull request does to `task`, whose links are `links`,
+    /// whose events so far are `events`, and whose recorded decisions are
+    /// `decisions`.
     ///
     /// A closed task, one that does not link the pull request, and one that
     /// already carries the same note or a note of this merge are left alone.
     /// A merge finishes the task unless a rule stops it, and then the note
     /// names the first one that does. A close without merging only notes.
-    pub fn decide(&self, task: &Task, links: &[TaskLink], events: &[Event]) -> Outcome {
+    pub fn decide(
+        &self,
+        task: &Task,
+        links: &[TaskLink],
+        events: &[Event],
+        decisions: &[DecisionRecord],
+    ) -> Outcome {
         let Some(linked) = links.iter().find(|link| self.is_at(&link.target)) else {
             return Outcome::Nothing;
         };
@@ -119,7 +128,7 @@ impl ClosedPullRequest {
                 events,
             );
         }
-        if let Some(reason) = self.obstacle(task) {
+        if let Some(reason) = self.obstacle(task, decisions) {
             return Outcome::Note(format!(
                 "{}{}. The task stays open: {reason}.",
                 self.merged_note_start(),
@@ -134,6 +143,7 @@ impl ClosedPullRequest {
             review: None,
             result_url: Some(linked.target.clone()),
             summary: self.summary(task),
+            work_follows_change: false,
         })
     }
 
@@ -171,7 +181,7 @@ impl ClosedPullRequest {
     /// Returns the first reason why the merge may not finish `task`, if any.
     /// A task waiting on another one is no reason, as finishing one by hand
     /// is not refused for it either.
-    fn obstacle(&self, task: &Task) -> Option<String> {
+    fn obstacle(&self, task: &Task, decisions: &[DecisionRecord]) -> Option<String> {
         if !self.into_default_branch {
             return Some("the pull request merged into a branch other than the default one".into());
         }
@@ -184,6 +194,13 @@ impl ClosedPullRequest {
         }
         if task.blocked.is_some() {
             return Some("it is blocked".into());
+        }
+        if !changes(decisions).is_empty() {
+            return Some(
+                "a person changed what an agent decided on it, and only a session can say that \
+                 the work follows the change"
+                    .into(),
+            );
         }
         if !matches!(task.kind, TaskKind::Task | TaskKind::Bug) {
             return Some(format!(

@@ -207,6 +207,7 @@ pub struct Stamp {
 /// An allowed decision that its event has still to name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Planned {
+    answers_forecast: bool,
     basis: DecisionBasis,
     choice: String,
     options: Vec<String>,
@@ -218,9 +219,35 @@ pub struct Planned {
 }
 
 impl Planned {
+    /// Returns the answer `text` of a person to `question`, whose topic is
+    /// `topic`, which answers its task's forecast when `answers_forecast`
+    /// says so. The caller has checked each against its limits.
+    pub(crate) fn of_person(
+        (question, topic): (String, Option<Topic>),
+        text: String,
+        answers_forecast: bool,
+    ) -> Self {
+        Self {
+            answers_forecast,
+            basis: DecisionBasis::Person,
+            choice: text,
+            options: Vec::new(),
+            question,
+            reason: None,
+            source_seq: None,
+            topic,
+            undo: None,
+        }
+    }
+
     /// Returns the body of the event that records it: the question on the
-    /// first line, and the choice from the second on.
+    /// first line, and the choice from the second on. A person's answer to
+    /// its task's forecast, which holds the question, is the answer alone.
     pub fn body(&self) -> String {
+        if self.answers_forecast {
+            return self.choice.clone();
+        }
+
         format!("{}\n{}", self.question, self.choice)
     }
 
@@ -298,6 +325,7 @@ pub fn plan_agent(decision: AgentDecision, asked: Asked<'_>) -> Result<Planned, 
     }
 
     Ok(Planned {
+        answers_forecast: false,
         basis: DecisionBasis::Agent,
         choice,
         options,
@@ -366,6 +394,7 @@ pub fn plan_rule(owner: bool, draft: &RuleDraft, kept: Kept<'_>) -> Result<Plann
     }
 
     Ok(Planned {
+        answers_forecast: false,
         basis: DecisionBasis::Rule,
         choice,
         options: Vec::new(),

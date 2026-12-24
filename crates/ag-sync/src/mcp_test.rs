@@ -2148,6 +2148,8 @@ async fn each_task_names_one_of_the_projects_repositories() -> TestResult {
     Ok(())
 }
 
+#[path = "mcp/change_decision_test.rs"]
+mod change_decision_test;
 #[path = "mcp/claim_release_test.rs"]
 mod claim_release;
 #[path = "mcp/closing_test.rs"]
@@ -3940,8 +3942,8 @@ async fn a_required_input_due_before_start_refuses_a_claim_and_a_takeover_until_
     assert!(
         answered.1.starts_with("You hold #1 Pick the model.\n")
             && answered.1.contains(
-                "Human input: required decision before start: pick the model\nAnswered by admin \
-                 at "
+                "Human input: required decision before start: pick the model\nRecorded as the \
+                 words of admin at "
             )
             && answered.1.contains("; follow it:\n    Use **Sonnet**\n"),
         "a claim repeats the answer: {answered:?}"
@@ -4056,27 +4058,34 @@ async fn a_session_records_its_users_answer_before_the_claim_and_the_answer_lift
         recorded,
         (
             false,
-            "Recorded octocat's answer to #1's forecast: every session that takes it reads the \
-             answer."
+            "Recorded by a session that gave no label as the words of octocat: the answer to #1's \
+             forecast, which every session that takes it reads."
                 .to_owned()
         )
     );
     assert!(
         !claimed.0
             && claimed.1.starts_with("You hold #1 Pick the model.\n")
-            && claimed.1.contains("Answered by octocat at ")
+            && claimed
+                .1
+                .contains("Recorded by a session that gave no label as the words of octocat at ")
             && claimed.1.contains("; follow it:\n    Use **Opus**.\n"),
         "the claim shows the answer: {claimed:?}"
     );
     assert!(
-        !replaced.0 && replaced.1.contains("hubot's answer"),
+        !replaced.0 && replaced.1.contains("as the words of hubot"),
         "{replaced:?}"
     );
     assert!(
-        read.contains("Answered by hubot at ")
+        read.contains("Recorded by a session that gave no label as the words of hubot at ")
             && read.contains("; follow it:\n    Use Sonnet.\n")
-            && read.contains("human_input_recorded by octocat\n    Use **Opus**.\n")
-            && read.ends_with("human_input_recorded by hubot\n    Use Sonnet."),
+            && read.contains(
+                "human_input_recorded by octocat in session \"unlabeled session\"\n    Use \
+                 **Opus**.\n"
+            )
+            && read.ends_with(
+                "human_input_recorded by hubot in session \"unlabeled session\"\n    Use Sonnet."
+            ),
         "a new answer replaces the one before and the log keeps both: {read}"
     );
 
@@ -4119,7 +4128,7 @@ async fn a_session_records_its_users_answer_to_a_forecast_it_is_held_up_by_at_la
         "{refused:?}"
     );
     assert!(
-        recorded.starts_with("Recorded octocat's answer to #1"),
+        recorded.ends_with("the answer to #1's forecast, which every session that takes it reads."),
         "{recorded}"
     );
     assert!(
@@ -4165,14 +4174,8 @@ async fn a_session_records_an_answer_in_advance_for_a_likely_or_certain_forecast
     let read = fixture.ok("get_task", json!({ "number": 2 })).await?;
 
     // Assert
-    assert!(
-        likely.starts_with("Recorded octocat's answer to #1"),
-        "{likely}"
-    );
-    assert!(
-        certain.starts_with("Recorded octocat's answer to #2"),
-        "{certain}"
-    );
+    assert!(likely.contains("the answer to #1's forecast"), "{likely}");
+    assert!(certain.contains("the answer to #2's forecast"), "{certain}");
     assert!(read.contains("; follow it:\n    Call it Hub.\n"), "{read}");
 
     Ok(())
@@ -4527,8 +4530,9 @@ async fn recording_an_answer_to_another_accounts_task_records_it_and_names_the_c
         other,
         (
             false,
-            "Recorded hubot's answer to #1's forecast: every session that takes it reads the \
-             answer. #1 was created by octocat, not you: by default, ask only a task's creator."
+            "Recorded by a session that gave no label as the words of hubot: the answer to #1's \
+             forecast, which every session that takes it reads. #1 was created by octocat, not \
+             you: by default, ask only a task's creator."
                 .to_owned()
         )
     );

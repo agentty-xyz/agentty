@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use ag_sync_types::block::WaitInput;
 use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{AgentDecision, DecisionBasis, DecisionRecord, RuleDraft};
 use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
@@ -43,11 +44,11 @@ use crate::body::{
     CancelTask, ChangeMilestoneDependencies, ChangeProjectRepositories, ChangeTaskDependencies,
     ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMcpToken, CreateMilestone,
     CreateProject, CreateTask, CreateToken, CreatedMcpToken, CreatedToken, EditMilestone,
-    FinishTask, InvitationList, InviteMember, MilestoneList, MilestoneTitle, MoveMilestone,
-    ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary, RecordHumanInput, ReleaseClaim,
-    ReportActivity, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, StartWork, StartedWork,
-    TaskAction, TaskContext, TaskContextDependency, TokenList, WorkerNext, WorkerReported,
-    WorkerTask, WorkerUnsettled,
+    FiledFollowUp, FinishTask, InvitationList, InviteMember, MilestoneList, MilestoneTitle,
+    MoveMilestone, ProjectInvitation, ProjectList, ProjectMembers, ProjectSummary,
+    RecordHumanInput, ReleaseClaim, ReportActivity, SetTaskBlocked, SetTaskMilestone,
+    SetTaskRepository, StartWork, StartedWork, TaskAction, TaskContext, TaskContextDependency,
+    TokenList, WorkerNext, WorkerReported, WorkerTask, WorkerUnsettled,
 };
 use crate::clock::Clock;
 use crate::domain::account::Account;
@@ -56,6 +57,7 @@ use crate::domain::block_wait::{self, KnownLogin, Named};
 use crate::domain::claim::{
     self, ClaimRelease, ClaimRequest, HeldChange, Note, OtherClaims, QuietClaim,
 };
+use crate::domain::decision_change::{self, DecisionChange};
 use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::earlier_decision::{self, EarlierQuery};
@@ -438,10 +440,32 @@ pub struct Timed<T> {
     pub value: T,
 }
 
-/// The live decisions that agents made on a task. None is a person's answer,
-/// and each applies to that task only.
+/// A person's answer that a task keeps, with what it changed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AnsweredTask {
+    /// The answer as the decision it is recorded as.
+    pub answer: DecisionRecord,
+    /// The decision of an agent, or the earlier change of one, that the answer
+    /// changed; `None` for any other answer.
+    pub changed: Option<DecisionRecord>,
+    /// The task with every event.
+    pub detail: TaskDetail,
+    /// The task Sync filed when the answer changed a decision on done work.
+    pub follow_up: Option<FiledFollowUp>,
+}
+
+/// What was decided on a task: the live decisions that agents made, none of
+/// which is a person's answer, and what a person changed of them. Each applies
+/// to that task only.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct TaskDecisions {
+    /// The decision that holds the task's recorded input, which names the
+    /// session that recorded it. A standing decision's answer has none, and
+    /// neither has one older than the record of answers.
+    pub answer: Option<DecisionRecord>,
+    /// The decisions of agents that a person changed, each with the person's
+    /// latest answer.
+    pub changes: Vec<DecisionChange>,
     /// How many of the others `others` leaves out.
     pub more: usize,
     /// Those that settle nothing, the latest first, at most
@@ -616,6 +640,9 @@ pub struct EditedTask {
 /// A task an agent finished, and what finishing it left.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FinishedWork {
+    /// What a person changed of agents' decisions on it, which its session said
+    /// that the work follows.
+    pub followed: Vec<DecisionChange>,
     /// For a checkpoint, the open tasks that depend on it, by number, at
     /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
     /// what they wait on after its finish; empty for any other task.
@@ -1021,7 +1048,7 @@ impl SyncService {
     /// Returns the service over `store`, reading the time from `clock` and
     /// secrets from `entropy`; a claim quiet for longer than
     /// `stale_after_ms` reads as stale. Every write that may change a task's
-    /// title, brief, or summary, or records an agent's decision, notifies
+    /// title, brief, or summary, or records a decision, notifies
     /// `embedding_wake` once it succeeds.
     pub fn new(
         store: Arc<dyn Store>,
@@ -2283,31 +2310,100 @@ impl SyncService {
     ) -> Result<TaskDetail, SyncError> {
         let actor = Account::from_actor(&request.actor)?;
 
-        self.record_input(project, number, &request.text, &actor)
-            .await
+        let answer = PersonAnswer {
+            decision: None,
+            session: None,
+            text: request.text.clone(),
+        };
+
+        Ok(self
+            .record_answer(project, number, &answer, &actor)
+            .await?
+            .detail)
     }
 
-    /// Records `text`, which `actor` gives as the answer to task `number`'s
-    /// forecast, for the project `project` names, as the page's route and
-    /// the MCP tool `record_input` do, and returns the task with every
-    /// event.
+    /// Changes what an agent decided on task `number` of the project `project`
+    /// names, open or closed, to the answer of `request`'s person, which a
+    /// page sends, and returns the answer, the follow-up Sync filed when the
+    /// task was done, and the task with every event.
     ///
     /// # Errors
     ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
+    /// Returns [`SyncError`]: [`Refusal::Invalid`] naming `decision` for one
+    /// that no agent made on the task or that no longer stands, and naming
+    /// `text` for one outside its limits or that repeats the decision;
+    /// [`Refusal::NotDecisionChanger`] for a member that is neither the
+    /// project's owner nor the task's creator; another refusal by the store;
+    /// or an internal failure of the store.
+    pub async fn change_decision_for(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        request: &body::ChangeDecision,
+    ) -> Result<body::DecisionChanged, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let answer = PersonAnswer {
+            decision: Some(request.decision),
+            session: None,
+            text: request.text.clone(),
+        };
+        let changed = self.record_answer(project, number, &answer, &actor).await?;
+
+        Ok(body::DecisionChanged {
+            answer: changed.answer,
+            follow_up: changed.follow_up,
+            task: changed.detail,
+        })
+    }
+
+    /// Records `answer` as the MCP tool `record_input` does for a session of
+    /// `actor`: to task `number`'s forecast or in place of what an agent
+    /// decided on it, for the project `project` names. A session that gives no
+    /// label is recorded as [`decision_change::UNLABELED_SESSION`], so that its
+    /// answer never reads as one that a page took.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: [`Refusal::Invalid`] naming `session` for a label
+    /// [`claim::session_label`] refuses, another refusal by the rules or the
+    /// store, or an internal failure of the store.
     pub async fn record_input(
         &self,
         project: &ProjectAccess,
         number: u64,
-        text: &str,
+        answer: &PersonAnswer,
         actor: &Account,
-    ) -> Result<TaskDetail, SyncError> {
-        self.store
-            .record_human_input(project, number, text, actor, self.clock.now_ms())
-            .await?;
+    ) -> Result<AnsweredTask, SyncError> {
+        let label = claim::session_label(answer.session.as_deref())?;
+        let answer = PersonAnswer {
+            session: label.or_else(|| Some(decision_change::UNLABELED_SESSION.to_owned())),
+            ..answer.clone()
+        };
 
-        self.detail(project, number, None).await
+        self.record_answer(project, number, &answer, actor).await
+    }
+
+    /// Records `answer`, whose session label is checked, as `actor`'s to task
+    /// `number`, and returns it with the task.
+    async fn record_answer(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        answer: &PersonAnswer,
+        actor: &Account,
+    ) -> Result<AnsweredTask, SyncError> {
+        let recorded = self
+            .store
+            .record_human_input(project, number, answer, actor, self.clock.now_ms())
+            .await?;
+        self.embedding_wake.notify_one();
+
+        Ok(AnsweredTask {
+            answer: recorded.answer,
+            changed: recorded.changed,
+            detail: self.detail(project, number, None).await?,
+            follow_up: recorded.follow_up,
+        })
     }
 
     /// Takes the idea `text` for the project `project` names as `submitter`,
@@ -2830,7 +2926,11 @@ impl SyncService {
                     false,
                     request.outcome,
                 ),
-                (request.criteria_met.as_deref(), request.review.clone()),
+                (
+                    request.criteria_met.as_deref(),
+                    request.review.clone(),
+                    request.work_follows_change,
+                ),
             )
             .await
         {
@@ -4269,9 +4369,7 @@ impl SyncService {
         let read_at_ms = self.clock.now_ms();
         let view = self.store.task(project, number, Some(TASK_EVENTS)).await?;
         let timing = view.timing(read_at_ms);
-        let decisions = self
-            .task_decisions(project, number, view.entry.task.decided_seq)
-            .await?;
+        let decisions = self.task_decisions(project, &view.entry.task).await?;
         let detail = self.detail_of(project, view).await?;
         let detail = self.with_usage(project, detail).await?;
 
@@ -4290,7 +4388,7 @@ impl SyncService {
     /// a store that does not answer leaves them out instead of failing;
     /// [`SyncService::task`] reads them again.
     async fn claimed_decisions(&self, project: &ProjectAccess, task: &task::Task) -> TaskDecisions {
-        self.task_decisions(project, task.number, task.decided_seq)
+        self.task_decisions(project, task)
             .await
             .unwrap_or_else(|_| {
                 tracing::warn!("a claim's decisions are left out: the store did not answer");
@@ -4299,28 +4397,41 @@ impl SyncService {
             })
     }
 
-    /// Returns the live decisions that agents made on task `number`, whose
-    /// forecast the decision `decided_seq` settles if one does.
+    /// Returns what was decided on `task`: the live decisions of agents, and
+    /// what a person answered and changed.
     async fn task_decisions(
         &self,
         project: &ProjectAccess,
-        number: u64,
-        decided_seq: Option<u64>,
+        task: &task::Task,
     ) -> Result<TaskDecisions, SyncError> {
-        let query = DecisionQuery {
-            basis: Some(DecisionBasis::Agent),
-            limit: usize::MAX,
-            live: true,
-            task: Some(number),
-        };
-        let decisions = self.store.decision_records(project, query).await?;
-        let (mut settling, mut others): (Vec<_>, Vec<_>) = decisions
+        let records = self
+            .store
+            .decision_records(project, DecisionQuery::about(task.number))
+            .await?;
+        let changes = decision_change::changes(&records);
+        let recorded = task
+            .human_input_recorded
+            .as_ref()
+            .filter(|recorded| recorded.topic.is_none());
+        let answer = recorded.and_then(|recorded| {
+            records
+                .iter()
+                .find(|record| {
+                    record.basis == DecisionBasis::Person
+                        && (record.at_ms, &record.choice) == (recorded.at_ms, &recorded.text)
+                })
+                .cloned()
+        });
+        let (mut settling, mut others): (Vec<_>, Vec<_>) = records
             .into_iter()
-            .partition(|decision| Some(decision.seq) == decided_seq);
+            .filter(|record| record.basis == DecisionBasis::Agent && record.ended_seq.is_none())
+            .partition(|decision| Some(decision.seq) == task.decided_seq);
         let more = others.len().saturating_sub(TASK_DECISIONS);
         others.truncate(TASK_DECISIONS);
 
         Ok(TaskDecisions {
+            answer,
+            changes,
             more,
             others,
             settling: settling.pop(),
@@ -4988,7 +5099,7 @@ impl SyncService {
             number,
             claim_id,
             finish,
-            (criteria_met, None),
+            (criteria_met, None, false),
         )
         .await
     }
@@ -4996,7 +5107,9 @@ impl SyncService {
     /// Finishes task `number` as [`Self::finish_task`] does, and for a
     /// review with `review`, what it found: the report it needs, which no
     /// other kind takes. Finishing a review stores its record, and each of
-    /// its proposals becomes a decision of the project's owner.
+    /// its proposals becomes a decision of the project's owner. A task on which
+    /// a person changed what an agent decided is finished only with
+    /// `work_follows_change`.
     ///
     /// # Errors
     ///
@@ -5009,12 +5122,13 @@ impl SyncService {
         number: u64,
         claim_id: &str,
         finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
-        (criteria_met, review): (Option<&[u64]>, Option<Report>),
+        (criteria_met, review, work_follows_change): (Option<&[u64]>, Option<Report>, bool),
     ) -> Result<FinishedWork, SyncError> {
         let (summary, result_url, nothing_needed, outcome) = finish;
         let finish = Finish {
             nothing_needed,
             criteria_met: criteria_met.map(<[u64]>::to_vec),
+            work_follows_change,
             ..Finish::new(summary, result_url)?
                 .with_outcome(outcome)
                 .with_review(review)
@@ -5032,6 +5146,16 @@ impl SyncService {
             )
             .await?;
         self.embedding_wake.notify_one();
+        let followed = if work_follows_change {
+            decision_change::changes(
+                &self
+                    .store
+                    .decision_records(project, DecisionQuery::about(number))
+                    .await?,
+            )
+        } else {
+            Vec::new()
+        };
         let detail = self.detail(project, number, Some(0)).await?;
         let dependents = detail.dependents.unwrap_or_default();
         let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Spike {
@@ -5062,6 +5186,7 @@ impl SyncService {
         };
 
         Ok(FinishedWork {
+            followed,
             dependents: open_dependents,
             produced,
             review,

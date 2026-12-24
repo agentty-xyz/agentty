@@ -32,6 +32,14 @@ pub(crate) const EVERY: DecisionQuery = DecisionQuery {
     task: None,
 };
 
+/// Returns the query for every decision of an agent, up to 50.
+fn of_agents() -> DecisionQuery {
+    DecisionQuery {
+        basis: Some(DecisionBasis::Agent),
+        ..EVERY
+    }
+}
+
 /// Returns a forecast of `level`, `kind`, and `topic` that asks which store to
 /// use.
 pub(super) fn asking(level: Level, kind: Kind, topic: Option<Topic>) -> Forecast {
@@ -331,9 +339,18 @@ pub(crate) async fn an_agent_decides_only_the_task_it_holds_and_settles_nothing_
     ));
     assert!(is_not_decidable(&answered), "{answered:?}");
     assert_eq!(settled(store, 1).await?, (None, false));
+    let answers = store
+        .decision_records(
+            &key()?,
+            DecisionQuery {
+                basis: Some(DecisionBasis::Person),
+                ..EVERY
+            },
+        )
+        .await?;
     assert_eq!(
         settled(store, 2).await?,
-        (None, true),
+        (answers.first().map(|answer| answer.seq), true),
         "a decision of the agent's own settles nothing"
     );
     assert_eq!(beside.question, "Which port?");
@@ -385,7 +402,7 @@ pub(crate) async fn a_changed_question_opens_again_and_the_same_one_stays_settle
     let reworded = settled(store, 1).await?;
     let reworded_seq = latest(store).await?;
     record(store, 1, "Neither", 70).await?;
-    let kept = store.decision_records(&key()?, EVERY).await?;
+    let kept = store.decision_records(&key()?, of_agents()).await?;
 
     // Assert
     assert_eq!(raised, (Some(decided.seq), false));
@@ -426,11 +443,12 @@ pub(crate) async fn a_copied_answer_ends_when_its_question_changes(
     let opened = settled(store, 1).await?;
     set(store, 1, (None, decidable()), 110).await?;
     let entry = record(store, 1, "Not now", 120).await?;
-    let kept = answers_of_the_first_task(store).await?;
+    let mut kept = answers_of_the_first_task(store).await?;
+    let answer = kept.remove(0);
 
     // Assert
     assert_eq!(opened, (None, true), "the recorded answer stays");
-    assert_eq!(entry.task.decided_seq, None);
+    assert_eq!(entry.task.decided_seq, Some(answer.seq));
     assert_eq!(
         kept,
         [DecisionRecord {
@@ -451,10 +469,12 @@ pub(crate) async fn a_copied_answer_ends_when_a_person_answers_again(
     // Act
     let entry = record(store, 1, "Not now", 100).await?;
     let answered_seq = latest(store).await?;
-    let kept = answers_of_the_first_task(store).await?;
+    let mut kept = answers_of_the_first_task(store).await?;
+    let answer = kept.remove(0);
 
     // Assert
-    assert_eq!(entry.task.decided_seq, None);
+    assert_eq!(answer.choice, "Not now");
+    assert_eq!(entry.task.decided_seq, Some(answered_seq));
     assert_eq!(
         kept,
         [DecisionRecord {
@@ -512,12 +532,12 @@ pub(crate) async fn a_persons_answer_ends_the_agents_decision_and_a_standing_one
     let entry = record(store, 1, "Postgres", 40).await?;
     let answered_seq = latest(store).await?;
     record(store, 1, "Files", 50).await?;
-    let kept = store.decision_records(&key()?, EVERY).await?;
+    let kept = store.decision_records(&key()?, of_agents()).await?;
 
     // Assert
     assert_eq!(under_standing, (Some(decided.seq), false));
     assert_eq!(still, (Some(decided.seq), false));
-    assert_eq!(entry.task.decided_seq, None);
+    assert_eq!(entry.task.decided_seq, Some(answered_seq));
     assert_eq!(
         entry
             .task

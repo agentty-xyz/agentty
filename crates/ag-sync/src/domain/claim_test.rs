@@ -111,6 +111,22 @@ fn a_session_may_not_take_the_label_of_the_closing_checks() {
 }
 
 #[test]
+fn a_session_may_not_take_the_label_of_the_follow_ups_of_changed_decisions() {
+    // Act
+    let refused = session_label(Some(" changed\tdecision\n"));
+
+    // Assert
+    assert_eq!(
+        refused,
+        Err(Refusal::Invalid(
+            "session must not be `changed decision`, the label of the follow-ups Sync files \
+             itself; choose another"
+                .to_owned()
+        ))
+    );
+}
+
+#[test]
 fn a_session_may_not_take_the_label_of_the_automatic_releases() {
     // Arrange
     let labels = ["stale claim", " stale\tclaim\n", "stale claim of #1"];

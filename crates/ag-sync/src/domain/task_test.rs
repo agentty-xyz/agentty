@@ -228,6 +228,7 @@ fn cancellations_take_a_reason_and_keep_it_as_the_outcome() {
             review: None,
             result_url: None,
             summary: "Superseded\nby #12".to_owned(),
+            work_follows_change: false,
         }
     );
     assert_eq!(anonymous.map(|cancel| cancel.session), Ok(None));
@@ -303,6 +304,7 @@ fn finishes_take_a_summary_and_an_optional_web_url() {
             review: None,
             result_url: Some(url.to_owned()),
             summary: "Added search".to_owned(),
+            work_follows_change: false,
         })
     );
     assert_eq!(
@@ -314,6 +316,7 @@ fn finishes_take_a_summary_and_an_optional_web_url() {
             review: None,
             result_url: None,
             summary: "Added search".to_owned(),
+            work_follows_change: false,
         })
     );
     assert!(plain_http.is_ok());

@@ -200,7 +200,7 @@ async fn an_agents_decision_leaves_the_list_after_90_days_and_an_ended_one_at_on
         .revoke_rule(fixture.octocat.keyed(), rule, &octocat(), TEST_NOW_MS)
         .await
         .map_err(|error| format!("{error:?}"))?;
-    let nothing = fixture.claiming(after_all).await?;
+    let only_the_person = fixture.claiming(after_all).await?;
 
     // Assert
     assert!(
@@ -211,7 +211,13 @@ async fn an_agents_decision_leaves_the_list_after_90_days_and_an_ended_one_at_on
         only_the_rule.contains("- [rule] ") && !only_the_rule.contains("- [agent] "),
         "{only_the_rule}"
     );
-    assert!(!nothing.contains("Earlier decisions"), "{nothing}");
+    assert!(
+        only_the_person.contains("- [person] recorded as the words of ")
+            && only_the_person.contains(" -> Ask me again.\n")
+            && !only_the_person.contains("- [rule] ")
+            && !only_the_person.contains("- [agent] "),
+        "a person's answer stays whatever its age: {only_the_person}"
+    );
 
     Ok(())
 }
@@ -230,8 +236,8 @@ fn each_entry_names_its_basis_and_author_and_long_text_is_cut() {
 
     // Assert
     let entries = format!(
-        "- [person] answered by octocat on #3, 2026-11-24: {}… -> {}…\n- [agent] chosen by the \
-         agent of octocat on #3, 2026-11-24: Which port? -> 8080\n",
+        "- [person] recorded as the words of octocat on #3, 2026-11-24: {}… -> {}…\n- [agent] \
+         chosen by the agent of octocat on #3, 2026-11-24: Which port? -> 8080\n",
         "q".repeat(119),
         "c".repeat(159)
     );

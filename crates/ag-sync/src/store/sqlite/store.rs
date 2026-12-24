@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ag_sqlite::{OpenOptions, OperationLabels};
 use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -62,10 +63,10 @@ use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, PendingDecision, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
-    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered,
-    Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TakenIdea,
-    TaskView,
+    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited,
+    FinishedSpike, Listed, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
+    PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits,
+    Store, TakenIdea, TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -948,15 +949,15 @@ impl Store for SqliteStore {
         &self,
         project: &ProjectAccess,
         number: u64,
-        text: &str,
+        answer: &PersonAnswer,
         actor: &Account,
         at_ms: u64,
-    ) -> Result<TaskEntry, SyncError> {
+    ) -> Result<AnswerRecorded, SyncError> {
         delegate!(
             self,
             Scope::project(project),
             Mode::Write,
-            record_human_input(project, number, text, actor, at_ms)
+            record_human_input(project, number, answer, actor, at_ms)
         )
     }
 

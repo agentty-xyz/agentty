@@ -8,19 +8,19 @@ use crate::domain::project::ProjectId;
 use crate::domain::refusal::Refusal;
 use crate::store::contract::support_test::{Joinable, Noticed, TestResult};
 use crate::store::contract::{
-    acceptance_test, agent_decision_test, block_test, call_test, checkpoint_test,
-    claim_release_test, claim_test, claim_worker_test, closing_check_test, closure_test,
-    concurrency_test, decision_answer_test, decision_test, dependency_test, earlier_decision_test,
-    edit_test, embedding_test, empty_milestone_test, follow_up_test, funnel_test, human_input_test,
-    idea_decision_test, idea_planning_test, idea_test, invitation_test, joinable_scenarios,
-    kind_test, leave_test, link_test, member_test, milestone_dependency_test, milestone_test,
-    milestone_usage_test, notice_test, noticed_scenarios, other_claims_test, ownership_test,
-    person_only_test, person_wait_test, project_test, pull_request_test, quota_test,
-    recorded_decision_test, released_test, repair_test, repository_test, review_due_test,
-    review_record_test, review_schedule_test, roadmap_test, roster_test, rule_test, scenarios,
-    settle_test, spike_test, stale_notice_test, status_test, task_test, task_time_test, token_test,
-    undelivered_test, unfinished_test, usage_test, wait_test, work_test, work_time_test,
-    worker_test,
+    acceptance_test, agent_decision_test, block_test, call_test, change_decision_test,
+    checkpoint_test, claim_release_test, claim_test, claim_worker_test, closing_check_test,
+    closure_test, concurrency_test, decision_answer_test, decision_test, dependency_test,
+    earlier_decision_test, edit_test, embedding_test, empty_milestone_test, follow_up_test,
+    funnel_test, human_input_test, idea_decision_test, idea_planning_test, idea_test,
+    invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
+    milestone_dependency_test, milestone_test, milestone_usage_test, notice_test,
+    noticed_scenarios, other_claims_test, ownership_test, person_only_test, person_wait_test,
+    project_test, pull_request_test, quota_test, recorded_decision_test, released_test,
+    repair_test, repository_test, review_due_test, review_record_test, review_schedule_test,
+    roadmap_test, roster_test, rule_test, scenarios, settle_test, spike_test, stale_notice_test,
+    status_test, task_test, task_time_test, token_test, undelivered_test, unfinished_test,
+    usage_test, wait_test, work_test, work_time_test, worker_test,
 };
 use crate::store::memory::MemoryStore;
 

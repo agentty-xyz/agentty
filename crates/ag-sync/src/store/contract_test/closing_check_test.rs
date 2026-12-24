@@ -8,6 +8,7 @@ use ag_sync_types::human_input::{Kind, Level, When};
 use ag_sync_types::model::{EventKind, MilestoneStatus, TaskKind};
 
 use super::closure_test::{cancel, due, events_after, finish, hold, latest_seq, milestone};
+use super::human_input_test::record;
 use super::pull_request_test::{PULL, apply, linking, merge, seed_listing};
 use super::support_test::{
     LISTED, TestResult, admin, close_as, key, new_milestone, new_task, seed_project,
@@ -19,7 +20,7 @@ use crate::domain::milestone::{AUTOMATIC_CLOSE_BODY, Milestone, MilestoneEdit};
 use crate::domain::pull_request::Applied;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::task::{Task, TaskStatus};
-use crate::service::test_support::{PROJECT_KEY, hubot, octocat};
+use crate::service::test_support::{PROJECT_KEY, hubot};
 use crate::store::{ClosedTask, NewMilestone, NewTask, Store};
 
 /// The criteria of the milestone the scenarios close.
@@ -60,9 +61,7 @@ async fn seed_with_check(store: &dyn Store) -> TestResult<ClosedTask> {
 
 /// Has `octocat` claim the check `number`, whose question the owner answered.
 pub(super) async fn hold_answered(store: &dyn Store, number: u64) -> TestResult {
-    store
-        .record_human_input(&key()?, number, "Confirmed", &octocat(), TEST_NOW_MS)
-        .await?;
+    record(store, number, "Confirmed", 0).await?;
 
     hold(store, number).await
 }
@@ -152,9 +151,7 @@ pub(crate) async fn a_check_finished_with_every_criterion_closes_its_milestone_a
 
     // Act
     let unasked = finish(store, 2, 8, Some(vec![1, 2])).await;
-    store
-        .record_human_input(&key()?, 2, "Confirmed", &octocat(), TEST_NOW_MS + 8)
-        .await?;
+    record(store, 2, "Confirmed", 8).await?;
     let before = latest_seq(store).await?;
     let checked = finish(store, 2, 9, Some(vec![1, 2])).await?;
 

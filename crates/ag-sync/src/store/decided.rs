@@ -1,12 +1,15 @@
 //! The recorded decisions of the in-memory store's ledger, which the SQLite
 //! store runs its operations over too, and what settles its tasks' forecasts.
 
+use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{
     AgentDecision, DecisionBasis, DecisionRecord, Kept, Planned, RuleDraft, stays_settled,
 };
-use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded};
+use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, MilestoneStatus};
 
+use crate::body::FiledFollowUp;
 use crate::domain::account::Account;
+use crate::domain::decision_change::{self, DecisionChange, Filed};
 use crate::domain::decision_record::{
     self, DecidedTask, DecisionQuery, RecentDecisions, RecentQuery,
 };
@@ -14,7 +17,9 @@ use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::event::Subject;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
+use crate::domain::task::{Task, TaskStatus};
 use crate::embedding::{PendingDecision, Position};
+use crate::store::AnswerRecorded;
 use crate::store::memory::Ledger;
 
 /// A recorded decision with what may change beside its text.
@@ -69,6 +74,122 @@ impl Ledger {
         }
 
         Ok(record)
+    }
+
+    /// Records a person's `answer` to task `number` as the member `member`, as
+    /// [`crate::store::Store::record_human_input`] describes.
+    pub(super) fn record_answer(
+        &mut self,
+        member: u64,
+        number: u64,
+        answer: &PersonAnswer,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<AnswerRecorded, SyncError> {
+        let role = self.role_of(member).ok_or(Refusal::ProjectNotFound)?;
+        let task = self.entry(number)?.task;
+        let records = self.decisions_about(number);
+        let planned = decision_change::plan(&task, answer, &records, (member, role))?;
+        let recorded = self.keep_decision(
+            (Subject::task(number), EventKind::HumanInputRecorded),
+            planned.decision,
+            (actor, answer.session.clone()),
+            at_ms,
+        );
+        if planned.answers_forecast {
+            self.end_settling(number, recorded.seq);
+            for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+                stored.human_input_recorded = Some(HumanInputRecorded {
+                    at_ms,
+                    by: recorded.by_login.clone(),
+                    text: recorded.choice.clone(),
+                    topic: None,
+                });
+            }
+            self.settle(number, Some(recorded.seq));
+        }
+        let mut follow_up = None;
+        if let Some(replaced) = &planned.changed {
+            self.end_decision(replaced.seq, recorded.seq);
+            let change = decision_change::change_by(&self.decisions_about(number), recorded.seq);
+            if let Some(change) = change.filter(|_| task.status == TaskStatus::Done) {
+                follow_up = Some(self.file_follow_up(&task, &change, actor, at_ms)?);
+            }
+        }
+
+        Ok(AnswerRecorded {
+            answer: recorded,
+            changed: planned.changed,
+            follow_up,
+            task: self.entry(number)?,
+        })
+    }
+
+    /// Files the task that makes the work of `task`, which is done, follow
+    /// `change`, as `actor`, after opening its milestone again when that is
+    /// closed.
+    fn file_follow_up(
+        &mut self,
+        task: &Task,
+        change: &DecisionChange,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<FiledFollowUp, SyncError> {
+        let milestone = task.milestone;
+        let reopened = self.existing_milestone(milestone)?.status != MilestoneStatus::Open;
+        if reopened {
+            self.reopen(
+                milestone,
+                (actor, change.answer.session.clone()),
+                Some(decision_change::reopened_body(task.number)),
+                at_ms,
+            );
+        }
+        let outdated = decision_change::outdated(change, &self.filed_changes(task.number));
+        let filed = decision_change::follow_up(
+            task,
+            (change, &outdated),
+            actor.clone(),
+            &self.project.repositories,
+            at_ms,
+        );
+
+        Ok(FiledFollowUp {
+            milestone,
+            number: self.insert(filed),
+            reopened,
+        })
+    }
+
+    /// Returns the open follow-ups of task `number` that Sync filed for changed
+    /// decisions.
+    fn filed_changes(&self, number: u64) -> Vec<Filed> {
+        self.events
+            .iter()
+            .filter(|event| {
+                event.kind == EventKind::TaskCreated
+                    && event.session.as_deref() == Some(decision_change::SESSION)
+            })
+            .filter_map(|event| {
+                let filed = self.tasks.iter().find(|task| {
+                    Some(task.number) == event.task
+                        && task.follows_up == Some(number)
+                        && task.status == TaskStatus::Open
+                })?;
+
+                Some(Filed {
+                    at_ms: event.at_ms,
+                    number: filed.number,
+                    seq: event.seq,
+                })
+            })
+            .collect()
+    }
+
+    /// Returns every decision about task `number`, the ended ones too, the
+    /// latest first.
+    pub(super) fn decisions_about(&self, number: u64) -> Vec<DecisionRecord> {
+        self.decision_records(DecisionQuery::about(number))
     }
 
     /// Returns the recorded decisions `query` asks for, the latest first.

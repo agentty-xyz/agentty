@@ -8,7 +8,7 @@ use ag_sync_types::human_input::{Forecast, Topic};
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{
     Actor, HumanInputRecorded, MemberRole, Milestone, MilestoneStatus, Project, StandingDecision,
-    TaskCounts, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
+    TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
 use ag_sync_types::proposal::Proposal;
 use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
@@ -305,6 +305,10 @@ pub struct FinishTask {
     pub result_url: Option<String>,
     /// See [`ag_sync_types::model::Task::summary`].
     pub summary: String,
+    /// Whether the work follows what a person changed of an agent's decisions
+    /// on the task, which finishing it needs once one did.
+    #[serde(default)]
+    pub work_follows_change: bool,
 }
 
 /// Oldest first.
@@ -445,6 +449,45 @@ pub struct ProjectSummary {
     pub owner_queue_count: Option<u64>,
     /// The project.
     pub project: Project,
+}
+
+/// Changes what an agent decided on a task, open or closed, for the project's
+/// owner or the task's creator. It answers a [`DecisionChanged`].
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ChangeDecision {
+    /// The person who changes it, whose words `text` is.
+    pub actor: Actor,
+    /// The `seq` of the decision, an agent's or an earlier change of one, that
+    /// still stands.
+    pub decision: u64,
+    /// The new answer, Markdown of 1 to
+    /// [`HUMAN_INPUT_TEXT_MAX_CHARS`](ag_sync_types::limit::HUMAN_INPUT_TEXT_MAX_CHARS)
+    /// characters.
+    pub text: String,
+}
+
+/// What a [`ChangeDecision`] did.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct DecisionChanged {
+    /// The new answer as the decision it is recorded as.
+    pub answer: DecisionRecord,
+    /// The task Sync filed when the changed task was done.
+    #[serde(default)]
+    pub follow_up: Option<FiledFollowUp>,
+    /// The changed task with every event.
+    pub task: TaskDetail,
+}
+
+/// The task Sync filed to make the work of a done task follow a changed
+/// decision.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct FiledFollowUp {
+    /// The number of its milestone, the done task's.
+    pub milestone: u64,
+    /// Its number.
+    pub number: u64,
+    /// Whether filing it reopened the milestone, which was closed.
+    pub reopened: bool,
 }
 
 /// Records a person's input for a task's forecast.

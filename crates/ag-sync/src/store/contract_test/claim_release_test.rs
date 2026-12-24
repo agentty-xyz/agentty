@@ -223,6 +223,7 @@ pub(crate) async fn a_note_or_a_finish_before_the_release_wins(store: &dyn Store
         result_url: None,
         review: None,
         summary: "Done after all".to_owned(),
+        work_follows_change: false,
     };
 
     // Act

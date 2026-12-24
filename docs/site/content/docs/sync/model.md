@@ -706,6 +706,8 @@ A merge finishes the task, held or not, when all of these hold:
   `decision` or an `approval` that has an answer to its current question, a person's, a
   standing decision's, or the choice of the
   [agent that decided it](@/docs/sync/human-input.md#sync-human-input-agent).
+- No person [changed](@/docs/sync/human-input.md#sync-human-input-change) what an agent
+  decided on it. Only a session can say that the work follows the change.
 
 The finished task keeps the pull request as its result and a summary that starts with
 `Automatically finished:`. Its criteria stay unconfirmed. Its claim ends, and when no
@@ -987,9 +989,12 @@ except one that an agent settled before. A merge can
 The project's owner approves, replaces, and revokes
 [rules](@/docs/sync/human-input.md#sync-human-input-rules), at most 20<!--=RULES_MAX-->
 live at a time, and no MCP tool does.
-[`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps a person's
-answer on the task alone, so the `person` decisions a project holds are the answers that
-an [upgrade](@/docs/sync/stores.md#sync-stores-upgrades) copied.
+[`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps each answer
+of a person as a `person` decision, which replaces the one before. The project's owner
+or the task's creator can
+[change what an agent decided](@/docs/sync/human-input.md#sync-human-input-change) the
+same way, also on a closed task: an open task must then follow the answer before it is
+finished, and a done one gets a follow-up.
 
 ## Events
 

@@ -1,6 +1,7 @@
 //! Why Sync refused a request: the outcomes a caller must react to, and the
 //! failure that carries every other error.
 
+use ag_sync_types::decision_change::DecisionChange;
 use ag_sync_types::human_input::When;
 use ag_sync_types::model::{Holder, Milestone, MilestoneStatus, TaskState, TaskSummary};
 
@@ -125,6 +126,17 @@ pub enum Refusal {
     /// an answer, the task asks none, or agents do not decide in the project;
     /// the message says which.
     NotDecidable(String),
+    /// A person changed what an agent decided on the task, and the finishing
+    /// session did not say that the work follows the change.
+    DecisionChanged {
+        /// The changed decisions, each with the person's latest answer.
+        changes: Vec<DecisionChange>,
+        /// The task's number.
+        number: u64,
+    },
+    /// Only the project's owner and the creator of the task with the number
+    /// change what an agent decided on it, and the asking member is neither.
+    NotDecisionChanger(u64),
     /// The account to invite is a member of the project already.
     AlreadyMember,
     /// The project or the account has as many of something as it may, such
