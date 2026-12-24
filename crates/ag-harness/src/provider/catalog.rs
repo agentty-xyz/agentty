@@ -43,7 +43,9 @@ pub enum ModelProvider {
     /// `DeepSeek`'s Chat Completions API.
     DeepSeek,
     /// The Gemini API's OpenAI-compatible Chat Completions endpoint for
-    /// Google Gemini models, billed to a Google AI Studio key.
+    /// Google Gemini models, billed to a Google AI Studio key. A model named
+    /// as a gateway such as `OpenRouter` names it, `google/` before the
+    /// native id, has the native id's catalog entry, limits, and reasoning.
     Gemini,
     /// Moonshot AI's Kimi API.
     Kimi,
@@ -714,8 +716,15 @@ impl ModelProvider {
         }
     }
 
-    /// Returns the catalog record of `model`, if this provider lists it.
+    /// Returns the catalog record of `model`, if this provider lists it; a
+    /// [`Self::Gemini`] model named by a gateway is its native id's record.
     fn cataloged(self, model: &str) -> Option<&'static CatalogedModel> {
+        let model = if self == Self::Gemini {
+            gemini::native_model(model)
+        } else {
+            model
+        };
+
         CATALOGED_MODELS
             .iter()
             .find(|cataloged| cataloged.provider == self && cataloged.model == model)

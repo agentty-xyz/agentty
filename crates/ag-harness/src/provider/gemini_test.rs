@@ -1,13 +1,19 @@
-//! Unit tests for the Gemini provider: catalog limits, reasoning-effort
-//! mapping, streamed usage, and thought signatures replayed across the steps
-//! of a tool turn.
+//! Unit tests for the Gemini provider: catalog limits, gateway model ids,
+//! reasoning-effort mapping, streamed usage, and thought signatures replayed
+//! across the steps of a tool turn.
+
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wiremock::matchers::{bearer_token, body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{GEMINI_4_CARBON, GEMINI_4_NEON, GeminiConfig, max_output_tokens, profile};
+use crate::catalog::{ModelCatalog, Role};
+use crate::harness::Harness;
 use crate::model::{self, HeuristicContextEstimator, ReasoningEffort};
+use crate::provider::ModelProvider;
+use crate::run::RunRequest;
 use crate::schema_contract::OutputSchema;
 use crate::tool;
 
@@ -171,6 +177,83 @@ fn declares_documented_window_and_output_limit_with_default_estimator() {
     assert_eq!(max_output_tokens(GEMINI_4_CARBON), Some(65_536));
     assert_eq!(profile("gemini-3-flash"), None);
     assert_eq!(max_output_tokens("gemini-3-flash"), None);
+    // A gateway such as OpenRouter names the same models with `google/`.
+    for native in [GEMINI_4_NEON, GEMINI_4_CARBON] {
+        let gateway = format!("google/{native}");
+        assert_eq!(profile(&gateway), profile(native));
+        assert_eq!(max_output_tokens(&gateway), Some(65_536));
+    }
+    assert_eq!(profile("google/gemini-3-flash"), None);
+    assert_eq!(profile("vertex/gemini-4-neon"), None);
+}
+
+#[tokio::test]
+async fn sends_a_cataloged_gateway_model_id_its_native_ids_turn_request() {
+    // Arrange
+    // OpenRouter names Gemini 4 Neon `google/gemini-4-neon`. Its catalog
+    // entry drives the turn, so its request differs from the native id's
+    // in the model name alone.
+    let gateway_id = "google/gemini-4-neon";
+    let prompt = "extract the name";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(stream(&[json!({"choices": [{
+            "index": 0,
+            "delta": {"content": r#"{"name":"Ada"}"#},
+            "finish_reason": "stop"
+        }]})]))
+        .mount(&server)
+        .await;
+
+    for model_id in [gateway_id, GEMINI_4_NEON] {
+        let spec = ModelProvider::Gemini
+            .model_spec(model_id)
+            .expect("the catalog lists the model");
+        let id = spec.id().clone();
+        let catalog = ModelCatalog::builder()
+            .model(spec, Arc::new(gemini(&server, model_id)))
+            .assign(Role::SMART, [id])
+            .build()
+            .expect("catalog should build");
+        let harness = Harness::builder()
+            .catalog(Arc::new(catalog))
+            .model_reasoning_effort(ReasoningEffort::Max)
+            .build()
+            .expect("harness should build");
+        let schema = OutputSchema::new(person_schema_value()).expect("schema should be valid");
+
+        // Act
+        let outcome = harness.run(RunRequest::new(prompt).output(schema)).await;
+        outcome.result.expect("Gemini turn should succeed");
+    }
+    let bodies = server
+        .received_requests()
+        .await
+        .expect("request recording should be enabled")
+        .iter()
+        .map(|received| serde_json::from_slice::<Value>(&received.body).expect("JSON body"))
+        .collect::<Vec<_>>();
+
+    // Assert
+    let expected = |model_id: &str| {
+        json!({
+            "stream": true,
+            "stream_options": {"include_usage": true},
+            "max_tokens": 32_000,
+            "messages": [system_message(), {"content": prompt, "role": "user"}],
+            "model": model_id,
+            "reasoning_effort": "xhigh",
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "ag_harness_output",
+                    "schema": person_schema_value()
+                }
+            }
+        })
+    };
+    assert_eq!(bodies, [expected(gateway_id), expected(GEMINI_4_NEON)]);
 }
 
 #[test]

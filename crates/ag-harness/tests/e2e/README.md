@@ -35,9 +35,12 @@ Run every smoke check of a module by naming it without `--exact`, such as `tence
   `test_malformed_tool_arguments` checks that Gemini accepts them.
 - To reach Gemini through OpenRouter, point `GEMINI_BASE_URL` at
   `https://openrouter.ai/api/v1`, set `GEMINI_API_KEY` to an OpenRouter key, and
-  `GEMINI_MODEL` to an OpenRouter model id such as `google/gemini-4-neon`. The preset
-  does not know that id, so it sends no reasoning effort; OpenRouter returns its
-  `reasoning_details`, which replay as the Gemini API's signatures do.
+  `GEMINI_MODEL` to an OpenRouter model id such as `google/gemini-4-neon`. That id has
+  the catalog entry of its native id, `gemini-4-neon`, so it gets the same reasoning
+  effort, context profile, and output bound; OpenRouter returns its `reasoning_details`,
+  which replay as the Gemini API's signatures do. The smoke checks send a single request
+  outside a harness turn, so they carry no `max_tokens` for any model id; only the
+  `features::` checks bound output.
 - `muse_read::test_muse_read` lets Muse read this package's manifest and return its
   package name. `AG_HARNESS_GIT_EXECUTABLE` must be an absolute path to a
   host-controlled Git executable outside the worktree.

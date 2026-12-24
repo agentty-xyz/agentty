@@ -85,6 +85,10 @@ const GEMINI_CONTEXT_OVERFLOW: &str = "exceeds the maximum number of tokens allo
 /// Gemini 4 Carbon up to `high`.
 const GEMINI_MODELS: [(&str, &str); 2] = [("gemini-4-carbon", "high"), ("gemini-4-neon", "xhigh")];
 
+/// The prefix a gateway such as `OpenRouter` names Google's models under, as
+/// in `google/gemini-4-neon`.
+const GEMINI_GATEWAY_PREFIX: &str = "google/";
+
 /// Kimi's `400` message for input over the window, as in "Your request
 /// exceeded model token limit: 262144 (requested: 422274)".
 const KIMI_CONTEXT_OVERFLOW: &str = "exceeded model token limit";
@@ -230,6 +234,9 @@ pub fn deepseek(
 /// token: the schema in a leading prompt message with the `json_schema`
 /// response format on requests without tools, and, for Gemini 4 Neon and
 /// Gemini 4 Carbon, the efforts as `reasoning_effort` and image input.
+/// Those options also go to a model named as a gateway such as `OpenRouter`
+/// names it, `google/` before the native id, as in `google/gemini-4-neon`;
+/// the request names the model as given.
 ///
 /// The endpoint maps `low`, `medium`, and `high` to the same
 /// `thinking_level`, and `xhigh` only for the models that think that deep,
@@ -254,9 +261,10 @@ pub fn gemini(
     api_key: impl Into<String>,
     model: &str,
 ) -> ProviderSpec {
+    let native = model.strip_prefix(GEMINI_GATEWAY_PREFIX).unwrap_or(model);
     let deepest = GEMINI_MODELS
         .iter()
-        .find(|(known, _)| *known == model)
+        .find(|(known, _)| *known == native)
         .map(|(_, deepest)| *deepest);
     let reasoning = deepest.map_or(ReasoningMapping::None, |deepest| {
         ReasoningMapping::Effort(

@@ -729,6 +729,30 @@ fn declares_gemini_limits_capabilities_environment_and_prices() {
         &["gemini-4-carbon", "gemini-4-neon"]
     );
     assert_eq!(provider.model_spec("gemini-3-flash"), None);
+    // A gateway such as OpenRouter names the same models with `google/`;
+    // the specification keeps the configured name as its key.
+    for native in provider.known_models() {
+        let gateway = format!("google/{native}");
+        let native_spec = provider.model_spec(native).expect("model is cataloged");
+        let gateway_spec = provider.model_spec(&gateway).expect("gateway id resolves");
+        assert_eq!(gateway_spec.id().as_str(), format!("gemini/{gateway}"));
+        assert_eq!(gateway_spec.profile(), native_spec.profile());
+        assert_eq!(gateway_spec.max_output(), native_spec.max_output());
+        assert_eq!(gateway_spec.capabilities(), native_spec.capabilities());
+        assert_eq!(gateway_spec.pricing(), native_spec.pricing());
+        assert_eq!(
+            provider
+                .declared_profile(&gateway, missing_environment)
+                .expect("cataloged models read no environment"),
+            native_spec.profile()
+        );
+    }
+    assert_eq!(provider.model_spec("google/gemini-3-flash"), None);
+    // Only Gemini reads the gateway prefix.
+    assert_eq!(
+        ModelProvider::DeepSeek.model_spec("google/deepseek-flash"),
+        None
+    );
     assert_eq!(provider.api_key_environment(), "GEMINI_API_KEY");
     assert_eq!(provider.base_url_environment(), "GEMINI_BASE_URL");
     assert_eq!(
