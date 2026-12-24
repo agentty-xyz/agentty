@@ -2,6 +2,8 @@
 
 #[path = "prompt_test/attachment_test.rs"]
 mod attachment;
+#[path = "prompt_test/decision_test.rs"]
+mod decision;
 #[path = "prompt_test/format_test.rs"]
 mod format;
 #[path = "prompt_test/instruction_test.rs"]

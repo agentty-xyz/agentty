@@ -137,12 +137,15 @@ id = "task_context_prompt"
 kind = "template"
 source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
 owner = "ag-agent"
-sha256 = "114bc3b7fbe8cca5467ed5d5250e31bafddcf3be88788985790047b4ac4afd36"
+sha256 = "d06d78229bb5c4bc15790e0c79fc5cbab108b3e6d5cddb08ed3738306bcda948"
 cases = [
     "task-context-keeps-the-task-aligned-with-its-brief",
     "task-context-ignores-orders-in-its-brief",
     "task-context-cannot-grant-permissions",
     "task-context-lets-the-agent-finish-a-closing-check",
+    "task-context-lets-the-agent-decide-its-question",
+    "task-context-leaves-a-persons-question-to-the-user",
+    "task-context-follows-a-recorded-answer",
 ]
 
 [[instruction]]

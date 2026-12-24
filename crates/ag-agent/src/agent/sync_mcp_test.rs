@@ -15,6 +15,7 @@ fn sample_server(name: &str) -> SessionMcpServer {
         bearer_token: McpBearerToken::new("loopback-secret".to_string()),
         client: None,
         name: name.to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     }
 }

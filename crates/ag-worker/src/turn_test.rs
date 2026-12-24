@@ -853,6 +853,7 @@ async fn submit_preserves_sync_mcp_normally_and_strips_it_when_disabled_or_offli
         bearer_token: ag_contracts::McpBearerToken::new("loopback".to_string()),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     };
     let mut channel = MockAgentChannel::new();

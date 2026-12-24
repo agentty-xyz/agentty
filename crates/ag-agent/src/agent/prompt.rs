@@ -112,6 +112,8 @@ struct TaskContextPromptTemplate<'a> {
     context: &'a str,
     /// Remaining turn prompt content.
     prompt: &'a str,
+    /// Whether the turn's agent can record a decision on the task.
+    records_decisions: bool,
 }
 
 /// Shared prompt preparation input for one transport turn.
@@ -330,10 +332,15 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
             .map(|rendered| without_blank_runs_before_status(&rendered))?,
             None => styled,
         };
+        let records_decisions = request
+            .sync_mcp
+            .as_ref()
+            .is_some_and(|server| server.records_decisions);
         let with_task_context = match request.task_context.as_ref().and_then(fenced_task_context) {
             Some(context) => render_template(&TaskContextPromptTemplate {
                 context: &context,
                 prompt: &orchestrated,
+                records_decisions,
             })?,
             None => orchestrated,
         };

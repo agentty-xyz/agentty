@@ -38,6 +38,7 @@ fn server_with(client: Option<Arc<dyn McpJsonRpcClient>>) -> SessionMcpServer {
         bearer_token: McpBearerToken::new("secret".to_string()),
         client,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     }
 }

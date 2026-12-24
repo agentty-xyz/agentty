@@ -62,6 +62,7 @@ async fn runtime_reuse_requires_matching_execution_policy_and_tool_environment()
         bearer_token: ag_contracts::McpBearerToken::new("codex-secret".to_string()),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     });
     let sync_mcp_matches = runtime.matches_request(&request);

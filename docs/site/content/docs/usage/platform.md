@@ -253,6 +253,7 @@ a file, diff, or later message:
 | You take a task from it                                                                       | The Sync project's key, the repository, a session label, and the task's number                                                                                                                                                           |
 | You open the project picker                                                                   | Nothing but your sign-in; the platform answers your Sync projects                                                                                                                                                                        |
 | A turn gets the Sync tools                                                                    | The Sync project's key, for a short-lived token of these tools, also when the session holds no task                                                                                                                                      |
+| A turn that may edit starts while the session holds a task                                    | A request for the list of Sync's tools                                                                                                                                                                                                   |
 | A session holds a task                                                                        | That a turn started or ended; the session's branch name, once its worktree exists, pushed or not, and again when it is published; the review request's link, when one opens or is found                                                  |
 | The session is merged or done                                                                 | Its title, cut to 2,000 characters, by then usually the first line of the agent's commit message, and its review request's link                                                                                                          |
 | The session is canceled, is deleted while Sync is on, or ends with a closing check still held | That it gives the task up                                                                                                                                                                                                                |
@@ -298,7 +299,11 @@ agent never sees your platform token.
 - **Automatic orchestrator turns** get no Sync tools.
 
 Agentty manages the session's own task: it refuses the agent's calls to claim, finish,
-release, or cancel it, and adds the session's claim to the agent's notes on it. Only a
+release, or cancel it, and adds the session's claim to the agent's notes on it. In a
+turn that may edit, the agent can also record a
+[decision](@/docs/sync/human-input.md#sync-human-input-agent) on that task with
+`record_decision`: Agentty fills in the claim, and replaces any `claim_id` the agent
+gives. The turn's prompt says so when the platform's Sync offers the tool. Only a
 milestone's closing check is the agent's to finish or release, with the claim filled in
 by Agentty. Sync's rules decide every other call. What the tools answer reaches the
 agent as the platform sent it, without the blocks above.

@@ -195,6 +195,8 @@ and Agentty puts no file, diff, or later message in one:
 - With each request about a task the session holds: the task's claim, described below.
 - The list of the account's Sync projects, and a short-lived MCP token for one of them,
   are requests that carry only the access token and, for the second, the project's key.
+- Before a turn that may edit, while the session holds a task: a request to the MCP
+  address described below for the list of its tools, which carries only the MCP token.
 
 The claim that proves a session holds its task is stored in Agentty's database with the
 platform that issued it. Agentty sends it only to that platform, including the MCP
@@ -246,9 +248,12 @@ MCP token stay inside Agentty.
   adds the claim to an `add_note` on it that carries none. A milestone's closing check
   is the exception: Agentty lets the agent finish or release it, and puts the claim in
   the call without showing it to the agent. An agent that finishes one with every
-  criterion can close the milestone, and nobody else confirms its judgment. Sync's own
-  rules decide every other call. An agent that claims another task gets that task's
-  claim in the answer.
+  criterion can close the milestone, and nobody else confirms its judgment. Agentty also
+  puts the claim in every `record_decision` on the held task, in place of any the agent
+  gives and without showing it: the agent can settle a question of the task, which Sync
+  records as the agent's choice. Read-only turns do not get that tool. Sync's own rules
+  decide every other call. An agent that claims another task gets that task's claim in
+  the answer.
 - A tool's answer reaches the agent as the platform sent it, outside the blocks above
   and without their escaping.
 

@@ -15,6 +15,9 @@ use tokio::sync::Mutex;
 use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "sync_mcp_proxy_test/decision_test.rs"]
+mod decision;
+
 use super::{
     BearerSecret, HeldTask, HeldTaskSource, ProxyError, StoreHeldTaskSource, SyncMcpProxy,
     SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client, build_http_client_from_builder,

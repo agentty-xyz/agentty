@@ -923,6 +923,7 @@ async fn claude_turn_materializes_and_cleans_sync_mcp_temp_config() {
         bearer_token: ag_contracts::McpBearerToken::new("claude-loopback".to_string()),
         client: None,
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     });
 

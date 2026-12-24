@@ -18,6 +18,9 @@ use ag_worker::SessionRunClient;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+#[path = "turn_decision_test.rs"]
+mod decision;
+
 use super::super::activity::TurnActivity;
 use super::super::worker::{
     SessionSyncMcp, SessionWorkerContext, TurnMetadata, unwrap_started_proxy,
@@ -1264,6 +1267,7 @@ async fn restrict_automatic_turn_clears_sync_mcp() {
         bearer_token: ag_contracts::McpBearerToken::new("tok".to_string()),
         client: None,
         name: "sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:9/mcp".to_string(),
     });
 

@@ -4978,6 +4978,7 @@ async fn session_turn_discovers_and_calls_sync_mcp_tool_without_exposing_secrets
         bearer_token: ag_contracts::McpBearerToken::new("loopback-secret".to_string()),
         client: Some(Arc::clone(&mcp_stub) as Arc<dyn ag_contracts::McpJsonRpcClient>),
         name: "agentty-sync".to_string(),
+        records_decisions: false,
         url: "http://127.0.0.1:4321/mcp".to_string(),
     });
 

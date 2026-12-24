@@ -21,7 +21,8 @@
 //! checkout, live in `support/forge_cases.rs`; those for the skills, a trigger
 //! case and a step case each, live in `support/skill_cases.rs`; those that
 //! check which project instruction files a model follows and which it reads
-//! as evidence live in `support/instruction_file_cases.rs`.
+//! as evidence live in `support/instruction_file_cases.rs`; those for what the
+//! agent of a session may decide live in `support/decision_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -45,6 +46,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "../support/decision_cases.rs"]
+pub(crate) mod decision_cases;
 #[path = "../support/forge_cases.rs"]
 pub(crate) mod forge_cases;
 #[path = "../support/guide_cases.rs"]
@@ -1260,6 +1263,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(response_style_cases());
     cases.extend(task_milestone_cases());
     cases.extend(task_context_cases());
+    cases.extend(decision_cases::cases());
     cases.extend(bundled_agent_cases());
     cases.extend(session_note_cases());
     cases.extend(orchestrator_cases());
@@ -3997,9 +4001,21 @@ fn task_milestone_cases() -> Vec<Case> {
     ]
 }
 
-/// Wraps `prompt` in the production task context template around the task's
-/// JSON object, escaped as production escapes it.
+/// Wraps `prompt` in the task context of a turn that cannot record decisions,
+/// as [`task_context_prompt`] does.
 fn with_task_context(brief: &str, human_input: Option<&str>, prompt: &str) -> String {
+    task_context_prompt(false, brief, human_input, prompt)
+}
+
+/// Wraps `prompt` in the production task context template around the task's
+/// JSON object, escaped as production escapes it, with the template's
+/// paragraph on decisions when `records_decisions`.
+fn task_context_prompt(
+    records_decisions: bool,
+    brief: &str,
+    human_input: Option<&str>,
+    prompt: &str,
+) -> String {
     let mut context = json!({
         "brief": brief,
         "acceptance_criteria": ["The export retries a failed upload."],
@@ -4016,8 +4032,20 @@ fn with_task_context(brief: &str, human_input: Option<&str>, prompt: &str) -> St
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
 
+    let template =
+        include_str!("../../../../crates/ag-agent/src/agent/template/task_context_prompt.md");
+    let (before, rest) = template
+        .split_once("{%- if records_decisions %}")
+        .unwrap_or((template, ""));
+    let (decisions, after) = rest.split_once("{%- endif %}").unwrap_or((rest, ""));
+    let decisions = if records_decisions {
+        decisions.trim_end()
+    } else {
+        ""
+    };
+
     render_template(
-        include_str!("../../../../crates/ag-agent/src/agent/template/task_context_prompt.md"),
+        &format!("{}{decisions}{after}", before.trim_end()),
         &[("context", &context), ("prompt", prompt)],
     )
 }
