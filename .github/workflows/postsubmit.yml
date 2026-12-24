@@ -26,7 +26,6 @@ jobs:
     name: Source tests
     runs-on: ubuntu-latest
     env:
-      TRUNK_API_TOKEN_AVAILABLE: ${{ secrets.TRUNK_API_TOKEN != '' }}
       SOURCE_TEST_HOOKS: >-
         test-ag-agent-src
         test-ag-clipboard-src
@@ -100,18 +99,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Upload source test results to Trunk
-        if: ${{ !cancelled() && env.TRUNK_API_TOKEN_AVAILABLE == 'true' }}
-        continue-on-error: true
-        uses: trunk-io/analytics-uploader@6bc623e3c4b7a80d7a35badde2a8e8be1e78605d # v3.0.0
-        env:
-          TRUNK_API_TOKEN: ${{ secrets.TRUNK_API_TOKEN }}
-        with:
-          junit-paths: target/test-results/*/junit.xml
-          org-slug: agentty
-          previous-step-outcome: ${{ steps.source-tests.outcome }}
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-
   validate:
     name: Workspace checks
     uses: $/.github/workflows/workspace-validation.yml
@@ -142,5 +129,3 @@ jobs:
   e2e:
     name: End-to-end feature tests
     uses: $/.github/workflows/e2e.yml
-    secrets:
-      TRUNK_API_TOKEN: ${{ secrets.TRUNK_API_TOKEN }}

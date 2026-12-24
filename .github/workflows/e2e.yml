@@ -2,10 +2,6 @@ name: Agentty E2E
 
 on:
   workflow_call:
-    secrets:
-      TRUNK_API_TOKEN:
-        description: Trunk organization API token used to upload test results.
-        required: false
 
 permissions:
   contents: read
@@ -20,7 +16,6 @@ jobs:
       # `.cargo/compiler-cache.toml` sets. Drop this once the image pins a
       # nightly from 2026-10-19 or later.
       CARGO_UNSTABLE_TRIM_PATHS: "true"
-      TRUNK_API_TOKEN_AVAILABLE: ${{ secrets.TRUNK_API_TOKEN != '' }}
     container:
       image: ghcr.io/agentty-xyz/agentty-e2e@sha256:34a5ea6a890603f4c272c380ccf554d289a89933e727288cf8e019445786d128
       # GitHub requires the default root user to access `GITHUB_WORKSPACE`.
@@ -76,18 +71,3 @@ jobs:
         with:
           name: e2e-test-results
           outcome: ${{ steps.e2e-tests.outcome }}
-
-      # The variant keeps E2E history apart from the unit and integration
-      # uploads in the same Trunk collection.
-      - name: Upload E2E test results to Trunk
-        if: ${{ !cancelled() && env.TRUNK_API_TOKEN_AVAILABLE == 'true' }}
-        continue-on-error: true
-        uses: trunk-io/analytics-uploader@6bc623e3c4b7a80d7a35badde2a8e8be1e78605d # v3.0.0
-        env:
-          TRUNK_API_TOKEN: ${{ secrets.TRUNK_API_TOKEN }}
-        with:
-          junit-paths: target/nextest/ci/junit.xml
-          org-slug: agentty
-          previous-step-outcome: ${{ steps.e2e-tests.outcome }}
-          token: ${{ secrets.TRUNK_API_TOKEN }}
-          variant: e2e
