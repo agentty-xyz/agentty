@@ -37,7 +37,10 @@ A `required` forecast gates the task until an answer is recorded:
 
 - Due `before_start`, it refuses a claim, and `project_context` lists the task as
   blocked on a person.
-- Due `at_landing`, it lets a session claim the task and refuses to finish it.
+- Due `at_landing`, it lets a session claim the task and refuses to finish it. Sync does
+  not see the merge coming, so the session gets the answer first: it leaves the pull
+  request unmerged until the answer is recorded, then lands it and finishes the task
+  [after the merge](@/docs/sync/model.md#sync-model-landing).
 
 A forecast of any other level never refuses anything: it tells the next session what to
 expect. `edit_task` corrects a forecast on an open task, but a session cannot change or

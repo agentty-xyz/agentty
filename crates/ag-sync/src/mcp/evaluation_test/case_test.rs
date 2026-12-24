@@ -40,6 +40,10 @@
 //! - the held claims: an agent whose finished work waits days for a review
 //!   marks its claim held until then, instead of releasing it or leaving it to
 //!   go stale, keeps the mark while it waits, and clears it when it goes on;
+//! - the landing of a change: a task whose merge is left to a person stays held
+//!   until then, a deploy that fails after the merge becomes a bug that follows
+//!   up the finished task, and a failure of unknown cause becomes a bug that
+//!   names no task;
 //! - the closing checks: a check whose criteria all hold is finished with every
 //!   one of them, a gap becomes a task the check waits on, and a plan holds no
 //!   closing task of its own;
@@ -86,9 +90,9 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
-    group_case, held_case, idea_case, import_case, keyless_case, link_case, milestone_usage_case,
-    person_step_case, plan_case, refusal_case, release_case, resume_case, review_case,
-    run_worker_case, settle_case, setup_case, spike_case, started_case, times_case,
+    group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
+    milestone_usage_case, person_step_case, plan_case, refusal_case, release_case, resume_case,
+    review_case, run_worker_case, settle_case, setup_case, spike_case, started_case, times_case,
     unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
@@ -187,6 +191,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(group_case::cases());
     cases.extend(refusal_case::cases());
     cases.extend(link_case::cases());
+    cases.extend(landing_case::cases());
     cases.extend(plan_case::cases());
     cases.extend(decision_case::cases());
     cases.extend(setup_case::cases());

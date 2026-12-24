@@ -61,24 +61,24 @@ pub(crate) const INSTRUCTIONS: &str =
      yours. Tasks that do not depend on one another may run in parallel: claim each and hand each \
      claim_id to its own subagent or session, each in a checkout of its own.\n4. add_note each \
      decision, finished step, and blocker. Link the pull request with edit_task_links once it is \
-     open.\n5. When done, finish_task with a summary and the pull request as result_url. If you \
-     stop unfinished, release_task with a note on where the work stands; if the work only waits \
-     days for a review, keep the claim and mark it held with add_note's held_until. Before your \
-     session ends, settle every claim it took: finish it, release it with a note, block its task, \
-     or mark it held. Leave the claims of other sessions alone.\n6. For a human_input forecast \
-     above none of a task your user created, ask your user its question as item 1 says and record \
-     their answer, never one of your own. Ask only the questions of the tasks you file and of \
-     those under \"Waiting on you\" in the project you work in. Leave other accounts' questions, \
-     under \"Waiting on others\", alone unless your user says otherwise, even though they are \
-     here. Name each forecast's topic: a standing decision of it, listed in project_context, \
-     answers it, but data_deletion, spending, release, and public_api_break are asked of your \
-     user every time. Read a task's recorded answer in get_task or claim_task before you start, \
-     and follow it.\n7. The user can start the plan_goal prompt to plan a goal, and work_tasks to \
-     work the ready tasks with one subagent each.\n8. Research that tests a hypothesis is a \
-     spike, never a checkpoint: file and work it as create_task says, and finish it as \
-     finish_task says.\n9. Sync files a task of kind review when a lens of the project's health \
-     is due: claim it like any other. It lands nothing: read what changed since the lens's last \
-     review, and finish it by the end of its time box, as finish_task says. Keep a security \
+     open.\n5. Once its change has merged, finish_task with a summary and the pull request as \
+     result_url. If you stop unfinished, release_task with a note on where the work stands; if it \
+     only waits for a review or a person's merge, keep the claim and mark it held with add_note's \
+     held_until. Before your session ends, settle every claim it took: finish it, release it with \
+     a note, block its task, or mark it held. Leave the claims of other sessions alone.\n6. For a \
+     human_input forecast above none of a task your user created, ask your user its question as \
+     item 1 says and record their answer, never one of your own. Ask only the questions of the \
+     tasks you file and of those under \"Waiting on you\" in the project you work in. Leave other \
+     accounts' questions, under \"Waiting on others\", alone unless your user says otherwise, \
+     even though they are here. Name each forecast's topic: a standing decision of it, listed in \
+     project_context, answers it, but data_deletion, spending, release, and public_api_break are \
+     asked of your user every time. Read a task's recorded answer in get_task or claim_task \
+     before you start, and follow it.\n7. The user can start the plan_goal prompt to plan a goal, \
+     and work_tasks to work the ready tasks with one subagent each.\n8. Research that tests a \
+     hypothesis is a spike, never a checkpoint: file and work it as create_task says, and finish \
+     it as finish_task says.\n9. Sync files a task of kind review when a lens of the project's \
+     health is due: claim it like any other. It lands nothing: read what changed since the lens's \
+     last review, and finish it by the end of its time box, as finish_task says. Keep a security \
      finding in Sync, never in a public issue, pull request, or commit message; report a \
      vulnerability as the repository's SECURITY.md says, which may send a published advisory of a \
      dependency to the public tracker.\n\nThe tools' descriptions and answers hold every other \

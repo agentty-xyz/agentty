@@ -168,31 +168,89 @@ const CREATE_TASK_DESCRIPTION: &str =
      depends_on the known step it follows; file no task that waits on it, directly or through \
      other tasks, since the session that takes it plans what follows. A task more than 10 open \
      tasks deep must be a checkpoint. File a defect found in merged code, in CI, or by a user as \
-     kind=bug with found_in; a finding on unmerged work is a note on that work's task. File \
-     research that tests a hypothesis as kind=spike, never as a checkpoint, with a spike object: \
-     a one-line hypothesis, the signal that will show whether it holds, a time_box_hours, and \
-     out_of_scope. It takes no acceptance_criteria, and the cost of a live model it calls is \
-     forecast as a `spending` input, which a person always answers. Work a spike on a branch \
-     `spike/<slug>` that you push and link with edit_task_links under the label `spike branch`, \
-     never open a pull request for it, and stop at its time box. File what a review you hold \
-     finds with follows_up naming the review, under the open milestone whose goal it fits best, \
-     else the review's own: a defect as a bug, a question to test as a spike, the rest as tasks. \
-     Sync alone files a review: ask for one with request_review. A done or canceled task never \
-     reopens: file a follow-up with follows_up naming it, under an open milestone: \
-     reopen_milestone the task's first if Sync closed it. It is refused while open tasks look \
-     similar: read them, then claim one, or call again with their numbers in not_duplicates. With \
-     claim=true it is also refused while your account has old claims to settle, as claim_task \
-     says. A created task's answer may add `Possibly related`: at most 3 open tasks that no task \
-     dependency orders with it, each close in meaning or sharing uncommon title words. It never \
-     refuses a task: depend on, link, or follow up one that is the same work, depend on or \
-     reconcile one whose idea this task's needs or conflicts with, and leave one that only \
-     touches the same files parallel. The answer may also add `Prior findings`: at most 3 \
-     finished spikes of any milestone, each with its outcome and the first line of its findings, \
-     close in meaning or sharing uncommon title words; for a task that follows up a review, also \
-     the tasks earlier reviews filed, open, done, or canceled, each with its lens, severity, and \
-     state, and for a canceled one why. It refuses nothing: build on a confirmed finding, do not \
-     file again what a refuted spike found out, and when an open review finding is the same, \
-     cancel the task you filed and report that finding as still_open with its number.";
+     kind=bug with found_in; a finding on unmerged work is a note on that work's task. When the \
+     default branch or a deploy fails after a change landed, give the bug follows_up, the \
+     finished task whose change caused it, and found_in, the run, the deploy, or the commit that \
+     shows it, under an open milestone that waits on no other, so that the fix can start, and \
+     with claim=true if you can fix it now. When you do not know the cause, leave follows_up out, \
+     since a guessed link is a false record, and claim the bug at once if the failure blocks \
+     merging. File research that tests a hypothesis as kind=spike, never as a checkpoint, with a \
+     spike object: a one-line hypothesis, the signal that will show whether it holds, a \
+     time_box_hours, and out_of_scope. It takes no acceptance_criteria, and the cost of a live \
+     model it calls is forecast as a `spending` input, which a person always answers. Work a \
+     spike on a branch `spike/<slug>` that you push and link with edit_task_links under the label \
+     `spike branch`, never open a pull request for it, and stop at its time box. File what a \
+     review you hold finds with follows_up naming the review, under the open milestone whose goal \
+     it fits best, else the review's own: a defect as a bug, a question to test as a spike, the \
+     rest as tasks. Sync alone files a review: ask for one with request_review. A done or \
+     canceled task never reopens: file a follow-up with follows_up naming it, under an open \
+     milestone: reopen_milestone the task's first if Sync closed it. It is refused while open \
+     tasks look similar: read them, then claim one, or call again with their numbers in \
+     not_duplicates. With claim=true it is also refused while your account has old claims to \
+     settle, as claim_task says. A created task's answer may add `Possibly related`: at most 3 \
+     open tasks that no task dependency orders with it, each close in meaning or sharing uncommon \
+     title words. It never refuses a task: depend on, link, or follow up one that is the same \
+     work, depend on or reconcile one whose idea this task's needs or conflicts with, and leave \
+     one that only touches the same files parallel. The answer may also add `Prior findings`: at \
+     most 3 finished spikes of any milestone, each with its outcome and the first line of its \
+     findings, close in meaning or sharing uncommon title words; for a task that follows up a \
+     review, also the tasks earlier reviews filed, open, done, or canceled, each with its lens, \
+     severity, and state, and for a canceled one why. It refuses nothing: build on a confirmed \
+     finding, do not file again what a refuted spike found out, and when an open review finding \
+     is the same, cancel the task you filed and report that finding as still_open with its number.";
+
+/// What `finish_task` says: when a task of each kind is done, and what follows
+/// a merge.
+const FINISH_TASK_DESCRIPTION: &str =
+    "Mark a task you hold done, with a summary of what the work did and its pull request as \
+     result_url. Its claim ends. Done means merged: finish a task that lands a change after its \
+     pull request merged into the default branch or, without pull requests, after the push to \
+     that branch, never while the pull request is open, however green its checks are. When a \
+     person merges it, link it, keep the claim, mark it held as add_note says, and finish the \
+     task after the merge. An input due at_landing is due before the merge: ask for it and record \
+     it first. A checkpoint, a spike, and a review land nothing and need no merge. A checkpoint \
+     is finished once it produced its tasks, with no pull request, and the tasks that depended on \
+     it come to depend on the last of them; finish one that needs no task with \
+     nothing_needed=true and say why in the summary. The gate that ends an experiment or a change \
+     of direction is finished once a person decided: on go or change, file the tasks it produces \
+     first; on stop, cancel_task the tasks that depended on it first, then finish it with \
+     nothing_needed=true. A spike is finished by the end of its time box, after you pushed its \
+     `spike/<slug>` branch, whatever it found, with its outcome, confirmed, refuted, or \
+     inconclusive, and its findings as the summary. It leads to no pull request: give its branch \
+     as result_url or none. Its code is never promoted: what goes further is filed as new tasks. \
+     While you hold a confirmed spike whose result stays inside its milestone's goal, file the \
+     tasks it calls for with follows_up naming the spike before you finish it; when its result \
+     changes the milestone's direction, file one checkpoint instead, with follows_up naming the \
+     spike, human_input of kind decision due before_start, and a brief that states the question \
+     as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A review is \
+     finished with review, what it found, and leads to no pull request: file each task, bug, or \
+     spike a finding calls for with follows_up naming the review while you hold it, inside the \
+     milestones that exist, then list it as a finding with its severity, state=filed, and its \
+     task; list an earlier finding that is still open with state=still_open. A change of the \
+     roadmap itself, a new milestone, a reorder, a cancel, or a priority, is never filed as a \
+     task or made by you: give it as a proposal, and it becomes the owner's decision. Name in \
+     commits the commit of each repository you read to the end, where the lens's next review \
+     starts; for one you did not, repeat the commit the brief names, or leave the repository out \
+     when it names none, so that the next review reads the rest. Give an empty review for a clean \
+     lens: a clean result is recorded too. Once its time box has passed, finish a review with \
+     what it found so far and say in the summary what you did not read. A task with acceptance \
+     criteria is finished only with criteria_met naming every one of them, and is refused while \
+     one is unmet: finish the work, or correct the criteria with edit_task when what done means \
+     changed. A done task never reopens. On a server that receives GitHub events, Sync may finish \
+     a task by itself when the pull request it links merges: its summary then starts with \
+     `Automatically finished:`, and nothing is left for you to finish. When Sync instead leaves a \
+     note that starts with `Automatically noted:` and says that the pull request merged, settle \
+     the reason it gives, check the criteria, then finish the task. Without either, finish it \
+     yourself after the merge. Once it merged, whoever finished the task, the session whose \
+     change landed watches the default branch and any deploy that follows until both are through: \
+     a failure there that the change caused is a new bug, filed as create_task says, never a \
+     reason to keep the task open. When the finished task is the last open task of its milestone, \
+     the answer says what Sync did: it closed a milestone without criteria as done, or filed a \
+     closing check for one with criteria; do not call close_milestone for either. A closing check \
+     is a task with the milestone's criteria: compare each with what landed, and finish it with \
+     criteria_met, which closes the milestone. For a gap, file the missing tasks in the \
+     milestone, make the check depend on them with edit_task_dependencies, and release it; do not \
+     edit its criteria or cancel it.";
 
 /// What a task is for, as an argument names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
@@ -625,8 +683,8 @@ pub(crate) struct CreateArguments {
     /// this task is. Leave it out for other new work.
     #[serde(default)]
     pub(crate) follows_up: Option<u64>,
-    /// For a bug, where it was found: the commit, the pull request, or the
-    /// CI run that showed it.
+    /// For a bug, where it was found: the commit, the pull request, the CI
+    /// run, or the deploy that showed it.
     #[serde(default)]
     pub(crate) found_in: Option<LinkArgument>,
     /// The input a person must give, forecast now, before any session reaches
@@ -742,8 +800,8 @@ pub(crate) struct PlannedTaskArgument {
     /// checkpoint you hold whose planned work this task is.
     #[serde(default)]
     pub(crate) follows_up: Option<u64>,
-    /// For a bug, where it was found: the commit, the pull request, or the
-    /// CI run that showed it.
+    /// For a bug, where it was found: the commit, the pull request, the CI
+    /// run, or the deploy that showed it.
     #[serde(default)]
     pub(crate) found_in: Option<LinkArgument>,
     /// The input a person must give, forecast now, before any session reaches
@@ -1174,8 +1232,8 @@ pub(crate) struct EditArguments {
 /// Arguments of `edit_task_kind`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct EditKindArguments {
-    /// For a bug, where it was found: the commit, the pull request, or the
-    /// CI run that showed it.
+    /// For a bug, where it was found: the commit, the pull request, the CI
+    /// run, or the deploy that showed it.
     #[serde(default)]
     pub(crate) found_in: Option<LinkArgument>,
     /// `bug` for the fix of a defect, `checkpoint` for work not planned yet
@@ -1856,69 +1914,25 @@ fn holding_tools() -> Vec<Tool> {
              blocker, as concise Markdown. A note asks no one: put a question for a person in a \
              forecast, or in block_task when the task is stuck now. A note is not a link: add the \
              pull request with edit_task_links. When the work waits days for something nobody can \
-             hurry, such as a maintainer's review of a stack, keep the claim and pass held_until, \
-             the day after the one you expect to go on, with a note that says what it waits for: \
-             until that day starts in UTC the claim is not stale, so do not release it or leave \
-             it to go stale. A later note without held_until keeps the mark, and one with a later \
-             date moves it; once the wait is over, pass an empty held_until with the note that \
-             says so.",
+             hurry, such as a maintainer's review of a stack or a person's merge, keep the claim \
+             and pass held_until, the day after the one you expect to go on, with a note that \
+             says what it waits for: until that day starts in UTC the claim is not stale, so do \
+             not release it or leave it to go stale. A later note without held_until keeps the \
+             mark, and one with a later date moves it; once the wait is over, pass an empty \
+             held_until with the note that says so.",
             schema_for_type::<NoteArguments>(),
         ),
         writing(
             FINISH_TASK,
-            "Mark a task you hold done, with a summary of what the work did and its pull request \
-             as result_url. Its claim ends. A checkpoint is finished once it produced its tasks, \
-             with no pull request, and the tasks that depended on it come to depend on the last \
-             of them; finish one that needs no task with nothing_needed=true and say why in the \
-             summary. The gate that ends an experiment or a change of direction is finished once \
-             a person decided: on go or change, file the tasks it produces first; on stop, \
-             cancel_task the tasks that depended on it first, then finish it with \
-             nothing_needed=true. A spike is finished by the end of its time box, after you \
-             pushed its `spike/<slug>` branch, whatever it found, with its outcome, confirmed, \
-             refuted, or inconclusive, and its findings as the summary. It leads to no pull \
-             request: give its branch as result_url or none. Its code is never promoted: what \
-             goes further is filed as new tasks. While you hold a confirmed spike whose result \
-             stays inside its milestone's goal, file the tasks it calls for with follows_up \
-             naming the spike before you finish it; when its result changes the milestone's \
-             direction, file one checkpoint instead, with follows_up naming the spike, \
-             human_input of kind decision due before_start, and a brief that states the question \
-             as go, change, or stop. A refuted or inconclusive spike needs no follow-up. A review \
-             is finished with review, what it found, and leads to no pull request: file each \
-             task, bug, or spike a finding calls for with follows_up naming the review while you \
-             hold it, inside the milestones that exist, then list it as a finding with its \
-             severity, state=filed, and its task; list an earlier finding that is still open with \
-             state=still_open. A change of the roadmap itself, a new milestone, a reorder, a \
-             cancel, or a priority, is never filed as a task or made by you: give it as a \
-             proposal, and it becomes the owner's decision. Name in commits the commit of each \
-             repository you read to the end, where the lens's next review starts; for one you did \
-             not, repeat the commit the brief names, or leave the repository out when it names \
-             none, so that the next review reads the rest. Give an empty review for a clean lens: \
-             a clean result is recorded too. Once its time box has passed, finish a review with \
-             what it found so far and say in the summary what you did not read. A task with \
-             acceptance criteria is finished only with criteria_met naming every one of them, and \
-             is refused while one is unmet: finish the work, or correct the criteria with \
-             edit_task when what done means changed. A done task never reopens. On a server that \
-             receives GitHub events, Sync may finish a task by itself when the pull request it \
-             links merges: its summary then starts with `Automatically finished:`, and nothing is \
-             left for you to finish. When Sync instead leaves a note that starts with \
-             `Automatically noted:` and says that the pull request merged, settle the reason it \
-             gives, check the criteria, then finish the task. Without either, finish it yourself \
-             after the merge, or, when the merge is left to a person, once the pull request's \
-             checks are green. When the finished task is the last open task of its milestone, the \
-             answer says what Sync did: it closed a milestone without criteria as done, or filed \
-             a closing check for one with criteria; do not call close_milestone for either. A \
-             closing check is a task with the milestone's criteria: compare each with what \
-             landed, and finish it with criteria_met, which closes the milestone. For a gap, file \
-             the missing tasks in the milestone, make the check depend on them with \
-             edit_task_dependencies, and release it; do not edit its criteria or cancel it.",
+            FINISH_TASK_DESCRIPTION,
             schema_for_type::<FinishArguments>(),
         ),
         writing(
             RELEASE_TASK,
             "Stop holding a task without finishing it, with a note on where the work stands, so \
              that another session can take it. The task becomes unclaimed. Work that only waits \
-             days for a review stays yours: mark the claim held with add_note's held_until \
-             instead.",
+             for a review or a person's merge stays yours: mark the claim held with add_note's \
+             held_until instead.",
             schema_for_type::<ReleaseArguments>(),
         ),
     ]

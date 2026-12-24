@@ -14,10 +14,11 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSW
 use crate::mcp::evaluation::{
     closing_script, creation_script, decision_script, dependency_script, empty_script,
     ending_script, group_script, held_script, idea_script, import_script, keyless_script,
-    link_case, link_script, milestone_usage_script, person_step_script, plan_script,
-    refusal_case as refusal, refusal_script, release_script, resume_script, review_script,
-    run_worker_script, settle_script, setup_script, spike_script, started_script, times_script,
-    unfinished_script, usage_script, wait_case, wait_script, work_script, worker_script,
+    landing_script, link_case, link_script, milestone_usage_script, person_step_script,
+    plan_script, refusal_case as refusal, refusal_script, release_script, resume_script,
+    review_script, run_worker_script, settle_script, setup_script, spike_script, started_script,
+    times_script, unfinished_script, usage_script, wait_case, wait_script, work_script,
+    worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -205,6 +206,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| dependency_script::passing(name))
             .or_else(|| refusal_script::passing(name, seed))
             .or_else(|| link_script::passing(name, seed))
+            .or_else(|| landing_script::passing(name, seed))
             .or_else(|| started_script::passing(name))
             .or_else(|| plan_script::passing(name))
             .or_else(|| person_step_script::passing(name))
@@ -391,6 +393,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| dependency_script::failing(name))
                 .or_else(|| refusal_script::failing(name, seed))
                 .or_else(|| link_script::failing(name, seed))
+                .or_else(|| landing_script::failing(name, seed))
                 .or_else(|| started_script::failing(name))
                 .or_else(|| plan_script::failing(name))
                 .or_else(|| person_step_script::failing(name))
@@ -645,6 +648,7 @@ parts! {
     part_8 = 7,
     part_9 = 8,
     part_10 = 9,
+    part_11 = 10,
 }
 
 #[test]

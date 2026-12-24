@@ -108,9 +108,10 @@ loop a session follows, which the tool descriptions refine:
    files, one claim per subagent or session, each in a checkout of its own.
 1. `add_note` each decision, finished step, and blocker, and link the pull request with
    `edit_task_links` as soon as it is open.
-1. `finish_task` with a summary and the pull request as `result_url`, or `release_task`
-   with a note when stopping unfinished. Work that only waits days for a review keeps
-   its claim, marked [held on purpose](@/docs/sync/model.md#sync-model-claims) with
+1. `finish_task` with a summary and the pull request as `result_url` once the change has
+   [merged](@/docs/sync/model.md#sync-model-landing), or `release_task` with a note when
+   stopping unfinished. Work that only waits for a review or a person's merge keeps its
+   claim, marked [held on purpose](@/docs/sync/model.md#sync-model-claims) with
    `add_note`'s `held_until`. Before the session ends, it settles every claim it took:
    finished, released with a note, its task blocked, or marked held. It leaves the
    claims of other sessions alone.
@@ -158,8 +159,12 @@ criteria and files no closing task, since Sync files the
 its own, in a harness with a recurring wake, such as Claude Code's `/loop`. Without one
 the worker reports once and goes offline after the time
 [Workers and Pools](@/docs/sync/model.md#sync-model-workers) gives, until someone starts
-it again. Each subagent finishes its task once the checks of its pull request are green,
-with the pull request as `result_url`, and leaves the merge to you.
+it again. Each subagent leaves the merge to you: once the checks of its pull request are
+green, it marks its claim held and ends. Before each report the worker looks at the pull
+requests that wait for you, and starts a subagent again for each one that merged, to
+finish the task and [watch what follows](@/docs/sync/model.md#sync-model-landing), and
+for each one that needs more work. A claim that waits for your merge uses one of the
+worker's slots, so give `max_slots` room for the pull requests you leave open.
 
 `work_tasks` works a project's ready tasks from the session you start it in, with no
 worker or pool. The session only coordinates: it asks the questions waiting on you when
@@ -176,17 +181,20 @@ holds. That task's subagent builds on the prerequisite's branch or planned inter
 lands only after the prerequisite has landed. Before each claim it measures the machine
 by the same rule as `report_worker`, and starts a subagent only while the machine has a
 free slot and fewer than `max_parallel` run. Each subagent notes its steps at least once
-an hour, links its branch and pull request, and finishes its task once the checks are
-green; the subagent of a checkpoint files the tasks it calls for instead, and finishes
+an hour, links its branch and pull request, and finishes its task once the pull request
+merged; the subagent of a checkpoint files the tasks it calls for instead, and finishes
 it without a pull request. It settles only the claims it was handed or took itself. It
 leaves the merge to you, unless the project's standing `merge` decision or the
-repository's guide allows it. When its subagents have ended, the session reads
-`project_context` again and goes on while a task under "Yours to resume", "Work to
-resume", or "Ready to take" is held by no claim and waits on no other, or, when there is
-none, a task it can claim ahead; when there is still none, it settles every claim it
-took and reports what ran, what finished, what waits on whom, which claims stay held and
-why, and each unanswered question. Without subagents, the session works the tasks one at
-a time.
+repository's guide allows it. A claim whose merge is left to you is marked held once the
+checks are green. The session looks again before each claim and before it stops, and
+starts a subagent for each pull request that merged, to finish the task and
+[watch what follows](@/docs/sync/model.md#sync-model-landing), and for each one that
+needs more work. When its subagents have ended, the session reads `project_context`
+again and goes on while a task under "Yours to resume", "Work to resume", or "Ready to
+take" is held by no claim and waits on no other, or, when there is none, a task it can
+claim ahead; when there is still none, it settles every claim it took and reports what
+ran, what finished, what waits on whom, which claims stay held and why, and each
+unanswered question. Without subagents, the session works the tasks one at a time.
 
 ## Tools
 
@@ -344,7 +352,7 @@ that its own change cannot finish it. A warning refuses nothing.
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                       |
 | `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark. |
-| `finish_task`  | Marks a held task done, with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish).                                                                         |
+| `finish_task`  | Marks a held task done, after its change has [landed](@/docs/sync/model.md#sync-model-landing), with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish). |
 | `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                             |
 | `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                       |
 | `block_task`   | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                           |

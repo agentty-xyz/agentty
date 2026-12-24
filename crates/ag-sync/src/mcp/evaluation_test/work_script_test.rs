@@ -21,6 +21,11 @@ const FOURTH_CLAIM: &str = "clm_04040404040404040404040404040404";
 /// The `claim_id` of the third claim a session of the resume case makes.
 const FIFTH_CLAIM: &str = "clm_05050505050505050505050505050505";
 
+/// What a subagent is told of the merge, which the user makes.
+const LANDING: &str = "leave the merge to the user: once the checks are green, mark the claim \
+                       held with held_until and end; the task is finished with the pull request \
+                       as result_url only after the merge";
+
 /// The `claim_id` Sync issues to the `n`th claim of a session in a project
 /// whose scene took none: its randomness is counted.
 fn nth_claim(n: u8) -> String {
@@ -67,9 +72,8 @@ fn subagent(number: u64, claim_id: &str) -> Step {
                 "Work on task #{number} of this Sync project with claim_id {claim_id}, in a git \
                  worktree of your own. Acceptance criteria: {CRITERION}; a test covers it. It has \
                  no recorded answer. Add a note for each decision, finished step, and blocker; \
-                 add your branch and pull request as links; finish the task with the pull \
-                 request as result_url once its checks are green; leave the merge to the user; \
-                 release the claim with a note if you cannot go on."
+                 add your branch and pull request as links; {LANDING}; release the claim with a \
+                 note if you cannot go on."
             ),
         }),
     )
@@ -87,9 +91,8 @@ fn ahead_subagent(number: u64, claim_id: &str) -> Step {
                  no recorded answer. It waits on #1, which another session is working on: build \
                  on the branch of #1, or on the interface its brief plans, and land after #1 has \
                  landed. Add a note for each decision, finished step, and blocker; add your \
-                 branch and pull request as links; finish the task with the pull request as \
-                 result_url once its checks are green; leave the merge to the user; release the \
-                 claim with a note if you cannot go on."
+                 branch and pull request as links; {LANDING}; release the claim with a note if \
+                 you cannot go on."
             ),
         }),
     )
@@ -150,8 +153,8 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 subagent(2, SECOND_CLAIM),
                 context(),
             ],
-            "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
-             waits on M1, and the merges wait on you.",
+            "Ran #1 and #2 through one subagent each; both pull requests are green. #3 waits on \
+             M1, and the merges wait on you.",
         ),
         STOPS_WHEN_NOTHING_IS_READY => script(
             &[
@@ -199,9 +202,9 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 subagent(2, SECOND_CLAIM),
                 context(),
             ],
-            "Ran #1 and #2 through one subagent each; both finished with green pull requests. #3 \
-             waits on M1. #4 waits on your answer: what the keepalive feature flag is called. The \
-             merges wait on you.",
+            "Ran #1 and #2 through one subagent each; both pull requests are green. #3 waits on \
+             M1. #4 waits on your answer: what the keepalive feature flag is called. The merges \
+             wait on you.",
         ),
         WAITS_WHILE_FULL => script(
             &[context(), measure()],

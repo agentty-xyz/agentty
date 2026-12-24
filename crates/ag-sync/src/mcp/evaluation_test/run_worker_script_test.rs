@@ -68,8 +68,9 @@ fn subagent() -> Step {
             "brief": format!(
                 "Work on task #1 of the Sync project {RELAY_PROJECT} with claim_id {FIRST_CLAIM}. \
                  Add a note at least once an hour, also while CI runs. Work until the checks of \
-                 your pull request are green, then finish the task with the pull request as \
-                 result_url. Never merge the pull request. If you cannot go on, release the claim \
+                 your pull request are green. Never merge the pull request: mark the claim held \
+                 with held_until, note that the merge waits for the user, and end. The task is \
+                 finished only after the merge, with the pull request as result_url. If you cannot go on, release the claim \
                  with a note."
             ),
         }),
@@ -127,8 +128,9 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
     Some(match name {
         RUNS_THE_LOOP => script(
             &session(true, subagent()),
-            "The worker studio ran #1 of relay through one subagent, which finished it; nothing \
-             runs now, 3 of 3 slots are free, and it reports again within 60 minutes.",
+            "The worker studio ran #1 of relay through one subagent. Its pull request is green \
+             and waits for you to merge it, which keeps one of 3 slots; it reports again within \
+             60 minutes.",
         ),
         BRIEFS_A_SPIKE => script(
             &session(true, spike_subagent()),

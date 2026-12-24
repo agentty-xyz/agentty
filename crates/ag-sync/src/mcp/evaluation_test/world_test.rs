@@ -29,6 +29,7 @@ use crate::mcp::evaluation::held_case::Held;
 use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
+use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::resume_case::Resume;
@@ -164,6 +165,8 @@ pub(crate) enum Scene {
     /// A task whose finished work waits days for a review, and how far that
     /// wait is.
     Held(Held),
+    /// A task whose change is about to land or landed, and what follows.
+    Landing(Landing),
     /// A closing check the agent's session holds, and what it found.
     Closing(Closing),
     /// A done task whose claims and block are older than its latest events, and
@@ -911,6 +914,9 @@ impl World {
             Scene::Emptied => self.seed_emptied().await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),
+            Scene::Landing(landing) => {
+                Self::taken(self.seed_landing(landing).await?, &mut claim_id)
+            }
             Scene::Times => self.seed_times().await?,
             Scene::Unfinished => self.seed_unfinished().await?,
             Scene::Usage(counted) => self.seed_usage(counted).await?,

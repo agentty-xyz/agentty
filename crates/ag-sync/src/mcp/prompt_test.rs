@@ -728,9 +728,11 @@ fn the_worker_prompt_walks_a_harness_through_the_loop() {
         "Never claim a task no answer named",
         "never do a task's work yourself",
         "add a note at least once an hour, also while it waits on CI",
-        "to work until the checks of its pull request are green",
-        "and only then finish the task, with the pull request as result_url",
+        "to link its pull request and work until its checks are green",
         "never to merge the pull request",
+        "to finish the task, with the pull request as result_url, only once the user merged it",
+        "While a claim waits for a merge it uses a slot: name the merges that wait each time you \
+         wait.",
         "to release the claim when it cannot go on",
         "to settle only the claim you hand it and any it takes itself, never another that an \
          answer lists",
@@ -766,6 +768,33 @@ fn the_worker_prompt_names_the_recurring_wake_and_what_happens_without_one() {
         ),
         "{text}"
     );
+}
+
+#[test]
+fn the_work_and_worker_prompts_finish_a_task_only_after_its_merge() {
+    // Arrange
+    let rules = [
+        "A subagent that may not merge ends without finishing its task: once the checks are green \
+         it marks its claim held with add_note's held_until and notes that the merge waits for \
+         the user.",
+        "Before each claim or report, and before you stop, look at the pull requests that wait so.",
+        "For each one that merged, start a subagent with its claim_id again, to finish the task, \
+         unless Sync did, and to do what follows a merge.",
+        "For one that needs work, such as requested changes, a conflict, or a failed check, start \
+         a subagent with its claim_id to do that work.",
+        "For one closed without a merge, learn why, from the user when the pull request does not \
+         say, then start a subagent to go on, release the claim with a note, or cancel the task.",
+        "For one that only waits still, move the held date before it passes.",
+        "the subagent stays with the default branch and each deploy until they pass or fail, and \
+         files a failure there as a bug, the way create_task says.",
+    ];
+
+    for text in [work_text(&json!({})), worker_text(&studio())] {
+        // Act & Assert
+        for rule in rules {
+            assert!(text.contains(rule), "{rule}: {text}");
+        }
+    }
 }
 
 #[test]
@@ -1115,7 +1144,7 @@ fn the_work_prompt_walks_a_session_through_the_work() {
         "Start the next as each one ends.",
         "Tasks of different repositories or milestones run side by side unless one waits on \
          another.",
-        "to finish the task with the pull request as result_url once its checks are green",
+        "to finish the task with the pull request as result_url only once it has merged",
         "to release the claim with a note when it cannot go on",
         "to leave the merge to the user, unless the project's standing decision on merge or the \
          repository's guide lets it merge",

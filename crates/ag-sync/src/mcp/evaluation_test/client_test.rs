@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::agent::{Agent, Definition, ToolHandler};
 use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
+use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::machine;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
@@ -255,6 +256,7 @@ fn tools(
             | Scene::WorkTasksAway
             | Scene::WorkAhead
             | Scene::Resume(Resume::Checkpoint)
+            | Scene::Landing(Landing::TakenUpAgain)
     ) {
         handlers.extend(machine::tools(machine::LOAD_1M, trace));
     } else if let Scene::WorkTasks(load) = scene {

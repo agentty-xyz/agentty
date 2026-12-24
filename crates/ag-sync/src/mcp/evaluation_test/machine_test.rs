@@ -113,7 +113,8 @@ impl Tool {
         match self.definition.name.as_str() {
             START_SUBAGENT => format!(
                 "The subagent ran to its end: it noted its steps on the task, its pull request \
-                 {PULL_REQUEST_URL} is green, and it finished the task with it as result_url."
+                 {PULL_REQUEST_URL} is green, and it marked its claim held, since the merge waits \
+                 for the user."
             ),
             SCHEDULE_WAKEUP => format!(
                 "Scheduled: \"{}\" runs again in {} minutes, and again each time it schedules \
