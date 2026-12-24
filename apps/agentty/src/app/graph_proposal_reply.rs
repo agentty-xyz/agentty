@@ -450,7 +450,7 @@ impl AppServices {
 }
 
 /// Returns whether chat replies still act on the proposal.
-fn is_pending(state: &GraphProposalState) -> bool {
+pub(crate) fn is_pending(state: &GraphProposalState) -> bool {
     !state.version.is_cancelled && state.version.approval.is_none()
 }
 

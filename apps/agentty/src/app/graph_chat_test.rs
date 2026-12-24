@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use ag_session::{GraphProposalApproval, test_support};
+use ag_session::{ExecutionGraphStatus, GraphNodeStatus, GraphProposalApproval, test_support};
 use ag_store::{DbError, MockGraphProposalRepository, MockGraphRepository};
 
 use crate::domain::session::SessionId;
 use crate::presentation::app_mode::AppMode;
-use crate::presentation::execution_graph::tests::graph_view;
+use crate::presentation::execution_graph::outputs_awaiting_acceptance;
+use crate::presentation::execution_graph::tests::{acceptance_gated_view, graph_view};
 use crate::presentation::graph_chat::{GraphChatRead, GraphChatSnapshot};
 use crate::test_support::new_test_app;
 
@@ -214,10 +215,11 @@ fn fails_after(
 }
 
 #[tokio::test]
-async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
-    // Arrange: the reply lookup reads the latest proposal, the graph list,
-    // the labels, and the graph's progress once before the sidebar reads
-    // them again, so each read fails only once the lookup has passed it.
+async fn graph_sidebar_reports_each_failed_read() {
+    // Arrange: the waiting items and the sidebar share one read of the
+    // latest proposal, the graph list, and the graph's progress. Naming the
+    // waiting items reads the proposal list and the labels once before the
+    // sidebar reads them again, so those two fail only on the second read.
     let mut proposal = test_support::graph_proposal_state("proposal", "session");
     proposal.version.approval = Some(GraphProposalApproval {
         graph_id: "graph".into(),
@@ -235,7 +237,7 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
         let (mut app, _directory) = new_test_app().await;
         let mut proposals = MockGraphProposalRepository::new();
         let (latest, listed) = (proposal.clone(), proposal.clone());
-        let fails = fails_after(failing, "latest", 1);
+        let fails = fails_after(failing, "latest", 0);
         proposals.expect_latest().returning(move |_| {
             if fails() {
                 return Err(offline());
@@ -243,7 +245,7 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
 
             Ok(Some(latest.clone()))
         });
-        let fails = fails_after(failing, "list", 0);
+        let fails = fails_after(failing, "list", 1);
         proposals.expect_list().returning(move |_| {
             if fails() {
                 return Err(offline());
@@ -253,7 +255,7 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
         });
         let mut graphs = MockGraphRepository::new();
         let listed_graph = graph.clone();
-        let fails = fails_after(failing, "graphs", 1);
+        let fails = fails_after(failing, "graphs", 0);
         graphs.expect_list_graphs().returning(move |_| {
             if fails() {
                 return Err(offline());
@@ -269,7 +271,7 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
 
             Ok(BTreeMap::new())
         });
-        let fails = fails_after(failing, "progress", 1);
+        let fails = fails_after(failing, "progress", 0);
         graphs.expect_progress().returning(move |_| {
             if fails() {
                 return Err(offline());
@@ -289,7 +291,81 @@ async fn graph_sidebar_reports_its_own_failed_reads_after_the_reply_lookup() {
 
         // Assert
         assert!(error.contains("offline"), "{read}: {error}");
+        assert_eq!(
+            error.starts_with("Graph proposal: "),
+            failing == "latest",
+            "{read}: {error}"
+        );
     }
+}
+
+/// The store settles a node while the sidebar loads: every progress read
+/// after the first finds its output awaiting acceptance.
+#[tokio::test]
+async fn a_node_settling_during_a_refresh_never_shows_an_output_that_n_cannot_reach() {
+    // Arrange
+    let (mut app, _directory) = new_test_app().await;
+    let session_id = SessionId::from("session");
+    let view = acceptance_gated_view();
+    let graph = view.graphs[0].clone();
+    let settled = view.progress.expect("progress");
+    let mut running = settled.clone();
+    running.status = ExecutionGraphStatus::Running;
+    running.nodes[0].status = GraphNodeStatus::Running;
+    running.nodes[0].results.clear();
+    let mut proposal = test_support::graph_proposal_state("proposal", &session_id);
+    proposal.version.approval = Some(GraphProposalApproval {
+        graph_id: graph.id.clone(),
+        limits: proposal.limits.clone(),
+        version: 1,
+    });
+    let mut proposals = MockGraphProposalRepository::new();
+    let (latest, listed) = (proposal.clone(), proposal);
+    proposals
+        .expect_latest()
+        .returning(move |_| Ok(Some(latest.clone())));
+    proposals
+        .expect_list()
+        .returning(move |_| Ok(vec![listed.clone()]));
+    let mut graphs = MockGraphRepository::new();
+    graphs
+        .expect_list_graphs()
+        .returning(move |_| Ok(vec![graph.clone()]));
+    graphs
+        .expect_graph_labels()
+        .returning(|_| Ok(BTreeMap::new()));
+    graphs.expect_load_result().returning(|_| Ok(None));
+    let reads = AtomicUsize::new(0);
+    graphs.expect_progress().returning(move |_| {
+        if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Ok(Some(running.clone()));
+        }
+
+        Ok(Some(settled.clone()))
+    });
+    app.services
+        .set_graph_proposal_repository(Arc::new(proposals));
+    app.services.set_graph_repository(Arc::new(graphs));
+
+    // Act
+    let mut shown = Vec::new();
+    for _ in 0..2 {
+        let mut read = app.load_graph_chat(&session_id).await.expect("graph load");
+        read.is_orchestrated = true;
+        let progress = read
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.progress.as_ref())
+            .expect("progress");
+        let awaiting = outputs_awaiting_acceptance(progress).len();
+        let now = app.services.clock().now_instant();
+        app.graph_chat
+            .complete(session_id.clone(), 1, now, Ok(read));
+        shown.push((awaiting, app.graph_chat.choose_next_reply(&session_id)));
+    }
+
+    // Assert: `n` moves the reply exactly when the sidebar shows the output.
+    assert_eq!(shown, [(0, false), (1, true)]);
 }
 
 #[tokio::test]

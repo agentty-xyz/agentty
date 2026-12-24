@@ -695,6 +695,9 @@ async fn graph_request_expands_the_running_graph() -> E2eResult {
                     // The session's chat orchestrates its graph, so a message
                     // reaches it until `n` moves the reply to a waiting item:
                     // first the output that arose first, then the proposal.
+                    // The proposal's chat notice can be drawn before the
+                    // composer counts it, so wait for the count.
+                    .wait_for_text("Chat (2 waiting)", 5000)
                     .press_key("n")
                     .press_key("n")
                     .wait_for_text("Reply to proposal (2/2)", 5000)
