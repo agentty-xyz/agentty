@@ -6,6 +6,11 @@ name: Native Harness Sandbox
 # in the same coverage run, Agentty's grants under it. It also checks the
 # `ag-harness` build without default features, which shares the same path
 # filter.
+#
+# Hosted macOS runners are scarce, so the macOS job asks for one only when the
+# sandbox's inputs changed, and once a day. When GitHub finds no runner, the job
+# ends as cancelled without a step, and `harness-sandbox-retry.yml` starts it
+# again; a failed test ends the job as failed.
 on:
   # Runs on `main` so its Rust caches exist for pull requests to restore.
   push:
@@ -14,9 +19,9 @@ on:
   # Pull requests skip qualification unless they touch `ag-harness`, a crate it
   # depends on, `ag-agent`, which owns Agentty's grants, or shared build and CI
   # configuration. The `harness_sandbox_filter` test in `xtask` fails when
-  # the crate list drifts from Cargo's dependency graph. Other `ag-agent`
-  # dependencies rarely change the grants, so the merge queue and `main`
-  # pushes, which run without a path filter, cover them.
+  # the crate list drifts from Cargo's dependency graph, or when
+  # `SANDBOX_INPUTS` below names other paths. Other `ag-agent` dependencies
+  # rarely change the grants, so the daily run covers them.
   pull_request:
     paths:
       - .cargo/**
@@ -39,20 +44,81 @@ on:
       - rust-toolchain.toml
   merge_group:
     types: [checks_requested]
+  schedule:
+    - cron: "41 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer revision of the same PR, or a newer `main` push, supersedes an
-# obsolete run. Merge queue and manual runs keep independent groups.
+# A newer revision of the same PR supersedes an obsolete run. Every other run
+# keeps its own group: a `main` push decides from its own changes whether the
+# macOS job runs, so a later push must not cancel it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Sandbox inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.inputs.outputs.native }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Compares a merge queue candidate with its parent and a `main` push with
+      # the commit before it, which covers every commit of a batch. Pull
+      # requests passed the path filter above, and scheduled and manual runs
+      # always qualify. When the base cannot be read, the macOS job runs.
+      - name: Decide whether the macOS job runs
+        id: inputs
+        shell: bash
+        env:
+          BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          EVENT: ${{ github.event_name }}
+          SANDBOX_INPUTS: |
+            .cargo/**
+            .config/nextest.toml
+            .github/actions/setup-rust-prek/**
+            .github/actions/test-timing/**
+            .github/actions/upload-test-results/**
+            .github/workflows/harness-sandbox.yml
+            .pre-commit-config.yaml
+            Cargo.lock
+            Cargo.toml
+            crates/ag-agent/**
+            crates/ag-evaluation/**
+            crates/ag-harness/**
+            crates/ag-router/**
+            crates/ag-sqlite/**
+            crates/ag-telemetry/**
+            mise.lock
+            mise.toml
+            rust-toolchain.toml
+        run: |
+          native=true
+          if [ "$EVENT" = merge_group ] || [ "$EVENT" = push ]; then
+            pathspecs=()
+            while read -r input; do
+              if [ -n "$input" ]; then pathspecs+=(":(glob)$input"); fi
+            done <<<"$SANDBOX_INPUTS"
+            if git fetch --no-tags --depth=1 origin "$BASE" &&
+              git diff --quiet "$BASE" HEAD -- "${pathspecs[@]}"; then
+              native=false
+            fi
+          fi
+          echo "native=$native" | tee -a "$GITHUB_OUTPUT"
+
   native:
     name: Native sandbox (macOS)
+    needs: changes
+    # Without a status function, GitHub would skip this job when `changes`
+    # fails, and the change would end without a macOS result.
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -94,6 +160,7 @@ jobs:
   # default features.
   minimal:
     name: ag-harness without default features
+    if: ${{ github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

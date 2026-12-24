@@ -13,7 +13,7 @@ use serde_yaml_ng::Value as Yaml;
 
 const ROOT_PACKAGE: &str = "ag-harness";
 /// Crate whose sandbox grant suite the workflow also runs; its other
-/// dependencies are left to the unfiltered merge queue and `main` runs.
+/// dependencies are left to the daily run.
 const GRANT_CRATE: &str = "crates/ag-agent";
 
 #[test]
