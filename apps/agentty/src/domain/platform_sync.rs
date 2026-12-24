@@ -85,6 +85,16 @@ pub(crate) fn is_sync_repository(repository: &str) -> bool {
         })
 }
 
+/// Returns whether the task titled `task_title` in the milestone numbered
+/// `milestone` is that milestone's closing check, whose confirmed criteria
+/// close the milestone. The platform marks one in no other way; one it named
+/// without a title or milestone reads as an ordinary task.
+pub(crate) fn is_closing_check(task_title: Option<&str>, milestone: Option<u64>) -> bool {
+    task_title
+        .zip(milestone)
+        .is_some_and(|(title, milestone)| ag_sync_types::closing_check::is_titled(title, milestone))
+}
+
 /// Returns the summary a finished session sends: its title without outer
 /// whitespace, cut to [`MAX_SUMMARY_CHARS`], or [`FALLBACK_SUMMARY`] when
 /// it has none.

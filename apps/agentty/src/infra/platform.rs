@@ -185,8 +185,9 @@ pub trait PlatformClient: Send + Sync {
         claim_id: &ClaimId,
     ) -> Result<(), SyncError>;
 
-    /// Finishes `task` with `summary`, optional review request `result_url`,
-    /// and optional confirmed acceptance criterion numbers `criteria_met`.
+    /// Finishes `task` with `summary` and an optional review request
+    /// `result_url`, leaving its acceptance criteria unconfirmed: Agentty
+    /// does not know whether anyone checked them.
     ///
     /// # Errors
     /// Returns the errors of [`Self::report_sync_activity`].
@@ -197,7 +198,6 @@ pub trait PlatformClient: Send + Sync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
-        criteria_met: Option<Vec<u64>>,
     ) -> Result<(), SyncError>;
 
     /// Adds or removes reference links on a held `task`, verified by
@@ -1102,25 +1102,14 @@ impl PlatformClient for HttpPlatformClient {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
-        criteria_met: Option<Vec<u64>>,
     ) -> Result<(), SyncError> {
         let summary_chars = summary.chars().count();
         if !(1..=platform_sync::MAX_SUMMARY_CHARS).contains(&summary_chars) {
             return Err(SyncError::Failed(PlatformError::InvalidRequest));
         }
-        if let Some(criteria_met) = &criteria_met
-            && (criteria_met.is_empty()
-                || criteria_met.len() > TaskContext::MAX_ACCEPTANCE_CRITERIA
-                || criteria_met.contains(&0))
-        {
-            return Err(SyncError::Failed(PlatformError::InvalidRequest));
-        }
         let mut body = serde_json::json!({ "claim_id": claim_id.expose(), "summary": summary });
         if let Some(result_url) = result_url {
             body["result_url"] = serde_json::json!(result_url);
-        }
-        if let Some(criteria_met) = criteria_met {
-            body["criteria_met"] = serde_json::json!(criteria_met);
         }
         let request = self
             .authorized(Method::POST, &sync_task_path(task, "finish")?, token)

@@ -42,6 +42,7 @@ use crate::infra::platform::{
     PlatformError, RegisteredInstance, SignIn, SyncError, SyncHolder, SyncProjects, SyncStart,
     SyncTask, SyncTaskLink, SyncTaskRef, SyncWork, SyncWorkInProgress,
 };
+use crate::infra::sync_mcp_proxy::{HeldTaskSource, StoreHeldTaskSource, coordinate_tool_call};
 use crate::test_support;
 
 /// Platform origin the tests sign in to.
@@ -217,13 +218,11 @@ impl PlatformClient for ScriptedSync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
-        criteria_met: Option<Vec<u64>>,
     ) -> Result<(), SyncError> {
-        let criteria = criteria_met.map_or_default(|numbers| format!(" criteria={numbers:?}"));
         self.answer(
             &self.settle_answers,
             format!(
-                "finish {} {} {summary} {}{criteria}",
+                "finish {} {} {summary} {}",
                 task.number,
                 claim_id.expose(),
                 result_url.unwrap_or_default(),
@@ -1191,7 +1190,7 @@ async fn a_held_task_reports_activity_and_forgets_a_claim_another_session_took()
         Some(
             "This session no longer holds task #12 on the platform's Sync, so it no longer \
              reports its work there: another session took the task over, or its claim was \
-             released, as Sync does after days without activity."
+             released, by this session's agent or by Sync after days without activity."
         )
     );
 }
@@ -2302,7 +2301,7 @@ async fn a_held_task_reports_branch_and_link_updates_and_handles_refusals() {
     app.report_platform_task_links(&second, vec![SyncTaskLink::branch("wt/closed")], Vec::new())
         .await;
     drive_until(&mut app, |app| {
-        notice(app, &second).is_some_and(|text| text.contains("finished or canceled elsewhere"))
+        notice(app, &second).is_some_and(|text| text.contains("Task #13 was finished or canceled"))
     })
     .await;
     assert_eq!(platform_task(&app, &second).await.claim_id, None);
@@ -2553,16 +2552,21 @@ async fn an_unloaded_claimed_session_still_pushes_its_branch_when_setup_finishes
     );
 }
 
-/// Records a held platform task on `session_id` with cached acceptance
-/// `criteria`.
-async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, criteria: Vec<String>) {
+/// Records on `session_id` the held task `number`, titled `title` in milestone
+/// 4, whose cached context lists two acceptance criteria.
+async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, title: &str) {
     let tasks = app.services.db().platform_tasks();
     let context = TaskContext {
-        acceptance_criteria: criteria,
+        acceptance_criteria: vec!["One".to_string(), "Two".to_string()],
         brief: "Brief".to_string(),
         depends_on: Vec::new(),
         human_input: None,
         links: Vec::new(),
+    };
+    let milestone = TaskMilestone {
+        goal: String::new(),
+        number: 4,
+        title: "Ship it".to_string(),
     };
     tasks
         .begin_platform_task(NewPlatformTask {
@@ -2577,11 +2581,11 @@ async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, crite
         .hold_platform_task(
             session_id,
             PlatformTaskName {
-                milestone: None,
+                milestone: Some(&milestone),
                 number,
                 project: "agentty",
                 task_context: Some(&context),
-                title: "Fix",
+                title,
                 url: None,
             },
             CLAIM,
@@ -2590,90 +2594,150 @@ async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, crite
         .expect("task should be held");
 }
 
+/// The title of the closing check of milestone 4.
+const CLOSING_CHECK: &str = "Check the criteria of M4 before it closes";
+
+/// Ends `session_id` as `status` and settles its task.
+async fn end_session(app: &mut App, session_id: &str, status: &str) {
+    app.services
+        .db()
+        .sessions()
+        .update_session_status_with_timing_at(session_id, status, 0)
+        .await
+        .expect("status should update");
+    app.settle_platform_tasks().await;
+}
+
 #[tokio::test]
-async fn settled_sessions_confirm_cached_acceptance_criteria_and_retry_without_on_422() {
+async fn an_ended_session_finishes_its_task_without_confirming_criteria_nobody_named() {
     // Arrange
     let platform = Arc::new(ScriptedSync {
-        settle_answers: Mutex::new(
-            vec![
-                Ok(()),
-                Err(SyncError::Failed(PlatformError::Rejected {
-                    message: Some("Criteria stale".to_string()),
-                    status: 422,
-                })),
-                Ok(()),
-                Err(SyncError::ClaimLost),
-            ]
-            .into(),
-        ),
+        settle_answers: Mutex::new(vec![Ok(()), Err(SyncError::ClaimLost)].into()),
         ..ScriptedSync::with_starts(Vec::new())
     });
     let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
-    let confirmed_id = create_session(&mut app, &runs).await;
-    let fallback_id = create_session(&mut app, &runs).await;
-    let lost_id = create_session(&mut app, &runs).await;
+    let merged = create_session(&mut app, &runs).await;
+    let lost = create_session(&mut app, &runs).await;
+    hold_task_with_criteria(&app, &merged, 31, "Fix the relay").await;
+    hold_task_with_criteria(&app, &lost, 32, "Fix the relay again").await;
 
-    hold_task_with_criteria(
-        &app,
-        &confirmed_id,
-        31,
-        vec!["One".to_string(), "Two".to_string()],
-    )
-    .await;
-    hold_task_with_criteria(&app, &fallback_id, 32, vec!["Stale".to_string()]).await;
-    hold_task_with_criteria(&app, &lost_id, 33, vec!["Lost".to_string()]).await;
-
-    // Act 1: 2 cached criteria send `criteria_met: [1, 2]`.
-    app.services
-        .db()
-        .sessions()
-        .update_session_status_with_timing_at(&confirmed_id, "Merged", 0)
-        .await
-        .expect("confirmed status should update");
-    app.settle_platform_tasks().await;
-    let first = drive_until_calls(&mut app, &platform, "finish", 1).await;
-
-    // Act 2: `422` retries once without `criteria_met` and succeeds cleanly.
-    app.services
-        .db()
-        .sessions()
-        .update_session_status_with_timing_at(&fallback_id, "Merged", 0)
-        .await
-        .expect("fallback status should update");
-    app.settle_platform_tasks().await;
-    let second = drive_until_calls(&mut app, &platform, "finish", 3).await;
-
-    // Act 3: `ClaimLost` does not retry and surfaces the notice of the lost
-    // claim.
-    app.services
-        .db()
-        .sessions()
-        .update_session_status_with_timing_at(&lost_id, "Merged", 0)
-        .await
-        .expect("lost status should update");
-    app.settle_platform_tasks().await;
-    let finishes = drive_until_calls(&mut app, &platform, "finish", 4).await;
+    // Act: the second finish finds the claim lost.
+    end_session(&mut app, &merged, "Merged").await;
+    drive_until_calls(&mut app, &platform, "finish", 1).await;
+    end_session(&mut app, &lost, "Done").await;
     drive_until(&mut app, |app| {
-        notice(app, &lost_id).is_some_and(|text| text.contains("no longer holds task"))
+        notice(app, &lost).is_some_and(|text| text.contains("no longer holds task"))
     })
     .await;
 
     // Assert
     assert_eq!(
-        first,
-        ["finish 31 clm_secret Finished in Agentty.  criteria=[1, 2]"]
-    );
-    assert_eq!(
-        &second[1..],
+        platform.calls(),
         [
-            "finish 32 clm_secret Finished in Agentty.  criteria=[1]",
+            "finish 31 clm_secret Finished in Agentty. ",
             "finish 32 clm_secret Finished in Agentty. ",
         ]
     );
+    assert_eq!(notice(&app, &merged), None);
+}
+
+#[tokio::test]
+async fn a_closing_check_its_agent_did_not_finish_is_released_when_its_session_ends() {
+    // Arrange: the last title names another milestone than the task's.
+    let platform = Arc::new(ScriptedSync::with_starts(Vec::new()));
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let done = create_session(&mut app, &runs).await;
+    let merged = create_session(&mut app, &runs).await;
+    let moved = create_session(&mut app, &runs).await;
+    hold_task_with_criteria(&app, &done, 41, CLOSING_CHECK).await;
+    hold_task_with_criteria(&app, &merged, 43, CLOSING_CHECK).await;
+    hold_task_with_criteria(
+        &app,
+        &moved,
+        42,
+        "Check the criteria of M3 before it closes",
+    )
+    .await;
+
+    // Act
+    end_session(&mut app, &done, "Done").await;
+    drive_until(&mut app, |app| notice(app, &done).is_some()).await;
+    end_session(&mut app, &merged, "Merged").await;
+    drive_until(&mut app, |app| notice(app, &merged).is_some()).await;
+    end_session(&mut app, &moved, "Done").await;
+    drive_until_calls(&mut app, &platform, "finish", 1).await;
+
+    // Assert
     assert_eq!(
-        finishes[3],
-        "finish 33 clm_secret Finished in Agentty.  criteria=[1]"
+        platform.calls(),
+        [
+            "release 41 clm_secret",
+            "release 43 clm_secret",
+            "finish 42 clm_secret Finished in Agentty. ",
+        ]
     );
-    assert_eq!(notice(&app, &confirmed_id), None);
-    assert_eq!(notice(&app, &fallback_id), None);
+    assert_eq!(
+        notice(&app, &done).as_deref(),
+        Some(
+            "This session ended without finishing the closing check, task #41 on the platform's \
+             Sync, so Agentty released it. Its milestone stays open until a session finishes the \
+             check."
+        )
+    );
+    assert!(notice(&app, &merged).is_some_and(|text| text.contains("task #43")));
+    assert_eq!(notice(&app, &moved), None);
+}
+
+#[tokio::test]
+async fn a_closing_check_its_agent_finished_or_released_ends_with_its_session() {
+    for (tool_name, answer, expected) in [
+        (
+            "finish_task",
+            SyncError::TaskClosed,
+            "was finished or canceled on the platform's Sync",
+        ),
+        (
+            "release_task",
+            SyncError::ClaimLost,
+            "This session no longer holds task",
+        ),
+    ] {
+        // Arrange: the agent ends the check through the session's proxy, so
+        // the claim Agentty keeps is spent.
+        let platform = Arc::new(ScriptedSync {
+            settle_answers: Mutex::new(vec![Err(answer)].into()),
+            ..ScriptedSync::with_starts(Vec::new())
+        });
+        let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+        let check = create_session(&mut app, &runs).await;
+        hold_task_with_criteria(&app, &check, 41, CLOSING_CHECK).await;
+        let held = StoreHeldTaskSource::new(app.services.db().clone(), &check, PLATFORM_URL)
+            .held_task()
+            .await
+            .expect("held task should load");
+        let mut call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": { "number": 41, "claim_id": "unknown" },
+            },
+        });
+        assert_eq!(
+            coordinate_tool_call(&mut call, "agentty", held.as_ref()),
+            None
+        );
+        assert_eq!(call["params"]["arguments"]["claim_id"], CLAIM);
+
+        // Act
+        end_session(&mut app, &check, "Merged").await;
+        drive_until(&mut app, |app| notice(app, &check).is_some()).await;
+
+        // Assert: nothing is finished, and the notice does not say that
+        // Agentty released the check.
+        assert_eq!(platform.calls(), ["release 41 clm_secret"]);
+        assert!(notice(&app, &check).is_some_and(|text| text.contains(expected)));
+        assert_eq!(platform_task(&app, &check).await.claim_id, None);
+    }
 }

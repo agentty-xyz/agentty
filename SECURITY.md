@@ -186,9 +186,10 @@ and Agentty puts no file, diff, or later message in one:
   branch, once its worktree exists, whether or not the branch is ever pushed, and again
   when it is published; and the review request's link when one opens or is found.
 - When the session is merged or done: its title cut to 2,000 characters, which by then
-  usually is the first line of the agent's commit message; its review request's link;
-  and the numbers of all the task's acceptance criteria, reported as met. When it is
-  canceled, or deleted while Sync is on: that it gives the task up.
+  usually is the first line of the agent's commit message, and its review request's
+  link. It reports no acceptance criterion as met. When it is canceled, or deleted while
+  Sync is on, or is merged or done while it still holds a milestone's closing check:
+  that it gives the task up.
 - With each request about a task the session holds: the task's claim, described below.
 - The list of the account's Sync projects, and a short-lived MCP token for one of them,
   are requests that carry only the access token and, for the second, the project's key.
@@ -240,8 +241,12 @@ MCP token stay inside Agentty.
   `list_changes`. Their arguments, such as a search's words, still reach the platform.
 - While the session holds a task, Agentty refuses `claim_task`, `finish_task`,
   `release_task`, and `cancel_task` on that task, since it manages the claim itself, and
-  adds the claim to an `add_note` on it that carries none. Sync's own rules decide every
-  other call. An agent that claims another task gets that task's claim in the answer.
+  adds the claim to an `add_note` on it that carries none. A milestone's closing check
+  is the exception: Agentty lets the agent finish or release it, and puts the claim in
+  the call without showing it to the agent. An agent that finishes one with every
+  criterion can close the milestone, and nobody else confirms its judgment. Sync's own
+  rules decide every other call. An agent that claims another task gets that task's
+  claim in the answer.
 - A tool's answer reaches the agent as the platform sent it, outside the blocks above
   and without their escaping.
 

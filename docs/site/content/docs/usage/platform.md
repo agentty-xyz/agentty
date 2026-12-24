@@ -176,10 +176,18 @@ error; press `s` to retry.
 A session that holds a task reports activity when each turn starts and ends, finishes
 the task when it is merged or done, and releases it when it is canceled, or when it is
 deleted while Sync is on. When the session no longer holds the task, because another
-session took it over, Sync released its claim after days without activity, or the task
-was finished or canceled elsewhere, the session says so and keeps running without it. A
-task issued by another platform stays with its session until Agentty runs with that
-platform again.
+session took it over, its claim was released, or the task was finished or canceled, the
+session says so and keeps running without it. A task issued by another platform stays
+with its session until Agentty runs with that platform again.
+
+Agentty finishes a task without confirming its acceptance criteria, since a merge does
+not show that anyone checked them. A milestone's
+[closing check](@/docs/sync/model.md#sync-model-closing-checks) exists only to confirm
+them, so there the session's agent finishes the task itself, naming the criteria it
+found met, or releases it when it finds a gap. When the session ends with the check
+still held, Agentty releases it and the session says so: the milestone stays open and
+another session can take the check. A check that was renamed is treated like any other
+task, which leaves its milestone open too.
 
 A repository without an `origin` remote, a message without text, or a project that names
 no Sync project starts its session without a task.
@@ -204,17 +212,17 @@ no session, and Agentty says where to answer it.
 <a id="usage-platform-sync-sent"></a> Agentty's own requests carry only this, and never
 a file, diff, or later message:
 
-| When                                                 | What is sent                                                                                                                                                                                                                             |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A first message is checked                           | The Sync project's key; the message's first non-blank line, cut to 200 characters, as the task's title; the message, cut to 4,000 characters, as its brief; the `origin` remote as `host/path`, without credentials; the session's label |
-| You answer a conflict                                | The same, with the number of the task to take over or of the tasks that are other work                                                                                                                                                   |
-| You open the queue                                   | The Sync project's key and, unless the filter is off, the repository                                                                                                                                                                     |
-| You take a task from it                              | The Sync project's key, the repository, a session label, and the task's number                                                                                                                                                           |
-| You open the project picker                          | Nothing but your sign-in; the platform answers your Sync projects                                                                                                                                                                        |
-| A turn gets the Sync tools                           | The Sync project's key, for a short-lived token of these tools, also when the session holds no task                                                                                                                                      |
-| A session holds a task                               | That a turn started or ended; the session's branch name, once its worktree exists, pushed or not, and again when it is published; the review request's link, when one opens or is found                                                  |
-| The session is merged or done                        | Its title, cut to 2,000 characters, by then usually the first line of the agent's commit message; its review request's link; and the numbers of all the task's acceptance criteria, reported as met                                      |
-| The session is canceled, or deleted while Sync is on | That it gives the task up                                                                                                                                                                                                                |
+| When                                                                                          | What is sent                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A first message is checked                                                                    | The Sync project's key; the message's first non-blank line, cut to 200 characters, as the task's title; the message, cut to 4,000 characters, as its brief; the `origin` remote as `host/path`, without credentials; the session's label |
+| You answer a conflict                                                                         | The same, with the number of the task to take over or of the tasks that are other work                                                                                                                                                   |
+| You open the queue                                                                            | The Sync project's key and, unless the filter is off, the repository                                                                                                                                                                     |
+| You take a task from it                                                                       | The Sync project's key, the repository, a session label, and the task's number                                                                                                                                                           |
+| You open the project picker                                                                   | Nothing but your sign-in; the platform answers your Sync projects                                                                                                                                                                        |
+| A turn gets the Sync tools                                                                    | The Sync project's key, for a short-lived token of these tools, also when the session holds no task                                                                                                                                      |
+| A session holds a task                                                                        | That a turn started or ended; the session's branch name, once its worktree exists, pushed or not, and again when it is published; the review request's link, when one opens or is found                                                  |
+| The session is merged or done                                                                 | Its title, cut to 2,000 characters, by then usually the first line of the agent's commit message, and its review request's link                                                                                                          |
+| The session is canceled, is deleted while Sync is on, or ends with a closing check still held | That it gives the task up                                                                                                                                                                                                                |
 
 A session's label is this Agentty's name and a short identifier. Each request about a
 task a session holds also carries its claim, the platform's proof that this session
@@ -257,9 +265,10 @@ agent never sees your platform token.
 - **Automatic orchestrator turns** get no Sync tools.
 
 Agentty manages the session's own task: it refuses the agent's calls to claim, finish,
-release, or cancel it, and adds the session's claim to the agent's notes on it. Sync's
-rules decide every other call. What the tools answer reaches the agent as the platform
-sent it, without the blocks above.
+release, or cancel it, and adds the session's claim to the agent's notes on it. Only a
+milestone's closing check is the agent's to finish or release, with the claim filled in
+by Agentty. Sync's rules decide every other call. What the tools answer reaches the
+agent as the platform sent it, without the blocks above.
 
 To keep a project's agents without these tools and texts, choose `None` as its Sync
 project before you start a session. A turn that is already running when Sync goes off or

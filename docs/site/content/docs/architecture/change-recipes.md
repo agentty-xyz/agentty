@@ -131,9 +131,10 @@ and dispatch through the public API.
 1. Change what an agent may call in Sync in `apps/agentty/src/infra/sync_mcp_proxy.rs`.
    It serves the `agentty-sync` MCP server: every tool to turns that may edit, only
    read-only tools to read-only turns, and none to automatic orchestrator turns. It
-   refuses calls that claim, finish, release, or cancel the session's held task and adds
-   the claim to notes on it. Keep the access token, the MCP token, and that claim out of
-   the agent's reach.
+   refuses calls that claim, finish, release, or cancel the session's held task, except
+   that an agent may finish or release a milestone's closing check, and adds the claim
+   to those calls and to notes on the task. Keep the access token, the MCP token, and
+   that claim out of the agent's reach.
 1. Update the Sync part of `SECURITY.md`, with its list of vulnerabilities, and
    `docs/site/content/docs/usage/platform.md` with what is sent, what reaches the agent,
    and when.

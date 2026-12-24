@@ -76,6 +76,7 @@ ag-remote.workspace = true
 ag-contracts.workspace = true
 ag-session.workspace = true
 ag-store.workspace = true
+ag-sync-types.workspace = true
 ag-tui-text.workspace = true
 ag-worker.workspace = true
 async-trait.workspace = true
