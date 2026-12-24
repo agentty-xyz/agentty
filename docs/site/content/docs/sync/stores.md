@@ -67,8 +67,12 @@ URL, and a URL that does not parse fails at startup without being quoted.
 - Every change to a project is one transaction that first locks the project's row, so
   changes to one project follow each other, and a read of several statements sees one
   consistent state.
-- The server holds at most 5 connections and keeps none open while idle, so a database
-  that pauses when unused can pause.
+- The server holds at most 5 connections and closes one that was unused for 5 minutes.
+- Plan for a database that stays awake. A running server reads the store even when
+  nobody uses it: every minute with an
+  [embedding model](@/docs/sync/search.md#sync-search-embeddings), which is on by
+  default, and at least every 10 minutes without one. A database that pauses when unused
+  rarely or never gets to, and may be billed as always on.
 
 ## Upgrades
 

@@ -1,19 +1,18 @@
 //! The planning worker: one background task that turns each `submitted` idea
 //! into a proposal through the [`Planner`]. It runs at start and after each
-//! idea a person submits, which wakes it, and never on a timer, so an idle
-//! database stays idle. A round starts by recovering the ideas that a
-//! stopped run left `planning` past their lease, then takes the oldest
-//! `submitted` idea until none waits; when ideas are still within their
-//! lease, the worker runs again once the earliest lease ends. A run that fails
-//! or times out is tried again after a backoff, unless the failure is final;
-//! after the last attempt, at once for a final failure, or at once for a
-//! proposal the project could not apply, the idea is `failed`. An idea of a
-//! project the worker's scope leaves out is `failed` at once, with no model
-//! run. A proposal is never applied: the owner's accept does that. It logs an
-//! idea's identifier, an outcome, and counts, never an idea's text, a proposal,
-//! or a failure's reason. An outcome the store refused, because a recovery
-//! ended the run, is neither counted nor logged as planned: the run logs that
-//! it lost the idea.
+//! idea a person submits, which wakes it, and never on a timer. A round starts
+//! by recovering the ideas that a stopped run left `planning` past their lease,
+//! then takes the oldest `submitted` idea until none waits; when ideas are
+//! still within their lease, the worker runs again once the earliest lease
+//! ends. A run that fails or times out is tried again after a backoff, unless
+//! the failure is final; after the last attempt, at once for a final failure,
+//! or at once for a proposal the project could not apply, the idea is `failed`.
+//! An idea of a project the worker's scope leaves out is `failed` at once, with
+//! no model run. A proposal is never applied: the owner's accept does that. It
+//! logs an idea's identifier, an outcome, and counts, never an idea's text, a
+//! proposal, or a failure's reason. An outcome the store refused, because a
+//! recovery ended the run, is neither counted nor logged as planned: the run
+//! logs that it lost the idea.
 
 use std::sync::Arc;
 use std::time::Duration;

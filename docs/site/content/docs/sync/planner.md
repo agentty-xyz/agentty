@@ -127,8 +127,8 @@ doubles, up to 3<!--=MAX_ATTEMPTS--> attempts in all. A run that a server stop
 interrupted is taken again, up to 3<!--=MAX_RUNS--> runs in all; the idea fails after
 the third interrupted run.
 
-The worker runs at start and whenever an idea is submitted, and never on a timer, so an
-idle database stays idle. It plans the oldest `submitted` idea first.
+The worker runs at start and whenever an idea is submitted. It plans the oldest
+`submitted` idea first.
 
 ## What Leaves the Server
 

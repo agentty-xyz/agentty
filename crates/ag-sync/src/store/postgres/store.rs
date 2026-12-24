@@ -110,8 +110,9 @@ const FUNNEL: &str =
 /// instance during a restart and for an operator's session.
 const MAX_CONNECTIONS: u32 = 5;
 
-/// Fewest connections the store keeps open: none, so that an idle service
-/// holds no connection and lets a database that pauses when unused do so.
+/// Fewest connections the store keeps open: none, so that each connection
+/// closes once it was unused for [`IDLE_TIMEOUT`]. This does not make the
+/// database idle: the workers of a running service read it on a timer.
 const MIN_CONNECTIONS: u32 = 0;
 
 /// Longest wait for a connection, which includes opening one. A database
@@ -121,8 +122,8 @@ const MIN_CONNECTIONS: u32 = 0;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long an unused connection stays open before the store closes it:
-/// short enough that the pool empties well before a database pauses for
-/// being idle, long enough that a burst of requests reuses its connections.
+/// short enough that the connections a burst of requests opened do not stay,
+/// long enough that the next requests of the burst reuse them.
 const IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 
 /// The read-only, repeatable-read transaction of a read.
