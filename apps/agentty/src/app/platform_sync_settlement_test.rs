@@ -276,3 +276,19 @@ async fn an_account_answer_does_not_send_a_settlement_again_while_its_answer_is_
     assert_eq!(platform.calls(), Vec::<String>::new());
     assert_eq!(claim(&app, &session_id).await.as_deref(), Some(CLAIM));
 }
+
+#[tokio::test]
+async fn a_release_of_a_deleted_session_that_finds_sync_off_turns_sync_off_here() {
+    // Arrange
+    let platform = settling_with(vec![Err(SyncError::SyncDisabled)]);
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = holding(&mut app, &runs, 12).await;
+
+    // Act: the failed release is applied, not only sent.
+    app.release_platform_task_before_delete(&session_id).await;
+    drive_until(&mut app, |app| app.platform.sync_access().is_none()).await;
+
+    // Assert
+    assert_eq!(platform.calls(), ["release 12 clm_secret"]);
+    assert_eq!(claim(&app, &session_id).await, None);
+}
