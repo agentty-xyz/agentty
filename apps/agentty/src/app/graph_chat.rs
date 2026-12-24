@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use ag_session::ExecutionGraph;
 
+use crate::app::graph_proposal_reply::is_pending;
 use crate::app::graph_reply::PendingGraphReply;
 use crate::app::view::visible_review_session_id;
 use crate::app::{App, AppServices};
@@ -78,10 +79,30 @@ impl App {
     /// proposal, the sidebar snapshot: the latest proposal with the live
     /// progress of the graph it launched, and every graph a proposal
     /// launched with its name, label, and progress.
+    ///
+    /// The waiting items and the sidebar derive from one read of the
+    /// proposal and one projection of every graph, so the sidebar never
+    /// shows an item awaiting the user that the composer cannot answer yet.
     async fn load_graph_chat(&self, session_id: &SessionId) -> Result<GraphChatRead, String> {
+        let proposal = self
+            .services
+            .db()
+            .graph_proposals()
+            .latest(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let graph_snapshot = self
+            .services
+            .session_graph_snapshot(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
         let replies = self
             .services
-            .pending_graph_replies(session_id)
+            .graph_replies_of(
+                session_id,
+                proposal.clone().filter(is_pending),
+                &graph_snapshot,
+            )
             .await?
             .iter()
             .map(PendingGraphReply::item)
@@ -102,14 +123,7 @@ impl App {
                 position: key.position,
                 question,
             });
-        let Some(proposal) = self
-            .services
-            .db()
-            .graph_proposals()
-            .latest(session_id)
-            .await
-            .map_err(|error| error.to_string())?
-        else {
+        let Some(proposal) = proposal else {
             return Ok(GraphChatRead {
                 confirmation,
                 is_orchestrated,
@@ -118,26 +132,20 @@ impl App {
             });
         };
         let launched = self.services.launched_graph_ids(session_id).await?;
-        let repository = self.services.db().graphs();
-        let mut labels = repository
+        let mut labels = self
+            .services
+            .db()
+            .graphs()
             .graph_labels(session_id)
             .await
             .map_err(|error| error.to_string())?;
-        let session_graphs = repository
-            .list_graphs(session_id)
-            .await
-            .map_err(|error| error.to_string())?;
+        let session_graphs = graph_snapshot.definitions();
         let names = GraphNames::new(&session_graphs, &launched, &labels);
         let mut graphs = Vec::new();
-        for (position, graph) in session_graphs.iter().enumerate() {
+        for (position, (graph, progress)) in graph_snapshot.graphs.into_iter().enumerate() {
             if !launched.contains(&graph.id) {
                 continue;
             }
-            let progress = self
-                .services
-                .execution_graph_progress(&graph.id)
-                .await
-                .map_err(|error| error.to_string())?;
             graphs.push(GraphChatGraph {
                 label: labels.remove(&graph.id),
                 name: names.name(&graph.id),
@@ -145,7 +153,7 @@ impl App {
                     outputs_take_replies(&session_graphs, position, progress)
                 }),
                 progress,
-                graph: graph.clone(),
+                graph,
             });
         }
         let progress = proposal.version.approval.as_ref().and_then(|approval| {

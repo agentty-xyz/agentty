@@ -328,7 +328,7 @@ impl AppServices {
     ///
     /// # Errors
     /// Returns a displayable error when a graph lookup fails.
-    async fn graph_replies_of(
+    pub(crate) async fn graph_replies_of(
         &self,
         session_id: &SessionId,
         proposal: Option<GraphProposalState>,
