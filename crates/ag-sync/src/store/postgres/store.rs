@@ -70,7 +70,7 @@ use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
-use crate::store::postgres::{invitation, record, roster, usage as usage_rows, worker};
+use crate::store::postgres::{invitation, notice, record, roster, usage as usage_rows, worker};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
     FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
@@ -3136,6 +3136,13 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(changed.is_some())
+    }
+
+    async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        notice::count_undelivered(&mut read, stored.id).await
     }
 
     async fn other_claims(

@@ -284,7 +284,7 @@ async fn the_chain_of_the_roadmap_sets_the_chain_signal() -> TestResult {
         stale_after_ms: STALE_AFTER_MS,
     };
     let overview = harness.store.overview(project, 0, 0, staleness).await?;
-    let health = |parallel: ParallelWork| of(&overview, staleness, &parallel, &[]);
+    let health = |parallel: ParallelWork| of(&overview, staleness, &parallel, &[], 0);
 
     // Act
     let unread = health(ParallelWork::Unread);

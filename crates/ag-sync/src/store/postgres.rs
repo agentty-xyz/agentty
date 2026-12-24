@@ -11,6 +11,7 @@
 pub mod failure;
 mod invitation;
 mod ledger;
+mod notice;
 mod record;
 mod roster;
 mod store;

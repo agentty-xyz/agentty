@@ -323,6 +323,27 @@ impl<Key: Copy> Notice<Key> {
     }
 }
 
+/// Returns how many of a project's notices never arrived: those that failed
+/// after the latest one that was sent, whatever their kinds. `endings` holds
+/// the status and `updated_at_ms` of every notice the project keeps; one that
+/// is pending, skipped, or obsolete counts for nothing.
+pub fn undelivered(endings: impl Iterator<Item = (NoticeStatus, u64)>) -> u64 {
+    let mut failed = Vec::new();
+    let mut latest_sent_ms = None;
+    for (status, at_ms) in endings {
+        match status {
+            NoticeStatus::Failed => failed.push(at_ms),
+            NoticeStatus::Sent => latest_sent_ms = latest_sent_ms.max(Some(at_ms)),
+            NoticeStatus::Pending | NoticeStatus::Skipped | NoticeStatus::Obsolete => {}
+        }
+    }
+
+    failed
+        .into_iter()
+        .map(|at_ms| u64::from(Some(at_ms) > latest_sent_ms))
+        .sum()
+}
+
 /// A project, the `seq` of its latest event, 0 before the first, and how
 /// many members it has: the notifier compares them with what it last read to
 /// find a project that changed. Joining a project adds no event, so the

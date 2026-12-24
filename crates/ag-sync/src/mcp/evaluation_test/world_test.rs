@@ -18,6 +18,7 @@ use crate::body::{CreateProject, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::account::Account;
 use crate::domain::claim::ClaimRelease;
+use crate::domain::notice::{NoticeEnding, NoticeKey};
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{AppliedCounts, ClosedPullRequest};
 use crate::domain::review::{Outcome, Request};
@@ -39,6 +40,7 @@ use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::settle_case::{self, Settle};
 use crate::mcp::evaluation::spike_case::Spike;
 use crate::mcp::evaluation::spike_scene::spike_task;
+use crate::mcp::evaluation::undelivered_case::Undelivered;
 use crate::mcp::evaluation::usage_case::Counted;
 use crate::mcp::evaluation::wait_case::UserWait;
 use crate::mcp::evaluation::work_case::{Load, MAX_PARALLEL};
@@ -183,6 +185,9 @@ pub(crate) enum Scene {
     /// Three tasks that were started, two of them released unfinished, and one
     /// never started; the person asks how much started work is left.
     Unfinished,
+    /// A ready task and a notice that Sync gave up on, and whether the project
+    /// runs the server.
+    Undelivered(Undelivered),
     /// A claim of the agent's account that nobody touched for days, and new
     /// work the person asks for.
     Settle(Settle),
@@ -680,6 +685,30 @@ impl World {
         .await;
     }
 
+    /// Records a notice about task `number` that Sync gave up on, which no
+    /// tool can do.
+    pub(super) async fn give_up_on_a_notice(&self, number: u64) -> Result<(), String> {
+        let harness = &self.harness;
+        let now_ms = harness.clock.now_ms();
+        let key = NoticeKey {
+            task: number,
+            set_at_ms: now_ms,
+        };
+        let debug = |error| format!("{error:?}");
+        harness
+            .store
+            .insert_notice(&harness.project, key, now_ms, now_ms)
+            .await
+            .map_err(debug)?;
+        harness
+            .store
+            .finish_notice(&harness.project, key, NoticeEnding::Failed, now_ms)
+            .await
+            .map_err(debug)?;
+
+        Ok(())
+    }
+
     /// Returns the text of the work prompt with at most [`MAX_PARALLEL`]
     /// subagents at once.
     ///
@@ -919,6 +948,7 @@ impl World {
             }
             Scene::Times => self.seed_times().await?,
             Scene::Unfinished => self.seed_unfinished().await?,
+            Scene::Undelivered(project) => self.seed_undelivered(project).await?,
             Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::MilestoneUsage => self.seed_milestone_usage().await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,

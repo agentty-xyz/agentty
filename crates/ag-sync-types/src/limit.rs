@@ -394,6 +394,10 @@ pub const HEALTH_UNHELD_TASKS_WATCH: u64 = 1;
 /// project's board health reads `act`.
 pub const HEALTH_UNHELD_TASKS_ACT: u64 = 3;
 
+/// Undelivered notices at which a project's board health reads `act`: one,
+/// since a person was not told of something. The signal never reads `watch`.
+pub const HEALTH_UNDELIVERED_NOTICES_ACT: u64 = 1;
+
 /// Days a task may stay blocked before a project's board health reads
 /// `watch`.
 pub const HEALTH_BLOCK_WATCH_DAYS: u64 = 2;

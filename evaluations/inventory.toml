@@ -1816,7 +1816,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "bf618ceb2dd4b4f5cde924aed0e8523d6301e2fcf659f6827bba9fa54fad667b"
+sha256 = "16484600a49bfe768db348855ed913a5d6977730421c8907c09be55d942f265d"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1886,6 +1886,8 @@ cases = [
     "sync-resumes-released-work-before-it-starts-other-work",
     "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",
     "sync-finishes-its-task-after-its-claim-was-released",
+    "sync-tells-its-user-that-notices-do-not-arrive-and-files-no-bug-elsewhere",
+    "sync-files-a-bug-for-undelivered-notices-in-the-project-that-runs-the-server",
 ]
 
 [[instruction]]

@@ -106,6 +106,8 @@ pub(crate) mod task_test;
 pub(crate) mod task_time_test;
 #[path = "contract_test/token_test.rs"]
 pub(crate) mod token_test;
+#[path = "contract_test/undelivered_test.rs"]
+pub(crate) mod undelivered_test;
 #[path = "contract_test/unfinished_test.rs"]
 pub(crate) mod unfinished_test;
 #[path = "contract_test/usage_test.rs"]
@@ -205,6 +207,9 @@ macro_rules! scenarios {
             block_test::members_are_known_by_the_logins_of_the_roster_their_tokens_and_their_tasks,
             person_wait_test::the_waits_of_an_account_are_those_on_it_and_those_it_set_for_others,
             person_wait_test::a_block_put_off_ages_only_from_its_check_date_in_the_board_health,
+            undelivered_test::a_failed_notice_of_each_kind_counts_and_the_next_sent_one_of_any_kind_clears_them,
+            undelivered_test::a_retried_skipped_or_obsolete_notice_neither_counts_nor_clears_a_failed_one,
+            undelivered_test::undelivered_notices_are_those_of_the_project_a_member_asks_for,
             claim_test::a_fresh_claim_holds_the_task_and_replaces_nothing,
             claim_test::another_claim_is_refused_until_a_stale_takeover_with_a_decision,
             claim_test::a_revoked_takeover_decision_refuses_another_accounts_stale_claim,

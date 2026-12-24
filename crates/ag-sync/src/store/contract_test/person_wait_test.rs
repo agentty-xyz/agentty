@@ -140,7 +140,7 @@ pub(crate) async fn the_waits_of_an_account_are_those_on_it_and_those_it_set_for
 async fn oldest_block_age_ms(store: &dyn Store, offset_ms: u64) -> TestResult<Option<u64>> {
     let overview = store.overview(&key()?, 0, 0, at(offset_ms)).await?;
 
-    Ok(health::of(&overview, at(offset_ms), &ParallelWork::Unread, &[]).oldest_block_age_ms)
+    Ok(health::of(&overview, at(offset_ms), &ParallelWork::Unread, &[], 0).oldest_block_age_ms)
 }
 
 pub(crate) async fn a_block_put_off_ages_only_from_its_check_date_in_the_board_health(

@@ -823,20 +823,21 @@ what it measures with `report_worker`, and Sync keeps the latest report.
 <a id="sync-model-health"></a>
 
 Sync reads how a project's board stands each time it answers `project_context` or the
-project's status, from the board alone: no agent and no model runs for it, and nothing
-is stored for the answer itself; the `board` lens keeps
+project's status, from its own record alone: no agent and no model runs for it, and
+nothing is stored for the answer itself; the `board` lens keeps
 [a record of it each day](@/docs/sync/reviews.md#sync-reviews-board). Each signal reads
 `watch` or `act` at its threshold, and the board's level is the highest of them, `ok`
 when none reaches `watch`.
 
-| Signal       | Reads                                                                                                                | `watch`                                                           | `act`                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
-| stale claims | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more |
-| unheld work  | started open tasks that no session holds and that could start now                                                    | 1<!--=HEALTH_UNHELD_TASKS_WATCH--> or more                        | 3<!--=HEALTH_UNHELD_TASKS_ACT--> or more |
-| block        | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                           | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days      |
-| question     | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days   |
-| drift        | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones     |
-| chain        | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                           | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks         |
+| Signal              | Reads                                                                                                                | `watch`                                                           | `act`                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------------------- |
+| stale claims        | held tasks that read `stale`                                                                                         | 1<!--=HEALTH_STALE_CLAIMS_WATCH--> or more                        | 3<!--=HEALTH_STALE_CLAIMS_ACT--> or more        |
+| unheld work         | started open tasks that no session holds and that could start now                                                    | 1<!--=HEALTH_UNHELD_TASKS_WATCH--> or more                        | 3<!--=HEALTH_UNHELD_TASKS_ACT--> or more        |
+| block               | the oldest [block](@/docs/sync/model.md#sync-model-blocks) of an open task                                           | 2<!--=HEALTH_BLOCK_WATCH_DAYS--> days                             | 7<!--=HEALTH_BLOCK_ACT_DAYS--> days             |
+| question            | the oldest [question to a person](@/docs/sync/human-input.md) that has no answer: `likely`, `certain`, `required`    | 3<!--=HEALTH_QUESTION_WATCH_DAYS--> days                          | 7<!--=HEALTH_QUESTION_ACT_DAYS--> days          |
+| drift               | open milestones that wait on no open milestone and no event has named for 14<!--=HEALTH_MILESTONE_QUIET_DAYS--> days | 1<!--=HEALTH_DRIFT_WATCH--> milestone                             | 3<!--=HEALTH_DRIFT_ACT--> milestones            |
+| chain               | the longest [chain](@/docs/sync/model.md#sync-model-roadmap) of open tasks                                           | 11<!--=HEALTH_CHAIN_WATCH--> tasks, one past the planning horizon | 20<!--=HEALTH_CHAIN_ACT--> tasks                |
+| undelivered notices | notices of the project that Sync gave up on after the latest one it sent                                             | never                                                             | 1<!--=HEALTH_UNDELIVERED_NOTICES_ACT--> or more |
 
 A block ages from its `check_at` once that passed, and from when the task was first
 blocked when it has none. A block whose `check_at` is still ahead was put off on purpose
@@ -844,6 +845,16 @@ and counts for nothing.
 
 A chain that passes an open checkpoint takes at least that many tasks, and a project
 with more open tasks than a roadmap reads has no chain to judge.
+
+A notice is undelivered once the last attempt to send it failed. Every kind counts: a
+question to a person, a closed milestone, a stale claim or its reminder, and a wait. A
+notice that Sync will still try again does not count, nor does one it skipped, because
+the account has no address, opted out, or may not be told, or the host has no notifier,
+nor one that ended without a call. The next notice of any kind that Sync sends for the
+project shows that sending works again and clears the signal. `project_context` tells
+the agent to pass this on to its user, and to file a bug only when the project is the
+one that runs the server, since no other project can repair it. It names no address,
+title, or question, and Sync files no task for it.
 
 A task is started once a session has claimed it. It stays started until it closes, and
 its age counts from that first claim, so releasing a claim lowers the stale claims and
@@ -859,8 +870,8 @@ milestone can change it. Health counts started work next to the signals:
 - the open milestones that have no open task, without the home of an enabled
   [review schedule](@/docs/sync/reviews.md), which waits for its next review.
 
-Only `unheld work` raises a level. The other figures raise none, because a board at work
-always has started tasks and milestones.
+Of these figures, only `unheld work` raises a level. The others raise none, because a
+board at work always has started tasks and milestones.
 
 The status of a project carries the figures as `health`:
 
@@ -880,9 +891,11 @@ The status of a project carries the figures as `health`:
 | `drifting_milestones`             | the numbers of the milestones that drift          |
 | `longest_chain`                   | how many open tasks the longest chain has         |
 | `chain_passes_checkpoint`         | whether that chain passes an open checkpoint      |
+| `undelivered_notices`             | how many notices are undelivered                  |
 
-An age is left out when there is nothing to age. A Sync older than a figure leaves it
-out, which reads as none, and one older than the field leaves `health` out.
+An age is left out when there is nothing to age, and `undelivered_notices` when it is 0.
+A Sync older than a figure leaves it out, which reads as none, and one older than the
+field leaves `health` out.
 
 ## Events
 

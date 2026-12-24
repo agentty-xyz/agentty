@@ -2334,6 +2334,15 @@ pub trait Store: Send + Sync {
         now_ms: u64,
     ) -> Result<bool, SyncError>;
 
+    /// Returns how many notices of the project never arrived, as
+    /// [`crate::domain::notice::undelivered`] counts them over its notices of
+    /// every kind. A store that adds a kind adds it to this count.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError>;
+
     /// Returns the open tasks of the project whose block waits on the asking
     /// account, and those whose block that account, whose login is `login`,
     /// set to wait on another member, at most `limit` of each with how many

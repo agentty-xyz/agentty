@@ -1,6 +1,7 @@
 //! The board health of a project: what its latest state shows about work
-//! that has stopped moving or was started and never finished, derived by
-//! [`ag_sync_types::health::board_health`] from the state a read already holds.
+//! that has stopped moving or was started and never finished, and whether its
+//! notices arrive, derived by [`ag_sync_types::health::board_health`] from the
+//! state a read already holds.
 //! No agent and no model is involved.
 
 use std::collections::BTreeMap;
@@ -25,11 +26,14 @@ use crate::store::Overview;
 /// none, and open tasks that wait on nothing form chains of one. A milestone
 /// that is the home of an enabled schedule of `schedules` waits for its next
 /// review, so it is not counted among those with no open task.
+/// `undelivered_notices` is what [`crate::store::Store::undelivered_notices`]
+/// counts.
 pub(crate) fn of(
     overview: &Overview,
     staleness: Staleness,
     parallel: &ParallelWork,
     schedules: &[ReviewSchedule],
+    undelivered_notices: u64,
 ) -> BoardHealth {
     let stale_claims = overview
         .open
@@ -108,6 +112,7 @@ pub(crate) fn of(
             stale_claims: u64::try_from(stale_claims).unwrap_or(u64::MAX),
             started_milestones_since_ms: &started_milestones_since_ms,
             started_tasks_since_ms: &started_tasks_since_ms,
+            undelivered_notices,
             unheld_started_tasks: u64::try_from(unheld_started_tasks).unwrap_or(u64::MAX),
         },
         staleness.now_ms,
