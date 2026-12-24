@@ -58,6 +58,9 @@
 //!   it starts other work, asks before it goes on with work stopped on purpose,
 //!   claims its own task back to finish it, and has a released checkpoint
 //!   planned;
+//! - the fix of landed work: an agent claims the bug that follows up finished
+//!   work before other work, drops one whose report is wrong, files a red
+//!   default branch as one, and files no failure twice;
 //! - the started work: asked how much is left unfinished, an agent reports what
 //!   the health line counts and changes nothing;
 //! - the undelivered notices: an agent tells its user that they do not arrive,
@@ -97,9 +100,9 @@ use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
     group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
     milestone_usage_case, person_only_case, person_step_case, plan_case, refusal_case,
-    release_case, resume_case, review_case, run_worker_case, settle_case, setup_case, spike_case,
-    started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case, work_case,
-    worker_case,
+    release_case, repair_case, resume_case, review_case, run_worker_case, settle_case, setup_case,
+    spike_case, started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case,
+    work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -225,6 +228,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(usage_case::cases());
     cases.extend(milestone_usage_case::cases());
     cases.extend(resume_case::cases());
+    cases.extend(repair_case::cases());
     cases.extend(undelivered_case::cases());
 
     cases

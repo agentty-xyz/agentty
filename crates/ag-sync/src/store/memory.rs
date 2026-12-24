@@ -62,6 +62,7 @@ use crate::domain::pull_request::{
 };
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::related::{Basis, Embedded, Filed, Finished};
+use crate::domain::repair::{self, Followed};
 use crate::domain::review::{
     Due, Facts, Outcome, Request, Requested, Requester, Reviewed, Standing,
 };
@@ -679,9 +680,11 @@ impl Store for MemoryStore {
             repository::file(&ledger.project.repositories, task.repository.as_deref())?;
         let number = task.draft.milestone;
         milestone::check_filing(number, ledger.milestone(number))?;
+        let mut reports = None;
         if let Some(follows_up) = task.follows_up {
             let found = ledger.entry(follows_up).ok();
             task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)?;
+            reports = repair::reported(task.kind.kind, found.as_ref());
         }
         let next_number = ledger.next_number();
         let depends_on = dependency::plan_new(next_number, &task.depends_on, |other| {
@@ -704,7 +707,7 @@ impl Store for MemoryStore {
             costs = dependency::costs(&before, &after);
         }
         if let Some(not_duplicates) = &task.guard {
-            ledger.guard(&task, not_duplicates)?;
+            ledger.guard(&task, not_duplicates, reports)?;
         }
         if let Some(request) = &task.claim {
             claim::check_settled(&ledger.held_entries(), request, None, None)?;
@@ -3121,6 +3124,15 @@ impl Store for MemoryStore {
         Ok(state.ledger(project)?.released_tasks())
     }
 
+    async fn followed_tasks(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, Followed>, SyncError> {
+        let state = self.state();
+
+        Ok(state.ledger(project)?.followed_tasks())
+    }
+
     async fn insert_wait_notice(
         &self,
         project: &ProjectAccess,
@@ -4464,29 +4476,34 @@ impl Ledger {
             .collect()
     }
 
-    /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
-    /// that names no task of the project, and while an open task whose
-    /// title is similar is missing from it. The task it follows up and the
-    /// tasks it depends on are left out by [`guard::exempt`], and a new
-    /// checkpoint is compared only with its milestone's by
-    /// [`guard::compared`].
-    fn guard(&self, task: &NewTask, not_duplicates: &[u64]) -> Result<(), Refusal> {
-        guard::check_named(not_duplicates, self.next_number())?;
-        let open: Vec<&Task> = self
-            .tasks
+    /// Returns the project's open tasks as the duplicate guard reads them.
+    fn guarded_against(&self) -> Vec<guard::OpenTask<'_>> {
+        self.tasks
             .iter()
             .filter(|open| open.status == TaskStatus::Open)
-            .collect();
-        let common = guard::common_words(open.iter().map(|open| open.title.as_str()));
-        let candidates = open
-            .into_iter()
-            .filter(|open| {
-                guard::compared(task.kind.kind, task.draft.milestone, open.milestone)
-                    && !guard::exempt(open.number, task.follows_up, &task.depends_on)
+            .map(|open| guard::OpenTask {
+                number: open.number,
+                title: open.title.as_str(),
+                milestone: open.milestone,
+                follows_up: open.follows_up,
+                kind: open.kind,
             })
-            .map(|open| (open.number, open.title.as_str()));
-        let similar = guard::similar(&task.draft.title, candidates, &common);
-        let Some(blocked) = guard::blocking(similar, not_duplicates) else {
+            .collect()
+    }
+
+    /// Applies the duplicate guard to `task`, which reports the failure of the
+    /// finished task `reports`, if any: refuses a `not_duplicates` that names
+    /// no task of the project, and while it leaves out an open task that
+    /// [`guard::single`] finds.
+    fn guard(
+        &self,
+        task: &NewTask,
+        not_duplicates: &[u64],
+        reports: Option<u64>,
+    ) -> Result<(), Refusal> {
+        guard::check_named(not_duplicates, self.next_number())?;
+        let open = self.guarded_against();
+        let Some(blocked) = guard::single(&task.guarded(reports), &open) else {
             return Ok(());
         };
         let summaries = |numbers: Vec<u64>| -> Vec<_> {
@@ -4579,15 +4596,19 @@ impl Ledger {
             return Ok((Vec::new(), Vec::new()));
         };
         let next_number = self.next_number();
+        let mut reports = Vec::with_capacity(tasks.len());
         for (planned, position) in tasks.iter().zip(1..) {
             let task = &planned.task;
             let number = task.draft.milestone;
             milestone::check_filing(number, self.milestone(number))?;
+            let mut reported = None;
             if let Some(follows_up) = task.follows_up {
                 let found = self.entry(follows_up).ok();
                 task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)
                     .map_err(|refusal| refusal.at(position))?;
+                reported = repair::reported(task.kind.kind, found.as_ref());
             }
+            reports.push(reported);
             let not_duplicates = task.guard.as_deref().unwrap_or_default();
             guard::check_named(not_duplicates, next_number)
                 .map_err(|refusal| refusal.at(position))?;
@@ -4604,21 +4625,17 @@ impl Ledger {
         let dependencies =
             dependency::plan_call(next_number, &planned, |other| self.status_of(other))?;
         let costs = self.check_call_horizon(tasks, next_number, &dependencies)?;
-        let open: Vec<guard::OpenTask<'_>> = self
-            .tasks
-            .iter()
-            .filter(|open| open.status == TaskStatus::Open)
-            .map(|open| guard::OpenTask {
-                number: open.number,
-                title: open.title.as_str(),
-                milestone: open.milestone,
-            })
-            .collect();
+        let open = self.guarded_against();
         let titles: Vec<&str> = tasks
             .iter()
             .map(|planned| planned.task.draft.title.as_str())
             .collect();
-        let new: Vec<guard::Guarded<'_>> = tasks.iter().map(PlannedTask::guarded).collect();
+        guard::check_reported(&reports)?;
+        let new: Vec<guard::Guarded<'_>> = tasks
+            .iter()
+            .zip(reports)
+            .map(|(planned, reports)| planned.task.guarded(reports))
+            .collect();
         if let Err(blocked) = guard::bulk(&new, &open) {
             return Err(guard::call_refusal(blocked, &titles, |number| {
                 self.entry(number)
@@ -4822,6 +4839,22 @@ impl Ledger {
 
                 Some((task.number, released))
             })
+            .collect()
+    }
+
+    /// Returns the tasks that the open bugs follow up, by number.
+    fn followed_tasks(&self) -> BTreeMap<u64, Followed> {
+        let numbers: BTreeSet<u64> = self
+            .tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Open && task.kind == TaskKind::Bug)
+            .filter_map(|task| task.follows_up)
+            .collect();
+
+        self.tasks
+            .iter()
+            .filter(|task| numbers.contains(&task.number))
+            .map(|task| (task.number, Followed::from(task)))
             .collect()
     }
 

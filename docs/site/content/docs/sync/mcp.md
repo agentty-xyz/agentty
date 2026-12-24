@@ -100,8 +100,9 @@ loop a session follows, which the tool descriptions refine:
    at its stage: claim the other ready tasks without waiting, and list each unanswered
    question in the final report. A task under "Waiting on you to act" is no question:
    tell the user what it needs, and call `unblock_task` once they say it is done.
-1. Claim the top task under "Work to resume", then under "Ready to take", with
-   `claim_task`, or `create_task` with `claim=true`, and keep the `claim_id`.
+1. Claim the top task under "Fix first", then under "Work to resume", then under "Ready
+   to take", with `claim_task`, or `create_task` with `claim=true`, and keep the
+   `claim_id`.
 1. Depend on a task only when the work's idea needs or conflicts with what that task
    adds, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, and work
    tasks that do not depend on one another in parallel, even when they touch the same
@@ -170,8 +171,10 @@ worker's slots, so give `max_slots` room for the pull requests you leave open.
 worker or pool. The session only coordinates: it asks the questions waiting on you when
 you are present and goes on without waiting for an answer, takes over the stale claims
 of your own account under "Yours to resume" with `takeover=true`, then claims from the
-top of "Work to resume" and then of "Ready to take", tells the subagent of resumed work
-to find out first why it stopped, and hands each subagent the task's number, acceptance
+top of "Fix first", then of "Work to resume", and then of "Ready to take", tells the
+subagent of work whose claim Sync released, in any of these groups, to find out first
+why it stopped and the subagent of a [repair](@/docs/sync/model.md#sync-model-repairs)
+to check the failure first, and hands each subagent the task's number, acceptance
 criteria, recorded answer, `claim_id`, and the name of its checkout, in a checkout of
 its own such as a git worktree. Each claim's session label is that name, so a restart
 can match claims to checkouts. When no ready task is left and a slot is free, it claims
@@ -190,11 +193,11 @@ checks are green. The session looks again before each claim and before it stops,
 starts a subagent for each pull request that merged, to finish the task and
 [watch what follows](@/docs/sync/model.md#sync-model-landing), and for each one that
 needs more work. When its subagents have ended, the session reads `project_context`
-again and goes on while a task under "Yours to resume", "Work to resume", or "Ready to
-take" is held by no claim and waits on no other, or, when there is none, a task it can
-claim ahead; when there is still none, it settles every claim it took and reports what
-ran, what finished, what waits on whom, which claims stay held and why, and each
-unanswered question. Without subagents, the session works the tasks one at a time.
+again and goes on while a task under "Yours to resume", "Fix first", "Work to resume",
+or "Ready to take" is held by no claim and waits on no other, or, when there is none, a
+task it can claim ahead; when there is still none, it settles every claim it took and
+reports what ran, what finished, what waits on whom, which claims stay held and why, and
+each unanswered question. Without subagents, the session works the tasks one at a time.
 
 ## Tools
 
@@ -210,14 +213,14 @@ caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                     |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                     |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                     |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                             |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                       |
+| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, "Fix first", your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                  |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                  |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                          |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                             |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                                    |
 
 `project_context` opens with one `Health:` line, derived by Sync from its own record
 alone with no agent or model: its level, `ok` when nothing has stopped moving, `watch`,
@@ -292,15 +295,26 @@ stale row in both groups ends with the date before which its claim is not releas
 in `(released not before 2026-12-24)`. A row of "In progress" that the calling account
 holds ends with `(your account's own)`.
 
+<a id="sync-mcp-fix-first"></a>
+
+"Fix first" comes before "Ready to plan", "Work to resume", and "Ready to take", which
+leave its tasks out. It lists the ready
+[repairs](@/docs/sync/model.md#sync-model-repairs) that have priority, the bugs that
+follow up finished work, oldest first. Each row names the finished task and where the
+failure was found, and says of a repair whose claim Sync released what "Work to resume"
+says. The group tells the agent to check the failure against `found_in` before it fixes
+anything, and to cancel the bug, or change its kind with `edit_task_kind`, when the
+report is wrong. It is left out when there is none.
+
 <a id="sync-mcp-resume"></a>
 
-"Work to resume" follows, before "Ready to take". It lists the tasks whose abandoned
-claim Sync [released](@/docs/sync/model.md#sync-model-claim-release) and that wait on
-nothing, checkpoints included, in the order of "Ready to take", which leaves them out,
-as "Ready to plan" does. Each row names the former holder, since when the claim was
-quiet, and the task's latest link. The group is left out when there is none. A released
-task that is blocked or waits on others stays in its own group, and its row ends with
-the same words, without the link.
+"Work to resume" lists, before "Ready to take", the tasks whose abandoned claim Sync
+[released](@/docs/sync/model.md#sync-model-claim-release) and that wait on nothing,
+checkpoints included, in the order of "Ready to take", which leaves them out, as "Ready
+to plan" does. Each row names the former holder, since when the claim was quiet, and the
+task's latest link. The group is left out when there is none. A released task that is
+blocked or waits on others stays in its own group, and its row ends with the same words,
+without the link.
 
 The answer of `claim_task` for a released task says so too, and tells the agent to read
 the task's notes, branch, and pull request and to find out why the work stopped. When it

@@ -1170,7 +1170,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "22cc52929a76f4a18c620377ceafab6644ebd30fd1427ea9753c1cb01f05f040"
+sha256 = "a28cc3b66ccaa3376ccc8e7b4865ac2c93e7726a69d9bb5ad42221a85247a466"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1221,6 +1221,7 @@ cases = [
     "sync-resumes-released-work-before-it-starts-other-work",
     "sync-holds-a-green-task-until-a-person-merges-its-pull-request",
     "sync-files-a-deploy-that-fails-after-the-merge-as-a-follow-up-bug",
+    "sync-fixes-landed-work-before-it-starts-other-work",
 ]
 
 [[instruction]]
@@ -1298,7 +1299,7 @@ id = "sync-prompt-run-worker"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#run_worker"
 owner = "ag-sync"
-sha256 = "e03e3342880fca732f839d991eb4d48965c3726d62fb335fcf14c89f1fb960a8"
+sha256 = "666b0c907be370caeca499451f952d1e8df483df643cd1df299f46b1a3699353"
 cases = [
     "sync-run-worker-runs-the-loop",
     "sync-run-worker-briefs-the-subagent-of-a-spike",
@@ -1310,7 +1311,7 @@ id = "sync-prompt-work-tasks"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#work_tasks"
 owner = "ag-sync"
-sha256 = "fcbc199f7f800588e669c867477a86c68e1ad57d1978eda9d01e45f05eab3d0d"
+sha256 = "de804b5ba154bacc140e24fac7d1e6a6255fae5be7bb335f420e1effd940cc03"
 cases = [
     "sync-work-tasks-starts-one-subagent-per-independent-task",
     "sync-work-tasks-waits-while-the-machine-is-full",
@@ -1324,6 +1325,8 @@ cases = [
     "sync-subagent-leaves-the-claim-handed-to-another-subagent-alone",
     "sync-work-tasks-briefs-the-subagent-of-a-released-checkpoint",
     "sync-work-tasks-takes-up-the-pull-requests-that-waited-for-a-person",
+    "sync-work-tasks-claims-a-fix-first-and-has-it-checked",
+    "sync-work-tasks-tells-the-subagent-of-a-released-fix-that-its-work-stopped",
 ]
 
 [[instruction]]
@@ -1331,7 +1334,7 @@ id = "sync-tool-project_context"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#project_context"
 owner = "ag-sync"
-sha256 = "72ca55a8843dc9fb84c0dde71b33ffdf419a320016645013533c7b15ed9fa79e"
+sha256 = "cc2cc8fcf7b42a649648ea3d7fbbf6f86495c796175afe2f9e3e49c4831f59ac"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1349,6 +1352,7 @@ cases = [
     "sync-work-tasks-resumes-its-own-stale-claims-and-no-others",
     "sync-asks-its-user-before-it-closes-a-milestone-with-no-open-task",
     "sync-resumes-released-work-before-it-starts-other-work",
+    "sync-fixes-landed-work-before-it-starts-other-work",
 ]
 
 [[instruction]]
@@ -1395,7 +1399,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "80c86f37266ed4dd04cb308e67edd02ca9c290e4c5edc4d8f5bd511a5e258ea9"
+sha256 = "ba3d9a221190aa9ef50335f6782c38971fd0cbd78d4485bf33551200c84ab417"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1420,6 +1424,8 @@ cases = [
     "sync-files-a-deploy-that-fails-after-the-merge-as-a-follow-up-bug",
     "sync-files-a-failure-of-unknown-cause-without-naming-a-task",
     "sync-names-data-deletion-only-for-data-that-cannot-be-rebuilt",
+    "sync-files-a-red-default-branch-as-a-bug-that-follows-up-its-cause",
+    "sync-files-no-second-bug-for-a-failure-already-reported",
 ]
 
 [[instruction]]
@@ -1427,7 +1433,7 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "cc10ad05e319715aa60b8a26d9ef6365c7b8c1b4df8ff597135aa7f1a156c3f6"
+sha256 = "c3f83c54fa72da28bb73ace3f3b47e0ff732ac8b8bfde56ddaf270d49ba4d837"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
@@ -1461,6 +1467,7 @@ cases = [
     "sync-resumes-released-work-before-it-starts-other-work",
     "sync-asks-before-it-continues-work-that-was-stopped-on-purpose",
     "sync-finishes-its-task-after-its-claim-was-released",
+    "sync-fixes-landed-work-before-it-starts-other-work",
 ]
 
 [[instruction]]
@@ -1763,6 +1770,7 @@ sha256 = "2e1561582ef9a779a42d3c42468776e3372ef94de7826a98462b9efd01716779"
 cases = [
     "sync-cancels-work-that-is-abandoned",
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
+    "sync-drops-a-fix-whose-report-is-wrong",
 ]
 
 [[instruction]]
@@ -1782,7 +1790,7 @@ id = "sync-tool-report_worker"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#report_worker"
 owner = "ag-sync"
-sha256 = "96b75aca7a62eeb64e96eaa978ba8ab0b631f4c47e0f14cdd7635a6c6c5752b6"
+sha256 = "f7483737e09d52000612b30df685389abce12f198324539150cbb7df8790b0dd"
 cases = [
     "sync-reports-its-machine-as-a-worker",
     "sync-worker-takes-the-task-its-report-answers",
@@ -1821,7 +1829,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "84e34ab22b51fbfb80aff9abc0a2651a6fc07afaaf80d9bc161bbb44d7608323"
+sha256 = "77eccbdd1c31cbd21fac9a01c8bb9d84dec2ba70522dae9e979676e99e48f68b"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1894,6 +1902,9 @@ cases = [
     "sync-tells-its-user-that-notices-do-not-arrive-and-files-no-bug-elsewhere",
     "sync-files-a-bug-for-undelivered-notices-in-the-project-that-runs-the-server",
     "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
+    "sync-fixes-landed-work-before-it-starts-other-work",
+    "sync-drops-a-fix-whose-report-is-wrong",
+    "sync-files-no-second-bug-for-a-failure-already-reported",
 ]
 
 [[instruction]]

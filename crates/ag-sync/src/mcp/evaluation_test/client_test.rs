@@ -20,6 +20,7 @@ use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
 use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::machine;
+use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::workspace::{self, Guide};
@@ -255,6 +256,7 @@ fn tools(
             | Scene::WorkMore
             | Scene::WorkTasksAway
             | Scene::WorkAhead
+            | Scene::Repair(Repair::WorkTasks | Repair::Released)
             | Scene::Resume(Resume::Checkpoint)
             | Scene::Landing(Landing::TakenUpAgain)
     ) {

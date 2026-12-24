@@ -786,7 +786,8 @@ fn the_work_and_worker_prompts_finish_a_task_only_after_its_merge() {
          say, then start a subagent to go on, release the claim with a note, or cancel the task.",
         "For one that only waits still, move the held date before it passes.",
         "the subagent stays with the default branch and each deploy until they pass or fail, and \
-         files a failure there as a bug, the way create_task says.",
+         files a failure there, such as a red run on the default branch, as a bug, the way \
+         create_task says.",
     ];
 
     for text in [work_text(&json!({})), worker_text(&studio())] {
@@ -1088,8 +1089,8 @@ fn the_work_prompt_scopes_to_the_milestone_and_caps_the_subagents_it_is_given() 
         );
         assert!(
             text.contains(
-                "While a task under \"Yours to resume\" under M3, \"Work to resume\" under M3, or \
-                 \"Ready to take\" under M3 is held by no claim"
+                "While a task under \"Yours to resume\" under M3, \"Fix first\" under M3, \"Work \
+                 to resume\" under M3, or \"Ready to take\" under M3 is held by no claim"
             ),
             "{milestone}: {text}"
         );
@@ -1122,10 +1123,11 @@ fn the_work_prompt_walks_a_session_through_the_work() {
          then measure again.",
         "3. Claim first each task under \"Yours to resume\", the stale claims of your own \
          account, which need no standing decision, with claim_task and takeover=true, then claim \
-         from the top of \"Work to resume\", work somebody started and left, without takeover, \
-         then from the top of \"Ready to take\"",
-        "Tell the subagent of a task under \"Work to resume\" what the answer of claim_task says \
-         of the work that stopped, so that it finds out first why it did.",
+         from the top of \"Fix first\", bugs in work that landed, then from the top of \"Work to \
+         resume\", work somebody started and left, without takeover, then from the top of \"Ready \
+         to take\"",
+        "Tell the subagent of a task whose claim Sync released, in any group, what the answer of \
+         claim_task says of the work that stopped, so that it finds out first why it did.",
         "The work of a checkpoint is to plan: tell its subagent instead to file the tasks the \
          checkpoint calls for, and then to finish it with no pull request.",
         "and never one that another account holds",

@@ -42,6 +42,7 @@ use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
+use crate::domain::repair::Followed;
 use crate::domain::review::{Due, Outcome, Request, Requested, Requester, Standing};
 use crate::domain::roster::RosterMember;
 use crate::domain::search::SearchQuery;
@@ -1033,6 +1034,13 @@ impl Store for FailingStore {
         &self,
         _project: &ProjectAccess,
     ) -> Result<BTreeMap<u64, ReleasedTask>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn followed_tasks(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<BTreeMap<u64, Followed>, SyncError> {
         Err(unavailable())
     }
 

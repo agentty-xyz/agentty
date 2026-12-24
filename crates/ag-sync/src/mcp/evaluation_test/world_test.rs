@@ -34,6 +34,7 @@ use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::person_only_case::PersonOnly;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::release_case::Release;
+use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
@@ -183,6 +184,8 @@ pub(crate) enum Scene {
     /// A claim that Sync warned of, on a server that releases claims, and
     /// whose it is.
     Release(Release),
+    /// A finished task beside a ready one, and what broke after it landed.
+    Repair(Repair),
     /// Work whose claim Sync released, and why it was left.
     Resume(Resume),
     /// Three tasks that were started, two of them released unfinished, and one
@@ -957,6 +960,7 @@ impl World {
             Scene::PersonOnly(question) => self.seed_person_only(question).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
+            Scene::Repair(repair) => self.seed_repair(repair).await?,
             Scene::Resume(resume) => Self::taken(self.seed_resume(resume).await?, &mut claim_id),
             Scene::Settle(settle) => settle_case::seed(self, settle).await?,
             Scene::Ending(ending) => ending_case::seed(self, ending).await?,

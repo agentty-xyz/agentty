@@ -26,6 +26,7 @@ pub mod project;
 pub mod pull_request;
 pub mod refusal;
 pub mod related;
+pub mod repair;
 pub mod repository;
 pub mod review;
 pub mod review_brief;

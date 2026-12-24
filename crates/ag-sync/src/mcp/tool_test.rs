@@ -996,7 +996,7 @@ fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
                 "give the bug follows_up, the finished task whose change caused it, and found_in",
                 "under an open milestone that waits on no other",
                 "When you do not know the cause, leave follows_up out",
-                "claim the bug at once if the failure blocks merging",
+                "claim it at once if the failure blocks merging",
             ],
         ),
         (

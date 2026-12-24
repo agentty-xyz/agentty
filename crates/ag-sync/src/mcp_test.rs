@@ -252,8 +252,8 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Tell your user what each task \"Waiting on you to act\" needs, and call unblock_task \
          only once they say it is done.",
         "search_tasks with words of your goal",
-        "Claim a matching task with claim_task, first the top of \"Work to resume\", then of \
-         \"Ready to take\", or create_task with claim=true. Keep its claim_id.",
+        "Claim a matching task with claim_task, first the top of \"Fix first\", then of \"Work to \
+         resume\", then of \"Ready to take\", or create_task with claim=true. Keep its claim_id.",
         "A task depends on another only when its idea needs what the other adds or conflicts with \
          it, never because both touch the same files; a dependency orders landing, not claiming.",
         "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
@@ -2161,6 +2161,8 @@ mod person_step;
 mod projects;
 #[path = "mcp/released_test.rs"]
 mod released;
+#[path = "mcp/repair_test.rs"]
+mod repair;
 #[path = "mcp/settle_test.rs"]
 mod settle;
 #[path = "mcp/started_test.rs"]

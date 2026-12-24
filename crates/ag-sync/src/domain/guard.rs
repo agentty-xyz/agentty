@@ -1,6 +1,7 @@
 //! The duplicate guard: the comparison that finds open tasks whose titles
-//! say the same thing as a new one. It is a pure function of the titles,
-//! milestones and kinds, so every store gives the same answer.
+//! say the same thing as a new one, and open bugs that report the same
+//! failure of finished work. It is a pure function of the titles, milestones,
+//! kinds and follow-ups, so every store gives the same answer.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -179,6 +180,56 @@ pub fn blocking(similar: Vec<u64>, not_duplicates: &[u64]) -> Option<Blocked> {
     (!blocking.is_empty()).then_some(Blocked { blocking, named })
 }
 
+/// Decides a guarded creation of one task, `new`, against `open`, the
+/// project's open tasks: `None` when its `not_duplicates` names every open
+/// task that may be the same work, and otherwise the ones it does not name
+/// and the ones it names. The open bugs that report the same failure as it
+/// come first, by [`same_failure`], then the similar tasks, best first, of
+/// which [`exempt`] and [`compared`] leave some out.
+pub fn single(new: &Guarded<'_>, open: &[OpenTask<'_>]) -> Option<Blocked> {
+    let common = common_words(open.iter().map(|task| task.title));
+
+    blocking(may_repeat(new, open, &common), new.not_duplicates)
+}
+
+/// Returns the numbers of the open bugs among `open` that report the failure
+/// `new` reports: those that follow up the same finished task, the oldest
+/// first, whatever their titles say. One failure is one repair, so only
+/// `not_duplicates` lets a second one pass, not a dependency on the first.
+fn same_failure(new: &Guarded<'_>, open: &[OpenTask<'_>]) -> Vec<u64> {
+    let Some(reports) = new.reports else {
+        return Vec::new();
+    };
+    let mut same: Vec<u64> = open
+        .iter()
+        .filter(|open| open.kind == TaskKind::Bug && open.follows_up == Some(reports))
+        .map(|open| open.number)
+        .collect();
+    same.sort_unstable();
+
+    same
+}
+
+/// Returns the numbers of the open tasks among `open` that `new` may repeat:
+/// those of [`same_failure`], then the similar ones that are not among them.
+fn may_repeat(new: &Guarded<'_>, open: &[OpenTask<'_>], common: &BTreeSet<String>) -> Vec<u64> {
+    let mut numbers = same_failure(new, open);
+    let candidates = open
+        .iter()
+        .filter(|open| {
+            compared(new.kind, new.milestone, open.milestone)
+                && !exempt(open.number, new.follows_up, new.depends_on)
+        })
+        .map(|open| (open.number, open.title));
+    for number in similar(new.title, candidates, common) {
+        if !numbers.contains(&number) {
+            numbers.push(number);
+        }
+    }
+
+    numbers
+}
+
 /// Returns whether the open task `number` is left out of the similar tasks
 /// of a new task that follows up `follows_up` and depends on the tasks
 /// `depends_on`: a new task is never a duplicate of the task it follows up
@@ -198,7 +249,7 @@ pub fn compared(kind: TaskKind, milestone: u64, open_milestone: u64) -> bool {
     kind != TaskKind::Checkpoint || milestone == open_milestone
 }
 
-/// A task of a `create_tasks` call as the duplicate guard reads it.
+/// A new task as the duplicate guard reads it.
 #[derive(Clone, Copy, Debug)]
 pub struct Guarded<'call> {
     /// Its cleaned title.
@@ -213,6 +264,9 @@ pub struct Guarded<'call> {
     pub kind: TaskKind,
     /// The number of the milestone it is filed under.
     pub milestone: u64,
+    /// The number of the finished task whose failure it reports, by
+    /// [`crate::domain::repair::reported`]; none for any other new task.
+    pub reports: Option<u64>,
 }
 
 /// An open task of the project as the duplicate guard reads it.
@@ -224,6 +278,10 @@ pub struct OpenTask<'open> {
     pub title: &'open str,
     /// The number of its milestone.
     pub milestone: u64,
+    /// The number of the task it follows up, if any.
+    pub follows_up: Option<u64>,
+    /// Its kind.
+    pub kind: TaskKind,
 }
 
 /// Applies the duplicate guard to the tasks of one `create_tasks` call,
@@ -238,7 +296,9 @@ pub struct OpenTask<'open> {
 /// words are those of every open title. An open task whose title equals a
 /// new one's without regard to case, one it depends on or of another
 /// milestone included, is answered apart in [`CallBlocked::equal`] unless
-/// the task names it or follows it up.
+/// the task names it or follows it up. The open bugs that report the same
+/// failure as a task of the call come first among its similar tasks, by
+/// [`same_failure`].
 ///
 /// # Errors
 ///
@@ -253,9 +313,7 @@ pub fn bulk(new: &[Guarded<'_>], open: &[OpenTask<'_>]) -> Result<(), Vec<CallBl
                 title,
                 not_duplicates,
                 follows_up,
-                depends_on,
-                kind,
-                milestone,
+                ..
             } = *task;
             let folded = title.to_lowercase();
             let mut equal: Vec<u64> = open
@@ -268,19 +326,9 @@ pub fn bulk(new: &[Guarded<'_>], open: &[OpenTask<'_>]) -> Result<(), Vec<CallBl
                 .map(|open| open.number)
                 .collect();
             equal.sort_unstable_by(|left, right| right.cmp(left));
-            let candidates = open
-                .iter()
-                .filter(|open| {
-                    compared(kind, milestone, open.milestone)
-                        && !exempt(open.number, follows_up, depends_on)
-                })
-                .map(|open| (open.number, open.title));
-            let similar: Vec<u64> = similar(title, candidates, &common)
+            let (named, blocking): (Vec<u64>, Vec<u64>) = may_repeat(task, open, &common)
                 .into_iter()
                 .filter(|number| !equal.contains(number))
-                .collect();
-            let (named, blocking): (Vec<u64>, Vec<u64>) = similar
-                .into_iter()
                 .partition(|number| not_duplicates.contains(number));
 
             (!blocking.is_empty() || !equal.is_empty()).then_some(CallBlocked {
@@ -313,6 +361,33 @@ pub fn check_siblings(titles: &[&str]) -> Result<(), Refusal> {
             return Err(Refusal::invalid(format!(
                 "tasks @{first} and @{} have the same title; give each task of a call its own \
                  title",
+                index + 1
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+/// Refuses two tasks of one `create_tasks` call that report one failure:
+/// `reports` holds, for each task of the call in order, the finished task
+/// whose failure it reports, by [`crate::domain::repair::reported`].
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] naming the first two positions that report
+/// the failure of one finished task, and how to file a separate defect.
+pub fn check_reported(reports: &[Option<u64>]) -> Result<(), Refusal> {
+    let mut seen: BTreeMap<u64, usize> = BTreeMap::new();
+    for (index, reported) in reports.iter().enumerate() {
+        let Some(number) = reported else {
+            continue;
+        };
+        if let Some(first) = seen.insert(*number, index + 1) {
+            return Err(Refusal::invalid(format!(
+                "tasks @{first} and @{} are bugs that both follow up #{number}: file one bug for \
+                 one failure; when the second is a separate defect, file it in a later call with \
+                 the number of the first in not_duplicates",
                 index + 1
             )));
         }
@@ -398,3 +473,7 @@ fn rank(left: (usize, usize, u64), right: (usize, usize, u64)) -> Ordering {
 #[cfg(test)]
 #[path = "guard_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "guard_repair_test.rs"]
+mod repair_tests;

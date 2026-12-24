@@ -40,7 +40,7 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Finish, Hold, KindChange, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
 use crate::domain::{
-    checkpoint, closing_check, decision_record, dependency, guard, pull_request, repository,
+    checkpoint, closing_check, decision_record, dependency, guard, pull_request, repair, repository,
 };
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
 use crate::store::postgres::{decided, invitation};
@@ -1995,40 +1995,44 @@ impl Ledger {
         Ok(())
     }
 
-    /// Applies the duplicate guard to `task`: refuses a `not_duplicates`
-    /// that names no task of the project, and while an open task whose
-    /// title is similar is missing from it. The task it follows up and the
-    /// tasks it depends on are left out by [`guard::exempt`], and a new
-    /// checkpoint is compared only with its milestone's by
-    /// [`guard::compared`].
-    pub(crate) async fn guard(
-        &mut self,
-        task: &NewTask,
-        not_duplicates: &[u64],
-    ) -> Result<(), SyncError> {
-        guard::check_named(not_duplicates, self.next_number)?;
-        let open: Vec<(i64, String, i64)> = sqlx::query_as(
-            "SELECT t.number, t.title, m.number FROM tasks t JOIN milestones m ON m.id = \
-             t.milestone_id WHERE t.project_id = $1 AND t.status = 'open'",
+    /// Returns the project's open tasks as [`OpenRow::guarded`] hands them to
+    /// the duplicate guard.
+    async fn guarded_against(&mut self) -> Result<Vec<OpenRow>, SyncError> {
+        let rows: Vec<(i64, String, i64, Option<i64>, String)> = sqlx::query_as(
+            "SELECT t.number, t.title, m.number, t.follows_up, t.kind FROM tasks t JOIN \
+             milestones m ON m.id = t.milestone_id WHERE t.project_id = $1 AND t.status = 'open'",
         )
         .bind(self.project)
         .fetch_all(&mut *self.transaction)
         .await?;
-        let common = guard::common_words(open.iter().map(|(_, title, _)| title.as_str()));
-        let similar = guard::similar(
-            &task.draft.title,
-            open.iter()
-                .filter(|(number, _, milestone)| {
-                    guard::compared(
-                        task.kind.kind,
-                        task.draft.milestone,
-                        milestone.cast_unsigned(),
-                    ) && !guard::exempt(number.cast_unsigned(), task.follows_up, &task.depends_on)
+
+        rows.into_iter()
+            .map(|(number, title, milestone, follows_up, kind)| {
+                Ok(OpenRow {
+                    follows_up: follows_up.map(i64::cast_unsigned),
+                    kind: record::kind_from(&kind)?,
+                    milestone: milestone.cast_unsigned(),
+                    number: number.cast_unsigned(),
+                    title,
                 })
-                .map(|(number, title, _)| (number.cast_unsigned(), title.as_str())),
-            &common,
-        );
-        let Some(blocked) = guard::blocking(similar, not_duplicates) else {
+            })
+            .collect()
+    }
+
+    /// Applies the duplicate guard to `task`, which reports the failure of the
+    /// finished task `reports`, if any: refuses a `not_duplicates` that names
+    /// no task of the project, and while it leaves out an open task that
+    /// [`guard::single`] finds.
+    pub(crate) async fn guard(
+        &mut self,
+        task: &NewTask,
+        not_duplicates: &[u64],
+        reports: Option<u64>,
+    ) -> Result<(), SyncError> {
+        guard::check_named(not_duplicates, self.next_number)?;
+        let open = self.guarded_against().await?;
+        let open: Vec<guard::OpenTask<'_>> = open.iter().map(OpenRow::guarded).collect();
+        let Some(blocked) = guard::single(&task.guarded(reports), &open) else {
             return Ok(());
         };
         let numbers: Vec<u64> = blocked
@@ -2144,16 +2148,20 @@ impl Ledger {
         let Some(staleness) = tasks.first().map(|planned| planned.task.staleness) else {
             return Ok((Vec::new(), Vec::new()));
         };
+        let mut reports = Vec::with_capacity(tasks.len());
         for (planned, position) in tasks.iter().zip(1..) {
             let task = &planned.task;
             let number = task.draft.milestone;
             let found = self.find_milestone(number).await?;
             milestone::check_filing(number, found.as_ref())?;
+            let mut reported = None;
             if let Some(follows_up) = task.follows_up {
                 let found = self.find_entry(follows_up).await?;
                 task::check_follow_up(follows_up, found.as_ref(), &task.creator, task.staleness)
                     .map_err(|refusal| refusal.at(position))?;
+                reported = repair::reported(task.kind.kind, found.as_ref());
             }
+            reports.push(reported);
             let not_duplicates = task.guard.as_deref().unwrap_or_default();
             guard::check_named(not_duplicates, self.next_number)
                 .map_err(|refusal| refusal.at(position))?;
@@ -2176,22 +2184,14 @@ impl Ledger {
             statuses.get(&other).copied()
         })?;
         let costs = self.check_call_horizon(tasks, &dependencies).await?;
-        let open: Vec<(i64, String, i64)> = sqlx::query_as(
-            "SELECT t.number, t.title, m.number FROM tasks t JOIN milestones m ON m.id = \
-             t.milestone_id WHERE t.project_id = $1 AND t.status = 'open'",
-        )
-        .bind(self.project)
-        .fetch_all(&mut *self.transaction)
-        .await?;
-        let open: Vec<guard::OpenTask<'_>> = open
+        let open = self.guarded_against().await?;
+        let open: Vec<guard::OpenTask<'_>> = open.iter().map(OpenRow::guarded).collect();
+        guard::check_reported(&reports)?;
+        let new: Vec<guard::Guarded<'_>> = tasks
             .iter()
-            .map(|(number, title, milestone)| guard::OpenTask {
-                number: number.cast_unsigned(),
-                title: title.as_str(),
-                milestone: milestone.cast_unsigned(),
-            })
+            .zip(reports)
+            .map(|(planned, reports)| planned.task.guarded(reports))
             .collect();
-        let new: Vec<guard::Guarded<'_>> = tasks.iter().map(PlannedTask::guarded).collect();
         let Err(blocked) = guard::bulk(&new, &open) else {
             return Ok((dependencies, costs));
         };
@@ -2638,5 +2638,27 @@ impl Ledger {
         .await?;
 
         Ok(self.transaction.commit().await?)
+    }
+}
+
+/// An open task's row as the duplicate guard compares it.
+struct OpenRow {
+    follows_up: Option<u64>,
+    kind: TaskKind,
+    milestone: u64,
+    number: u64,
+    title: String,
+}
+
+impl OpenRow {
+    /// Returns the task as [`guard::OpenTask`].
+    fn guarded(&self) -> guard::OpenTask<'_> {
+        guard::OpenTask {
+            number: self.number,
+            title: self.title.as_str(),
+            milestone: self.milestone,
+            follows_up: self.follows_up,
+            kind: self.kind,
+        }
     }
 }

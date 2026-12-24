@@ -35,10 +35,10 @@ use crate::store::contract::{
     milestone_dependency_test, milestone_test, milestone_usage_test, notice_test,
     noticed_scenarios, other_claims_test, ownership_test, person_only_test, person_wait_test,
     project_test, pull_request_test, quota_test, recorded_decision_test, released_test,
-    repository_test, review_due_test, review_record_test, review_schedule_test, roadmap_test,
-    roster_test, scenarios, settle_test, spike_test, stale_notice_test, status_test, task_test,
-    task_time_test, token_test, undelivered_test, unfinished_test, usage_test, wait_test,
-    work_test, work_time_test, worker_test,
+    repair_test, repository_test, review_due_test, review_record_test, review_schedule_test,
+    roadmap_test, roster_test, scenarios, settle_test, spike_test, stale_notice_test, status_test,
+    task_test, task_time_test, token_test, undelivered_test, unfinished_test, usage_test,
+    wait_test, work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
