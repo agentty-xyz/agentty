@@ -183,8 +183,8 @@ with its session until Agentty runs with that platform again.
 A session keeps its task until Sync accepts the finish or the release. When Sync
 refuses, for example because a person still has to answer a question before the task is
 finished, or cannot be reached, the ended session shows the reason. Agentty asks again
-the next time it checks your account, as each launch does. Deleting the session gives
-the task back instead.
+the next time it checks your account, as each launch does, and the session says so once
+Sync accepts. Deleting the session gives the task back instead.
 
 A session only takes tasks and bugs. A
 [checkpoint](@/docs/sync/model.md#sync-model-checkpoints), a

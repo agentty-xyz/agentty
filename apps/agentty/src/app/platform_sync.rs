@@ -44,8 +44,8 @@
 //! reached `Merged`, `Done`, or `Canceled` still hold on this platform. The
 //! claim leaves its row only once Sync accepts that, or says that the
 //! session no longer holds the task; [`TaskSettlement`] keeps a reload from
-//! sending it twice meanwhile. A refusal is shown in the session, and the
-//! next account answer sends the request again.
+//! sending it twice meanwhile. A refusal is shown in the session until the
+//! task is settled, and the next account answer sends the request again.
 //!
 //! Startup marks unanswered starts `interrupted` instead of repeating them, and
 //! moves the kept prompt of an answered start that never ran into a failed
@@ -147,11 +147,32 @@ enum PlatformTaskAnswer {
 /// How the finish or release of an ended session's task stands.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum TaskSettlement {
+    /// The session was deleted before the answer came. The claim, which no
+    /// row keeps any more, gives the task back when the answer is a refusal.
+    Deleted(PlatformTaskClaim),
+    /// Sync did not accept it, and an account answer came since, so it is
+    /// sent again.
+    Due,
     /// Sync did not accept it, so the session keeps its claim and shows the
     /// notice, which says why.
     Refused(String),
     /// It was sent and has no answer yet.
-    Sent,
+    Sent {
+        /// Whether Sync refused it before, so the session may still show
+        /// that refusal.
+        is_retry: bool,
+    },
+}
+
+impl TaskSettlement {
+    /// Returns whether the session may show a refusal that would be untrue
+    /// once its task is settled or its claim is forgotten.
+    fn may_show_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Due | Self::Refused(_) | Self::Sent { is_retry: true }
+        )
+    }
 }
 
 /// Answer of a background Sync request delivered to the reducer.
@@ -411,9 +432,11 @@ impl App {
 
     /// Applies the answer to the settlement, of kind `kind` and sent under
     /// `ticket`, of task `number` that the ended session `session_id` holds:
-    /// its claim is forgotten once Sync accepted the settlement, and any
-    /// refusal but a lost task keeps the claim and is shown. The answer is
-    /// dropped when the session was deleted or its sign-in ended meanwhile.
+    /// its claim is forgotten once Sync accepted the settlement, which also
+    /// replaces an earlier refusal, and any refusal but a lost task keeps the
+    /// claim and is shown. When the session was deleted meanwhile, a refusal
+    /// gives the task back instead. The answer is dropped when its sign-in
+    /// ended meanwhile.
     async fn apply_platform_task_settlement(
         &mut self,
         session_id: &str,
@@ -422,9 +445,15 @@ impl App {
         result: Result<(), SyncError>,
         ticket: SyncTicket,
     ) {
-        if !self.platform.end_task_settlement(session_id) {
-            return;
-        }
+        let is_retry = match self.platform.end_task_settlement(session_id) {
+            Some(TaskSettlement::Sent { is_retry }) => is_retry,
+            Some(TaskSettlement::Deleted(claim)) => {
+                self.settle_deleted_session_task(session_id, claim, &result, ticket);
+
+                return;
+            }
+            _ => return,
+        };
         match result {
             Ok(()) => {
                 self.take_claim(session_id).await;
@@ -433,6 +462,12 @@ impl App {
                         "This session ended without finishing the closing check, task #{number} \
                          on the platform's Sync, so Agentty released it. Its milestone stays open \
                          until a session finishes the check."
+                    );
+                    self.post_platform_task_notice(session_id, notice);
+                } else if is_retry {
+                    let notice = format!(
+                        "Task #{number} is now {} on the platform's Sync.",
+                        kind.outcome()
                     );
                     self.post_platform_task_notice(session_id, notice);
                 }
@@ -450,6 +485,48 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Applies the late answer `result` to the settlement, sent under
+    /// `ticket`, of the task that the deleted session `session_id` held with
+    /// `claim`: any refusal but a lost task gives the task back.
+    fn settle_deleted_session_task(
+        &mut self,
+        session_id: &str,
+        claim: PlatformTaskClaim,
+        result: &Result<(), SyncError>,
+        ticket: SyncTicket,
+    ) {
+        match result {
+            Ok(()) | Err(SyncError::ClaimLost | SyncError::TaskClosed) => return,
+            Err(SyncError::SyncDisabled) => self.platform.disable_sync(ticket),
+            Err(_) => {}
+        }
+        if let Some(access) = self.platform.sync_access() {
+            let (task_ref, claim_id) = claim_parts(claim);
+            send_release(
+                &access,
+                self.services.event_sender(),
+                session_id.to_string(),
+                task_ref,
+                claim_id,
+            );
+        }
+    }
+
+    /// Forgets every settlement of an ended session's task, as the end of
+    /// the sign-in forgets their claims, and the refusals shown for them.
+    pub(crate) fn forget_task_settlements(&mut self) {
+        for (session_id, settlement) in self.platform.take_task_settlements() {
+            if settlement.may_show_refusal()
+                && let Some(session) = self.sessions.state_mut().session_mut_for_id(&session_id)
+            {
+                session
+                    .transient_messages
+                    .retract(TransientMessageSlot::PlatformSync);
+            }
+        }
+        self.mark_dirty();
     }
 
     /// Removes and returns the claim of `session_id` when this platform
@@ -555,9 +632,10 @@ impl App {
             .unwrap_or_default();
         for task in settled {
             match self.platform.task_settlement(&task.session_id).cloned() {
-                None => {
+                settlement @ (None | Some(TaskSettlement::Due)) => {
+                    let is_retry = settlement.is_some();
                     self.platform
-                        .set_task_settlement(&task.session_id, TaskSettlement::Sent);
+                        .set_task_settlement(&task.session_id, TaskSettlement::Sent { is_retry });
                     send_settlement(&access, self.services.event_sender(), task);
                 }
                 Some(TaskSettlement::Refused(notice)) => {
@@ -574,20 +652,27 @@ impl App {
                         self.post_platform_task_notice(&task.session_id, notice);
                     }
                 }
-                Some(TaskSettlement::Sent) => {}
+                Some(TaskSettlement::Deleted(_) | TaskSettlement::Sent { .. }) => {}
             }
         }
     }
 
     /// Releases the task `session_id` holds before the session is deleted,
-    /// reading the claim before its row disappears. A finish or release of an
-    /// ended session that still waits for its answer settles the task, so
-    /// nothing else is sent.
+    /// reading the claim before its row disappears. While a finish or release
+    /// of an ended session still waits for its answer, nothing else is sent:
+    /// the claim is kept until then, to give the task back when Sync refuses.
     pub(crate) async fn release_platform_task_before_delete(&mut self, session_id: &str) {
         self.platform.set_task_choice(session_id, None);
-        let is_settling = self.platform.end_task_settlement(session_id);
+        if let Some(TaskSettlement::Sent { .. }) = self.platform.end_task_settlement(session_id) {
+            if let Some(claim) = self.take_claim(session_id).await {
+                self.platform
+                    .set_task_settlement(session_id, TaskSettlement::Deleted(claim));
+            }
+
+            return;
+        }
         // Without Sync, the claim goes with the row and nothing is sent.
-        let Some(access) = self.platform.sync_access().filter(|_| !is_settling) else {
+        let Some(access) = self.platform.sync_access() else {
             return;
         };
         let claim = self.take_claim(session_id).await;
@@ -1225,6 +1310,14 @@ impl SettlementKind {
             Self::Finish
         }
     }
+
+    /// Returns what Sync does with the task once it accepts.
+    fn outcome(self) -> &'static str {
+        match self {
+            Self::Finish => "finished",
+            Self::Release | Self::ReleaseClosingCheck => "released",
+        }
+    }
 }
 
 /// Finishes or releases `task`, which an ended session holds, in the
@@ -1290,14 +1383,13 @@ fn send_release(
 
 /// Returns the notice of an ended session whose settlement, of kind `kind`,
 /// of task `number` did not go through: Sync's reason, where to answer a
-/// question that is missing, and what happens next.
+/// question that is missing, what happens next, and how to give up a task that
+/// Sync never lets the session finish.
 fn refused_settlement_notice(kind: SettlementKind, number: u64, error: &SyncError) -> String {
-    let action = match kind {
-        SettlementKind::Finish => "finished",
-        SettlementKind::Release | SettlementKind::ReleaseClosingCheck => "released",
-    };
-    let mut notice =
-        format!("Task #{number} could not be {action} on the platform's Sync: {error}");
+    let mut notice = format!(
+        "Task #{number} could not be {} on the platform's Sync: {error}",
+        kind.outcome()
+    );
     if let SyncError::HumanInputRequired { task, .. } = error
         && let Some(url) = &task.url
     {
@@ -1307,6 +1399,9 @@ fn refused_settlement_notice(kind: SettlementKind, number: u64, error: &SyncErro
         "\nThis session still holds the task. Agentty asks again when it next checks your \
          account, as each launch does.",
     );
+    if kind == SettlementKind::Finish {
+        notice.push_str(" To give the task back instead, delete the session.");
+    }
 
     notice
 }

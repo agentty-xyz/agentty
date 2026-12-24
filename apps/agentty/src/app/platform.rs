@@ -294,10 +294,14 @@ impl Platform {
             .insert(session_id.to_string(), settlement);
     }
 
-    /// Forgets how the settlement of `session_id` stood. Returns whether its
-    /// answer was still awaited.
-    pub(crate) fn end_task_settlement(&mut self, session_id: &str) -> bool {
-        self.sync.settlements.remove(session_id) == Some(TaskSettlement::Sent)
+    /// Forgets and returns how the settlement of `session_id` stood.
+    pub(crate) fn end_task_settlement(&mut self, session_id: &str) -> Option<TaskSettlement> {
+        self.sync.settlements.remove(session_id)
+    }
+
+    /// Forgets and returns how every settlement stood, by session.
+    pub(crate) fn take_task_settlements(&mut self) -> HashMap<String, TaskSettlement> {
+        std::mem::take(&mut self.sync.settlements)
     }
 
     /// Returns whether the launch enabled the tab, as every launch from the
@@ -796,10 +800,11 @@ impl App {
     /// Sync, and once it does, settles the tasks of sessions that ended
     /// while it did not, and those whose settlement was refused, again.
     async fn apply_platform_sync(&mut self, sync: bool) {
-        self.platform
-            .sync
-            .settlements
-            .retain(|_, settlement| *settlement == TaskSettlement::Sent);
+        for settlement in self.platform.sync.settlements.values_mut() {
+            if matches!(settlement, TaskSettlement::Refused(_)) {
+                *settlement = TaskSettlement::Due;
+            }
+        }
         self.platform.sync.account_answers += 1;
         self.platform.sync.is_on = sync;
         self.platform.view.set_sync(sync);
@@ -823,7 +828,7 @@ impl App {
         self.platform.sync.is_on = false;
         self.platform.sync.sign_ins += 1;
         self.platform.sync.projects.clear_stale();
-        self.platform.sync.settlements.clear();
+        self.forget_task_settlements();
         self.platform.publish_sync_access();
         let cleared = forget_sign_in(
             self.services.db().settings(),
