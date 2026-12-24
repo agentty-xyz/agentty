@@ -16,7 +16,7 @@ use crate::store::{Seed, Store};
 
 /// The key of the second project the scenarios use, which sorts before
 /// [`PROJECT_KEY`].
-const OTHER: &str = "abacus";
+pub(super) const OTHER: &str = "abacus";
 
 /// Returns the first notice of task `task`'s claim, quiet since
 /// `quiet_since_ms`.
@@ -49,7 +49,7 @@ async fn seed_tasks(store: &dyn Store) -> TestResult {
 }
 
 /// Creates the project [`OTHER`] with its task 1.
-async fn seed_other(store: &dyn Store) -> TestResult {
+pub(super) async fn seed_other(store: &dyn Store) -> TestResult {
     let other = owned(OTHER, OWNER)?;
     store
         .create_project(project(OTHER)?, Seed::default())

@@ -14,6 +14,8 @@ mod contract_test;
 mod database_test;
 #[path = "postgres_test/failure_test.rs"]
 mod failure_test;
+#[path = "postgres_test/notice_test.rs"]
+mod notice_test;
 #[path = "postgres_test/record_test.rs"]
 mod record_test;
 #[path = "postgres_test/review_schedule_test.rs"]

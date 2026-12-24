@@ -30,6 +30,7 @@ async fn read(store: &dyn Store, offset_ms: u64) -> TestResult<BoardHealth> {
         at(offset_ms),
         &ParallelWork::Unread,
         &schedules,
+        0,
     ))
 }
 

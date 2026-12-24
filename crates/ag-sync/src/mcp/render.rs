@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use ag_sync_types::health::{BoardHealth, Signal};
+use ag_sync_types::health::{BoardHealth, HealthLevel, Signal};
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
@@ -489,6 +489,9 @@ fn board_health_text(health: &BoardHealth) -> String {
                     at_least(health.chain_passes_checkpoint),
                     health.longest_chain
                 ),
+                Signal::UndeliveredNotices => {
+                    return Some(undelivered_text(health.undelivered_notices, *level));
+                }
             };
 
             Some(format!("{figure} ({})", level.as_str()))
@@ -500,6 +503,18 @@ fn board_health_text(health: &BoardHealth) -> String {
     }
 
     format!("Health: {}. {}.", health.level.as_str(), parts.join("; "))
+}
+
+/// Returns the figure of the `count` notices that never arrived with the level
+/// it raises, and what the agent does about it: every project's agents tell
+/// their user, and only the project that runs the server can repair it.
+fn undelivered_text(count: u64, level: HealthLevel) -> String {
+    format!(
+        "{} ({}): tell your user that this server's notices do not arrive, and file a bug only if \
+         this project is the one that runs the server",
+        counted(count, "undelivered notice"),
+        level.as_str()
+    )
 }
 
 /// Returns the figures of the work that was started and is unfinished, each

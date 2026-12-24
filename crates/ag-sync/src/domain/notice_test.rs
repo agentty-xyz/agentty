@@ -1,6 +1,6 @@
 use crate::domain::notice::{
     ClosureKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
-    outcome_name, parse_outcome,
+    outcome_name, parse_outcome, undelivered,
 };
 use crate::domain::project::ProjectKey;
 use crate::notice::NoticeOutcome;
@@ -324,4 +324,26 @@ fn a_wait_identifier_differs_by_project_task_date_and_member() {
     ids.sort();
     ids.dedup();
     assert_eq!(ids.len(), 6);
+}
+
+#[test]
+fn the_undelivered_notices_are_those_that_failed_after_the_latest_sent_one() {
+    // Arrange
+    let quiet = [
+        (NoticeStatus::Pending, 90),
+        (NoticeStatus::Skipped, 91),
+        (NoticeStatus::Obsolete, 92),
+    ];
+    let failed = [30, 50, 51, 70].map(|at_ms| (NoticeStatus::Failed, at_ms));
+    let sent = [(NoticeStatus::Sent, 50), (NoticeStatus::Sent, 20)];
+
+    // Act
+    let without_any = undelivered(quiet.into_iter());
+    let never_sent = undelivered(quiet.into_iter().chain(failed));
+    let since_the_latest = undelivered(failed.into_iter().chain(sent).chain(quiet));
+
+    // Assert
+    assert_eq!(without_any, 0);
+    assert_eq!(never_sent, 4);
+    assert_eq!(since_the_latest, 2);
 }

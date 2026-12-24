@@ -1873,3 +1873,5 @@ async fn the_task_tells_a_claim_that_turns_stale_without_any_write() -> TestResu
 mod failure;
 #[path = "question_notices_release_test.rs"]
 mod release;
+#[path = "question_notices_time_test.rs"]
+mod time;

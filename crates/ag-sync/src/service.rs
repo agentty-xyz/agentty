@@ -1299,14 +1299,7 @@ impl SyncService {
     /// Returns [`SyncError`]: a refusal by the rules or the store, or an
     /// internal failure of the store.
     pub async fn board_health(&self, project: &ProjectAccess) -> Result<BoardHealth, SyncError> {
-        let staleness = self.staleness();
-        let overview = self.store.overview(project, 0, 0, staleness).await?;
-        let (_, parallel) = self
-            .parallel_work(project, &overview, RoadmapLimits::ANSWER)
-            .await?;
-        let schedules = self.store.review_schedules(project).await?;
-
-        Ok(health::of(&overview, staleness, &parallel, &schedules))
+        self.board_health_at(project, self.staleness()).await
     }
 
     /// Returns the status of the project `project` names: its
@@ -1324,11 +1317,7 @@ impl SyncService {
             .store
             .status(project, StatusLimits::ANSWER, staleness)
             .await?;
-        let overview = self.store.overview(project, 0, 0, staleness).await?;
-        let (_, parallel) = self
-            .parallel_work(project, &overview, RoadmapLimits::ANSWER)
-            .await?;
-        let schedules = self.store.review_schedules(project).await?;
+        let health = self.board_health_at(project, staleness).await?;
 
         Ok(ProjectStatus {
             active: summaries(&status.active, staleness),
@@ -1337,7 +1326,7 @@ impl SyncService {
             counts: counts_api(status.counts),
             open_bugs: Some(status.counts.open_bugs),
             forecast: Some(status.forecast),
-            health: Some(health::of(&overview, staleness, &parallel, &schedules)),
+            health: Some(health),
             finished: status.finished.iter().map(TaskEntry::to_finished).collect(),
             milestones: status
                 .milestones
@@ -3242,7 +3231,7 @@ impl SyncService {
         let (waits_on_own, waits_on_others) = self
             .member_waits(project, login, &overview, staleness)
             .await?;
-        let schedules = self.store.review_schedules(project).await?;
+        let (schedules, undelivered) = self.health_reads(project).await?;
         let (empty_milestones, more_empty_milestones) =
             self.empty_milestones(project, login).await?;
 
@@ -3261,7 +3250,7 @@ impl SyncService {
             blocked,
             decisions: self.store.decisions(project).await?,
             empty_milestones,
-            health: health::of(&overview, staleness, &parallel, &schedules),
+            health: health::of(&overview, staleness, &parallel, &schedules, undelivered),
             milestone_statuses: milestone_statuses(&overview),
             more_blocked,
             more_empty_milestones,
@@ -3370,6 +3359,39 @@ impl SyncService {
                 Some((number, quiet.not_before_ms(staleness.now_ms)))
             })
             .collect())
+    }
+
+    /// Returns how the board of `project` reads at `staleness`.
+    async fn board_health_at(
+        &self,
+        project: &ProjectAccess,
+        staleness: Staleness,
+    ) -> Result<BoardHealth, SyncError> {
+        let overview = self.store.overview(project, 0, 0, staleness).await?;
+        let (_, parallel) = self
+            .parallel_work(project, &overview, RoadmapLimits::ANSWER)
+            .await?;
+        let (schedules, undelivered) = self.health_reads(project).await?;
+
+        Ok(health::of(
+            &overview,
+            staleness,
+            &parallel,
+            &schedules,
+            undelivered,
+        ))
+    }
+
+    /// Returns what board health reads of `project` beside its overview: its
+    /// review schedules, and how many of its notices never arrived.
+    async fn health_reads(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<(Vec<ReviewSchedule>, u64), SyncError> {
+        let schedules = self.store.review_schedules(project).await?;
+        let undelivered = self.store.undelivered_notices(project).await?;
+
+        Ok((schedules, undelivered))
     }
 
     /// Returns how each lens other than the board stands in `project`: the

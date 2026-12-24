@@ -1,6 +1,7 @@
 //! A project's board health: what its board shows about work that has
-//! stopped moving or was started and never finished, which Sync derives from
-//! the board alone, with no agent and no model.
+//! stopped moving or was started and never finished, and whether its notices
+//! arrive, which Sync derives from its own record alone, with no agent and no
+//! model.
 //!
 //! [`board_health`] reads plain observations of the board, so a reader that
 //! holds a status, a context, or a stored record of an earlier day derives
@@ -13,7 +14,7 @@ use crate::limit::{
     HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
     HEALTH_DRIFT_ACT, HEALTH_DRIFT_WATCH, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS,
     HEALTH_QUESTION_WATCH_MS, HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH,
-    HEALTH_UNHELD_TASKS_ACT, HEALTH_UNHELD_TASKS_WATCH,
+    HEALTH_UNDELIVERED_NOTICES_ACT, HEALTH_UNHELD_TASKS_ACT, HEALTH_UNHELD_TASKS_WATCH,
 };
 use crate::model::Blocked;
 
@@ -70,6 +71,8 @@ pub enum Signal {
     Drift,
     /// A long chain of open tasks.
     Chain,
+    /// A notice that Sync gave up on, with none sent since.
+    UndeliveredNotices,
 }
 
 /// A milestone's latest activity, as [`board_health`] reads it.
@@ -107,6 +110,9 @@ pub struct Observed<'a> {
     pub started_milestones_since_ms: &'a [u64],
     /// When each open task that was ever claimed was first claimed.
     pub started_tasks_since_ms: &'a [u64],
+    /// How many notices of the project Sync gave up on after the latest one
+    /// it sent.
+    pub undelivered_notices: u64,
     /// How many of the started tasks nobody holds and could start now.
     pub unheld_started_tasks: u64,
 }
@@ -161,6 +167,10 @@ pub struct BoardHealth {
     /// How many questions to a person have no recorded answer.
     #[serde(default)]
     pub unanswered_questions: u64,
+    /// How many notices of the project Sync gave up on after the latest one
+    /// it sent; left out when there is none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub undelivered_notices: u64,
     /// How many of [`BoardHealth::started_tasks`] nobody holds and could
     /// start now: not blocked, and waiting on no task, milestone, or answer.
     #[serde(default)]
@@ -196,6 +206,11 @@ impl BoardHealth {
             Signal::Chain => {
                 HealthLevel::reached(self.longest_chain, HEALTH_CHAIN_WATCH, HEALTH_CHAIN_ACT)
             }
+            Signal::UndeliveredNotices => HealthLevel::reached(
+                self.undelivered_notices,
+                HEALTH_UNDELIVERED_NOTICES_ACT,
+                HEALTH_UNDELIVERED_NOTICES_ACT,
+            ),
         }
     }
 
@@ -209,6 +224,7 @@ impl BoardHealth {
             Signal::Question,
             Signal::Drift,
             Signal::Chain,
+            Signal::UndeliveredNotices,
         ]
         .into_iter()
         .map(|signal| (signal, self.signal_level(signal)))
@@ -261,6 +277,7 @@ pub fn board_health(observed: &Observed<'_>, now_ms: u64) -> BoardHealth {
         started_milestones: count(observed.started_milestones_since_ms),
         started_tasks: count(observed.started_tasks_since_ms),
         unanswered_questions: count(observed.questions_since_ms),
+        undelivered_notices: observed.undelivered_notices,
         unheld_started_tasks: observed.unheld_started_tasks,
     };
     health.level = health
@@ -271,6 +288,12 @@ pub fn board_health(observed: &Observed<'_>, now_ms: u64) -> BoardHealth {
         .unwrap_or_default();
 
     health
+}
+
+/// Returns whether `figure` is its type's default, 0 for a count, so that it
+/// is left out.
+fn is_default<Figure: Default + PartialEq>(figure: &Figure) -> bool {
+    *figure == Figure::default()
 }
 
 #[cfg(test)]

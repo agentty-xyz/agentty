@@ -1339,6 +1339,15 @@ impl Store for SqliteStore {
         )
     }
 
+    async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            undelivered_notices(project)
+        )
+    }
+
     async fn other_claims(
         &self,
         project: &ProjectAccess,

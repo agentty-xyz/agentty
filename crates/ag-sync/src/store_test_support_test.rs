@@ -878,6 +878,10 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
+    async fn undelivered_notices(&self, _project: &ProjectAccess) -> Result<u64, SyncError> {
+        Err(unavailable())
+    }
+
     async fn other_claims(
         &self,
         _project: &ProjectAccess,

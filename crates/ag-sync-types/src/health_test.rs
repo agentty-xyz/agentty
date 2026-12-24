@@ -4,8 +4,8 @@ use crate::health::{
 use crate::limit::{
     HEALTH_BLOCK_ACT_MS, HEALTH_BLOCK_WATCH_MS, HEALTH_CHAIN_ACT, HEALTH_CHAIN_WATCH,
     HEALTH_DRIFT_ACT, HEALTH_MILESTONE_QUIET_MS, HEALTH_QUESTION_ACT_MS, HEALTH_QUESTION_WATCH_MS,
-    HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH, HEALTH_UNHELD_TASKS_ACT,
-    HEALTH_UNHELD_TASKS_WATCH,
+    HEALTH_STALE_CLAIMS_ACT, HEALTH_STALE_CLAIMS_WATCH, HEALTH_UNDELIVERED_NOTICES_ACT,
+    HEALTH_UNHELD_TASKS_ACT, HEALTH_UNHELD_TASKS_WATCH,
 };
 use crate::model::{Blocked, Wait};
 
@@ -264,6 +264,7 @@ fn health_serializes_by_name_and_leaves_out_what_is_empty() {
         started_milestones: 2,
         started_tasks: 5,
         unanswered_questions: 2,
+        undelivered_notices: 6,
         unheld_started_tasks: 4,
     };
 
@@ -378,4 +379,31 @@ fn a_record_stored_without_the_started_work_reads_as_none() {
             ..BoardHealth::default()
         }
     );
+}
+
+#[test]
+fn one_undelivered_notice_reads_act_and_none_is_left_out() {
+    // Arrange
+    let at = |undelivered_notices| Observed {
+        undelivered_notices,
+        ..Observed::default()
+    };
+
+    // Act
+    let none = board_health(&at(0), NOW);
+    let one = board_health(&at(HEALTH_UNDELIVERED_NOTICES_ACT), NOW);
+    let none_json = serde_json::to_value(&none).expect("serializes");
+    let one_json = serde_json::to_value(&one).expect("serializes");
+    let read: BoardHealth = serde_json::from_value(one_json.clone()).expect("reads back");
+
+    // Assert
+    assert_eq!(none.level, HealthLevel::Ok);
+    assert_eq!(none_json.get("undelivered_notices"), None);
+    assert_eq!(
+        one.raised(),
+        [(Signal::UndeliveredNotices, HealthLevel::Act)]
+    );
+    assert_eq!(one.level, HealthLevel::Act);
+    assert_eq!(one_json["undelivered_notices"], 1);
+    assert_eq!(read, one);
 }

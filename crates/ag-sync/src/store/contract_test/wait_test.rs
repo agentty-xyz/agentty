@@ -33,7 +33,7 @@ fn on_hubot() -> Wait {
 
 /// Returns the notice that tells [`STRANGER`] of task `task`'s date
 /// `check_at_ms`.
-fn notice(task: u64, check_at_ms: u64) -> WaitKey {
+pub(super) fn notice(task: u64, check_at_ms: u64) -> WaitKey {
     WaitKey {
         task,
         check_at_ms,
@@ -43,7 +43,11 @@ fn notice(task: u64, check_at_ms: u64) -> WaitKey {
 
 /// Makes [`STRANGER`] a member of the project `access` names, through the
 /// invitation numbered `number`.
-async fn admit_hubot(store: &dyn Store, access: &ProjectAccess, number: u64) -> TestResult {
+pub(super) async fn admit_hubot(
+    store: &dyn Store,
+    access: &ProjectAccess,
+    number: u64,
+) -> TestResult {
     store
         .invite(access, invitation(number, STRANGER, 0)?)
         .await?;
@@ -77,7 +81,7 @@ async fn block(
 
 /// Has task `key.task` of the project `access` names wait on the member of
 /// `key` until its date, records the notice, and returns whether it was new.
-async fn record(
+pub(super) async fn record(
     store: &dyn Store,
     access: &ProjectAccess,
     key: WaitKey,

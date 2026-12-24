@@ -52,7 +52,7 @@ use crate::domain::member::{
 use crate::domain::milestone::{self, AutomaticClosure, Milestone, MilestoneEdit, Settlement};
 use crate::domain::notice::{
     ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus,
-    ProjectHead, StaleKey, WaitKey,
+    ProjectHead, StaleKey, WaitKey, undelivered,
 };
 use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{
@@ -2793,6 +2793,10 @@ impl Store for MemoryStore {
         }))
     }
 
+    async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError> {
+        Ok(undelivered(self.state().ledger(project)?.notice_endings()))
+    }
+
     async fn other_claims(
         &self,
         project: &ProjectAccess,
@@ -4757,6 +4761,15 @@ impl Ledger {
         );
     }
 
+    /// Returns the status and `updated_at_ms` of every notice of the project.
+    /// A new kind of notice joins the chain, so that board health counts it.
+    fn notice_endings(&self) -> impl Iterator<Item = (NoticeStatus, u64)> {
+        endings(&self.notices)
+            .chain(endings(&self.closures))
+            .chain(endings(&self.stale_notices))
+            .chain(endings(&self.wait_notices))
+    }
+
     /// Returns whether the project has a wait notice for task `task` and the
     /// date `check_at_ms`, whoever it tells.
     fn has_wait_notice(&self, task: u64, check_at_ms: u64) -> bool {
@@ -4908,6 +4921,13 @@ fn due_in<Key: Copy + Ord>(
     due.truncate(limit);
 
     due
+}
+
+/// Returns the status and `updated_at_ms` of each notice of `notices`.
+fn endings<Key>(notices: &BTreeMap<Key, Notice<Key>>) -> impl Iterator<Item = (NoticeStatus, u64)> {
+    notices
+        .values()
+        .map(|notice| (notice.status, notice.updated_at_ms))
 }
 
 /// Replaces the notice `key` of `notices` with what `change` makes of it, and

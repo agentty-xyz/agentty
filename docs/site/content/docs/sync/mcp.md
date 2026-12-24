@@ -219,10 +219,11 @@ caller's account and no project, and are not repeated below.
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                       |
 
-`project_context` opens with one `Health:` line, derived by Sync from the board alone
-with no agent or model: its level, `ok` when nothing has stopped moving, `watch`, or
-`act`, then each signal that reaches one with the figure behind it, then the work that
-was started and is still open. A figure that is zero is left out:
+`project_context` opens with one `Health:` line, derived by Sync from its own record
+alone with no agent or model: its level, `ok` when nothing has stopped moving, `watch`,
+or `act`, then each signal that reaches one with the figure behind it, then the work
+that was started and is still open. The signal of undelivered notices also says what to
+do about them. A figure that is zero is left out:
 
 ```text
 Health: act. 1 stale claim (watch); 9 tasks started and unfinished, the oldest 18 days ago, 3 of them held by nobody and free to start (act); 6 milestones started and unfinished, the oldest 40 days ago; 2 open milestones with no open task.

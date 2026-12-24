@@ -404,16 +404,21 @@ impl Worker {
             .into_iter()
             .filter_map(|gate| asked(&overview, &members, &gate))
             .find(|asked| asked.key == due.notice.key);
-        let now_ms = self.clock.now_ms();
         let Some(asked) = still else {
             self.store
-                .finish_notice(&access, due.notice.key, NoticeEnding::Obsolete, now_ms)
+                .finish_notice(
+                    &access,
+                    due.notice.key,
+                    NoticeEnding::Obsolete,
+                    self.clock.now_ms(),
+                )
                 .await?;
             round.obsolete += 1;
 
             return Ok(());
         };
         let answer = self.notifier.send(&asked.notice).await;
+        let now_ms = self.clock.now_ms();
         log_failure(
             "question",
             &asked.notice.notice_id,
@@ -466,9 +471,8 @@ impl Worker {
         round: &mut Round,
     ) -> Result<(), SyncError> {
         let access = Self::access(&due.project);
-        let now_ms = self.clock.now_ms();
         let staleness = Staleness {
-            now_ms,
+            now_ms: self.clock.now_ms(),
             stale_after_ms: self.stale_after_ms,
         };
         let overview = self.store.overview(&access, 0, 0, staleness).await?;
@@ -482,7 +486,12 @@ impl Worker {
             });
         let Some(entry) = still else {
             self.store
-                .finish_closure(&access, due.notice.key, NoticeEnding::Obsolete, now_ms)
+                .finish_closure(
+                    &access,
+                    due.notice.key,
+                    NoticeEnding::Obsolete,
+                    self.clock.now_ms(),
+                )
                 .await?;
             round.obsolete += 1;
 
@@ -506,6 +515,7 @@ impl Worker {
             },
         };
         let answer = self.notifier.send_milestone_closed(&notice).await;
+        let now_ms = self.clock.now_ms();
         log_failure(
             "milestone_closed",
             &notice.notice_id,
@@ -562,7 +572,6 @@ impl Worker {
         let access = Self::access(&due.project);
         let (overview, members) = self.read(&due.project).await?;
         let view = self.store.task(&access, due.notice.key.task, None).await?;
-        let now_ms = self.clock.now_ms();
         let Some(notice) = stale_claim(
             &view.entry,
             (&overview.project, &members),
@@ -570,7 +579,12 @@ impl Worker {
             due.notice.key,
         ) else {
             self.store
-                .finish_stale_notice(&access, due.notice.key, NoticeEnding::Obsolete, now_ms)
+                .finish_stale_notice(
+                    &access,
+                    due.notice.key,
+                    NoticeEnding::Obsolete,
+                    self.clock.now_ms(),
+                )
                 .await?;
             round.obsolete += 1;
 
@@ -583,6 +597,7 @@ impl Worker {
             ..notice
         };
         let answer = self.notifier.send_stale_claim(&notice).await;
+        let now_ms = self.clock.now_ms();
         log_failure(
             "stale_claim",
             &notice.notice_id,
