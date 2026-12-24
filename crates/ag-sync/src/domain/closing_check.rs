@@ -79,7 +79,9 @@ pub(crate) fn brief(number: u64) -> String {
 }
 
 /// Returns the forecast of the closing check of `milestone`: the approval of
-/// each criterion that names a person's, due at landing, or none.
+/// each criterion that names a person's, due at landing, or none. It is
+/// `required`, so that no agent decides it and the finish that closes the
+/// milestone waits for the person.
 fn forecast(milestone: &Milestone) -> Forecast {
     let numbers: Vec<String> = person_input::naming_a_person(&milestone.acceptance_criteria)
         .iter()
@@ -91,7 +93,7 @@ fn forecast(milestone: &Milestone) -> Forecast {
 
     Forecast {
         kind: Some(Kind::Approval),
-        level: Level::Certain,
+        level: Level::Required,
         what: Some(format!(
             "Confirm what M{} achieved, as these of its criteria ask of a person: {}",
             milestone.number,

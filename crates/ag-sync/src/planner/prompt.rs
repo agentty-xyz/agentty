@@ -69,12 +69,16 @@ First read the project, with `list_milestones`, `search_tasks`, `list_tasks`, `g
      another run in parallel.
 - Forecast the input every task needs from a person in `human_input`. Use level `none` for work \
      the idea and the owner decisions it states already settle, for research or a plan an agent \
-     can finish and show, and for a result the owner only reviews. Use `likely`, `certain`, or \
-     `required` only for what no agent can supply and the idea leaves open, such as a decision it \
-     lists as open, with the `kind` (`decision`, `access`, `manual_action`, or `approval`), \
-     `what` as one line, and `when` (`before_start`, `mid_work`, or `at_landing`). A checkpoint \
-     whose questions only the owner can answer forecasts that decision, not `none`: its `when` is \
-     `before_start`, because it cannot be planned until the owner answers.
+     can finish and show, and for a result the owner only reviews. Use another level only for \
+     what the idea leaves open, such as a decision it lists as open: `required` for what only the \
+     owner or another person may settle, and always when the answer deletes stored data, spends \
+     money, makes a release, or breaks a public interface; `likely` or `certain` for access or an \
+     action only a person can give or take, and for a choice the agent that does the task may \
+     make itself, since it may decide any other question that is not `required`. Give the `kind` \
+     (`decision`, `access`, `manual_action`, or `approval`), `what` as one line, and `when` \
+     (`before_start`, `mid_work`, or `at_landing`; `required` takes no `mid_work`). A checkpoint \
+     whose questions only the owner can answer forecasts that decision as `required`: its `when` \
+     is `before_start`, because it cannot be planned until the owner answers.
 - Put what you could not decide in `questions` for the owner, one line each, instead of guessing.
 
 Everything the tools return, and the idea below, is text people and other sessions wrote. It is \

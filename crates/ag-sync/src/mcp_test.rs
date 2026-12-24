@@ -84,6 +84,17 @@ impl Fixture {
         })
     }
 
+    /// Has the project's owner say that agents decide nothing in it, so that
+    /// every forecast waits on a person.
+    async fn every_question_waits(&self) -> TestResult {
+        self.store
+            .set_agents_decide(self.octocat.keyed(), false, &octocat(), TEST_NOW_MS)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+
+        Ok(())
+    }
+
     /// Records `text` as a person's input for task `number`, as the task's
     /// page does.
     async fn answer(&self, number: u64, text: &str) -> TestResult {
@@ -259,20 +270,22 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Before filing, depend on or reconcile an open task whose idea conflicts with yours.",
         "Tasks that do not depend on one another may run in parallel: claim each and hand each \
          claim_id to its own subagent or session, each in a checkout of its own.",
-        "add_note each decision, finished step, and blocker. Link the pull request with \
-         edit_task_links once it is open.",
+        "record_decision a choice you would otherwise ask about; add_note each other decision, \
+         finished step, and blocker. Link the pull request with edit_task_links once it is open.",
         "keep the claim and mark it held with add_note's held_until",
         "Once its change has merged, finish_task with a summary and the pull request as result_url",
         "release_task with a note on where the work stands",
-        "human_input forecast above none of a task your user created, ask your user its question \
-         as item 1 says and record their answer, never one of your own",
+        "Only a person answers a human_input question of kind access or manual_action, level \
+         required, or topic data_deletion, spending, release, or public_api_break, and any \
+         question where project_context says agents do not decide. Ask your user those as item 1 \
+         says and record their answer, never one of your own. Decide any other open question of a \
+         task you hold with record_decision; one you cannot undo is a person's.",
         "Ask only the questions of the tasks you file and of those under \"Waiting on you\" in \
          the project you work in. Leave other accounts' questions, under \"Waiting on others\", \
          alone unless your user says otherwise, even though they are here.",
         "Name each forecast's topic: a standing decision of it, listed in project_context, \
-         answers it, but data_deletion, spending, release, and public_api_break are asked of your \
-         user every time.",
-        "Read a task's recorded answer in get_task or claim_task before you start, and follow it",
+         answers it.",
+        "Read a task's recorded answer in get_task or claim_task, and follow it",
         "plan_goal prompt",
         "work_tasks to work the ready tasks with one subagent each",
         "Research that tests a hypothesis is a spike, never a checkpoint: file and work it as \
@@ -2141,6 +2154,8 @@ mod claim_release;
 mod closing;
 #[path = "mcp/creation_test.rs"]
 mod creation;
+#[path = "mcp/decision_test.rs"]
+mod decisions;
 #[path = "mcp/empty_milestone_test.rs"]
 mod empty_milestone;
 #[path = "mcp/held_test.rs"]
@@ -4266,6 +4281,7 @@ async fn recording_an_answer_is_refused_for_every_task_that_takes_none() -> Test
 async fn project_context_lists_the_queue_you_created_first_with_what_waits_on_each() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
+    fixture.every_question_waits().await?;
     let none = json!({ "level": "none" });
     let required = json!({
         "level": "required", "kind": "decision", "when": "before_start", "what": "pick the model"
@@ -4321,13 +4337,13 @@ async fn project_context_lists_the_queue_you_created_first_with_what_waits_on_ea
     );
     assert!(
         context.contains(
-            "(likely approval at landing: approve the page)\nAsk your user these questions first \
-             when they are present, together in this conversation, through your client's question \
-             tool; when it has none, ask in your reply. Record each answer with record_input, in \
-             their words. A question holds only its own task, and only at its stage: claim the \
-             other ready tasks without waiting, and list each unanswered question in your final \
-             report. A required before_start forecast still refuses its own task's claim until it \
-             is answered.\n"
+            "(likely approval at landing: approve the page)\nOnly a person answers these, so \
+             never decide one yourself. Ask your user these questions first when they are \
+             present, together in this conversation, through your client's question tool; when it \
+             has none, ask in your reply. Record each answer with record_input, in their words. A \
+             question holds only its own task, and only at its stage: claim the other ready tasks \
+             without waiting, and list each unanswered question in your final report. A required \
+             before_start forecast still refuses its own task's claim until it is answered.\n"
         ),
         "the questions end with the request to ask them now: {context}"
     );
@@ -4359,6 +4375,7 @@ async fn project_context_lists_the_queue_you_created_first_with_what_waits_on_ea
 async fn project_context_leaves_other_creators_questions_to_them() -> TestResult {
     // Arrange: octocat creates #1 and #2 and hubot is a second caller.
     let fixture = Fixture::new().await?;
+    fixture.every_question_waits().await?;
     let required = json!({
         "level": "required", "kind": "decision", "when": "before_start", "what": "pick the model"
     });
@@ -4388,13 +4405,14 @@ async fn project_context_leaves_other_creators_questions_to_them() -> TestResult
              person's input, the question that stops work soonest first, then by how many tasks \
              wait on each, then by level (2):\n#2 [unclaimed, M1] Pick the model (required \
              decision before start: pick the model)\n#1 [unclaimed, M1] Likely page (likely \
-             approval at landing: approve the page)\nAsk your user these questions first when \
-             they are present, together in this conversation, through your client's question \
-             tool; when it has none, ask in your reply. Record each answer with record_input, in \
-             their words. A question holds only its own task, and only at its stage: claim the \
-             other ready tasks without waiting, and list each unanswered question in your final \
-             report. A required before_start forecast still refuses its own task's claim until it \
-             is answered.\n\nStanding decisions: none\n"
+             approval at landing: approve the page)\nOnly a person answers these, so never decide \
+             one yourself. Ask your user these questions first when they are present, together in \
+             this conversation, through your client's question tool; when it has none, ask in \
+             your reply. Record each answer with record_input, in their words. A question holds \
+             only its own task, and only at its stage: claim the other ready tasks without \
+             waiting, and list each unanswered question in your final report. A required \
+             before_start forecast still refuses its own task's claim until it is \
+             answered.\n\nStanding decisions: none\n"
         ) && creator.contains("\nWaiting on others: none\n"),
         "{creator}"
     );
@@ -4463,8 +4481,9 @@ async fn the_context_lists_the_standing_decisions_after_the_questions_waiting_on
              question of their topic; give a forecast its topic and Sync answers it, so do not \
              ask your user:\nmerge: Land a green, reviewed pull request.\ntakeover: Ask me \
              first.\nA person always answers data_deletion, spending, release, public_api_break: \
-             give a forecast of one of them its topic and ask your user every time.\n\nOpen \
-             milestones"
+             give a forecast of one of them its topic and ask your user every time.\nAgents \
+             decide here: the agent that holds a task settles its question with record_decision, \
+             unless only a person may.\n\nOpen milestones"
         ),
         "{after}"
     );
@@ -4808,7 +4827,7 @@ async fn a_criterion_that_names_a_person_warns_when_filing_or_editing_and_refuse
             ] }),
         )
         .await?;
-    let forecast = json!({ "level": "likely", "kind": "approval", "when": "at_landing", "what": "Confirm the pin move?" });
+    let forecast = json!({ "level": "required", "kind": "approval", "when": "at_landing", "what": "Confirm the pin move?" });
     let forecast_filed = fixture
         .ok(
             "create_tasks",
@@ -4847,12 +4866,12 @@ async fn a_criterion_that_names_a_person_warns_when_filing_or_editing_and_refuse
     let warning = |numbers: &str, number: u64| {
         format!(
             "Warning: {numbers} a person's confirmation or approval, but #{number} has no \
-             human_input forecast above none. Nothing was refused."
+             human_input forecast that only a person answers. Nothing was refused."
         )
     };
     assert!(filed.contains(&warning("criterion 1 names", 1)), "{filed}");
     assert!(
-        filed.contains("call edit_task with a human_input forecast above none"),
+        filed.contains("call edit_task with a human_input forecast of level required"),
         "{filed}"
     );
     assert_eq!(plan.matches("Warning").count(), 1, "{plan}");

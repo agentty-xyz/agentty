@@ -5,7 +5,7 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use crate::planner::evaluation::repository_case::{self, Tree};
 use crate::planner::evaluation::session::Session;
 use crate::planner::evaluation::snapshot::Snapshot;
-use crate::planner::evaluation::{basic, world_case};
+use crate::planner::evaluation::{basic, owner_question_case, world_case};
 
 /// One graded case.
 pub(crate) struct Case {
@@ -34,6 +34,7 @@ pub(crate) fn cases() -> Vec<Case> {
     let mut cases = basic::cases();
     cases.extend(world_case::cases());
     cases.extend(repository_case::cases());
+    cases.push(owner_question_case::case());
 
     cases
 }

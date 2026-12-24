@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use ag_sync_types::block::WaitInput;
 use ag_sync_types::checkpoint::OpenGraph;
+use ag_sync_types::decision_record::{AgentDecision, DecisionBasis, DecisionRecord};
 use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::health::BoardHealth;
-use ag_sync_types::human_input::{Forecast, Topic};
+use ag_sync_types::human_input::{Forecast, Level, Topic, answers_forecast};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
@@ -55,6 +56,7 @@ use crate::domain::block_wait::{self, KnownLogin, Named};
 use crate::domain::claim::{
     self, ClaimRelease, ClaimRequest, HeldChange, Note, OtherClaims, QuietClaim,
 };
+use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::empty_milestone::Why;
 use crate::domain::event::Event;
@@ -106,6 +108,16 @@ pub const CONTEXT_CLOSED_TASKS: usize = 10;
 
 /// Events a task or a milestone answers over MCP: the latest ones.
 pub const TASK_EVENTS: usize = 20;
+
+/// Decisions of agents that a task answers over MCP besides the one that
+/// settles its forecast, the latest first.
+pub const TASK_DECISIONS: usize = 5;
+
+/// Decisions of agents a project's context lists.
+pub const CONTEXT_DECISIONS: usize = 5;
+
+/// How many days back a project's context lists decisions of agents.
+pub const CONTEXT_DECISION_DAYS: u64 = 7;
 
 /// Most sources of a task's usage that `get_task` lists, the latest reports
 /// first.
@@ -237,6 +249,10 @@ pub struct WaitRows {
 /// A project's context, for an agent about to start work.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Context {
+    /// The decisions agents made in the last [`CONTEXT_DECISION_DAYS`] days
+    /// that still stand, at most [`CONTEXT_DECISIONS`]: about every task for
+    /// the project's owner, and for another account about those it created.
+    pub agent_decisions: RecentDecisions,
     /// The project's board, with its owner queue, its open groups cut to
     /// [`CONTEXT_GROUP_ROWS`],
     /// its unclaimed tasks to those ready to take, its closed tasks to
@@ -408,9 +424,24 @@ pub struct Timed<T> {
     pub value: T,
 }
 
+/// The live decisions that agents made on a task. None is a person's answer,
+/// and each applies to that task only.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TaskDecisions {
+    /// How many of the others `others` leaves out.
+    pub more: usize,
+    /// Those that settle nothing, the latest first, at most
+    /// [`TASK_DECISIONS`].
+    pub others: Vec<DecisionRecord>,
+    /// The one that settles the task's forecast, if an agent's does.
+    pub settling: Option<DecisionRecord>,
+}
+
 /// A task as an agent reads it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskRead {
+    /// What agents decided on it.
+    pub decisions: TaskDecisions,
     /// The task with its latest [`TASK_EVENTS`] events.
     pub detail: TaskDetail,
     /// Its times over its whole history; an open task's run to the read.
@@ -507,6 +538,8 @@ pub struct SearchHit {
 pub struct GrantedClaim {
     /// The secret the session proves the claim with. It is answered once.
     pub claim_id: String,
+    /// What agents decided on the task.
+    pub decisions: TaskDecisions,
     /// The other started milestones whose work can start now, when the claim
     /// is the first in its milestone; empty otherwise.
     pub others_started: StartedMilestones,
@@ -1235,7 +1268,10 @@ impl SyncService {
                 .into_iter()
                 .map(|summary| with_milestone_waits(summary, &waits))
                 .partition(|summary| summary.state != TaskState::Unclaimed);
-        let queued = overview.open.iter().any(is_queued);
+        let queued = overview
+            .open
+            .iter()
+            .any(|entry| entry.task.waits_on_a_person(overview.project.agents_decide));
         let order = if queued && has_waiting_tasks(&overview.unmet) {
             self.ready_order(project, RoadmapLimits::ANSWER).await?.0
         } else {
@@ -1705,13 +1741,14 @@ impl SyncService {
         self.embedding_wake.notify_one();
         let detail = self.detail(project, number, None).await?;
         let person_findings = if criteria.is_some() || forecast_given {
-            let forecast = detail
-                .task
-                .human_input
-                .as_ref()
-                .map(model::HumanInput::forecast);
+            let task = &detail.task;
+            let forecast = task.human_input.as_ref().map(model::HumanInput::forecast);
+            let mut findings = Findings::new(&task.acceptance_criteria, forecast.as_ref());
+            if is_answered(task) {
+                findings.unforecast.clear();
+            }
 
-            Findings::new(&detail.task.acceptance_criteria, forecast.as_ref())
+            findings
         } else {
             Findings::default()
         };
@@ -3269,10 +3306,10 @@ impl SyncService {
             .member_waits(project, login, &overview, staleness)
             .await?;
         let (schedules, undelivered) = self.health_reads(project).await?;
-        let (empty_milestones, more_empty_milestones) =
-            self.empty_milestones(project, login).await?;
+        let (empty, more_empty) = self.empty_milestones(project, login).await?;
 
         Ok(Context {
+            agent_decisions: self.agent_decisions(project, login, staleness).await?,
             queue_creators: queue_creators(&overview, &queue.rows),
             board: Board {
                 closed: waiting_summaries(&overview.closed, staleness, &overview.unmet),
@@ -3287,12 +3324,12 @@ impl SyncService {
             },
             blocked,
             decisions: self.store.decisions(project).await?,
-            empty_milestones,
+            empty_milestones: empty,
             fix_first,
             health: health::of(&overview, staleness, &parallel, &schedules, undelivered),
             milestone_statuses: milestone_statuses(&overview),
             more_blocked,
-            more_empty_milestones,
+            more_empty_milestones: more_empty,
             more_in_progress,
             more_milestones,
             more_resume,
@@ -3322,6 +3359,26 @@ impl SyncService {
             waits_on_others,
             waits_on_own,
         })
+    }
+
+    /// Returns the live decisions agents made in `project` in the last
+    /// [`CONTEXT_DECISION_DAYS`] days, as the account `login` reads them: about
+    /// every task for the project's owner, and else about those it created.
+    async fn agent_decisions(
+        &self,
+        project: &ProjectAccess,
+        login: &str,
+        staleness: Staleness,
+    ) -> Result<RecentDecisions, SyncError> {
+        let owner = project.member == project.project.owner;
+        let days_ms = CONTEXT_DECISION_DAYS * 24 * 60 * 60 * 1_000;
+        let query = RecentQuery {
+            creator: (!owner).then_some(login),
+            limit: CONTEXT_DECISIONS,
+            since_ms: staleness.now_ms.saturating_sub(days_ms),
+        };
+
+        self.store.recent_agent_decisions(project, query).await
     }
 
     /// Returns the open milestones of `project` that have no open task as the
@@ -4079,12 +4136,61 @@ impl SyncService {
         let read_at_ms = self.clock.now_ms();
         let view = self.store.task(project, number, Some(TASK_EVENTS)).await?;
         let timing = view.timing(read_at_ms);
+        let decisions = self
+            .task_decisions(project, number, view.entry.task.decided_seq)
+            .await?;
         let detail = self.detail_of(project, view).await?;
         let detail = self.with_usage(project, detail).await?;
 
         Ok(Timed {
             read_at_ms,
-            value: TaskRead { detail, timing },
+            value: TaskRead {
+                decisions,
+                detail,
+                timing,
+            },
+        })
+    }
+
+    /// Returns the live decisions that agents made on `task`, which a claim
+    /// just took. The claim committed and its `claim_id` is answered once, so
+    /// a store that does not answer leaves them out instead of failing;
+    /// [`SyncService::task`] reads them again.
+    async fn claimed_decisions(&self, project: &ProjectAccess, task: &task::Task) -> TaskDecisions {
+        self.task_decisions(project, task.number, task.decided_seq)
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!("a claim's decisions are left out: the store did not answer");
+
+                TaskDecisions::default()
+            })
+    }
+
+    /// Returns the live decisions that agents made on task `number`, whose
+    /// forecast the decision `decided_seq` settles if one does.
+    async fn task_decisions(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        decided_seq: Option<u64>,
+    ) -> Result<TaskDecisions, SyncError> {
+        let query = DecisionQuery {
+            basis: Some(DecisionBasis::Agent),
+            limit: usize::MAX,
+            live: true,
+            task: Some(number),
+        };
+        let decisions = self.store.decision_records(project, query).await?;
+        let (mut settling, mut others): (Vec<_>, Vec<_>) = decisions
+            .into_iter()
+            .partition(|decision| Some(decision.seq) == decided_seq);
+        let more = others.len().saturating_sub(TASK_DECISIONS);
+        others.truncate(TASK_DECISIONS);
+
+        Ok(TaskDecisions {
+            more,
+            others,
+            settling: settling.pop(),
         })
     }
 
@@ -4532,9 +4638,11 @@ impl SyncService {
         let others_started = self
             .others_started(project, &milestones, claimed.entry.task.milestone)
             .await;
+        let decisions = self.claimed_decisions(project, &claimed.entry.task).await;
 
         Ok(GrantedClaim {
             claim_id,
+            decisions,
             others_started,
             passed: claimed.passed,
             released: claimed.released,
@@ -4642,6 +4750,38 @@ impl SyncService {
             seq: noted.seq,
             unlinked_pull_request,
         })
+    }
+
+    /// Records `decision` on task `number` with the claim `claim_id`, as the
+    /// choice of the agent that holds it, and returns it as the project keeps
+    /// it. `topic` is what the agent says the question is about: one that a
+    /// person always answers refuses the decision, whatever topic the task's
+    /// forecast names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn record_decision(
+        &self,
+        project: &ProjectAccess,
+        caller: &Account,
+        number: u64,
+        claim_id: &str,
+        (decision, topic): (AgentDecision, Option<Topic>),
+    ) -> Result<DecisionRecord, SyncError> {
+        decision_record::check_topic(topic)?;
+
+        self.store
+            .record_agent_decision(
+                project,
+                number,
+                claim_proof(claim_id),
+                decision,
+                caller,
+                self.clock.now_ms(),
+            )
+            .await
     }
 
     /// Finishes task `number` with the claim `claim_id`, and says what it
@@ -5379,12 +5519,15 @@ fn queue_creators(overview: &Overview, queue: &[OwnerQueueTask]) -> BTreeMap<u64
         .collect()
 }
 
-/// Returns whether the open task `entry` is in the owner queue.
-fn is_queued(entry: &TaskEntry) -> bool {
-    owner_queue::queued(
-        entry.task.human_input.as_ref(),
-        entry.task.human_input_recorded.as_ref(),
-    )
+/// Returns whether the question of `task` has its answer, so that the person
+/// its criteria name was asked already.
+fn is_answered(task: &model::Task) -> bool {
+    task.human_input
+        .as_ref()
+        .zip(task.human_input_recorded.as_ref())
+        .is_some_and(|(forecast, recorded)| {
+            forecast.level != Level::None && answers_forecast(recorded, forecast)
+        })
 }
 
 /// Returns the open milestones of `overview` in work order, at most
@@ -5449,7 +5592,7 @@ fn owner_queue(
     let mut queued: Vec<(Rank, &TaskEntry, Option<u64>)> = overview
         .open
         .iter()
-        .filter(|entry| is_queued(entry))
+        .filter(|entry| entry.task.waits_on_a_person(overview.project.agents_decide))
         .filter_map(|entry| {
             let forecast = entry.task.human_input.as_ref()?;
             let held_up = holds_up.map(|holds_up| {

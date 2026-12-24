@@ -2,12 +2,14 @@
 //! store runs its operations over too, and what settles its tasks' forecasts.
 
 use ag_sync_types::decision_record::{
-    AgentDecision, DecisionRecord, Planned, RuleDraft, stays_settled,
+    AgentDecision, DecisionBasis, DecisionRecord, Planned, RuleDraft, stays_settled,
 };
 use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded};
 
 use crate::domain::account::Account;
-use crate::domain::decision_record::{self, DecisionQuery};
+use crate::domain::decision_record::{
+    self, DecidedTask, DecisionQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::event::Subject;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
@@ -62,6 +64,38 @@ impl Ledger {
             .take(query.limit)
             .cloned()
             .collect()
+    }
+
+    /// Returns the live decisions of agents `query` asks for, as
+    /// [`crate::store::Store::recent_agent_decisions`] describes.
+    pub(super) fn recent_agent_decisions(&self, query: RecentQuery<'_>) -> RecentDecisions {
+        let mut listed: Vec<DecidedTask> = self
+            .records
+            .iter()
+            .rev()
+            .map(|kept| &kept.record)
+            .filter(|record| {
+                record.basis == DecisionBasis::Agent
+                    && record.ended_seq.is_none()
+                    && record.at_ms >= query.since_ms
+            })
+            .filter_map(|record| {
+                let task = self.entry(record.task?).ok()?.task;
+                let asked_for = query
+                    .creator
+                    .is_none_or(|login| task.created_by.eq_ignore_ascii_case(login));
+
+                asked_for.then(|| DecidedTask {
+                    decision: record.clone(),
+                    number: task.number,
+                    title: task.title,
+                })
+            })
+            .collect();
+        let total = u64::try_from(listed.len()).unwrap_or(u64::MAX);
+        listed.truncate(query.limit);
+
+        RecentDecisions { listed, total }
     }
 
     /// Records the rule `draft` as the member `member`, as

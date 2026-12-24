@@ -8,8 +8,8 @@ use ag_sync_types::model::MilestoneStatus;
 use ag_sync_types::review::{Lens, Schedule};
 use futures_util::future::join_all;
 
-use super::closing_check_test::criteria;
-use super::closure_test::{cancel, due, finish, hold, milestone};
+use super::closing_check_test::{criteria, hold_answered};
+use super::closure_test::{cancel, due, finish, milestone};
 use super::review_schedule_test::schedule;
 use super::support_test::{
     OWNER, TestResult, admin, at, claim, close_as, key, new_milestone, new_task, new_task_in,
@@ -188,7 +188,7 @@ pub(crate) async fn a_milestone_whose_last_open_task_moved_out_gets_one_check_af
     assert_eq!(milestone(store, 1).await?.status, MilestoneStatus::Open);
     assert_eq!(listed(store).await?, [], "the check is open");
     assert_eq!(store.next_closing_checks(10).await?, []);
-    hold(store, 3).await?;
+    hold_answered(store, 3).await?;
     let checked = finish(store, 3, CHECK_MS + 1, Some(vec![1, 2])).await?;
     assert_eq!(
         checked.settled.map(|settled| settled.milestone.status),

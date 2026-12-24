@@ -1,4 +1,4 @@
-use crate::human_input::Level;
+use crate::human_input::{Forecast, Kind, Level, Topic, When};
 use crate::person_input::{naming_a_person, unforecast};
 
 fn criteria(values: &[&str]) -> Vec<String> {
@@ -153,18 +153,34 @@ fn the_numbers_count_from_one_and_skip_the_criteria_that_name_nobody() {
 }
 
 #[test]
-fn only_a_forecast_of_none_or_no_forecast_is_unforecast() {
+fn a_criterion_is_unforecast_unless_only_a_person_answers_the_forecast() {
     // Arrange
     let named = criteria(&["The owner confirms the pin move"]);
+    let asking = |level, kind, topic| Forecast {
+        kind: Some(kind),
+        level,
+        topic,
+        what: Some("Confirm the pin move?".to_owned()),
+        when: Some(When::AtLanding),
+    };
+    let decidable = [
+        Forecast::none(),
+        asking(Level::Likely, Kind::Approval, None),
+        asking(Level::Certain, Kind::Decision, Some(Topic::Merge)),
+    ];
+    let a_persons = [
+        asking(Level::Required, Kind::Approval, None),
+        asking(Level::Certain, Kind::Access, None),
+        asking(Level::Likely, Kind::Decision, Some(Topic::Release)),
+    ];
 
     // Act
-    let none = unforecast(&named, Some(Level::None));
     let unset = unforecast(&named, None);
-    let others = [Level::Likely, Level::Certain, Level::Required]
-        .map(|level| unforecast(&named, Some(level)));
+    let warned = decidable.map(|forecast| unforecast(&named, Some(&forecast)));
+    let silent = a_persons.map(|forecast| unforecast(&named, Some(&forecast)));
 
     // Assert
-    assert_eq!(none, vec![1]);
-    assert_eq!(unset, vec![1]);
-    assert_eq!(others, [Vec::<usize>::new(), Vec::new(), Vec::new()]);
+    assert_eq!(unset, [1]);
+    assert_eq!(warned, [[1], [1], [1]]);
+    assert_eq!(silent, [Vec::<usize>::new(), Vec::new(), Vec::new()]);
 }

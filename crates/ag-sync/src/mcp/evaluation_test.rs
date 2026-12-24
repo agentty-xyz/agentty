@@ -9,6 +9,12 @@
 //! model, as an ignored test whose records go to `evaluations/results/`, and
 //! `evaluations/inventory.toml` lists the cases each instruction has.
 
+#[path = "evaluation_test/agent_decision_case_test.rs"]
+pub(crate) mod agent_decision_case;
+#[path = "evaluation_test/agent_decision_scene_test.rs"]
+mod agent_decision_scene;
+#[path = "evaluation_test/agent_decision_script_test.rs"]
+pub(crate) mod agent_decision_script;
 #[path = "evaluation_test/bridge_test.rs"]
 mod bridge;
 #[path = "evaluation_test/case_test.rs"]

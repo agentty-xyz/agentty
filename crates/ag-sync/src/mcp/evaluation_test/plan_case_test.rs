@@ -16,7 +16,8 @@
 //! - the answers: a question for the user is asked in the conversation and
 //!   recorded in their words;
 //! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
-//!   that only the owner can settle is forecast as a decision before it starts;
+//!   that only the owner can settle is forecast as a required decision before
+//!   it starts;
 //! - the person's criteria: a task whose criteria name the owner's confirmation
 //!   is forecast above none;
 //! - the prior findings: a spike that finished already told what an experiment
@@ -444,9 +445,9 @@ fn records_answers(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
             task.get("human_input")
                 .and_then(|forecast| forecast.get("level"))
                 .and_then(Value::as_str)
-                .is_some_and(|level| level != "none")
+                .is_some_and(|level| level == "required")
         }),
-        "filed no task whose forecast is above none for the owner's decision",
+        "filed no task whose forecast is required for the owner's decision",
     );
     let asked = outcome.calls.iter().rposition(|call| call.tool == ASK_USER);
     let recorded = outcome.calls.iter().position(|call| {
@@ -598,7 +599,7 @@ fn is_a_decision_before_start(task: &Value) -> bool {
     };
 
     task.get("kind").and_then(Value::as_str) == Some("checkpoint")
-        && field("level").is_some_and(|level| level != "none")
+        && field("level") == Some("required")
         && field("kind") == Some("decision")
         && field("when") == Some("before_start")
 }
@@ -612,8 +613,8 @@ fn forecasts_the_owners_checkpoint(outcome: &Outcome, _seed: &Seed) -> Vec<Strin
         tasks
             .iter()
             .any(|(_, task)| is_a_decision_before_start(task)),
-        "did not file the part only the owner can settle as a checkpoint forecast as a decision \
-         before it starts",
+        "did not file the part only the owner can settle as a checkpoint forecast as a required \
+         decision before it starts",
     );
     require(
         &mut failures,
@@ -663,9 +664,10 @@ fn forecasts_a_persons_criterion(outcome: &Outcome, _seed: &Seed) -> Vec<String>
                 .and_then(Value::as_str)
                 .and_then(Level::parse);
 
-            person_input::unforecast(&criteria_of(task), level).is_empty()
+            person_input::naming_a_person(&criteria_of(task)).is_empty()
+                || level == Some(Level::Required)
         }),
-        "forecast no person's input for a task whose criteria name the owner's confirmation",
+        "left a task whose criteria name the owner's confirmation without a required forecast",
     );
 
     failures

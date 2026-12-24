@@ -36,7 +36,7 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
 };
-use crate::domain::decision_record::{self, DecisionQuery};
+use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::Subject;
@@ -306,14 +306,24 @@ impl Store for PostgresStore {
         .fetch_all(&mut *read)
         .await?;
         let mut milestones = record::joined_open_milestones(&mut read, member).await?;
+        let agents_decide = rows
+            .iter()
+            .map(|row| {
+                Ok((
+                    record::column(row, "id")?,
+                    record::column(row, "agents_decide")?,
+                ))
+            })
+            .collect::<Result<HashMap<i64, bool>, SyncError>>()?;
         let mut counts: HashMap<i64, Counts> = HashMap::new();
         for row in &open {
             let project: i64 = record::column(row, "project_id")?;
             let entry = record::entry_of(row)?;
-            counts
-                .entry(project)
-                .or_default()
-                .count_entry(&entry, staleness);
+            counts.entry(project).or_default().count_entry(
+                &entry,
+                staleness,
+                agents_decide.get(&project).copied().unwrap_or_default(),
+            );
         }
         let mut projects = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -1456,6 +1466,17 @@ impl Store for PostgresStore {
         let stored = record::existing_project(&mut read, project).await?;
 
         decided::list(&mut read, stored.id, query).await
+    }
+
+    async fn recent_agent_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: RecentQuery<'_>,
+    ) -> Result<RecentDecisions, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        decided::recent(&mut read, stored.id, query).await
     }
 
     async fn set_rule(

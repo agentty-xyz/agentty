@@ -19,7 +19,7 @@ use crate::domain::milestone::{AUTOMATIC_CLOSE_BODY, Milestone, MilestoneEdit};
 use crate::domain::pull_request::Applied;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::task::{Task, TaskStatus};
-use crate::service::test_support::{PROJECT_KEY, hubot};
+use crate::service::test_support::{PROJECT_KEY, hubot, octocat};
 use crate::store::{ClosedTask, NewMilestone, NewTask, Store};
 
 /// The criteria of the milestone the scenarios close.
@@ -56,6 +56,15 @@ async fn seed_with_check(store: &dyn Store) -> TestResult<ClosedTask> {
     hold(store, 1).await?;
 
     finish(store, 1, 5, None).await
+}
+
+/// Has `octocat` claim the check `number`, whose question the owner answered.
+pub(super) async fn hold_answered(store: &dyn Store, number: u64) -> TestResult {
+    store
+        .record_human_input(&key()?, number, "Confirmed", &octocat(), TEST_NOW_MS)
+        .await?;
+
+    hold(store, number).await
 }
 
 /// Returns the check, the number, and the status of the milestone that
@@ -119,7 +128,7 @@ pub(crate) async fn the_last_task_of_a_milestone_with_criteria_files_one_closing
     let forecast = task.human_input.as_ref().expect("a forecast");
     assert_eq!(
         (forecast.level, forecast.kind, forecast.when),
-        (Level::Certain, Some(Kind::Approval), Some(When::AtLanding)),
+        (Level::Required, Some(Kind::Approval), Some(When::AtLanding)),
         "a criterion names the owner's confirmation"
     );
     let events: Vec<_> = check
@@ -140,12 +149,23 @@ pub(crate) async fn a_check_finished_with_every_criterion_closes_its_milestone_a
     // Arrange
     seed_with_check(store).await?;
     hold(store, 2).await?;
-    let before = latest_seq(store).await?;
 
     // Act
+    let unasked = finish(store, 2, 8, Some(vec![1, 2])).await;
+    store
+        .record_human_input(&key()?, 2, "Confirmed", &octocat(), TEST_NOW_MS + 8)
+        .await?;
+    let before = latest_seq(store).await?;
     let checked = finish(store, 2, 9, Some(vec![1, 2])).await?;
 
     // Assert
+    assert!(
+        matches!(
+            unasked,
+            Err(SyncError::Refused(Refusal::HumanInputRequired(_)))
+        ),
+        "the owner did not confirm the design yet: {unasked:?}"
+    );
     assert_eq!(settled(&checked), Some((None, 1, MilestoneStatus::Done)));
     let closed = milestone(store, 1).await?;
     assert!(closed.criteria_confirmed);
@@ -204,7 +224,7 @@ async fn end_check(store: &dyn Store, ending: Ending) -> TestResult<(ClosedTask,
     hold(store, work).await?;
     finish(store, work, 5, None).await?;
     let check = work + 1;
-    hold(store, check).await?;
+    hold_answered(store, check).await?;
     let ended = match ending {
         Ending::Canceled => cancel(store, check, 6).await?,
         Ending::CriteriaEdited => {
@@ -276,7 +296,7 @@ pub(crate) async fn a_check_waits_for_the_work_it_found_missing_and_no_other_is_
 ) -> TestResult {
     // Arrange
     seed_with_check(store).await?;
-    hold(store, 2).await?;
+    hold_answered(store, 2).await?;
 
     // Act: the check finds a gap, waits on task 3, and is finished after it.
     let refused = finish(store, 2, 6, Some(vec![1])).await;
@@ -323,7 +343,7 @@ pub(crate) async fn a_check_waits_for_the_work_it_found_missing_and_no_other_is_
 pub(crate) async fn work_finished_after_a_reopen_gets_a_new_check(store: &dyn Store) -> TestResult {
     // Arrange
     seed_with_check(store).await?;
-    hold(store, 2).await?;
+    hold_answered(store, 2).await?;
     finish(store, 2, 6, Some(vec![1, 2])).await?;
     store
         .reopen_milestone(&key()?, 1, &admin(), TEST_NOW_MS + 7)
@@ -333,7 +353,7 @@ pub(crate) async fn work_finished_after_a_reopen_gets_a_new_check(store: &dyn St
 
     // Act
     let more = finish(store, 3, 8, None).await?;
-    hold(store, 4).await?;
+    hold_answered(store, 4).await?;
     let checked = finish(store, 4, 9, Some(vec![1, 2])).await?;
 
     // Assert
@@ -361,7 +381,7 @@ pub(crate) async fn a_check_moved_to_another_milestone_is_an_ordinary_task_there
     store
         .set_task_milestone(&key()?, 2, 2, &admin(), TEST_NOW_MS + 6)
         .await?;
-    hold(store, 2).await?;
+    hold_answered(store, 2).await?;
 
     // Act
     let refused = finish(store, 2, 7, Some(vec![1])).await;

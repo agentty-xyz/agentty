@@ -160,6 +160,10 @@ fn every_tool() -> Vec<(&'static str, Value)> {
             json!({ "number": 1, "claim_id": "clm_x", "note": "Step" }),
         ),
         (
+            "record_decision",
+            json!({ "number": 1, "claim_id": "clm_x", "question": "Which delay?", "options": ["1s", "5s"], "choice": "5s", "reason": "Fewer retries", "undo": "Change the constant" }),
+        ),
+        (
             "finish_task",
             json!({ "number": 1, "claim_id": "clm_x", "summary": "Done" }),
         ),
@@ -253,6 +257,15 @@ fn milestone_steps() -> Vec<(&'static str, Value, &'static str)> {
     ]
 }
 
+/// The step of [`steps`] that records a choice of the agent on the held task.
+fn decision_step() -> (&'static str, Value, &'static str) {
+    (
+        "record_decision",
+        json!({ "number": 1, "claim_id": "CLAIM_1", "question": "Which delay?", "options": ["1s", "5s"], "choice": "5s", "reason": "Fewer retries", "undo": "Change the constant" }),
+        "you decided \"Which delay?\" on #1: 5s",
+    )
+}
+
 /// The steps of [`steps`] that create and change tasks.
 fn task_steps() -> Vec<(&'static str, Value, &'static str)> {
     vec![
@@ -274,6 +287,7 @@ fn task_steps() -> Vec<(&'static str, Value, &'static str)> {
             json!({ "number": 1, "claim_id": "CLAIM_1", "note": "Step" }),
             "#1",
         ),
+        decision_step(),
         (
             "release_task",
             json!({ "number": 2, "claim_id": "CLAIM_2" }),
@@ -523,6 +537,10 @@ async fn a_claim_id_is_refused_on_the_task_of_the_same_number_in_another_project
     let mut refusals = Vec::new();
     for (tool, extra) in [
         ("add_note", json!({ "note": "Step" })),
+        (
+            "record_decision",
+            json!({ "question": "Which delay?", "options": ["1s", "5s"], "choice": "5s", "reason": "Fewer retries", "undo": "Change the constant" }),
+        ),
         ("release_task", json!({})),
         ("finish_task", json!({ "summary": "Done" })),
     ] {

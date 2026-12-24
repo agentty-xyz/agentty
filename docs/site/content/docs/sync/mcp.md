@@ -107,7 +107,8 @@ loop a session follows, which the tool descriptions refine:
    adds, as [Dependencies](@/docs/sync/model.md#sync-model-dependencies) says, and work
    tasks that do not depend on one another in parallel, even when they touch the same
    files, one claim per subagent or session, each in a checkout of its own.
-1. `add_note` each decision, finished step, and blocker, and link the pull request with
+1. `record_decision` a choice it would otherwise ask about, `add_note` each other
+   decision, finished step, and blocker, and link the pull request with
    `edit_task_links` as soon as it is open.
 1. `finish_task` with a summary and the pull request as `result_url` once the change has
    [merged](@/docs/sync/model.md#sync-model-landing), or `release_task` with a note when
@@ -116,9 +117,12 @@ loop a session follows, which the tool descriptions refine:
    `add_note`'s `held_until`. Before the session ends, it settles every claim it took:
    finished, released with a note, its task blocked, or marked held. It leaves the
    claims of other sessions alone.
-1. Ask the user a task's `human_input` question and record it with `record_input`, the
-   same way. A task another account created is left to its creator unless the user says
-   otherwise.
+1. Ask the user a `human_input` question that
+   [only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only) and
+   record it with `record_input`, the same way, and
+   [decide](@/docs/sync/human-input.md#sync-human-input-agent) any other question of a
+   task the session holds. Where agents do not decide, a person answers every question.
+   A task another account created is left to its creator unless the user says otherwise.
 1. File research that tests a hypothesis as a
    [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work and
    finish it as `create_task` and `finish_task` say.
@@ -137,13 +141,13 @@ Prompts are texts a person starts and a session follows. They point to the tool
 descriptions for the rules of filing, and repeat a rule only where the session or its
 subagent needs it at hand.
 
-| Prompt             | Argument                                                                                           | What the session does                                                                                                                                                                                                      |
-| ------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, files the milestone and tasks of the goal, reads the finished spikes for the goal's words before it files an experiment, and collects the answers to every forecast above `none` in the conversation. |
-| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.                                                                     |
-| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                                              |
-| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                                           |
-| `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                                                      |
+| Prompt             | Argument                                                                                           | What the session does                                                                                                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, files the milestone and tasks of the goal, reads the finished spikes for the goal's words before it files an experiment, and asks the user each question that only a person answers. |
+| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.                                                    |
+| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                             |
+| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                          |
+| `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                                     |
 
 `plan_goal` files a step that only a person takes after a change lands as
 [a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part
@@ -176,15 +180,16 @@ subagent of work whose claim Sync released, in any of these groups, to find out 
 why it stopped and the subagent of a [repair](@/docs/sync/model.md#sync-model-repairs)
 to check the failure first, and hands each subagent the task's number, acceptance
 criteria, recorded answer, `claim_id`, and the name of its checkout, in a checkout of
-its own such as a git worktree. Each claim's session label is that name, so a restart
-can match claims to checkouts. When no ready task is left and a slot is free, it claims
-ahead a task under "Waiting on other tasks or milestones" whose every prerequisite is a
-task in progress, never one that waits on a milestone, a canceled task, or a task nobody
-holds. That task's subagent builds on the prerequisite's branch or planned interface and
-lands only after the prerequisite has landed. Before each claim it measures the machine
-by the same rule as `report_worker`, and starts a subagent only while the machine has a
-free slot and fewer than `max_parallel` run. Each subagent notes its steps at least once
-an hour, links its branch and pull request, and finishes its task once the pull request
+its own such as a git worktree. A subagent decides the questions of its task that no
+person must answer. Each claim's session label is that name, so a restart can match
+claims to checkouts. When no ready task is left and a slot is free, it claims ahead a
+task under "Waiting on other tasks or milestones" whose every prerequisite is a task in
+progress, never one that waits on a milestone, a canceled task, or a task nobody holds.
+That task's subagent builds on the prerequisite's branch or planned interface and lands
+only after the prerequisite has landed. Before each claim it measures the machine by the
+same rule as `report_worker`, and starts a subagent only while the machine has a free
+slot and fewer than `max_parallel` run. Each subagent notes its steps at least once an
+hour, links its branch and pull request, and finishes its task once the pull request
 merged; the subagent of a checkpoint files the tasks it calls for instead, and finishes
 it without a pull request. It settles only the claims it was handed or took itself. It
 leaves the merge to you, unless the project's standing `merge` decision or the
@@ -213,14 +218,14 @@ caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | Repositories, the board's health, standing decisions, open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, "Fix first", your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                  |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                  |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                          |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                             |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                                    |
+| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `project_context` | Repositories, the board's health, standing decisions, whether agents decide and [what they decided](@/docs/sync/mcp.md#sync-mcp-agent-decisions), open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, "Fix first", your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                                                                              |
+| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, what agents [decided](@/docs/sync/human-input.md#sync-human-input-agent) on it, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                              |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                                                                                                                         |
+| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                                                                                                                                |
 
 `project_context` opens with one `Health:` line, derived by Sync from its own record
 alone with no agent or model: its level, `ok` when nothing has stopped moving, `watch`,
@@ -254,6 +259,19 @@ priority order, and counts the rest.
 recheck date when the block names them, as in
 `the review (waits on person mona, check at 2026-12-24)`. `get_task` shows the same
 text.
+
+<a id="sync-mcp-agent-decisions"></a>
+
+After the standing decisions, one line says whether agents
+[decide](@/docs/sync/human-input.md#sync-human-input-agent) in the project. "Decided by
+agents" follows and lists the latest 5<!--=CONTEXT_DECISIONS--> decisions of the last
+7<!--=CONTEXT_DECISION_DAYS--> days that still stand, each with its task, the question,
+the choice, and the session and account that made it, and counts the rest. The project's
+owner sees those of every task, and any other member those of the tasks its account
+created. The group is left out when there is none. `get_task` and `claim_task` show the
+decisions of their task in full: the one that settles its forecast, and the latest
+5<!--=TASK_DECISIONS--> others. `claim_task` shows the forecast too, so the session sees
+a question that is still open.
 
 <a id="sync-mcp-waits"></a>
 
@@ -365,15 +383,16 @@ to edit away a
 
 ### Holding and Finishing a Task
 
-| Tool           | Does                                                                                                                                                                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `claim_task`   | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                       |
-| `add_note`     | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark. |
-| `finish_task`  | Marks a held task done, after its change has [landed](@/docs/sync/model.md#sync-model-landing), with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish). |
-| `release_task` | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                             |
-| `cancel_task`  | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                       |
-| `block_task`   | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                           |
-| `unblock_task` | Clears a block, with an optional note.                                                                                                                                                                                                                                                                       |
+| Tool              | Does                                                                                                                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `claim_task`      | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                       |
+| `add_note`        | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark. |
+| `record_decision` | Records a choice the agent made on a task it holds, with the options, the reason, and how to undo it; `settles_forecast=true` answers the task's forecast, unless [only a person](@/docs/sync/human-input.md#sync-human-input-agent) does.                                                                   |
+| `finish_task`     | Marks a held task done, after its change has [landed](@/docs/sync/model.md#sync-model-landing), with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish). |
+| `release_task`    | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                             |
+| `cancel_task`     | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                       |
+| `block_task`      | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                           |
+| `unblock_task`    | Clears a block, with an optional note.                                                                                                                                                                                                                                                                       |
 
 `block_task` with a `reason` alone waits on something `outside`, also when it replaces a
 block that named a person or a date. `check_at` is a date, which is the start of that

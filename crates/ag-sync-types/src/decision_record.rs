@@ -229,23 +229,25 @@ impl Planned {
 ///
 /// Refuses as [`Refusal::NotDecidable`] a decision that settles a forecast
 /// when agents do not decide in the project, the task asks nothing, only a
-/// person answers it, or it has a recorded answer, and one whose own question
-/// names a topic a person always answers. Refuses as [`Refusal::Invalid`] a
-/// value outside its limits.
+/// person answers it, or it has a recorded answer, one whose own question
+/// names a topic a person always answers, and one that names no way to undo
+/// it. Refuses as [`Refusal::Invalid`] a value outside its limits.
 pub fn plan_agent(decision: AgentDecision, asked: Asked<'_>) -> Result<Planned, Refusal> {
     let (question, topic) = match decision.subject {
         DecisionSubject::Forecast => settled_question(asked)?,
         DecisionSubject::Question { question, topic } => {
-            if let Some(topic) = topic.filter(|topic| topic.always_asks()) {
-                return Err(Refusal::NotDecidable(format!(
-                    "A person is always asked about {}, so no agent decides it",
-                    topic.as_str()
-                )));
-            }
+            check_topic(topic)?;
 
             (question, topic)
         }
     };
+    if text::text(&decision.undo).is_empty() {
+        return Err(Refusal::NotDecidable(
+            "A choice that names no way to undo it is a person's, so raise the task's forecast to \
+             required with edit_task, with the question in what"
+                .to_owned(),
+        ));
+    }
     let question = checked_question(&question)?;
     let count = decision.options.len();
     if !(DECISION_OPTIONS_MIN..=DECISION_OPTIONS_MAX).contains(&count) {
@@ -284,6 +286,21 @@ pub fn plan_agent(decision: AgentDecision, asked: Asked<'_>) -> Result<Planned, 
         topic,
         undo: Some(checked("undo", &decision.undo, DECISION_UNDO_MAX_CHARS)?),
     })
+}
+
+/// Checks that an agent may decide a question about `topic`.
+///
+/// # Errors
+///
+/// Refuses as [`Refusal::NotDecidable`] a topic a person always answers.
+pub fn check_topic(topic: Option<Topic>) -> Result<(), Refusal> {
+    match topic.filter(|topic| topic.always_asks()) {
+        Some(topic) => Err(Refusal::NotDecidable(format!(
+            "A person is always asked about {}, so no agent decides it",
+            topic.as_str()
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Decides approving the rule `draft` as the member that `owner` says is the

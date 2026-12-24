@@ -4,6 +4,8 @@
 
 #[path = "contract_test/acceptance_test.rs"]
 pub(crate) mod acceptance_test;
+#[path = "contract_test/agent_decision_test.rs"]
+pub(crate) mod agent_decision_test;
 #[path = "contract_test/block_test.rs"]
 pub(crate) mod block_test;
 #[path = "contract_test/call_test.rs"]
@@ -439,6 +441,8 @@ macro_rules! scenarios {
             recorded_decision_test::a_digest_is_recorded_once_per_last_decision_and_ends_once,
             recorded_decision_test::due_digests_are_the_pending_ones_by_due_time_across_projects,
             recorded_decision_test::recorded_decisions_do_not_exist_for_an_account_that_is_no_member,
+            agent_decision_test::only_a_question_that_needs_a_person_waits_where_agents_decide,
+            agent_decision_test::recent_decisions_are_the_live_ones_of_agents_by_the_tasks_creator,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,

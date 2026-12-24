@@ -26,7 +26,7 @@ use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
-use crate::domain::decision_record::DecisionQuery;
+use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
@@ -358,6 +358,14 @@ impl Store for FailingStore {
         _project: &ProjectAccess,
         _query: DecisionQuery,
     ) -> Result<Vec<DecisionRecord>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn recent_agent_decisions(
+        &self,
+        _project: &ProjectAccess,
+        _query: RecentQuery<'_>,
+    ) -> Result<RecentDecisions, SyncError> {
         Err(unavailable())
     }
 

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use ag_sync_types::acceptance::{self, Work};
 use ag_sync_types::block::{Request as BlockRequest, WaitInput};
+use ag_sync_types::decision_record::Asked;
 use ag_sync_types::human_input::{self, Forecast, Level, When};
 use ag_sync_types::limit::{
     BRIEF_MAX_CHARS, RESULT_URL_MAX_CHARS, SESSION_MAX_CHARS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
@@ -17,7 +18,7 @@ use ag_sync_types::model::{
 use ag_sync_types::review::{self, Report, ReviewTask};
 use ag_sync_types::roadmap::Unmet;
 use ag_sync_types::spike::{self, Draft as SpikeDraft};
-use ag_sync_types::{claim, text as clean, time_box};
+use ag_sync_types::{claim, owner_queue, text as clean, time_box};
 
 use crate::domain::account::Account;
 use crate::domain::project::ProjectKey;
@@ -344,6 +345,24 @@ impl TaskEntry {
 }
 
 impl Task {
+    /// Returns the task's question as the project keeps it, where agents
+    /// decide when `agents_decide` says so.
+    pub fn asked(&self, agents_decide: bool) -> Asked<'_> {
+        Asked {
+            agents_decide,
+            forecast: self.human_input.as_ref(),
+            recorded: self.human_input_recorded.as_ref(),
+        }
+    }
+
+    /// Returns whether the task is open and its question waits on a person, by
+    /// [`owner_queue::queued`], in a project where agents decide when
+    /// `agents_decide` says so.
+    pub fn waits_on_a_person(&self, agents_decide: bool) -> bool {
+        self.status == TaskStatus::Open
+            && owner_queue::queued(self.asked(agents_decide), self.decided_seq)
+    }
+
     /// Checks that no `required` forecast without a recorded input gates the
     /// task at `when`, as claiming and taking it over, which are due before
     /// start, and finishing it, which is due at landing, require. A task

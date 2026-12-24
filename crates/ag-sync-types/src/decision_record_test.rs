@@ -1,6 +1,6 @@
 use crate::decision_record::{
     AgentDecision, Asked, DecisionBasis, DecisionRecord, DecisionSubject, Refusal, RuleDraft,
-    Stamp, plan_agent, plan_agents_decide, plan_revoke, plan_rule, stays_settled,
+    Stamp, check_topic, plan_agent, plan_agents_decide, plan_revoke, plan_rule, stays_settled,
 };
 use crate::human_input::{Forecast, Kind, Level, Topic, When, needs_person};
 use crate::limit::{
@@ -324,13 +324,6 @@ fn an_agents_decision_keeps_to_its_limits() {
         ),
         (
             AgentDecision {
-                undo: " ".to_owned(),
-                ..allowed.clone()
-            },
-            "undo must be 1 to 1000 characters",
-        ),
-        (
-            AgentDecision {
                 undo: long(DECISION_UNDO_MAX_CHARS),
                 ..allowed.clone()
             },
@@ -344,6 +337,43 @@ fn an_agents_decision_keeps_to_its_limits() {
 
         // Assert
         assert_eq!(refused, Err(Refusal::Invalid(expected.to_owned())));
+    }
+}
+
+#[test]
+fn a_choice_without_a_way_to_undo_it_is_a_persons() {
+    // Arrange
+    let likely = forecast(Level::Likely, Kind::Decision, None);
+
+    for subject in [DecisionSubject::Forecast, own(None)] {
+        let decision = AgentDecision {
+            undo: " \n".to_owned(),
+            ..decision(subject)
+        };
+
+        // Act
+        let refused = plan_agent(decision, asked(Some(&likely)));
+
+        // Assert
+        assert!(
+            matches!(&refused, Err(Refusal::NotDecidable(why)) if why.contains("to required")),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_may_decide_every_topic_but_those_a_person_always_answers() {
+    for topic in topics() {
+        // Act
+        let checked = check_topic(topic);
+
+        // Assert
+        assert_eq!(
+            checked.is_err(),
+            topic.is_some_and(Topic::always_asks),
+            "{topic:?}"
+        );
     }
 }
 

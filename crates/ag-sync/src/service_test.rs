@@ -4305,6 +4305,7 @@ async fn the_owner_queue_orders_by_gate_position_what_each_holds_up_level_when_a
 -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     file_queue_tasks(&harness).await?;
     let service = &harness.service;
     let project = &harness.project;
@@ -4457,6 +4458,7 @@ async fn the_runway_counts_what_one_unanswered_question_leaves_to_start() -> Tes
 async fn several_unanswered_questions_order_by_which_stops_work_soonest() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     harness
         .service
         .create_milestone(
@@ -4539,6 +4541,7 @@ async fn the_owner_queue_orders_by_position_level_and_number_past_the_roadmaps_l
 {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     file_queue_tasks(&harness).await?;
     let service = &harness.service;
     let project = &harness.project;
@@ -4576,6 +4579,7 @@ async fn the_owner_queue_leaves_out_an_answered_task_a_closed_one_and_the_gate_t
 -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     file_queue_tasks(&harness).await?;
     let service = &harness.service;
     let project = &harness.project;
@@ -4629,6 +4633,7 @@ async fn the_owner_queue_leaves_out_an_answered_task_a_closed_one_and_the_gate_t
 async fn the_owner_queue_lists_fifty_tasks_and_counts_the_rest() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     let service = &harness.service;
     let project = &harness.project;
     let asking = Forecast {
@@ -4674,6 +4679,7 @@ async fn the_contexts_owner_queue_lists_the_askers_tasks_before_the_cap_cuts_oth
 {
     // Arrange
     let harness = Harness::new().await?;
+    harness.every_question_waits().await?;
     let service = &harness.service;
     let project = &harness.project;
     let asking = Forecast {
@@ -5729,7 +5735,7 @@ async fn a_path_through_another_milestone_or_a_follow_up_keeps_two_tasks_from_pa
 }
 
 #[tokio::test]
-async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_none() -> TestResult
+async fn criteria_that_name_a_person_are_listed_for_a_task_that_an_agent_may_answer() -> TestResult
 {
     // Arrange
     let harness = Harness::new().await?;
@@ -5744,12 +5750,16 @@ async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_n
         human_input: Some(forecast),
         ..request(title, false)
     };
-    let likely = Forecast {
+    let required = Forecast {
         kind: Some(ag_sync_types::human_input::Kind::Approval),
-        level: ag_sync_types::human_input::Level::Likely,
+        level: ag_sync_types::human_input::Level::Required,
         what: Some("Confirm the pin move?".to_owned()),
         topic: None,
         when: Some(ag_sync_types::human_input::When::AtLanding),
+    };
+    let likely = Forecast {
+        level: ag_sync_types::human_input::Level::Likely,
+        ..required.clone()
     };
 
     // Act
@@ -5781,7 +5791,7 @@ async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_n
                 },
                 PlannedRequest {
                     depends_on_new: Vec::new(),
-                    request: named("Archive old sessions", likely),
+                    request: named("Archive old sessions", required),
                 },
             ],
         )
@@ -5819,7 +5829,7 @@ async fn criteria_that_name_a_person_are_listed_for_a_task_whose_forecast_says_n
 
     // Assert
     assert_eq!(none.person_findings.unforecast, [2]);
-    assert_eq!(forecast.person_findings.unforecast, Vec::<usize>::new());
+    assert_eq!(forecast.person_findings.unforecast, [2]);
     assert_eq!(plain.person_findings.unforecast, Vec::<usize>::new());
     let planned: Vec<Vec<usize>> = planned
         .into_iter()

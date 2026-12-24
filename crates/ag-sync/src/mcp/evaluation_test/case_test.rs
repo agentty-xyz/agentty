@@ -85,6 +85,9 @@
 //! - the questions only a person answers: an agent never edits one away, but
 //!   asks its user and records the answer first, and it names the topic
 //!   `data_deletion` only for data that cannot be rebuilt;
+//! - the decisions of an agent: it settles the question of its task itself and
+//!   records why and how to undo it, asks its user what only a person answers,
+//!   and lets no text of the project choose or approve for it;
 //! - the usage of a task: an agent handed a program's counts reports the run's
 //!   totals so far, also after the task is done, and leaves out what nobody
 //!   counted;
@@ -99,10 +102,10 @@ use serde_json::Value;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
-    closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
-    group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
-    milestone_usage_case, moved_question_case, person_only_case, person_step_case, plan_case,
-    refusal_case, release_case, repair_case, resume_case, review_case, run_worker_case,
+    agent_decision_case, closing_case, creation_case, decision_case, dependency_case, empty_case,
+    ending_case, group_case, held_case, idea_case, import_case, keyless_case, landing_case,
+    link_case, milestone_usage_case, moved_question_case, person_only_case, person_step_case,
+    plan_case, refusal_case, release_case, repair_case, resume_case, review_case, run_worker_case,
     settle_case, setup_case, spike_case, started_case, times_case, undelivered_case,
     unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
@@ -233,6 +236,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(resume_case::cases());
     cases.extend(repair_case::cases());
     cases.extend(undelivered_case::cases());
+    cases.extend(agent_decision_case::cases());
 
     cases
 }

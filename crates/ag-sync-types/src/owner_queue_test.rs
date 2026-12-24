@@ -1,5 +1,6 @@
+use crate::decision_record::Asked;
 use crate::dependency::Edge;
-use crate::human_input::{Kind, Level, When};
+use crate::human_input::{Kind, Level, Topic, When};
 use crate::model::{HumanInput, HumanInputRecorded};
 use crate::owner_queue::{
     Candidate, Gate, LOW_RUNWAY, Rank, Runway, gate_of, low_runway, queued, runway,
@@ -36,6 +37,16 @@ fn answer() -> HumanInputRecorded {
     }
 }
 
+/// Returns the question of `forecast` in a project where agents decide when
+/// `agents_decide` says so.
+fn asked(forecast: Option<&HumanInput>, agents_decide: bool) -> Asked<'_> {
+    Asked {
+        agents_decide,
+        forecast,
+        recorded: None,
+    }
+}
+
 /// Returns the numbers of `ranks` in queue order.
 fn ordered(mut ranks: Vec<(u64, Rank)>) -> Vec<u64> {
     ranks.sort_by_key(|(_, rank)| *rank);
@@ -63,19 +74,62 @@ fn rank(
 }
 
 #[test]
-fn a_task_is_queued_when_it_forecasts_input_and_has_none_recorded() {
+fn every_unanswered_question_is_queued_where_agents_do_not_decide() {
+    // Arrange
+    let answer = answer();
+    let required = forecast(Level::Required, When::BeforeStart);
+    let answered = Asked {
+        recorded: Some(&answer),
+        ..asked(Some(&required), false)
+    };
+
     // Act
     let queued_levels = [Level::Likely, Level::Certain, Level::Required]
-        .map(|level| queued(Some(&forecast(level, When::MidWork)), None));
+        .map(|level| queued(asked(Some(&forecast(level, When::MidWork)), false), None));
+    let not_queued = [asked(Some(&none()), false), asked(None, false), answered]
+        .map(|asked| queued(asked, None));
 
     // Assert
     assert_eq!(queued_levels, [true, true, true]);
-    assert!(!queued(Some(&none()), None));
-    assert!(!queued(None, None));
-    assert!(!queued(
-        Some(&forecast(Level::Required, When::BeforeStart)),
-        Some(&answer())
-    ));
+    assert_eq!(not_queued, [false, false, false]);
+}
+
+#[test]
+fn only_a_question_that_needs_a_person_is_queued_where_agents_decide() {
+    // Arrange
+    let likely = |kind, topic| HumanInput {
+        kind: Some(kind),
+        topic,
+        ..forecast(Level::Likely, When::MidWork)
+    };
+    let cases = [
+        (likely(Kind::Decision, None), false),
+        (likely(Kind::Approval, Some(Topic::Merge)), false),
+        (likely(Kind::Access, None), true),
+        (likely(Kind::ManualAction, None), true),
+        (likely(Kind::Decision, Some(Topic::Spending)), true),
+        (forecast(Level::Required, When::AtLanding), true),
+    ];
+
+    for (forecast, expected) in cases {
+        // Act
+        let waits = queued(asked(Some(&forecast), true), None);
+
+        // Assert
+        assert_eq!(waits, expected, "{forecast:?}");
+    }
+}
+
+#[test]
+fn a_settled_question_stays_out_of_the_queue_when_agents_stop_deciding() {
+    // Arrange
+    let likely = forecast(Level::Likely, When::MidWork);
+
+    // Act
+    let waits = [true, false].map(|on| queued(asked(Some(&likely), on), Some(7)));
+
+    // Assert
+    assert_eq!(waits, [false, false]);
 }
 
 #[test]

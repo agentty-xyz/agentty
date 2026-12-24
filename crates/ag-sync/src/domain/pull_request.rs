@@ -276,18 +276,21 @@ fn criteria_obstacle(criteria: &[String]) -> Option<String> {
 
 /// Returns why the forecast of a person's input keeps a merge from finishing
 /// `task`. Access and a manual action do so even when answered, since an
-/// answer does not prove that they happened.
+/// answer does not prove that they happened. A decision of an agent that
+/// settles the forecast leaves nothing to ask.
 fn forecast_obstacle(task: &Task) -> Option<String> {
     let forecast = task
         .human_input
         .as_ref()
         .filter(|forecast| forecast.level != Level::None)?;
+    let decided = task.human_input_recorded.is_none() && task.decided_seq.is_some();
     match forecast.kind {
         Some(Kind::Decision | Kind::Approval)
-            if task
-                .human_input_recorded
-                .as_ref()
-                .is_some_and(|recorded| answers_forecast(recorded, forecast)) =>
+            if decided
+                || task
+                    .human_input_recorded
+                    .as_ref()
+                    .is_some_and(|recorded| answers_forecast(recorded, forecast)) =>
         {
             None
         }

@@ -41,7 +41,7 @@ use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
     ReleaseStep,
 };
-use crate::domain::decision_record::{self, DecisionQuery};
+use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::{Event, Subject};
@@ -1174,6 +1174,14 @@ impl Store for MemoryStore {
         Ok(self.state().ledger(project)?.decision_records(query))
     }
 
+    async fn recent_agent_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: RecentQuery<'_>,
+    ) -> Result<RecentDecisions, SyncError> {
+        Ok(self.state().ledger(project)?.recent_agent_decisions(query))
+    }
+
     async fn set_rule(
         &self,
         project: &ProjectAccess,
@@ -1800,7 +1808,7 @@ impl Store for MemoryStore {
             .entries()
             .filter(|entry| entry.task.milestone == number)
             .collect();
-        let counts = counts_of(&tasks, staleness);
+        let counts = counts_of(&tasks, staleness, ledger.project.agents_decide);
         let total = tasks.len();
         let (tasks, more_tasks) =
             milestone::shown_tasks(tasks, limits.tasks, limits.closed_tasks, total);
@@ -4445,7 +4453,11 @@ impl Ledger {
 
     /// Returns the task counts by the state derived at `staleness`.
     fn counts(&self, staleness: Staleness) -> Counts {
-        counts_of(&self.entries().collect::<Vec<_>>(), staleness)
+        counts_of(
+            &self.entries().collect::<Vec<_>>(),
+            staleness,
+            self.project.agents_decide,
+        )
     }
 
     /// Returns milestone `number`, if the project has it.
@@ -4485,7 +4497,7 @@ impl Ledger {
                     .collect();
 
                 MilestoneEntry {
-                    counts: counts_of(&tasks, staleness),
+                    counts: counts_of(&tasks, staleness, self.project.agents_decide),
                     milestone: milestone.clone(),
                 }
             })
@@ -5178,11 +5190,12 @@ fn change_in<Key: Copy + Ord>(
     true
 }
 
-/// Returns the counts of `entries` by the state derived at `staleness`.
-fn counts_of(entries: &[TaskEntry], staleness: Staleness) -> Counts {
+/// Returns the counts of `entries` by the state derived at `staleness`, of a
+/// project where agents decide when `agents_decide` says so.
+fn counts_of(entries: &[TaskEntry], staleness: Staleness, agents_decide: bool) -> Counts {
     let mut counts = Counts::default();
     for entry in entries {
-        counts.count_entry(entry, staleness);
+        counts.count_entry(entry, staleness, agents_decide);
     }
 
     counts

@@ -12,7 +12,6 @@ use ag_sync_types::model::{
     Activity, DoneWork, EventKind, MilestoneStatus, RoadmapScope, StandingDecision, StatusForecast,
     StatusTiming, TaskKind, TaskLink, TaskState,
 };
-use ag_sync_types::owner_queue;
 use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
@@ -26,7 +25,7 @@ use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
-use crate::domain::decision_record::DecisionQuery;
+use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::event::Event;
@@ -195,18 +194,14 @@ impl Counts {
     }
 
     /// Counts `entry` in the state it reads as at `staleness`, as an open
-    /// bug when it is one, and in the owner queue when it is in it.
-    pub fn count_entry(&mut self, entry: &TaskEntry, staleness: Staleness) {
+    /// bug when it is one, and in the owner queue when it is in that of a
+    /// project where agents decide when `agents_decide` says so.
+    pub fn count_entry(&mut self, entry: &TaskEntry, staleness: Staleness, agents_decide: bool) {
         self.count(entry.state(staleness));
         if entry.task.kind == TaskKind::Bug && entry.task.status == TaskStatus::Open {
             self.open_bugs += 1;
         }
-        if entry.task.status == TaskStatus::Open
-            && owner_queue::queued(
-                entry.task.human_input.as_ref(),
-                entry.task.human_input_recorded.as_ref(),
-            )
-        {
+        if entry.task.waits_on_a_person(agents_decide) {
             self.owner_queue += 1;
         }
     }
@@ -1379,6 +1374,19 @@ pub trait Store: Send + Sync {
         project: &ProjectAccess,
         query: DecisionQuery,
     ) -> Result<Vec<DecisionRecord>, SyncError>;
+
+    /// Returns the project's live decisions of agents that `query` asks for,
+    /// the latest first, each with its task's title, in one read. Logins
+    /// compare without letter case.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn recent_agent_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: RecentQuery<'_>,
+    ) -> Result<RecentDecisions, SyncError>;
 
     /// Records the rule `draft` as `actor` at `at_ms`, under the project's
     /// lock, as [`crate::domain::decision_record::rule`] decides, ends the

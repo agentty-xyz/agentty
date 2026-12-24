@@ -6,7 +6,6 @@
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::human_input::{Forecast, Level, Topic, When};
 use ag_sync_types::model::{EventKind, HumanInputRecorded};
-use ag_sync_types::owner_queue::queued;
 
 use super::human_input_test::{forecast, record, task_with};
 use super::support_test::{TestResult, admin, at, cancellation, claim, key, new_task, seed};
@@ -96,15 +95,13 @@ async fn recorded(store: &dyn Store, last: u64) -> TestResult<Vec<Option<HumanIn
     Ok(answers)
 }
 
-/// Returns which of the tasks 1 to `last` wait on a person's answer.
+/// Returns which of the tasks 1 to `last` wait on a person's answer
+/// where agents decide nothing.
 async fn waiting(store: &dyn Store, last: u64) -> TestResult<Vec<u64>> {
     let mut numbers = Vec::new();
     for number in 1..=last {
         let task = store.task(&key()?, number, None).await?.entry.task;
-        if queued(
-            task.human_input.as_ref(),
-            task.human_input_recorded.as_ref(),
-        ) {
+        if task.waits_on_a_person(false) {
             numbers.push(number);
         }
     }

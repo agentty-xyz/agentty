@@ -78,7 +78,14 @@ async fn an_edit_says_that_a_decisions_answer_is_gone_and_the_question_waits() -
     // Assert
     let waits = format!("{WITHDRAWN} The question waits on a person's answer.");
     assert!(replies[0].ends_with(&waits), "{replies:?}");
-    assert!(replies[1].ends_with(&waits), "{replies:?}");
+    assert!(
+        replies[1].ends_with(&format!(
+            "{WITHDRAWN} The question is open: where project_context says agents decide, the \
+             agent that holds the task settles it with record_decision; elsewhere a person \
+             answers it."
+        )),
+        "an agent may decide it: {replies:?}"
+    );
     assert!(replies[2].ends_with(WITHDRAWN), "no question: {replies:?}");
 
     Ok(())

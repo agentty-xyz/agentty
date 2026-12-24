@@ -23,10 +23,10 @@ use super::tool::{
     EditLinksArguments, EditMilestoneArguments, EditMilestoneDependenciesArguments,
     EditRepositoriesArguments, FinishArguments, GetIdeaArguments, HumanInputArgument, KindArgument,
     LinkArgument, MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument,
-    RecordInputArguments, ReleaseArguments, ReportUsageArguments, ReportWorkerArguments,
-    RequestReviewArguments, ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments,
-    SetRepositoryArguments, SpikeArgument, SpikeEditArgument, SubmitIdeaArguments, TaskArguments,
-    UnblockArguments, UsageRequest,
+    RecordDecisionArguments, RecordInputArguments, ReleaseArguments, ReportUsageArguments,
+    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
+    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument,
+    SubmitIdeaArguments, TaskArguments, UnblockArguments, UsageRequest,
 };
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
@@ -60,29 +60,32 @@ pub(crate) const INSTRUCTIONS: &str =
      dependency orders landing, not claiming. Before filing, depend on or reconcile an open task \
      whose idea conflicts with yours. Tasks that do not depend on one another may run in \
      parallel: claim each and hand each claim_id to its own subagent or session, each in a \
-     checkout of its own.\n4. add_note each decision, finished step, and blocker. Link the pull \
-     request with edit_task_links once it is open.\n5. Once its change has merged, finish_task \
-     with a summary and the pull request as result_url. If you stop unfinished, release_task with \
-     a note on where the work stands; if it only waits for a review or a person's merge, keep the \
-     claim and mark it held with add_note's held_until. Before your session ends, settle every \
-     claim it took: finish it, release it with a note, block its task, or mark it held. Leave the \
-     claims of other sessions alone.\n6. For a human_input forecast above none of a task your \
-     user created, ask your user its question as item 1 says and record their answer, never one \
-     of your own. Ask only the questions of the tasks you file and of those under \"Waiting on \
-     you\" in the project you work in. Leave other accounts' questions, under \"Waiting on \
-     others\", alone unless your user says otherwise, even though they are here. Name each \
-     forecast's topic: a standing decision of it, listed in project_context, answers it, but \
-     data_deletion, spending, release, and public_api_break are asked of your user every time. \
-     Read a task's recorded answer in get_task or claim_task before you start, and follow it.\n7. \
-     The user can start the plan_goal prompt to plan a goal, and work_tasks to work the ready \
-     tasks with one subagent each.\n8. Research that tests a hypothesis is a spike, never a \
-     checkpoint: file and work it as create_task says, and finish it as finish_task says.\n9. \
-     Sync files a task of kind review when a lens of the project's health is due: claim it like \
-     any other. It lands nothing: read what changed since the lens's last review, and finish it \
-     by the end of its time box, as finish_task says. Keep a security finding in Sync, never in a \
-     public issue, pull request, or commit message; report a vulnerability as the repository's \
-     SECURITY.md says, which may send a published advisory of a dependency to the public \
-     tracker.\n\nThe tools' descriptions and answers hold every other rule: read them.";
+     checkout of its own.\n4. record_decision a choice you would otherwise ask about; add_note \
+     each other decision, finished step, and blocker. Link the pull request with edit_task_links \
+     once it is open.\n5. Once its change has merged, finish_task with a summary and the pull \
+     request as result_url. If you stop unfinished, release_task with a note on where the work \
+     stands; if it only waits for a review or a person's merge, keep the claim and mark it held \
+     with add_note's held_until. Before your session ends, settle every claim it took: finish it, \
+     release it with a note, block its task, or mark it held. Leave the claims of other sessions \
+     alone.\n6. Only a person answers a human_input question of kind access or manual_action, \
+     level required, or topic data_deletion, spending, release, or public_api_break, and any \
+     question where project_context says agents do not decide. Ask your user those as item 1 says \
+     and record their answer, never one of your own. Decide any other open question of a task you \
+     hold with record_decision; one you cannot undo is a person's. Ask only the questions of the \
+     tasks you file and of those under \"Waiting on you\" in the project you work in. Leave other \
+     accounts' questions, under \"Waiting on others\", alone unless your user says otherwise, \
+     even though they are here. Name each forecast's topic: a standing decision of it, listed in \
+     project_context, answers it. Read a task's recorded answer in get_task or claim_task, and \
+     follow it.\n7. The user can start the plan_goal prompt to plan a goal, and work_tasks to \
+     work the ready tasks with one subagent each.\n8. Research that tests a hypothesis is a \
+     spike, never a checkpoint: file and work it as create_task says, and finish it as \
+     finish_task says.\n9. Sync files a task of kind review when a lens of the project's health \
+     is due: claim it like any other. It lands nothing: read what changed since the lens's last \
+     review, and finish it by the end of its time box, as finish_task says. Keep a security \
+     finding in Sync, never in a public issue, pull request, or commit message; report a \
+     vulnerability as the repository's SECURITY.md says, which may send a published advisory of a \
+     dependency to the public tracker.\n\nThe tools' descriptions and answers hold every other \
+     rule: read them.";
 
 /// Who calls a tool, and in which project by default: what the HTTP
 /// endpoint inserts into the request's extensions.
@@ -201,6 +204,12 @@ impl SyncMcp {
             tool::ADD_NOTE => {
                 self.with(caller, name, arguments, |on, arguments| async move {
                     self.add_note(&on, arguments).await
+                })
+                .await
+            }
+            tool::RECORD_DECISION => {
+                self.with(caller, name, arguments, |on, arguments| async move {
+                    self.record_decision(&on, arguments).await
                 })
                 .await
             }
@@ -811,6 +820,22 @@ impl SyncMcp {
             .await;
 
         self.reply(noted.map(|noted| render::noted(arguments.number, &noted)))
+    }
+
+    async fn record_decision(&self, caller: &On, arguments: RecordDecisionArguments) -> Reply {
+        let number = arguments.number;
+        let claim_id = arguments.claim_id.clone();
+        let settles = arguments.settles_forecast;
+        let request = match arguments.request() {
+            Ok(request) => request,
+            Err(refusal) => return self.reply(Err(refusal.into())),
+        };
+        let recorded = self
+            .service
+            .record_decision(&caller.project, &caller.account, number, &claim_id, request)
+            .await;
+
+        self.reply(recorded.map(|decision| render::decided(number, &decision, settles)))
     }
 
     async fn finish_task(&self, caller: &On, arguments: FinishArguments) -> Reply {

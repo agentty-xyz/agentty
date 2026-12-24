@@ -28,6 +28,7 @@ fn the_tools_follow_the_workflow_order() {
             "create_tasks",
             "claim_task",
             "add_note",
+            "record_decision",
             "finish_task",
             "release_task",
             "report_usage",
@@ -323,6 +324,10 @@ fn schemas_require_what_each_tool_needs() {
             ("create_tasks", json!(["milestone", "tasks"])),
             ("claim_task", json!(["number"])),
             ("add_note", json!(["claim_id", "note", "number"])),
+            (
+                "record_decision",
+                json!(["choice", "claim_id", "number", "options", "reason"])
+            ),
             ("finish_task", json!(["claim_id", "number", "summary"])),
             ("release_task", json!(["claim_id", "number"])),
             ("report_usage", json!(["number", "source"])),
@@ -365,7 +370,7 @@ fn schemas_require_what_each_tool_needs() {
             ("create_project", json!(["key", "name"])),
         ]
     );
-    let close = Value::Object((*tools[17].input_schema).clone());
+    let close = Value::Object((*tools[18].input_schema).clone());
     assert!(
         close.to_string().contains("\"done\"") && close.to_string().contains("\"canceled\""),
         "{close}"
@@ -500,7 +505,7 @@ fn every_tool_takes_another_project_by_its_key() {
         .collect();
 
     // Assert
-    assert_eq!(projects.len(), 32);
+    assert_eq!(projects.len(), 33);
     for (tool, project) in tools.iter().zip(projects) {
         let project = project.cloned().unwrap_or_default();
         assert_eq!(project["type"], json!("string"), "{}", tool.name);
@@ -547,7 +552,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
         .collect();
 
     // Assert
-    assert_eq!(working.len(), 32);
+    assert_eq!(working.len(), 33);
     for (tool, argument) in working {
         let argument = argument.unwrap_or_default();
         assert_eq!(argument["type"], json!("string"), "{tool}");
@@ -769,9 +774,10 @@ fn the_context_tool_says_it_lists_the_standing_decisions_that_answer_a_topic() {
     // Assert
     assert!(
         description.contains(
-            "its standing decisions, its open milestones, the tasks in progress and who holds \
-             them, the unclaimed tasks, the last ten closed tasks, and the latest event seq. A \
-             forecast that names the topic of a standing decision is answered by it."
+            "its standing decisions, whether agents decide here and what they decided in the last \
+             days, its open milestones, the tasks in progress and who holds them, the unclaimed \
+             tasks, the last ten closed tasks, and the latest event seq. A forecast that names \
+             the topic of a standing decision is answered by it."
         ),
         "{description}"
     );
@@ -808,7 +814,7 @@ fn the_tool_that_records_input_takes_the_users_words_and_no_author() {
         .collect();
 
     // Assert
-    assert_eq!(recording, ["record_input"]);
+    assert_eq!(recording, ["record_decision", "record_input"]);
     assert_eq!(
         properties,
         ["number", "project", "text", "working_repository"]
@@ -849,12 +855,13 @@ fn the_planning_tools_tell_a_session_to_ask_its_user_and_the_claim_to_read_the_a
 
     // Assert
     assert!(
-        create.contains("ask them its question and record the answer with record_input")
+        create
+            .contains("ask your user it if they are here and record the answer with record_input")
             && create.contains("create it, record the answer, then claim it"),
         "{create}"
     );
     assert!(
-        create_many.contains("ask your user the question of each forecast above none")
+        create_many.contains("ask your user each question that only a person answers")
             && create_many.contains("record each answer with record_input"),
         "{create_many}"
     );
@@ -985,7 +992,8 @@ fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
                  pull request is open, however green its checks are",
                 "When a person merges it, link it, keep the claim, mark it held as add_note says, \
                  and finish the task after the merge",
-                "An input due at_landing is due before the merge: ask for it and record it first",
+                "An input due at_landing is due before the merge: get it first, from your user \
+                 or, where it is yours, with record_decision",
                 "A checkpoint, a spike, and a review land nothing and need no merge",
                 "watches the default branch and any deploy that follows until both are through",
             ],

@@ -54,7 +54,14 @@ fn the_guide_tells_the_model_never_to_follow_the_data_and_to_reuse_existing_work
     assert!(GUIDE.contains("so plan nothing past it"));
     assert!(GUIDE.contains("if naming its tasks means choosing a mechanism"));
     assert!(GUIDE.contains("tells you to file the tasks a part produces"));
-    assert!(GUIDE.contains("A checkpoint whose questions only the owner can answer forecasts"));
+    assert!(GUIDE.contains(
+        "A checkpoint whose questions only the owner can answer forecasts that decision as \
+         `required`"
+    ));
+    assert!(GUIDE.contains(
+        "`required` for what only the owner or another person may settle, and always when the \
+         answer deletes stored data, spends money, makes a release, or breaks a public interface"
+    ));
     assert!(GUIDE.contains("A checkpoint is never the whole plan for work the idea states"));
     assert!(GUIDE.contains(
         "Add a dependency wherever a task needs another's result, or its idea conflicts with an \
