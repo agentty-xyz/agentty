@@ -61,7 +61,8 @@ account, plan, and usage pattern.
     relaxed to start one.
   - Antigravity denies its commands, file writes, URL reads, page visits, downloads, and
     MCP tools.
-  - The in-process harness gives every read-only turn only its `read` tool.
+  - The in-process harness gives it only the `read` tool, the one tool of its own that
+    any read-only turn gets.
   - On every backend the turn's model requests still reach the provider, and the nodes
     of the graphs it directs run with their own permissions, network included.
 - Claude turns can always use `WebSearch` and `WebFetch` without a permission prompt,
@@ -69,6 +70,11 @@ account, plan, and usage pattern.
   as untrusted, keep web-backed prompts specific, and review the diff before merging.
 - Codex and Claude load the MCP servers configured for their CLI, including plugin
   servers and Claude.ai connectors. MCP tools follow the provider's own approval rules.
+- While a project uses a platform's Sync, Agentty adds an MCP server named
+  `agentty-sync` to the chat, task-agent, and graph-node turns of its sessions on every
+  backend. Turns that may edit get all its tools, read-only turns only its read-only
+  tools, and automatic orchestrator turns none. See
+  [Sync tools for your agent](@/docs/usage/platform.md#usage-platform-sync-tools).
 - Agentty instructs agents to keep project edits inside the worktree. When permissions
   allow writes, build, test, and recording commands may still use external caches,
   temporary files, and container storage.

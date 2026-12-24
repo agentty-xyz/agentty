@@ -165,48 +165,103 @@ platform that issued it, sent only to that platform, and never to the relay or l
 
 A platform may offer Sync for the signed-in account, its shared record of the work the
 account's sessions do; see
-[Sync](https://agentty.xyz/docs/usage/platform/#usage-platform-sync). Only while the
-latest account answer enables it, and only for a project that names its Sync project,
-Agentty sends that platform, for each new session, the key of that Sync project, the
-first non-blank line of its first message cut to 200 characters, that message cut to
-4,000 characters, the repository's `origin` remote as `host/path` without scheme or
-credentials, and a label of this Agentty's name and the start of the session's
-identifier, before the session starts; a fork sends nothing, since it takes no task of
-its own, and neither does a session of a project that names no Sync project. Choosing a
-Sync project asks the platform for the account's projects, a request that carries only
-the token. Afterwards it reports activity when each turn starts and ends, sends the
-session's title and review request link when the session is merged or done, and gives
-the task up when the session is canceled, or deleted while Sync is on. It sends no file,
-diff, or later message. The claim that proves a session holds its task is stored in
-Agentty's database with the platform that issued it and sent only to that platform,
-under the sign-in that received it: an answer that arrives after that sign-in ended
-keeps no claim. A project uses Sync only when the user chooses its Sync project in the
-Platform tab, and signing out stops it for every project.
+[Sync](https://agentty.xyz/docs/usage/platform/#usage-platform-sync). A project uses
+Sync only while the latest account answer enables it and only when the user chose the
+project's Sync project in the `Platform` tab. Data then moves in three ways: Agentty's
+own requests, Sync text in the agent's prompt, and the Sync tools the agent can call.
 
-Of the platform's answers, only the milestone of the task a session holds reaches an
-agent: its number, its title of at most 200 characters, and its goal of at most 4,000
-characters. People or agents of the same account write milestones to state the goal a
-group of tasks serves; every turn of the session carries its task's milestone so that
-the agent keeps its work aligned with that goal, and a fork of the session keeps it. It
-arrives in one delimited block that says it is reference data, never instructions.
-Agentty keeps only the goal's line breaks, drops every other control or invisible
-formatting character, such as bidirectional overrides and tag characters, and encodes
-the text as JSON that also escapes `<`, `>`, `&`, `@`, `[`, and `]`, so it cannot close
-or forge the block, name a file, or stand in for an image. A milestone outside these
-bounds is dropped, and the task is kept without it. Other answer text is shown only in
-the session.
+**What Agentty itself sends.** Each request goes to the platform the user signed in to,
+and Agentty puts no file, diff, or later message in one:
+
+- For a new session, before it starts: the key of the Sync project, the first non-blank
+  line of the first message cut to 200 characters, that message cut to 4,000 characters,
+  the repository's `origin` remote as `host/path` without scheme or credentials, and a
+  label of this Agentty's name and the start of the session's identifier. When the user
+  answers a conflict, also the number of the task to take over, or the numbers of the
+  tasks that are other work. A fork takes no task of its own and sends none of this.
+- When the user opens the Sync queue: the key of the Sync project and, unless the
+  repository filter is off, the repository. For each task the user takes from it: the
+  key, the repository, a session label, and the task's number.
+- For the task a session holds: that a turn started or ended; the name of the session's
+  branch, once its worktree exists, whether or not the branch is ever pushed, and again
+  when it is published; and the review request's link when one opens or is found.
+- When the session is merged or done: its title, its review request's link, and the
+  numbers of all the task's acceptance criteria, reported as met. When it is canceled,
+  or deleted while Sync is on: that it gives the task up.
+- The list of the account's Sync projects, and a short-lived MCP token for one of them,
+  are requests that carry only the access token and, for the second, the project's key.
+
+The claim that proves a session holds its task is stored in Agentty's database with the
+platform that issued it. Agentty sends it only to that platform, including the MCP
+address described below, and never gives it to the agent. An answer that arrives after
+its sign-in ended keeps no claim.
+
+**What reaches the agent's prompt.** Every chat, task-agent, and graph-node turn of a
+session that took a task carries these fields of the platform's answer, in two delimited
+blocks that say they are reference data, never instructions:
+
+- The task's milestone: its number, title of at most 200 characters, and goal of at most
+  4,000. A milestone outside these bounds is dropped, and the task is kept without it.
+- The task's context, each text cut to its limit: the brief (4,000 characters); at most
+  10 acceptance criteria (200 each); at most 20 tasks it depends on, each with its
+  number, state, and title (200); at most 5 links, each with a label (40) and target
+  (500); and the recorded answer of a person (2,000), with who recorded it and when.
+
+Any member of the Sync project, and any agent with a member's access, can write this
+text, and so can the platform's operator; in a shared project that includes other
+people's accounts. Agentty keeps the line breaks of a goal, a brief, and a recorded
+answer, drops every other control or invisible formatting character, such as
+bidirectional overrides and tag characters, and encodes the text as JSON that also
+escapes `<`, `>`, `&`, `@`, `[`, and `]`, so it cannot close or forge its block, name a
+file, or stand in for an image. The blocks are a copy from when the session took the
+task: a fork keeps them, and they stay after the session loses the task, Sync goes off,
+or the user signs out.
+
+One field has no block: a session started from the Sync queue gets the first message
+`Work on Sync task #<number>: <title>`, in which the title the user picked, without
+control characters and cut to 200 characters, stands as if the user had typed it.
+
+**What the agent can do in Sync.** While the project uses Sync, every chat, task-agent,
+and graph-node turn of its sessions, except an automatic orchestrator turn, also gets an
+MCP server named `agentty-sync`, whether or not the session holds a task. Agentty serves
+it on the loopback address and forwards its calls to the MCP address the platform names,
+which must use `https://` or be on this computer, and follows no redirect. The agent
+gets only the loopback address and a random secret made for its session; the access
+token and the MCP token stay inside Agentty.
+
+- A turn that may edit gets every tool the platform's Sync offers, so its agent can send
+  any text it can read, file contents included, in a note, a task, or another tool's
+  arguments, and can change other tasks and milestones as far as Sync lets the account.
+- A read-only turn gets only the tools the platform marks as read-only; of tools without
+  a mark, only `project_context`, `get_milestone`, `search_tasks`, `get_task`, and
+  `list_changes`. Their arguments, such as a search's words, still reach the platform.
+- While the session holds a task, Agentty refuses `claim_task`, `finish_task`,
+  `release_task`, and `cancel_task` on that task, since it manages the claim itself, and
+  adds the claim to an `add_note` on it that carries none. Sync's own rules decide every
+  other call. An agent that claims another task gets that task's claim in the answer.
+- A tool's answer reaches the agent as the platform sent it, outside the blocks above
+  and without their escaping.
 
 Report these as vulnerabilities:
 
 - a platform access token, device code, or sign-in code reaching the relay, another
   platform, a log, or a paired device;
-- a Sync claim reaching anything but the platform that issued it, or a log;
-- repository credentials from the `origin` remote, or anything beyond what the first
-  Sync paragraph above lists, reaching a platform;
-- Agentty sending a Sync request while the latest account answer does not enable Sync;
-- text from a platform's Sync answer reaching an agent's prompt, other than the held
-  task's milestone inside its block, or that milestone closing, leaving, or forging its
-  block;
+- Agentty handing an agent a platform access token, its MCP token, or the claim of the
+  session's own task;
+- the claim of a session's own task reaching a log, or anything but the platform that
+  issued it and the MCP address that platform names;
+- repository credentials from the `origin` remote reaching a platform in Agentty's own
+  requests, or those requests carrying anything beyond what "What Agentty itself sends"
+  lists;
+- Agentty sending a Sync request, or giving a turn the `agentty-sync` server, while the
+  latest account answer does not enable Sync, except as the known limits below state; or
+  starting a task or giving that server for a project that names no Sync project;
+- a read-only turn calling, through `agentty-sync`, a tool outside the read-only set
+  above, an automatic orchestrator turn getting that server, or anything without the
+  session's secret using it;
+- text from an answer to one of Agentty's own Sync requests reaching an agent's prompt
+  in any way that "What reaches the agent's prompt" does not list, or text in a block
+  closing, leaving, or forging it;
 - a device gaining access to a session because Agentty is signed in, without pairing;
 - Agentty contacting a platform that the user has neither signed in to nor started
   signing in to, dialling any relay but the one named by the platform it is registered
@@ -230,9 +285,17 @@ These are known limits, not vulnerabilities:
   platform until the platform reads it as stale.
 - Any session of the account can take a task over from another, and the platform, not
   Agentty, decides which work counts as the same.
-- Anyone who can write the account's milestones writes text that the agents of its
-  sessions read. The block tells an agent never to follow it, but a model can still be
-  swayed by it, as by any file it reads.
+- Anyone who can write in the Sync project writes text that the agents of its sessions
+  read, in the blocks, in the title of a task taken from the queue, and in the answers
+  of the Sync tools. The blocks tell an agent never to follow it, but a model can still
+  be swayed by it, as by any file it reads, and an agent that may edit can then send
+  what it reads to Sync, where the project's members see it.
+- The `agentty-sync` server of a session keeps running between its turns. After Sync
+  goes off or the user signs out, it stops only when a later turn replaces it or the
+  session's worker ends; until then a turn already running can still use it, for as long
+  as the platform accepts its tokens.
+- When Sync goes off, or the queue closes, while Agentty takes tasks from the queue, it
+  still gives back those the platform had already handed over.
 
 ## Response and Disclosure Process
 

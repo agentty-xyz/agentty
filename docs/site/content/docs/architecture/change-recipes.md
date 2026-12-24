@@ -111,16 +111,32 @@ and dispatch through the public API.
 1. Keep query changes in the owning crate's store module.
 1. Update user-facing docs affected by status or model behavior changes.
 
-## Change What a Platform's Sync Receives
+## Change What a Platform's Sync Exchanges
 
-1. Build every value a Sync request sends in `apps/agentty/src/domain/platform_sync.rs`
-   and check it again in `apps/agentty/src/infra/platform.rs` before sending.
-1. Keep answer text in session transient output only, never in a transcript or prompt.
-   The one exception is the held task's milestone, which reaches session turns only
-   through `TurnRequest::task_milestone`, fenced and escaped by
-   `crates/ag-agent/src/agent/prompt.rs`.
-1. Update the Sync section of `SECURITY.md` and
-   `docs/site/content/docs/usage/platform.md` with what is sent and when.
+1. Build the text a Sync request takes from a session in
+   `apps/agentty/src/domain/platform_sync.rs`, and check every value again in
+   `apps/agentty/src/infra/platform.rs` before sending. The branch and review request
+   links a held task gets are `SyncTaskLink` values.
+1. Keep answer text in session transient output, except for these fields, which any
+   member of the Sync project, or a member's agent, can write:
+   - The milestone's number, title, and goal reach session turns only through
+     `TurnRequest::task_milestone`.
+   - The task's brief, acceptance criteria, dependencies (number, state, title), links
+     (label, target), and recorded human input (text, author, time) reach them only
+     through `TurnRequest::task_context`.
+   - The title of a task taken from the queue is part of the session's first prompt,
+     which `apps/agentty/src/app/session_creation.rs` writes without a fence.
+1. Fence, bound, and escape both request fields as reference data in
+   `crates/ag-agent/src/agent/prompt.rs`; a new field goes through the same functions.
+1. Change what an agent may call in Sync in `apps/agentty/src/infra/sync_mcp_proxy.rs`.
+   It serves the `agentty-sync` MCP server: every tool to turns that may edit, only
+   read-only tools to read-only turns, and none to automatic orchestrator turns. It
+   refuses calls that claim, finish, release, or cancel the session's held task and adds
+   the claim to notes on it. Keep the access token, the MCP token, and that claim out of
+   the agent's reach.
+1. Update the Sync part of `SECURITY.md`, with its list of vulnerabilities, and
+   `docs/site/content/docs/usage/platform.md` with what is sent, what reaches the agent,
+   and when.
 
 ## Add a New UI Page or Component
 
