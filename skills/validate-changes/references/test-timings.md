@@ -54,11 +54,15 @@ cargo run --locked -q -p xtask -- slow-tests target/nextest/local/junit.xml
 ```
 
 After the coverage step, CI runs it as `check-slow-tests` on
-`target/nextest/ci/junit.xml`: a test over 5 s fails unless `.config/slow-tests.yaml`
-lists it with a reason. Allowlisted tests that are now fast or gone only warn; remove
-their entries. The threshold leaves headroom above the slowest unlisted coverage-run
-tests (about 3.7 s on loaded runners), so it does not flake. The PTY E2E suite is not
-checked.
+`target/nextest/ci/junit.xml`. A test over 5 s that `.config/slow-tests.yaml` does not
+list runs again, one test at a time and with the coverage build the job already has, and
+fails the check only when it is over 5 s twice: a runner that stalls for a few seconds
+delays whichever tests it was running, a slow test is slow alone too. The report of the
+second run is `target/nextest/ci-rerun/junit.xml`. A rerun that fails also fails the
+check.
+
+An allowlist entry needs a reason. Allowlisted tests that are now fast or gone only
+warn; remove their entries. The PTY E2E suite is not checked.
 
 ## Timing Collector
 

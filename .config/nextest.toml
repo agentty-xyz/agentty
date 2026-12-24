@@ -11,6 +11,11 @@ slow-timeout = { period = "60s", terminate-after = 3 }
 [profile.ci.junit]
 path = "junit.xml"
 
+# `check-slow-tests` runs the tests over its limit again with this profile, so
+# the report of the whole run stays in place.
+[profile.ci-rerun]
+inherits = "ci"
+
 # Keep CI's resource limits, timeouts, and reports while shortening failed
 # local iterations. Running tests still finish before the command exits.
 [profile.local]

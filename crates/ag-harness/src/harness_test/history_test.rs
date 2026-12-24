@@ -10,8 +10,6 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
-#[cfg(feature = "sqlite")]
-use tempfile::tempdir;
 
 use super::support::{model, object_schema, response_without_metadata};
 use crate::context::ContextBudget;
@@ -21,12 +19,10 @@ use crate::file_system::MockFileSystem;
 use crate::harness::Harness;
 use crate::model::{MockModel, ModelMessage, ModelRequest, ModelResponse};
 use crate::repository::Repository;
+#[cfg(feature = "sqlite")]
+use crate::sqlite_store::Database;
 use crate::store::MemoryStore;
 use crate::tool::{ToolCall, ToolSet};
-
-/// Turns each scenario runs; enough for history to outgrow its limit
-/// several times.
-const TURNS: usize = 30;
 
 /// Scripts `turns` turns that each read one of `files` files in turn and
 /// then answer, and records every request.
@@ -78,15 +74,15 @@ fn notes_file_system() -> MockFileSystem {
     file_system
 }
 
-/// Runs the scripted turns in one session, resuming it before every turn
+/// Runs `turns` scripted turns in one session, resuming it before every turn
 /// as a host process would.
-async fn run_turns(harness: Harness) {
+async fn run_turns(harness: Harness, turns: usize) {
     harness
         .session("session-a", object_schema())
         .create()
         .await
         .expect("session is created");
-    for turn in 0..TURNS {
+    for turn in 0..turns {
         let mut session = harness.resume("session-a").await.expect("session resumes");
         session
             .send(format!("read notes_{turn}.txt"))
@@ -122,14 +118,15 @@ fn assert_results_rewritten_at_most_once(requests: &[ModelRequest]) {
             }
         }
     }
-    assert_eq!(forms.len(), TURNS);
+    // Every turn sends two requests and reads once.
+    assert_eq!(forms.len(), requests.len() / 2);
     assert!(forms.values().all(|seen| seen.len() <= 2), "{forms:?}");
 }
 
 /// Asserts that each turn's first request replays the previous turn's
 /// result whole.
 fn assert_previous_turn_replayed_whole(requests: &[ModelRequest]) {
-    for turn in 1..TURNS {
+    for turn in 1..requests.len() / 2 {
         let previous_result = requests[2 * turn - 1]
             .messages()
             .last()
@@ -145,17 +142,21 @@ fn assert_previous_turn_replayed_whole(requests: &[ModelRequest]) {
 #[tokio::test]
 async fn turns_append_to_the_history_earlier_turns_sent_within_the_byte_budget() {
     // Arrange
+    // Enough turns for history to outgrow its limit twice.
+    const TURNS: usize = 24;
     let (model, requests) = scripted_turns(TURNS, TURNS);
-    let directory = tempdir().expect("temporary directory");
+    // What the store replays does not depend on a file, and a file's synced
+    // commits stall for seconds on a busy disk.
+    let database = Database::open_in_memory().await.expect("database");
     let harness = Harness::new(model, unbounded_context_budget())
         .repository(Repository::fixture("repo"))
         .tools(ToolSet::empty().with_read())
         .file_system(notes_file_system())
-        .database(directory.path().join("harness.db"))
+        .store(Arc::new(database))
         .max_history_bytes(NonZeroUsize::new(16 * 1024).expect("nonzero"));
 
     // Act
-    run_turns(harness).await;
+    run_turns(harness, TURNS).await;
 
     // Assert
     let requests = requests.lock().expect("requests lock");
@@ -175,6 +176,8 @@ async fn turns_append_to_the_history_earlier_turns_sent_within_the_byte_budget()
 #[tokio::test]
 async fn turns_append_to_the_history_earlier_turns_sent_within_the_context_budget() {
     // Arrange
+    // Enough turns for history to outgrow its limit several times.
+    const TURNS: usize = 30;
     // Later turns read the same three files again, so the current turn's
     // read supersedes a result in replayed history.
     let (model, requests) = scripted_turns(TURNS, 3);
@@ -188,7 +191,7 @@ async fn turns_append_to_the_history_earlier_turns_sent_within_the_context_budge
     .store(Arc::new(MemoryStore::new()));
 
     // Act
-    run_turns(harness).await;
+    run_turns(harness, TURNS).await;
 
     // Assert
     let requests = requests.lock().expect("requests lock");

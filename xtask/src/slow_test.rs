@@ -1,13 +1,19 @@
 //! Slow-test reports and a duration ratchet over nextest `JUnit` reports.
+//!
+//! One slow run does not prove a slow test: a runner that stalls for a few
+//! seconds delays whichever tests it was running. With a rerun command, the
+//! ratchet therefore fails a test only when it is over the limit twice.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use serde::Deserialize;
 
-use crate::timing::{self, FileReader, Reader, TestCase};
+use crate::cargo_environment;
+use crate::timing::{self, FileReader, Junit, Reader, TestCase};
 
 /// Exclusive upper bounds, in seconds, of the reported duration bands.
 const BANDS: [(f64, &str); 7] = [
@@ -34,6 +40,13 @@ pub(crate) struct Options {
     module_depth: usize,
     /// Nextest `JUnit` report, such as `target/nextest/ci/junit.xml`.
     report: PathBuf,
+    /// Nextest command that runs the unlisted tests over the limit again. A
+    /// filterset selecting exactly those tests is appended to it.
+    #[arg(last = true, requires_all = ["max_seconds", "rerun_report"])]
+    rerun: Vec<String>,
+    /// `JUnit` report the rerun command writes.
+    #[arg(long, requires = "rerun")]
+    rerun_report: Option<PathBuf>,
     /// Entries listed in each ranking.
     #[arg(long, default_value_t = 20)]
     top: usize,
@@ -41,7 +54,42 @@ pub(crate) struct Options {
 
 /// Prints the slow-test report and fails when an unlisted test is too slow.
 pub(crate) fn run(options: &Options) -> Result<(), String> {
-    report(options, &FileReader, &mut io::stdout().lock())
+    report(
+        options,
+        &FileReader,
+        &ProcessRunner,
+        &mut io::stdout().lock(),
+    )
+}
+
+/// Runs the rerun command so the ratchet can be tested without processes.
+#[cfg_attr(test, mockall::automock)]
+trait Runner {
+    /// Removes the report an earlier rerun left, so it never stands in for
+    /// this one, and runs `command` until it succeeds or fails.
+    fn rerun(&self, command: &[String], report: &Path) -> Result<(), String>;
+}
+
+struct ProcessRunner;
+
+impl Runner for ProcessRunner {
+    fn rerun(&self, command: &[String], report: &Path) -> Result<(), String> {
+        if let Err(error) = fs::remove_file(report)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(format!("{}: {error}", report.display()));
+        }
+        let (program, arguments) = command.split_first().ok_or("The rerun command is empty")?;
+        let status = cargo_environment::command(program)
+            .args(arguments)
+            .status()
+            .map_err(|error| format!("Could not execute {program}: {error}"))?;
+        if !status.success() {
+            return Err(format!("The rerun command failed with {status}"));
+        }
+
+        Ok(())
+    }
 }
 
 /// A known slow test and why it may exceed the threshold.
@@ -71,10 +119,13 @@ impl Total {
     }
 }
 
-fn report(options: &Options, reader: &impl Reader, writer: &mut impl Write) -> Result<(), String> {
-    let path = &options.report;
-    let junit = timing::parse_junit(&reader.read(path)?)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+fn report(
+    options: &Options,
+    reader: &impl Reader,
+    runner: &impl Runner,
+    writer: &mut impl Write,
+) -> Result<(), String> {
+    let junit = read_junit(&options.report, reader)?;
     let mut cases: Vec<&TestCase> = junit.cases.iter().collect();
     cases.sort_by(|left, right| {
         right
@@ -83,30 +134,53 @@ fn report(options: &Options, reader: &impl Reader, writer: &mut impl Write) -> R
             .then_with(|| (&left.binary, &left.name).cmp(&(&right.binary, &right.name)))
     });
     let mut lines = summary(&cases, junit.seconds, options);
-    let mut offenders = Vec::new();
-    if let Some(max_seconds) = options.max_seconds {
-        let allowlist = match &options.allowlist {
-            Some(path) => parse_allowlist(&reader.read(path)?)
-                .map_err(|error| format!("{}: {error}", path.display()))?,
-            None => Vec::new(),
-        };
-        offenders = check(&cases, &allowlist, max_seconds, &mut lines);
+    let Some(max_seconds) = options.max_seconds else {
+        return write_lines(&lines, writer);
+    };
+    let allowlist = match &options.allowlist {
+        Some(path) => parse_allowlist(&reader.read(path)?)
+            .map_err(|error| format!("{}: {error}", path.display()))?,
+        None => Vec::new(),
+    };
+    let offenders = check(&cases, &allowlist, max_seconds, &mut lines);
+    write_lines(&lines, writer)?;
+    let mut offending: Vec<String> = offenders.iter().map(|case| describe(case)).collect();
+    if let Some(path) = &options.rerun_report
+        && !offenders.is_empty()
+    {
+        let mut command = options.rerun.clone();
+        command.extend(["-E".into(), filterset(&offenders)]);
+        runner.rerun(&command, path).map_err(|error| {
+            format!(
+                "Could not time the tests over the threshold again: {error}\n{}",
+                offending.join("\n")
+            )
+        })?;
+        let rerun = read_junit(path, reader)?;
+        let mut outcomes = vec!["\nRun again alone:".into()];
+        offending = confirm(&offenders, &rerun.cases, max_seconds, &mut outcomes);
+        write_lines(&outcomes, writer)?;
     }
-    lines.push(String::new());
-    writer
-        .write_all(lines.join("\n").as_bytes())
-        .and_then(|()| writer.flush())
-        .map_err(|error| error.to_string())?;
-    if offenders.is_empty() {
+    if offending.is_empty() {
         return Ok(());
     }
 
     Err(format!(
         "{} tests exceed the slow-test threshold and are not allowlisted:\n{}\nSpeed them up, or \
          add each to the allowlist with a reason.",
-        offenders.len(),
-        offenders.join("\n")
+        offending.len(),
+        offending.join("\n")
     ))
+}
+
+fn read_junit(path: &Path, reader: &impl Reader) -> Result<Junit, String> {
+    timing::parse_junit(&reader.read(path)?).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn write_lines(lines: &[String], writer: &mut impl Write) -> Result<(), String> {
+    writeln!(writer, "{}", lines.join("\n"))
+        .and_then(|()| writer.flush())
+        .map_err(|error| error.to_string())
 }
 
 fn summary(cases: &[&TestCase], suite_seconds: f64, options: &Options) -> Vec<String> {
@@ -224,24 +298,25 @@ fn parse_allowlist(text: &str) -> Result<Vec<AllowedTest>, String> {
 
 /// Appends the threshold summary and stale-entry warnings, and returns each
 /// unlisted test over the threshold.
-fn check(
-    cases: &[&TestCase],
+fn check<'cases>(
+    cases: &[&'cases TestCase],
     allowlist: &[AllowedTest],
     max_seconds: f64,
     lines: &mut Vec<String>,
-) -> Vec<String> {
+) -> Vec<&'cases TestCase> {
     let allowed: BTreeSet<(&str, &str)> = allowlist
         .iter()
         .map(|entry| (entry.binary.as_str(), entry.test.as_str()))
         .collect();
-    let over: Vec<&&TestCase> = cases
+    let over: Vec<&TestCase> = cases
         .iter()
+        .copied()
         .filter(|case| case.seconds > max_seconds)
         .collect();
-    let offenders: Vec<String> = over
+    let offenders: Vec<&TestCase> = over
         .iter()
+        .copied()
         .filter(|case| !allowed.contains(&(case.binary.as_str(), case.name.as_str())))
-        .map(|case| describe(case))
         .collect();
     lines.push(format!(
         "\nThreshold {max_seconds} s: {} over, {} allowlisted, {} new",
@@ -268,6 +343,52 @@ fn check(
     }
 
     offenders
+}
+
+/// Returns the nextest filterset that selects exactly `cases`.
+fn filterset(cases: &[&TestCase]) -> String {
+    cases
+        .iter()
+        .map(|case| format!("(binary_id(={}) and test(={}))", case.binary, case.name))
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// Appends how long each offender took when it ran again, and returns those
+/// that were over the threshold again or did not run.
+fn confirm(
+    offenders: &[&TestCase],
+    rerun: &[TestCase],
+    max_seconds: f64,
+    lines: &mut Vec<String>,
+) -> Vec<String> {
+    let mut confirmed = Vec::new();
+    for case in offenders {
+        let again = rerun
+            .iter()
+            .find(|again| again.binary == case.binary && again.name == case.name);
+        let outcome = match again {
+            Some(again) if again.seconds <= max_seconds => {
+                lines.push(format!(
+                    "{}, after {:.3} s in the suite: slow runner, not counted",
+                    describe(again),
+                    case.seconds
+                ));
+
+                continue;
+            }
+            Some(again) => format!(
+                "{}, after {:.3} s in the suite: slow twice",
+                describe(again),
+                case.seconds
+            ),
+            None => format!("{}: missing from the second run", describe(case)),
+        };
+        lines.push(outcome.clone());
+        confirmed.push(outcome);
+    }
+
+    confirmed
 }
 
 #[cfg(test)]

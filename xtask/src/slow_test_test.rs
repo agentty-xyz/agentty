@@ -1,9 +1,9 @@
 //! Slow test report ranking, threshold, and allowlist unit tests.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::slow_test::{Options, module, parse_allowlist, report};
+use crate::slow_test::{MockRunner, Options, module, parse_allowlist, report};
 use crate::timing::MockReader;
 
 const JUNIT: &str = r#"<testsuites tests="7" failures="0" errors="0" time="12.5"><testsuite>
@@ -62,8 +62,34 @@ fn options(max_seconds: Option<f64>, allowlist: bool) -> Options {
         max_seconds,
         module_depth: 2,
         report: PathBuf::from("junit.xml"),
+        rerun: Vec::new(),
+        rerun_report: None,
         top: 4,
     }
+}
+
+/// Checks the 5 s threshold and runs the tests over it again.
+fn rerun_options() -> Options {
+    Options {
+        rerun: vec!["nextest".into(), "--locked".into()],
+        rerun_report: Some(PathBuf::from("again.xml")),
+        ..options(Some(5.0), false)
+    }
+}
+
+/// Renders a report of `(binary, test, seconds)` cases.
+fn junit(cases: &[(&str, &str, &str)]) -> String {
+    let cases = cases
+        .iter()
+        .map(|(binary, name, seconds)| {
+            format!(r#"<testcase name="{name}" classname="{binary}" time="{seconds}"/>"#)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        r#"<testsuites tests="4" failures="0" errors="0" time="9"><testsuite>{cases}</testsuite></testsuites>"#
+    )
 }
 
 fn reader(junit: &str, allowlist: Option<&str>) -> MockReader {
@@ -84,7 +110,7 @@ fn reader(junit: &str, allowlist: Option<&str>) -> MockReader {
 
 fn run(options: &Options, reader: &MockReader) -> (Result<(), String>, String) {
     let mut output = Vec::new();
-    let result = report(options, reader, &mut output);
+    let result = report(options, reader, &MockRunner::new(), &mut output);
 
     (result, String::from_utf8(output).expect("UTF-8 report"))
 }
@@ -125,6 +151,148 @@ fn check_fails_only_for_unlisted_tests_over_the_threshold() {
             .starts_with("2 tests exceed")
     );
     assert!(unlisted_output.ends_with("Threshold 5 s: 2 over, 0 allowlisted, 2 new\n"));
+}
+
+#[test]
+fn a_test_over_the_threshold_fails_only_when_it_is_slow_twice_or_missing() {
+    // Arrange
+    // One stalled runner delayed two tests of the suite; the third is slow.
+    let first = junit(&[
+        ("ag-git::client", "manages_worktrees", "7.153"),
+        ("ag-git::client", "synchronizes", "6.055"),
+        ("agentty", "app::tests::really_slow", "6.5"),
+        ("agentty", "app::tests::quick", "0.2"),
+    ]);
+    for (again, expected) in [
+        (
+            [Some("1.21"), Some("5"), Some("5.4")],
+            Err(
+                "1 tests exceed the slow-test threshold and are not allowlisted:\n    5.400 s  \
+                 agentty  app::tests::really_slow, after 6.500 s in the suite: slow twice\n",
+            ),
+        ),
+        (
+            [Some("1.21"), None, Some("0.4")],
+            Err(
+                "1 tests exceed the slow-test threshold and are not allowlisted:\n    6.055 s  \
+                 ag-git::client  synchronizes: missing from the second run\n",
+            ),
+        ),
+        ([Some("1.21"), Some("0.5"), Some("0.4")], Ok(())),
+    ] {
+        let second: Vec<_> = [
+            ("ag-git::client", "manages_worktrees"),
+            ("ag-git::client", "synchronizes"),
+            ("agentty", "app::tests::really_slow"),
+        ]
+        .into_iter()
+        .zip(again)
+        .filter_map(|((binary, name), seconds)| Some((binary, name, seconds?)))
+        .collect();
+        let second = junit(&second);
+        let mut reader = MockReader::new();
+        let texts = [
+            (PathBuf::from("junit.xml"), first.clone()),
+            (PathBuf::from("again.xml"), second),
+        ];
+        reader.expect_read().returning(move |path| {
+            Ok(texts
+                .iter()
+                .find(|(name, _)| name == path)
+                .expect("known report")
+                .1
+                .clone())
+        });
+        let mut runner = MockRunner::new();
+        runner
+            .expect_rerun()
+            .once()
+            .withf(|command, report| {
+                command
+                    == [
+                        "nextest",
+                        "--locked",
+                        "-E",
+                        "(binary_id(=ag-git::client) and test(=manages_worktrees)) or \
+                         (binary_id(=agentty) and test(=app::tests::really_slow)) or \
+                         (binary_id(=ag-git::client) and test(=synchronizes))",
+                    ]
+                    && report == Path::new("again.xml")
+            })
+            .returning(|_, _| Ok(()));
+        let mut output = Vec::new();
+
+        // Act
+        let result = report(&rerun_options(), &reader, &runner, &mut output);
+
+        // Assert
+        let output = String::from_utf8(output).expect("UTF-8 report");
+        assert!(
+            output.contains("Threshold 5 s: 3 over, 0 allowlisted, 3 new\n\nRun again alone:\n")
+        );
+        assert!(
+            output.contains(
+                "    1.210 s  ag-git::client  manages_worktrees, after 7.153 s in the suite: slow \
+                 runner, not counted\n"
+            ),
+            "{output}"
+        );
+        match expected {
+            Ok(()) => assert_eq!(result, Ok(())),
+            Err(expected) => {
+                let error = result.expect_err("confirmed slow test");
+                assert!(error.starts_with(expected), "{error}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rerun_that_fails_or_writes_no_valid_report_fails_the_check() {
+    for (rerun, expected) in [
+        (
+            Err("The rerun command failed with exit status: 100".to_string()),
+            "Could not time the tests over the threshold again: The rerun command failed with \
+             exit status: 100\n   12.000 s  agentty  app::review::tests::slow_batch\n",
+        ),
+        (Ok(()), "again.xml: unreadable fixture"),
+    ] {
+        // Arrange
+        let mut runner = MockRunner::new();
+        runner
+            .expect_rerun()
+            .once()
+            .returning(move |_, _| rerun.clone());
+
+        // Act
+        let result = report(
+            &rerun_options(),
+            &reader(JUNIT, None),
+            &runner,
+            &mut Vec::new(),
+        );
+
+        // Assert
+        let error = result.expect_err("unconfirmed timing");
+        assert!(error.starts_with(expected), "{error}");
+    }
+}
+
+#[test]
+fn nothing_runs_again_when_no_unlisted_test_is_over_the_threshold() {
+    // Arrange
+    let options = Options {
+        allowlist: Some(PathBuf::from("allowlist.yaml")),
+        ..rerun_options()
+    };
+    let allowlist = format!("{SLOW_BATCH}{FLOOD}");
+
+    // Act
+    let (result, output) = run(&options, &reader(JUNIT, Some(&allowlist)));
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    assert!(output.ends_with("Threshold 5 s: 2 over, 2 allowlisted, 0 new\n"));
 }
 
 #[test]
@@ -203,8 +371,18 @@ fn unreadable_invalid_or_unwritable_inputs_fail() {
     let mut full = &mut [][..];
 
     // Act
-    let unreadable = report(&options(None, false), &missing, &mut Vec::new());
-    let unwritable = report(&options(None, false), &reader(JUNIT, None), &mut full);
+    let unreadable = report(
+        &options(None, false),
+        &missing,
+        &MockRunner::new(),
+        &mut Vec::new(),
+    );
+    let unwritable = report(
+        &options(None, false),
+        &reader(JUNIT, None),
+        &MockRunner::new(),
+        &mut full,
+    );
 
     // Assert
     assert_eq!(unreadable, Err("junit.xml: missing".into()));

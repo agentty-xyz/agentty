@@ -633,8 +633,31 @@ repos:
         stages: [manual]
       - id: check-slow-tests
         name: slow-test ratchet
-        description: Report the slowest tests in the CI nextest JUnit report and fail on any test over 5 s that `.config/slow-tests.yaml` does not list.
-        entry: cargo run -q --locked -p xtask -- slow-tests target/nextest/ci/junit.xml --max-seconds 5 --allowlist .config/slow-tests.yaml
+        description: Report the slowest tests in the CI nextest JUnit report and fail on any test over 5 s that `.config/slow-tests.yaml` does not list and that is over 5 s again when it runs alone. The rerun uses the settings of `coverage`, so it reuses that hook's build.
+        entry: >-
+          bash -eu -o pipefail -c '
+          coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
+          case "$(uname -s)" in Darwin)
+          coverage_rustflags="$coverage_rustflags
+          -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_cnts,0x4000
+          -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_bits,0x4000
+          -C link-arg=-Wl,-sectalign,__DATA,__llvm_prf_data,0x4000";; esac;
+          drop_profiles() { local directory="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}";
+          if [[ -d "$directory" ]]; then find "$directory" -name "*.profraw" -delete; fi; };
+          trap drop_profiles EXIT;
+          cargo run -q --locked -p xtask -- slow-tests target/nextest/ci/junit.xml
+          --max-seconds 5 --allowlist .config/slow-tests.yaml
+          --rerun-report target/nextest/ci-rerun/junit.xml --
+          env CARGO_LLVM_COV_TARGET_DIR="${CARGO_LLVM_COV_TARGET_DIR:-target/llvm-cov-target}"
+          CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT=false
+          CARGO_UNSTABLE_FINE_GRAIN_LOCKING=false
+          CARGO_PROFILE_DEV_TRIM_PATHS=none
+          LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
+          RUSTFLAGS="$coverage_rustflags"
+          cargo llvm-cov nextest --no-report --workspace
+          --features ag-router/local-onnx
+          --lib --bins --examples --tests
+          --locked --profile ci-rerun --test-threads 1'
         language: system
         always_run: true
         pass_filenames: false
