@@ -13,7 +13,7 @@ use ag_sync_types::dependency::{Edge, Status};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::health::BoardHealth;
-use ag_sync_types::human_input::Forecast;
+use ag_sync_types::human_input::{Forecast, Topic};
 use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
     BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
@@ -547,6 +547,8 @@ pub struct EditedTask {
     /// have said or split off; empty unless the edit set criteria or a
     /// forecast.
     pub person_findings: Findings,
+    /// The topic of the standing decision whose answer the edit withdrew.
+    pub withdrawn: Option<Topic>,
 }
 
 /// A task an agent finished, and what finishing it left.
@@ -1718,6 +1720,7 @@ impl SyncService {
             detail,
             passed: edited.passed,
             person_findings,
+            withdrawn: edited.withdrawn,
         })
     }
 

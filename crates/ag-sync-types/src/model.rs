@@ -224,8 +224,9 @@ pub enum EventKind {
     /// body is the text, which for a decision's is
     /// `from the standing decision on merge: <text>`.
     HumanInputRecorded,
-    /// Revoking a standing decision withdrew its recorded input from the
-    /// task; the body is `from the standing decision on merge`.
+    /// Revoking a standing decision, or changing the forecast to a question
+    /// it does not cover, withdrew its recorded input from the task; the body
+    /// is `from the standing decision on merge`.
     HumanInputWithdrawn,
     /// The project began to list a repository; the body is it. The event
     /// names neither a task nor a milestone.

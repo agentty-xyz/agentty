@@ -152,8 +152,10 @@ A session asks its own user the question in the conversation, through its client
 question tool, while the user is present. When the client has no question tool, it asks
 in its reply. It then calls `record_input` with the user's words, 1 to
 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters of Markdown. It never answers for the
-user, and a new answer replaces the one before. Any answer lifts the gate of a
-`required` forecast, whatever the forecast became afterwards.
+user, and a new answer replaces the one before. A person's answer stays on the task and
+lifts the gate of a `required` forecast, whatever the forecast became afterwards. A
+[standing decision](#sync-human-input-decisions)'s answer holds only while the forecast
+names the decision's topic.
 
 A question holds only its own task, and only at its stage: a session claims the other
 ready tasks without waiting for the answer and lists each unanswered question in its
@@ -206,6 +208,10 @@ owner who set it, and the task's history says it came from the standing decision
 - A person's answer, or another decision's, is never replaced.
 - Changing a decision re-records the new text on the tasks it answered.
 - Revoking a decision withdraws its answers, so a person is asked again.
+- Changing a forecast to another topic, to none, or to the level `none` withdraws the
+  answer of the old topic's decision. The decision of the new topic, if the project
+  keeps one, then answers the changed question; otherwise it waits on a person. The
+  reply of `edit_task` says what was withdrawn, and shows the answer a decision gives.
 
 Only the project's owner sets or revokes a decision, with
 [`sync-server decision`](@/docs/sync/administration.md#sync-admin-decisions).

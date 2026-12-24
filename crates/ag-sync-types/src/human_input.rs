@@ -418,7 +418,7 @@ pub fn answer(value: &str) -> Result<String, String> {
 }
 
 /// Returns whether `recorded` answers the question `forecast` asks now. A
-/// task keeps its answer when its forecast changes, so a person's answer
+/// task keeps a person's answer when its forecast changes, so that answer
 /// counts only when it is no older than the forecast. A standing decision's
 /// carries the time the decision was set, and counts for every question of its
 /// topic and no other.
@@ -431,8 +431,10 @@ pub fn answers_forecast(recorded: &HumanInputRecorded, forecast: &HumanInput) ->
 
 /// Returns whether a `required` forecast due `when` that has no recorded
 /// input gates the task: `before_start` refuses a claim and `at_landing` a
-/// finish. An answer recorded at any
-/// time lifts the gate, whatever the forecast became after it.
+/// finish. A person's answer recorded at any time lifts the gate, whatever the
+/// forecast became after it. A standing decision's lifts it only while the
+/// forecast names the decision's topic: a store withdraws one that is
+/// [`crate::decision::outdated`].
 pub fn gates(
     forecast: Option<&HumanInput>,
     recorded: Option<&HumanInputRecorded>,

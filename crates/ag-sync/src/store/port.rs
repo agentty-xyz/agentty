@@ -749,6 +749,9 @@ pub struct Edited {
     /// recorded, judged by the box the edit left; see
     /// [`crate::domain::time_box::due`].
     pub passed: Option<Passed>,
+    /// The topic of the standing decision whose answer the edit withdrew,
+    /// since the forecast it set left that topic.
+    pub withdrawn: Option<Topic>,
 }
 
 /// Who ends a live claim without finishing.
@@ -1194,8 +1197,13 @@ pub trait Store: Send + Sync {
     /// `task_human_input_set` when it changes the forecast, and last
     /// `time_box_passed` when the time box the edit leaves has passed, by
     /// [`crate::domain::time_box::due`]. A forecast stores `at_ms` as the
-    /// time it was set, and the recorded input never changes with it. The
-    /// `task_human_input_set` ends the recorded decision that settled the
+    /// time it was set. A person's recorded input never changes with it, and
+    /// a standing decision's is withdrawn, appending `human_input_withdrawn`,
+    /// when it is [`ag_sync_types::decision::outdated`]. The project's
+    /// decision of the new topic then answers a task without a recorded
+    /// input.
+    ///
+    /// The `task_human_input_set` ends the recorded decision that settled the
     /// forecast unless
     /// [`ag_sync_types::decision_record::stays_settled`] still holds.
     ///

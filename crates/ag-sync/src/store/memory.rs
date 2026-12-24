@@ -890,6 +890,7 @@ impl Store for MemoryStore {
                 at_ms,
             )
             .map_err(Refusal::Invalid)?;
+        let mut withdrawn = None;
         if let Some(change) = change {
             if change.spike.is_some() {
                 task::check_spike_editor(&entry, actor)?;
@@ -928,7 +929,7 @@ impl Store for MemoryStore {
                     Subject::task(number),
                     EventKind::TaskHumanInputSet,
                     actor,
-                    session,
+                    session.clone(),
                     Some(set.body),
                     at_ms,
                 );
@@ -938,11 +939,13 @@ impl Store for MemoryStore {
                     task.human_input.as_ref(),
                     &set.forecast,
                 );
-                ledger.answer_from_decision(
-                    number,
-                    (Some(&set.forecast), task.human_input_recorded.as_ref()),
-                    at_ms,
-                );
+                let mut recorded = task.human_input_recorded.as_ref();
+                withdrawn = standing::outdated(recorded, &set.forecast);
+                if let Some(topic) = withdrawn {
+                    ledger.withdraw_answer(number, topic, (actor, session), at_ms);
+                    recorded = None;
+                }
+                ledger.answer_from_decision(number, (Some(&set.forecast), recorded), at_ms);
             }
         }
         let passed = ledger.note_time_box(number, actor, at_ms)?;
@@ -950,6 +953,7 @@ impl Store for MemoryStore {
         Ok(Edited {
             entry: ledger.entry(number)?,
             passed,
+            withdrawn,
         })
     }
 
@@ -3874,18 +3878,30 @@ impl Ledger {
             .map(|task| task.number)
             .collect();
         for number in withdrawn {
-            for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
-                stored.human_input_recorded = None;
-            }
-            self.append(
-                Subject::task(number),
-                EventKind::HumanInputWithdrawn,
-                actor,
-                None,
-                Some(standing::withdrawal_body(topic)),
-                at_ms,
-            );
+            self.withdraw_answer(number, topic, (actor, None), at_ms);
         }
+    }
+
+    /// Withdraws the answer of the decision of `topic` from task `number` as
+    /// `actor`, whose session is labeled `session`.
+    fn withdraw_answer(
+        &mut self,
+        number: u64,
+        topic: Topic,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) {
+        for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.human_input_recorded = None;
+        }
+        self.append(
+            Subject::task(number),
+            EventKind::HumanInputWithdrawn,
+            actor,
+            session,
+            Some(standing::withdrawal_body(topic)),
+            at_ms,
+        );
     }
 
     /// Keeps `schedule` as the project's schedule of its lens, replacing the

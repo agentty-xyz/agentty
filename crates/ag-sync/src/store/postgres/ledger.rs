@@ -1417,18 +1417,33 @@ impl Ledger {
         for entry in self.open_entries().await? {
             let task = &entry.task;
             if standing::owns(topic, task.human_input_recorded.as_ref()) {
-                self.clear_recorded_input(task.number).await?;
-                self.append(
-                    Subject::task(task.number),
-                    EventKind::HumanInputWithdrawn,
-                    actor,
-                    None,
-                    Some(standing::withdrawal_body(topic)),
-                    at_ms,
-                )
-                .await?;
+                self.withdraw_answer(task.number, topic, (actor, None), at_ms)
+                    .await?;
             }
         }
+
+        Ok(())
+    }
+
+    /// Withdraws the answer of the decision of `topic` from task `number` as
+    /// `actor`, whose session is labeled `session`.
+    pub(crate) async fn withdraw_answer(
+        &mut self,
+        number: u64,
+        topic: Topic,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) -> Result<(), SyncError> {
+        self.clear_recorded_input(number).await?;
+        self.append(
+            Subject::task(number),
+            EventKind::HumanInputWithdrawn,
+            actor,
+            session,
+            Some(standing::withdrawal_body(topic)),
+            at_ms,
+        )
+        .await?;
 
         Ok(())
     }

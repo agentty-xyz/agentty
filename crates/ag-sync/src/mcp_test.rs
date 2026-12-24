@@ -2153,6 +2153,8 @@ mod inventory;
 mod keyless;
 #[path = "mcp/milestone_usage_test.rs"]
 mod milestone_usage;
+#[path = "mcp/moved_question_test.rs"]
+mod moved_question;
 #[path = "mcp/other_claims_test.rs"]
 mod other_claims;
 #[path = "mcp/person_step_test.rs"]

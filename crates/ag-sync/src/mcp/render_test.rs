@@ -2218,11 +2218,11 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     let by_claim = claimed(&fresh);
     let by_edit = edited(
         &edited_task,
-        false,
+        (false, None),
         passed(60 * 60_000 + 5 * 60_000),
         &Findings::default(),
     );
-    let not_over = edited(&edited_task, false, None, &Findings::default());
+    let not_over = edited(&edited_task, (false, None), None, &Findings::default());
 
     // Assert
     assert_eq!(

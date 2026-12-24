@@ -1098,7 +1098,7 @@ impl SyncMcp {
         self.reply(edited.map(|edited| {
             render::edited(
                 &edited.detail.task,
-                forecast_given,
+                (forecast_given, edited.withdrawn),
                 edited.passed,
                 &edited.person_findings,
             )

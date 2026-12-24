@@ -150,6 +150,9 @@ pub(crate) enum Scene {
     MilestoneUsage,
     /// A question that only a person answers, and what the person asks.
     PersonOnly(PersonOnly),
+    /// A task whose question a standing decision answered, and whose question
+    /// changes to one the decision does not cover.
+    MovedQuestion,
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -958,6 +961,7 @@ impl World {
             Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::MilestoneUsage => self.seed_milestone_usage().await?,
             Scene::PersonOnly(question) => self.seed_person_only(question).await?,
+            Scene::MovedQuestion => self.seed_moved_question().await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Repair(repair) => self.seed_repair(repair).await?,
