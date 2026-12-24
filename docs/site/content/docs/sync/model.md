@@ -210,7 +210,9 @@ project and named `#12`.
   with an optional label. A task links at most one pull request, whose address Sync
   recognizes as GitHub, GitLab, or Bitbucket spells it. A host can have Sync finish the
   task when that pull request [merges](#sync-model-pull-requests).
-- A `human_input` forecast, described in [Human Input](@/docs/sync/human-input.md).
+- A `human_input` forecast, described in [Human Input](@/docs/sync/human-input.md),
+  which also says
+  [which questions only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only).
 
 A task is created behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard),
 and a task that follows up another names it with `follows_up`.

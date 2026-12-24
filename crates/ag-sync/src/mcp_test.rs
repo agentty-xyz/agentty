@@ -3520,9 +3520,11 @@ async fn a_forecast_is_set_changed_and_never_unset_but_a_required_one_is_never_c
          model"
     );
     assert_eq!(again, raised);
-    let refusal = "human_input of #1 has level required, so it cannot be changed or cleared with \
-                   edit_task: the user answers it with record_input or on the task's page. Fix it \
-                   and call the tool again.";
+    let refusal = "human_input of #1 has level required, so edit_task can correct only its what \
+                   until a person's answer, given since the forecast last changed, is recorded: \
+                   ask your user and record their answer with record_input, in their words and \
+                   never one of your own, or they answer it on the task's page. Fix it and call \
+                   the tool again.";
     assert_eq!(changed, (true, refusal.to_owned()));
     assert_eq!(cleared, (true, refusal.to_owned()));
     assert!(

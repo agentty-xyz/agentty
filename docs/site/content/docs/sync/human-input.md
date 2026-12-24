@@ -43,8 +43,8 @@ A `required` forecast gates the task until an answer is recorded:
   [after the merge](@/docs/sync/model.md#sync-model-landing).
 
 A forecast of any other level never refuses anything: it tells the next session what to
-expect. `edit_task` corrects a forecast on an open task, but a session cannot change or
-clear a `required` forecast, so raising a forecast to `required` is one-way for it.
+expect. `edit_task` corrects a forecast on an open task, within the limits that protect
+a [question only a person answers](#sync-human-input-person-only).
 
 <a id="sync-human-input-warning"></a>
 
@@ -73,6 +73,34 @@ warn.
 
 `edit_task` warns only when it sets criteria or a forecast. `plan_goal` forecasts such a
 task above `none`.
+
+## Questions Only a Person Answers
+
+<a id="sync-human-input-person-only"></a>
+
+A forecast above `none` needs a person when any of these holds:
+
+- Its `kind` is `access` or `manual_action`.
+- Its `topic` is `data_deletion`, `spending`, `release`, or `public_api_break`.
+- Its `level` is `required`.
+
+The kind `approval` alone does not: a `likely` or `certain` `approval` with another
+topic, or with none, is outside this set.
+
+A session cannot edit that protection away. Until a person answers such a forecast,
+`edit_task` refuses a change of its level, kind, or topic that would leave the set. It
+also refuses a new topic that a [standing decision](#sync-human-input-decisions) may
+answer, since the decision would then answer for the person. Of a `required` forecast it
+changes only `what`, so a session cannot take back a raise to `required`. Correcting the
+wording of `what` and raising the level always pass.
+
+A person's answer, recorded with [`record_input`](#sync-human-input-record), is the way
+out: after it, the forecast can change freely. It must answer the current question, so
+an answer older than the latest change of the forecast does not count. Neither does a
+standing decision's, which no person gave for this task.
+
+Sync reads only the fields. It cannot tell when a question is filed with the wrong kind
+or without its topic, so whoever files a task names both correctly.
 
 ## A Person's Step After Landing
 
@@ -156,13 +184,14 @@ A forecast names its topic with `topic`:
 | `merge`            | A reviewed, green pull request lands               | Can be set        |
 | `takeover`         | Another account's stale claim is taken over        | Can be set        |
 | `dependency_bump`  | A pin moves or a dependency updates                | Can be set        |
-| `data_deletion`    | Stored data is deleted                             | Never             |
+| `data_deletion`    | Stored data that cannot be rebuilt is deleted      | Never             |
 | `spending`         | Money is spent                                     | Never             |
 | `release`          | A release, or a deploy outside the normal pipeline | Never             |
 | `public_api_break` | A public interface changes incompatibly            | Never             |
 
 A person always answers the last four, so no decision may be set for them, and
-`project_context` says so.
+`project_context` says so. Deleting a cache, build output, or test data is not
+`data_deletion`.
 
 A decision holds Markdown text of up to 2,000<!--=STANDING_DECISION_TEXT_MAX_CHARS-->
 characters. It answers every open task whose forecast is above `none`, names the

@@ -68,6 +68,8 @@ pub(crate) mod notice_test;
 pub(crate) mod other_claims_test;
 #[path = "contract_test/ownership_test.rs"]
 pub(crate) mod ownership_test;
+#[path = "contract_test/person_only_test.rs"]
+pub(crate) mod person_only_test;
 #[path = "contract_test/person_wait_test.rs"]
 pub(crate) mod person_wait_test;
 #[path = "contract_test/project_test.rs"]
@@ -205,6 +207,9 @@ macro_rules! scenarios {
             block_test::one_member_blocks_five_open_tasks_on_another_and_any_number_on_itself,
             block_test::a_wait_on_an_account_that_is_no_member_is_refused_and_changes_nothing,
             block_test::members_are_known_by_the_logins_of_the_roster_their_tokens_and_their_tasks,
+            person_only_test::an_agent_never_edits_an_unanswered_question_away_from_the_person_it_needs,
+            person_only_test::a_standing_decision_never_answers_a_persons_question_through_an_agents_edit,
+            person_only_test::an_agent_rewords_and_raises_a_persons_question_and_edits_it_once_answered,
             person_wait_test::the_waits_of_an_account_are_those_on_it_and_those_it_set_for_others,
             person_wait_test::a_block_put_off_ages_only_from_its_check_date_in_the_board_health,
             undelivered_test::a_failed_notice_of_each_kind_counts_and_the_next_sent_one_of_any_kind_clears_them,

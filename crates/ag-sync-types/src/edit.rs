@@ -6,9 +6,9 @@
 //! while the task is open. What leaves the task as it was changes nothing.
 
 use crate::acceptance::Criteria;
-use crate::human_input::{Forecast, Level, Set};
+use crate::human_input::{Forecast, Level, Set, answers_forecast, needs_person};
 use crate::limit::{BRIEF_MAX_CHARS, TITLE_MAX_CHARS};
-use crate::model::{HumanInput, Spike};
+use crate::model::{HumanInput, HumanInputRecorded, Spike};
 use crate::spike::{self, Edit};
 use crate::text;
 
@@ -23,10 +23,10 @@ pub struct Request {
     pub brief: Option<String>,
     /// The new human-input forecast, checked and cleaned.
     pub human_input: Option<Forecast>,
-    /// Whether the request is an agent's, which never changes a `required`
-    /// forecast: only the user answers it, with `record_input` or on the task's
-    /// page.
-    pub keeps_required: bool,
+    /// Whether the request is an agent's, which never takes a question that
+    /// [`needs_person`] names away from the person before they answered it,
+    /// with `record_input` or on the task's page.
+    pub keeps_person_only: bool,
     /// The change of the spike's fields, checked when the request is decided.
     pub spike: Option<Edit>,
     /// The new title, cleaned.
@@ -42,6 +42,8 @@ pub struct Current<'task> {
     pub brief: &'task str,
     /// The task's human-input forecast, if it has one.
     pub human_input: Option<&'task HumanInput>,
+    /// The answer recorded for the task, if it has one.
+    pub human_input_recorded: Option<&'task HumanInputRecorded>,
     /// The task's spike, if it is one.
     pub spike: Option<&'task Spike>,
     /// The task's title.
@@ -126,18 +128,19 @@ impl Request {
             acceptance_criteria,
             brief,
             human_input,
-            keeps_required: false,
+            keeps_person_only: false,
             spike,
             title,
         })
     }
 
     /// Returns the request as an agent makes it, which [`Request::decide`]
-    /// refuses to let change a `required` forecast.
+    /// refuses to let move an unanswered forecast out of those that only a
+    /// person answers.
     #[must_use]
-    pub fn keeping_required(self) -> Self {
+    pub fn keeping_person_only(self) -> Self {
         Self {
-            keeps_required: true,
+            keeps_person_only: true,
             ..self
         }
     }
@@ -152,9 +155,10 @@ impl Request {
     /// task that is no spike and for a field [`Edit::apply`] refuses, and
     /// `brief`, `acceptance_criteria`, `human_input`, or `spike`, for a change
     /// of any of them of a closed task, and, for a request that
-    /// [`Request::keeping_required`] marks, for a change of a `required`
-    /// forecast, which says that a user answers it with `record_input` or on
-    /// the task's page.
+    /// [`Request::keeping_person_only`] marks, for a change that takes a
+    /// question away from the person who has not answered it, which says that
+    /// their answer, recorded with `record_input` or on the task's page, is
+    /// the way out.
     pub fn decide(
         &self,
         number: u64,
@@ -191,16 +195,8 @@ impl Request {
                 ));
             }
         }
-        if self.keeps_required
-            && forecast.is_some()
-            && current
-                .human_input
-                .is_some_and(|input| input.level == Level::Required)
-        {
-            return Err(format!(
-                "human_input of #{number} has level required, so it cannot be changed or cleared \
-                 with edit_task: the user answers it with record_input or on the task's page"
-            ));
+        if let Some(set) = forecast.as_ref().filter(|_| self.keeps_person_only) {
+            check_person_only(number, current, &set.forecast)?;
         }
         let spike_parts = current
             .spike
@@ -260,6 +256,65 @@ impl Request {
     }
 }
 
+/// Checks that an agent may replace the forecast `current` holds for task
+/// `number` with `new`. A forecast that needs no person, or that a person
+/// answered since it was set, takes any change; a standing decision's answer
+/// is no person's. A `required` one takes only another `what`. Any other that
+/// needs a person takes every change that still needs one, except to a topic
+/// that a standing decision may answer, which would then answer for the
+/// person.
+///
+/// # Errors
+///
+/// Returns the refusal's text, which names `human_input` and `record_input`.
+fn check_person_only(number: u64, current: Current<'_>, new: &HumanInput) -> Result<(), String> {
+    let Some(asked) = current
+        .human_input
+        .filter(|asked| needs_person(asked.level, asked.kind, asked.topic))
+    else {
+        return Ok(());
+    };
+    let answered = current
+        .human_input_recorded
+        .is_some_and(|recorded| recorded.topic.is_none() && answers_forecast(recorded, asked));
+    if answered {
+        return Ok(());
+    }
+    let answerable = new
+        .topic
+        .filter(|topic| !topic.always_asks() && asked.topic != Some(*topic));
+    let limit = if asked.level == Level::Required {
+        if (new.level, new.kind, new.topic, new.when)
+            == (asked.level, asked.kind, asked.topic, asked.when)
+        {
+            return Ok(());
+        }
+
+        "has level required, so edit_task can correct only its what".to_owned()
+    } else if !needs_person(new.level, new.kind, new.topic) {
+        "asks what only a person answers, so edit_task cannot change its level, kind, or topic to \
+         one that needs no person"
+            .to_owned()
+    } else if let Some(topic) = answerable {
+        format!(
+            "asks what only a person answers, so edit_task cannot change its topic to {}, which a \
+             standing decision may answer,",
+            topic.as_str()
+        )
+    } else {
+        return Ok(());
+    };
+
+    Err(format!(
+        "human_input of #{number} {limit} until a person's answer, given since the forecast last \
+         changed, is recorded: ask your user and record their answer with record_input, in their \
+         words and never one of your own, or they answer it on the task's page"
+    ))
+}
+
+#[cfg(test)]
+#[path = "edit_person_only_test.rs"]
+mod person_only_tests;
 #[cfg(test)]
 #[path = "edit_test.rs"]
 mod tests;

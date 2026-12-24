@@ -32,7 +32,7 @@ fn a_request_is_cleaned_and_kept_in_its_limits() {
             acceptance_criteria: None,
             brief: Some("Goal".to_owned()),
             human_input: None,
-            keeps_required: false,
+            keeps_person_only: false,
             spike: None,
             title: Some("Draw the roadmap".to_owned()),
         })
@@ -73,7 +73,7 @@ fn a_list_of_criteria_is_cleaned_and_refused_by_the_shared_rules() {
             acceptance_criteria: Some(vec!["Tests pass".to_owned(), "Docs match".to_owned()]),
             brief: None,
             human_input: None,
-            keeps_required: false,
+            keeps_person_only: false,
             spike: None,
             title: None,
         })
@@ -105,6 +105,7 @@ fn decided(
             acceptance_criteria: &current,
             brief: "Goal",
             human_input: None,
+            human_input_recorded: None,
             spike: None,
             title: "Old",
         },
@@ -264,6 +265,7 @@ fn decided_forecast(
             acceptance_criteria: &list,
             brief: "Goal",
             human_input: current,
+            human_input_recorded: None,
             spike: None,
             title: "Old",
         },
@@ -326,6 +328,7 @@ fn a_forecast_beside_a_text_change_keeps_both_and_naming_the_forecast_changes_no
                 acceptance_criteria: &list,
                 brief: "Goal",
                 human_input: Some(&current),
+                human_input_recorded: None,
                 spike: None,
                 title: "Old",
             },
@@ -371,87 +374,13 @@ fn a_forecast_of_a_closed_task_is_refused_naming_it() {
     assert_eq!(unchanged, Ok(None));
 }
 
-/// Decides, for an agent, setting `new` on a task whose forecast is
-/// `current`, at 5.
-fn decided_for_agent(
-    new: Forecast,
-    current: &HumanInput,
-    open: bool,
-) -> Result<Option<Change>, String> {
-    let list = vec!["One".to_owned()];
-
-    Request::new(None, None, None, Some(new), None)?
-        .keeping_required()
-        .decide(
-            9,
-            Current {
-                acceptance_criteria: &list,
-                brief: "Goal",
-                human_input: Some(current),
-                spike: None,
-                title: "Old",
-            },
-            open,
-            5,
-        )
-}
-
 #[test]
-fn an_agent_never_changes_or_clears_a_required_forecast() {
-    // Arrange
-    let required = stored(Level::Required, 1);
-
-    // Act
-    let changed = decided_for_agent(forecast(Level::Certain), &required, true);
-    let cleared = decided_for_agent(Forecast::none(), &required, true);
-    let same = decided_for_agent(forecast(Level::Required), &required, true);
-    let closed = decided_for_agent(forecast(Level::Certain), &required, false);
-    let raised = decided_for_agent(forecast(Level::Required), &stored(Level::Likely, 1), true);
-    let lowered = decided_for_agent(forecast(Level::Likely), &stored(Level::Certain, 1), true);
-
-    // Assert
-    let refusal = Err(
-        "human_input of #9 has level required, so it cannot be changed or cleared with edit_task: \
-         the user answers it with record_input or on the task's page"
-            .to_owned(),
-    );
-    assert_eq!(changed, refusal);
-    assert_eq!(cleared, refusal);
-    assert_eq!(same, Ok(None), "naming the forecast it has changes nothing");
-    assert!(
-        closed
-            .as_ref()
-            .err()
-            .is_some_and(|text| text.contains("can change only while a task is open")),
-        "a closed task's refusal comes first"
-    );
-    assert!(
-        matches!(raised, Ok(Some(_))),
-        "any level may be raised to required"
-    );
-    assert!(matches!(lowered, Ok(Some(_))), "other levels change freely");
-}
-
-#[test]
-fn a_request_that_does_not_keep_a_required_forecast_changes_it() {
+fn a_request_that_keeps_no_persons_question_clears_a_required_forecast() {
     // Act
     let cleared = decided_forecast(Forecast::none(), Some(&stored(Level::Required, 1)), true);
 
     // Assert
     assert!(matches!(cleared, Ok(Some(_))));
-}
-
-#[test]
-fn an_agent_naming_the_required_forecast_of_a_closed_task_changes_nothing() {
-    // Act
-    let same = decided_for_agent(
-        forecast(Level::Required),
-        &stored(Level::Required, 1),
-        false,
-    );
-
-    // Assert
-    assert_eq!(same, Ok(None));
 }
 
 /// A spike of eight hours, which the spike tests below edit.
@@ -478,6 +407,7 @@ fn decided_spike(
             acceptance_criteria: &list,
             brief: "Goal",
             human_input: None,
+            human_input_recorded: None,
             spike: current,
             title: "Old",
         },
@@ -542,6 +472,7 @@ fn a_spike_edit_beside_a_rename_names_both() {
                     acceptance_criteria: &list,
                     brief: "Goal",
                     human_input: None,
+                    human_input_recorded: None,
                     spike: Some(&spike()),
                     title: "Old",
                 },

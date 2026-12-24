@@ -86,7 +86,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
     let edit = EditRequest {
         spike: None,
         human_input: None,
-        keeps_required: false,
+        keeps_person_only: false,
         acceptance_criteria: None,
         brief: None,
         title: Some("Renamed".to_owned()),
