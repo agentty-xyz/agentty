@@ -34,5 +34,9 @@ tokio-util.workspace = true
 [features]
 test-utils = ["dep:mockall"]
 
+[[test]]
+name = "contract"
+required-features = ["test-utils"]
+
 [lints]
 workspace = true

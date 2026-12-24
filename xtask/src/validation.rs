@@ -140,9 +140,7 @@ impl Runner<'_> {
             } else {
                 reason = "shared or unowned paths require the whole workspace";
                 metadata
-                    .packages
-                    .iter()
-                    .filter(|package| metadata.workspace_members.contains(&package.id))
+                    .members()
                     .map(|package| package.name.clone())
                     .collect()
             };
@@ -223,13 +221,18 @@ impl Metadata {
         .map_err(|error| error.to_string())
     }
 
+    /// Lists the packages of the workspace.
+    pub(crate) fn members(&self) -> impl Iterator<Item = &Package> {
+        self.packages
+            .iter()
+            .filter(|package| self.workspace_members.contains(&package.id))
+    }
+
     /// Includes the changed packages and their transitive dependents. Cargo
     /// still compiles dependencies, but their unchanged tests are not rerun.
     pub(crate) fn affected(&self, seeds: &[String]) -> Result<Vec<String>, String> {
         let graph = self
-            .packages
-            .iter()
-            .filter(|package| self.workspace_members.contains(&package.id))
+            .members()
             .map(|package| {
                 let dependencies = package
                     .dependencies
@@ -266,9 +269,7 @@ impl Metadata {
     /// lockfile, and so can affect the whole workspace.
     pub(crate) fn owners(&self, files: &[PathBuf], root: &Path) -> Option<Vec<String>> {
         let directories = self
-            .packages
-            .iter()
-            .filter(|package| self.workspace_members.contains(&package.id))
+            .members()
             .filter_map(|package| Some((package.manifest_path.parent()?, &package.name)))
             .collect::<Vec<_>>();
         let mut owners = BTreeSet::new();
@@ -285,12 +286,36 @@ impl Metadata {
     }
 }
 
+/// One package of the workspace graph.
 #[derive(Deserialize)]
-struct Package {
+pub(crate) struct Package {
+    /// Features the package declares, with what each enables.
+    #[serde(default)]
+    pub(crate) features: BTreeMap<String, Vec<String>>,
+    pub(crate) name: String,
     dependencies: Vec<Dependency>,
     id: String,
     manifest_path: PathBuf,
+    #[serde(default)]
+    targets: Vec<Target>,
+}
+
+impl Package {
+    /// Names the test targets that `cargo test` leaves out unless a command
+    /// names them, because their manifest entries set `test = false`.
+    pub(crate) fn explicit_tests(&self) -> impl Iterator<Item = &str> {
+        self.targets
+            .iter()
+            .filter(|target| !target.test && target.kind.iter().any(|kind| kind == "test"))
+            .map(|target| target.name.as_str())
+    }
+}
+
+#[derive(Deserialize)]
+struct Target {
+    kind: Vec<String>,
     name: String,
+    test: bool,
 }
 
 #[derive(Deserialize)]
@@ -733,7 +758,7 @@ impl Host for ProcessHost {
             .env("AGENTTY_TEST_FILTER", filter);
         if matches!(
             hook.id.as_str(),
-            "cargo-check" | "clippy" | "clippy-agentty-e2e"
+            "cargo-check" | "cargo-check-own-features" | "clippy" | "clippy-agentty-e2e"
         ) {
             command.env(crate::affected_clippy::PACKAGES_ENV, packages.join(" "));
         } else {

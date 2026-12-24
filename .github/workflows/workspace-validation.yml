@@ -72,6 +72,15 @@ jobs:
           DOCTEST_SCOPE: ${{ inputs['workspace-tests'] && '--all-files' || '--last-commit' }}
         run: prek run test-doc --hook-stage manual "$DOCTEST_SCOPE"
 
+      # Every other check before a merge builds with the whole workspace's
+      # features, which hides a feature that a package needs and only another
+      # member enables. The merge queue checks each candidate against its first
+      # parent. The hook's `files` pattern skips a change to no Rust package.
+      # This is a step of the required job, so that a failure stops the merge.
+      - name: Tests with each package's own features
+        if: ${{ github.event_name == 'merge_group' }}
+        run: prek run cargo-check-own-features --hook-stage manual --last-commit
+
       # The published library APIs must match their reviewed snapshots.
       - name: Public API snapshots
         run: prek run public-api --hook-stage manual --all-files

@@ -37,6 +37,21 @@ graph (including development dependencies) says Agentty is affected, or when sha
 files or an unspecified scope apply. The manual `clippy-agentty-e2e` hook runs just
 those targets for diagnosis; default validation already includes them through `clippy`.
 
+## Own Features
+
+Workspace builds enable the features of every member, so a package that needs a feature
+only another member selects still compiles there. The manual `cargo-check-own-features`
+hook type-checks the tests of each affected package in a build of its own, once with
+default and once with all of its features, without running them. The merge queue runs it
+for the packages a change can affect. When it fails, add the missing feature to the
+manifest of the package it names, or `required-features` to a test target that needs one
+of the package's own features, then check that package and its dependents:
+
+```sh
+AGENTTY_CLIPPY_PACKAGES='ag-sync' \
+  prek run cargo-check-own-features --all-files --hook-stage manual
+```
+
 ## Locks, Target Directories, and Reuse
 
 Concurrent coordinator runs wait on an OS lock in Cargo's effective target directory;

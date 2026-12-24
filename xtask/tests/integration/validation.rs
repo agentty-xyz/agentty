@@ -28,8 +28,8 @@ impl Fixture {
             path.join(".pre-commit-config.yaml"),
             "default_stages: [pre-commit]\nrepos:\n- hooks:\n  - id: clippy\n  - id: \
              clippy-agentty-e2e\n    stages: [manual]\n  - id: cargo-check\n    stages: \
-             [manual]\n  - id: test-focused\n    stages: [manual]\n  - id: coverage\n    stages: \
-             [manual]\n",
+             [manual]\n  - id: cargo-check-own-features\n    stages: [manual]\n  - id: \
+             test-focused\n    stages: [manual]\n  - id: coverage\n    stages: [manual]\n",
         )?;
         for (name, script) in [
             (
@@ -706,6 +706,11 @@ fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_comm
             "cargo-check",
             "other",
             Some("check -q --locked --all-targets --all-features -p other\n"),
+        ),
+        (
+            "cargo-check-own-features",
+            "other",
+            Some("check -q --locked -p other --tests\n"),
         ),
     ];
     for (hook_id, packages, expected) in cases {

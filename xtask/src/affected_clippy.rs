@@ -29,25 +29,7 @@ pub(crate) struct Options {
 /// workspace. Coordinated validation supplies an authoritative package
 /// selection through [`PACKAGES_ENV`].
 pub(crate) fn run(options: &Options) -> Result<(), String> {
-    let metadata = Metadata::load()?;
-    let packages = if let Ok(packages) = std::env::var(PACKAGES_ENV) {
-        let packages = packages
-            .split_whitespace()
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        if packages.is_empty() {
-            return Err(format!("{PACKAGES_ENV} must contain package names"));
-        }
-
-        Some(metadata.affected(&packages)?)
-    } else {
-        // `cargo metadata` already succeeded from this directory.
-        let root = std::env::current_dir().map_err(validation::error_text)?;
-        match metadata.owners(&options.files, &root) {
-            Some(owners) => Some(metadata.affected(&owners)?),
-            None => None,
-        }
-    };
+    let packages = selection(&Metadata::load()?, &options.files)?;
     let mut failed = false;
     for agentty_e2e in [false, true]
         .into_iter()
@@ -74,6 +56,32 @@ pub(crate) fn run(options: &Options) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Returns the packages that `files` can affect, or `None` for the whole
+/// workspace. A coordinated selection in [`PACKAGES_ENV`] replaces `files`.
+pub(crate) fn selection(
+    metadata: &Metadata,
+    files: &[PathBuf],
+) -> Result<Option<Vec<String>>, String> {
+    if let Ok(packages) = std::env::var(PACKAGES_ENV) {
+        let packages = packages
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if packages.is_empty() {
+            return Err(format!("{PACKAGES_ENV} must contain package names"));
+        }
+
+        return metadata.affected(&packages).map(Some);
+    }
+    // `cargo metadata` already succeeded from this directory.
+    let root = std::env::current_dir().map_err(validation::error_text)?;
+
+    metadata
+        .owners(files, &root)
+        .map(|owners| metadata.affected(&owners))
+        .transpose()
 }
 
 /// Builds strict Clippy arguments, or compile-check arguments when `check` is
