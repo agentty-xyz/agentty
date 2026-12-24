@@ -3,6 +3,7 @@ use std::net::{self, Ipv4Addr};
 use std::time::Duration;
 
 use ag_noise::PublicKey;
+use rustls::AlertDescription;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::time::{Instant, timeout};
@@ -11,7 +12,7 @@ use tokio_tungstenite::{WebSocketStream, accept_async};
 
 use super::{
     CLOSE_TIMEOUT, Dialer, INITIAL_RETRY_DELAY, LEAVE_TIMEOUT, REGISTER_PATH, RelayEndpoint,
-    RelayStream, WRITE_TIMEOUT, retry_delay_after,
+    RelayStream, WRITE_TIMEOUT, retry_delay_after, tls_config,
 };
 use crate::encrypted::MessageCarrier;
 use crate::relay::pairing_link_on_page;
@@ -160,6 +161,44 @@ async fn secure_dial_completes_tls_and_the_upgrade_through_a_trusted_relay() {
     // Assert
     assert!(stream.is_some());
     assert!(relay_socket.is_some());
+}
+
+#[tokio::test]
+async fn secure_dial_with_the_loaded_tls_settings_refuses_an_untrusted_relay() {
+    // Arrange
+    let fixture = TlsFixture::new();
+    let (listener, address) = loopback_listener().await;
+    let relay = tokio::spawn(async move {
+        let (connection, _) = listener.accept().await.ok()?;
+
+        fixture.acceptor.accept(connection).await.err()
+    });
+    let dialer = Dialer {
+        base_url: format!("wss://{address}"),
+        tls: Some(tls_config().expect("TLS settings should load")),
+    };
+
+    // Act
+    let stream = timeout(LOOPBACK_GUARD, dialer.open(REGISTER_PATH))
+        .await
+        .expect("dial should finish");
+    let refusal = timeout(LOOPBACK_GUARD, relay)
+        .await
+        .expect("relay should finish")
+        .expect("relay task should not panic");
+
+    // Assert
+    assert!(stream.is_none());
+    // The client's alert names the certificate, so the handshake got past the
+    // protocol version and cipher suite.
+    let alert = refusal
+        .as_ref()
+        .and_then(io::Error::get_ref)
+        .and_then(|error| error.downcast_ref::<rustls::Error>());
+    assert_eq!(
+        alert,
+        Some(&rustls::Error::AlertReceived(AlertDescription::UnknownCA))
+    );
 }
 
 #[tokio::test]

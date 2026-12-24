@@ -18,6 +18,7 @@ use std::time::Duration;
 use ag_noise::{Handshake, PublicKey, StaticKeypair};
 use futures_util::{SinkExt, StreamExt};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
 use tokio::net::TcpStream;
@@ -125,7 +126,7 @@ pub(crate) async fn run(state: Arc<ServerState>, config: RemoteRelayConfig) {
     state.set_relay_status(RelayStatus::Connecting);
     let dialer = Dialer {
         base_url: config.url.trim_end_matches('/').to_string(),
-        tls: tokio::task::spawn_blocking(tls_config).await.ok(),
+        tls: tokio::task::spawn_blocking(tls_config).await.ok().flatten(),
     };
     let mut retry_delay = INITIAL_RETRY_DELAY;
 
@@ -163,18 +164,19 @@ fn retry_delay_after(previous: Duration, was_registered: bool) -> Duration {
 }
 
 /// Builds the TLS settings for `wss://` relays once: the system trust store
-/// is slow to read. Certificates that do not parse are skipped.
-fn tls_config() -> Arc<ClientConfig> {
-    // Idempotent: TLS connections need a process-wide provider.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+/// is slow to read. Certificates that do not parse are skipped. Returns
+/// `None` when the crypto provider supports no default protocol version.
+fn tls_config() -> Option<Arc<ClientConfig>> {
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
 
-    Arc::new(
-        ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
+    let config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+
+    Some(Arc::new(config))
 }
 
 /// Opens `WebSocket` connections to one relay with shared TLS settings and
