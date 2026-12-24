@@ -139,7 +139,10 @@ read.
 `sync-server model fetch` takes `--model-dir` and one more flag. It downloads the local
 embedding model's two files, `onnx/model_int8.onnx` and `tokenizer.json`, into the model
 directory at a pinned revision. A file that is already there and checks out is kept, and
-a download that does not match its SHA-256 checksum is refused.
+a download that does not match its SHA-256 checksum is refused. A connection that fails
+or breaks off, a `429`, and a `5xx` answer are retried up to three times, after 2, 10,
+and 30 seconds. A download that is not complete after five minutes fails without a
+retry.
 
 | Flag                      | Variable            | Default                  | Meaning                                                                                                                                             |
 | ------------------------- | ------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |

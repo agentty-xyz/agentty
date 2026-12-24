@@ -1,9 +1,11 @@
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
 use clap::Parser;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -51,6 +53,11 @@ async fn serving() -> MockServer {
     }
 
     server
+}
+
+/// Returns how many requests `server` answered.
+async fn requests(server: &MockServer) -> usize {
+    server.received_requests().await.map_or(0, |all| all.len())
 }
 
 /// Returns the source `server` is.
@@ -161,15 +168,15 @@ async fn fetch_downloads_and_checks_every_file_and_keeps_those_already_there() {
     let directory = TempDir::new().expect("temporary directory");
 
     // Act
-    let first = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
-    let requests = server.received_requests().await.map_or(0, |all| all.len());
-    let second = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
+    let first = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
+    let first_requests = requests(&server).await;
+    let second = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
 
     // Assert
     let first = first.expect("the first fetch succeeds");
     assert_eq!(first.downloaded, ["onnx/model_int8.onnx", "tokenizer.json"]);
     assert_eq!(first.kept, Vec::<String>::new());
-    assert_eq!(requests, 2);
+    assert_eq!(first_requests, 2);
     for (name, content) in FILES {
         assert_eq!(
             std::fs::read_to_string(directory.path().join(name)).expect("file is there"),
@@ -179,10 +186,7 @@ async fn fetch_downloads_and_checks_every_file_and_keeps_those_already_there() {
     let second = second.expect("the second fetch succeeds");
     assert_eq!(second.downloaded, Vec::<String>::new());
     assert_eq!(second.kept, ["onnx/model_int8.onnx", "tokenizer.json"]);
-    assert_eq!(
-        server.received_requests().await.map_or(0, |all| all.len()),
-        2
-    );
+    assert_eq!(requests(&server).await, 2);
 }
 
 #[tokio::test]
@@ -196,7 +200,7 @@ async fn fetch_replaces_a_file_that_differs_from_its_checksum() {
     std::fs::write(directory.path().join("tokenizer.json"), "cut off").expect("stale file");
 
     // Act
-    let fetched = fetch_files(&client, &source, directory.path(), &checksums(), 1024)
+    let fetched = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[])
         .await
         .expect("fetch succeeds");
 
@@ -218,7 +222,7 @@ async fn a_download_that_differs_from_its_checksum_never_reaches_the_directory()
     let wrong = checksums().replace(&hex::encode(Sha256::digest(FILES[0].1)), &"0".repeat(64));
 
     // Act
-    let error = fetch_files(&client, &source, directory.path(), &wrong, 1024)
+    let error = fetch_files(&client, &source, directory.path(), &wrong, 1024, &[])
         .await
         .err();
 
@@ -256,22 +260,25 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
         .await;
 
     // Act
-    let refused = fetch_files(&client, &source, directory.path(), &checksums(), 1024).await;
+    let refused = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
     let too_long = fetch_files(
         &client,
         &source,
         directory.path(),
         &checksums().lines().skip(1).collect::<Vec<_>>().join("\n"),
         4,
+        &[Duration::ZERO; 3],
     )
     .await;
+    let answered = requests(&server).await;
     let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
     let nowhere = Source::parse(&format!("http://{}", closed.local_addr().expect("address")))
         .expect("a loopback address is a source");
     drop(closed);
-    let gone = fetch_files(&client, &nowhere, directory.path(), &checksums(), 1024).await;
+    let gone = fetch_files(&client, &nowhere, directory.path(), &checksums(), 1024, &[]).await;
 
     // Assert
+    assert_eq!(answered, 2, "neither file is asked for again");
     assert!(
         matches!(&refused, Err(FetchError::Status { file, status: 404 }) if file == FILES[0].0)
     );
@@ -293,6 +300,242 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
 }
 
 #[tokio::test]
+async fn a_download_is_tried_again_after_an_answer_that_may_pass() {
+    // Arrange
+    let server = serving().await;
+    for status in [504, 429] {
+        Mock::given(method("GET"))
+            .and(path(route(FILES[0].0)))
+            .respond_with(ResponseTemplate::new(status))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    let source = source(&server);
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+
+    // Act
+    let fetched = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[Duration::ZERO; 3],
+    )
+    .await
+    .expect("the third attempt succeeds");
+
+    // Assert
+    assert_eq!(
+        fetched.downloaded,
+        ["onnx/model_int8.onnx", "tokenizer.json"]
+    );
+    assert_eq!(requests(&server).await, 4);
+}
+
+#[tokio::test]
+async fn a_download_gives_up_after_its_last_attempt_and_at_once_on_a_lasting_refusal() {
+    // Arrange
+    let directory = TempDir::new().expect("temporary directory");
+    let mut attempts = Vec::new();
+
+    // Act
+    for status in [504, 404] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let source = source(&server);
+        let error = fetch_files(
+            &client_of(&source),
+            &source,
+            directory.path(),
+            &checksums(),
+            1024,
+            &[Duration::ZERO; 3],
+        )
+        .await
+        .err()
+        .map(|error| error.to_string());
+        attempts.push((error, requests(&server).await));
+    }
+
+    // Assert
+    assert_eq!(
+        attempts,
+        [
+            (
+                Some("the source answered 504 for onnx/model_int8.onnx".to_owned()),
+                4
+            ),
+            (
+                Some("the source answered 404 for onnx/model_int8.onnx".to_owned()),
+                1
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_download_is_tried_again_after_a_connection_that_broke_off() {
+    // Arrange
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+    let address = listener.local_addr().expect("address");
+    let source = Source::parse(&format!("http://{address}")).expect("a loopback address");
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    let checksums = checksums();
+    let fetch = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &checksums,
+        1024,
+        &[Duration::ZERO; 2],
+    );
+    let hang_up = async {
+        for _ in 0..3 {
+            drop(listener.accept().await.expect("a connection"));
+        }
+    };
+
+    // Act
+    let (fetched, ()) = tokio::join!(fetch, hang_up);
+
+    // Assert
+    assert!(
+        matches!(&fetched, Err(FetchError::Download { file, .. }) if file == FILES[0].0),
+        "{fetched:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_download_that_breaks_off_midway_starts_over_and_succeeds() {
+    // Arrange
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+    let address = listener.local_addr().expect("address");
+    let source = Source::parse(&format!("http://{address}")).expect("a loopback address");
+    let client = client_of(&source);
+    let directory = TempDir::new().expect("temporary directory");
+    let (name, content) = FILES[1];
+    let digest = hex::encode(Sha256::digest(content.as_bytes()));
+    let checksums = format!("{digest}  {name}\n");
+    let fetch = fetch_files(
+        &client,
+        &source,
+        directory.path(),
+        &checksums,
+        1024,
+        &[Duration::ZERO],
+    );
+    let serve = async {
+        for sent in [&content[..5], content] {
+            let (mut stream, _) = listener.accept().await.expect("a connection");
+            let mut request = [0; 4096];
+            let read = stream.read(&mut request).await.expect("a request");
+            assert!(read > 0);
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{sent}",
+                content.len()
+            );
+            stream
+                .write_all(answer.as_bytes())
+                .await
+                .expect("the answer is sent");
+            stream.shutdown().await.expect("the connection closes");
+        }
+    };
+
+    // Act
+    let (fetched, ()) = tokio::join!(fetch, serve);
+
+    // Assert
+    assert_eq!(
+        fetched.expect("the second attempt succeeds").downloaded,
+        [name]
+    );
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join(name)).expect("file is there"),
+        content
+    );
+}
+
+#[tokio::test]
+async fn a_download_that_cannot_heal_or_used_up_its_time_is_not_tried_again() {
+    // Arrange
+    let looping = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", "/again"))
+        .mount(&looping)
+        .await;
+    let stalling = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+        .mount(&stalling)
+        .await;
+    let refusing = serving().await;
+    let default = client_of(&source(&looping));
+    let hasty = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .expect("the client builds");
+    let secure = reqwest::Client::builder()
+        .https_only(true)
+        .build()
+        .expect("the client builds");
+    let directory = TempDir::new().expect("temporary directory");
+    let checksums = checksums();
+    let mut outcomes = Vec::new();
+
+    // Act
+    for (client, server) in [
+        (&default, &looping),
+        (&hasty, &stalling),
+        (&secure, &refusing),
+    ] {
+        // A second attempt would wait an hour, so it fails the test.
+        let fetched = tokio::time::timeout(
+            Duration::from_secs(30),
+            fetch_files(
+                client,
+                &source(server),
+                directory.path(),
+                &checksums,
+                1024,
+                &[Duration::from_secs(3600)],
+            ),
+        )
+        .await
+        .expect("the fetch does not wait for another attempt");
+        if let Err(FetchError::Download { source, .. }) = fetched {
+            outcomes.push((
+                source.is_redirect(),
+                source.is_timeout(),
+                source.is_builder(),
+            ));
+        }
+    }
+
+    // Assert
+    assert_eq!(
+        outcomes,
+        [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_file_name_that_would_leave_the_directory_is_refused() {
     // Arrange
     let server = serving().await;
@@ -308,6 +551,7 @@ async fn a_file_name_that_would_leave_the_directory_is_refused() {
         directory.path(),
         &format!("{digest}  ../escape\n"),
         1024,
+        &[],
     )
     .await;
     let absolute = fetch_files(
@@ -316,6 +560,7 @@ async fn a_file_name_that_would_leave_the_directory_is_refused() {
         directory.path(),
         &format!("{digest}  /etc/escape\n"),
         1024,
+        &[],
     )
     .await;
 
@@ -326,10 +571,7 @@ async fn a_file_name_that_would_leave_the_directory_is_refused() {
         parent.err().map(|error| error.to_string()),
         Some("../escape would leave the model directory".to_owned())
     );
-    assert_eq!(
-        server.received_requests().await.map_or(0, |all| all.len()),
-        0
-    );
+    assert_eq!(requests(&server).await, 0);
 }
 
 #[tokio::test]
@@ -343,7 +585,7 @@ async fn a_file_that_cannot_be_written_fails_naming_the_file() {
     std::fs::write(&blocked, "a file where the directory should be").expect("blocking file");
 
     // Act
-    let error = fetch_files(&client, &source, &blocked, &checksums(), 1024)
+    let error = fetch_files(&client, &source, &blocked, &checksums(), 1024, &[])
         .await
         .err();
 

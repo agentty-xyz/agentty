@@ -40,6 +40,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long one file's download may take.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// How long to wait before each further attempt at a file whose download
+/// failed in a way that may pass, so their number bounds the attempts.
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
 /// Where the model's files are downloaded from: an `https` URL, or an `http`
 /// one at a loopback address, without a trailing `/`.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -178,6 +186,25 @@ pub(crate) enum FetchError {
     },
 }
 
+impl FetchError {
+    /// Returns whether the same request may succeed a little later: the
+    /// connection failed or broke off, or the source is busy or out of order.
+    /// A download that used up [`DOWNLOAD_TIMEOUT`] is not asked for again,
+    /// so a source that stalls costs that time once.
+    fn is_transient(&self) -> bool {
+        match self {
+            Self::Download { source, .. } => {
+                let refused = source.is_builder() || source.is_redirect();
+                let stalled = source.is_timeout() && !source.is_connect();
+
+                !refused && !stalled
+            }
+            Self::Status { status, .. } => *status == 429 || *status >= 500,
+            _ => false,
+        }
+    }
+}
+
 /// What `sync-server model fetch` did with each file.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Fetched {
@@ -203,6 +230,7 @@ pub(crate) async fn run_fetch(fetch: &Fetch, checksums: &str) -> Result<(), BoxE
         &fetch.files.directory,
         checksums,
         MAX_FILE_BYTES,
+        &RETRY_DELAYS,
     )
     .await?;
     for file in &fetched.downloaded {
@@ -232,7 +260,8 @@ fn client(source: &Source) -> Result<reqwest::Client, reqwest::Error> {
 /// Downloads every file `checksums` lists from `source` into `directory`,
 /// each at most `limit` bytes, and keeps a file only once its checksum
 /// matches: a changed or truncated file never reaches the directory. A file
-/// that is there already and matches is kept.
+/// that is there already and matches is kept. A download that fails in a way
+/// that may pass is tried again after each of `retry_delays`.
 ///
 /// # Errors
 ///
@@ -243,6 +272,7 @@ pub(crate) async fn fetch_files(
     directory: &Path,
     checksums: &str,
     limit: usize,
+    retry_delays: &[Duration],
 ) -> Result<Fetched, FetchError> {
     let mut fetched = Fetched {
         downloaded: Vec::new(),
@@ -262,7 +292,7 @@ pub(crate) async fn fetch_files(
             fetched.kept.push(file.to_owned());
             continue;
         }
-        let bytes = download(client, &source.url(file), file, limit).await?;
+        let bytes = download(client, &source.url(file), file, limit, retry_delays).await?;
         if hex::encode(Sha256::digest(&bytes)) != digest {
             return Err(FetchError::Mismatch {
                 file: file.to_owned(),
@@ -287,8 +317,30 @@ async fn matches(path: &Path, digest: &str) -> bool {
         .is_ok_and(|bytes| hex::encode(Sha256::digest(bytes)) == digest)
 }
 
-/// Returns the body of the answer at `url`, at most `limit` bytes of it.
+/// Returns the body of the answer at `url`, at most `limit` bytes of it, and
+/// asks again after each of `retry_delays` while the failure may pass.
 async fn download(
+    client: &reqwest::Client,
+    url: &str,
+    file: &str,
+    limit: usize,
+    retry_delays: &[Duration],
+) -> Result<Vec<u8>, FetchError> {
+    for delay in retry_delays {
+        match request(client, url, file, limit).await {
+            Err(error) if error.is_transient() => {
+                tracing::warn!(%error, wait_seconds = delay.as_secs(), "retrying the download");
+                tokio::time::sleep(*delay).await;
+            }
+            settled => return settled,
+        }
+    }
+
+    request(client, url, file, limit).await
+}
+
+/// Returns the body of one answer at `url`, at most `limit` bytes of it.
+async fn request(
     client: &reqwest::Client,
     url: &str,
     file: &str,

@@ -25,6 +25,7 @@ mod harness_feature_hooks;
 mod harness_sandbox_filter;
 mod harness_sandbox_runner;
 mod own_feature;
+mod prepare_hooks;
 mod publish_order;
 mod rustc_wrapper;
 mod sandbox_profile;

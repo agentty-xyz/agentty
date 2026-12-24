@@ -51,6 +51,7 @@ jobs:
           cargo-audit: ${{ inputs['cargo-audit'] && 'true' || 'false' }}
           cargo-machete: ${{ inputs['cargo-machete'] && 'true' || 'false' }}
           cargo-public-api: "true"
+          hook-environments: "true"
           # The `design-gallery` hook compiles the docs site's stylesheet with
           # Zola and renders it in the runner's Google Chrome, offline.
           zola: "true"

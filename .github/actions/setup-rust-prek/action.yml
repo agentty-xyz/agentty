@@ -22,6 +22,10 @@ inputs:
     description: Install `cargo-semver-checks` for published API compatibility checks.
     required: false
     default: "false"
+  hook-environments:
+    description: Prepare the environment of every hook, for jobs that run the default hooks.
+    required: false
+    default: "false"
   llvm-tools-preview:
     description: Install the Rust `llvm-tools-preview` component for coverage-producing jobs.
     required: false
@@ -88,6 +92,21 @@ runs:
           ${{ inputs['cargo-semver-checks'] == 'true' && 'github:obi1kenobi/cargo-semver-checks' || '' }}
           ${{ inputs.zola == 'true' && 'zola' || '' }}
         cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+    # `prek` clones the hook repositories even for a hook that needs none of
+    # them. `validate-prek-config` has no environment of its own, so naming it
+    # only clones them.
+    - name: Prepare hooks
+      shell: bash
+      env:
+        HOOK_ENVIRONMENTS: ${{ inputs['hook-environments'] }}
+        PREPARE_HOOKS: ${{ github.action_path }}/prepare-hooks.sh
+      run: |
+        if [ "$HOOK_ENVIRONMENTS" = "true" ]; then
+          "$PREPARE_HOOKS"
+        else
+          "$PREPARE_HOOKS" validate-prek-config
+        fi
 
     - name: Restore Rust cache
       id: rust-cache

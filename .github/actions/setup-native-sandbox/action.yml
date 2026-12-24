@@ -4,11 +4,19 @@ description: Provision Bubblewrap with scoped AppArmor permissions and verify un
 runs:
   using: composite
   steps:
+    # The runner image also lists package sources of other vendors. Both
+    # packages are Ubuntu's own, so read only its list: an outage of another
+    # server then fails nothing. The image lowers apt's retries to one.
     - name: Install Linux isolation tooling
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install --yes bubblewrap apparmor
+        options=(
+          --option Acquire::Retries=3
+          --option Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+          --option Dir::Etc::sourceparts=/dev/null
+        )
+        sudo apt-get "${options[@]}" update
+        sudo apt-get "${options[@]}" install --yes bubblewrap apparmor
 
     - name: Load Bubblewrap AppArmor profile
       shell: bash

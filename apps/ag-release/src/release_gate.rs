@@ -13,6 +13,7 @@ use tracing::info;
 /// the next release.
 const CHECK_INPUTS: &[&str] = &[
     ".github/actions/setup-rust-prek/action.yml",
+    ".github/actions/setup-rust-prek/prepare-hooks.sh",
     ".github/workflows/published-crates.yml",
     ".pre-commit-config.yaml",
     "apps/ag-release/src/release_gate.rs",
