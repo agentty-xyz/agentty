@@ -43,10 +43,17 @@ most-recently-opened order, marks the active one with `* `, and shows `▶ N` fo
 with running sessions. Use `j` / `k` to move, `Enter` to switch projects, and `Esc` or
 `q` to close.
 
-<a id="usage-session-list-sync-queue"></a> In the Sync queue, `j` / `k` move, `Space`
-selects a task, `f` shows or hides tasks of other repositories, `Enter` takes the
-selected tasks, and `Esc` or `q` closes. See
-[Take tasks from the queue](@/docs/usage/platform.md#usage-platform-sync-queue).
+<a id="usage-session-list-sync-queue"></a> `t` opens the Sync queue; see
+[Take tasks from the queue](@/docs/usage/platform.md#usage-platform-sync-queue). Its
+keys:
+
+| Key                       | Action                                                              |
+| ------------------------- | ------------------------------------------------------------------- |
+| `j` / `k` / `Up` / `Down` | Move between ready tasks                                            |
+| `Space`                   | Select or deselect the highlighted task                             |
+| `f`                       | Show or hide tasks of other repositories                            |
+| `Enter`                   | Start a session for each selected task, or for the highlighted task |
+| `Esc` / `q`               | Close the queue                                                     |
 
 ## Project List
 

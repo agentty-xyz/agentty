@@ -200,12 +200,23 @@ until another session takes them over.
 
 ### Take tasks from the queue
 
-<a id="usage-platform-sync-queue"></a> Press `t` in the session list to see the tasks of
-the project's Sync project that are ready to start, by default only those of this
-repository; `f` shows or hides the others. Select tasks with `Space` and press `Enter`:
-each one you take starts a session of its own, whose first message is
-`Work on Sync task #<number>: <title>`. A task that needs a person's answer first starts
-no session, and Agentty says where to answer it.
+<a id="usage-platform-sync-queue"></a> While Sync is on and the project names a Sync
+project, press `t` in the session list to pick the work yourself instead of typing a
+first message. The queue lists the tasks that are ready to start, each with its number,
+title, and milestone, and counts those in progress, blocked, and waiting on a person. It
+shows only the tasks of this repository until you press `f`, which shows or hides the
+others. A repository without an `origin` remote has no such filter: its queue lists the
+tasks of every repository, but nothing can be taken from it.
+
+Select one or more tasks with `Space` and press `Enter`; with none selected, `Enter`
+takes the highlighted one. Each task you take starts a session of its own, whose first
+message is `Work on Sync task #<number>: <title>`.
+
+A task marked `[input]` needs a person's answer first; what it needs follows at the end
+of its row when the row has room. Taking it starts no session: Agentty says so and, when
+the platform gives one, shows the link to the task, where you can answer it. Then open
+the queue again and take the task. The same popup names any other task that could not be
+taken, and why; the rest of your selection still starts.
 
 ### What Agentty sends
 
