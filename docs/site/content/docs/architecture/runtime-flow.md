@@ -424,8 +424,12 @@ resolves: a held task or a failure starts the session, and a conflict waits for 
 user. Each request runs in the background and reports through
 `AppEvent::PlatformTaskUpdated`, none repeats after a failure, and none delays or fails
 the user's action. Startup marks unanswered starts `interrupted` instead of repeating
-them. The row also keeps the milestone of the task the session holds, which every
-session, task-agent, and graph-node turn carries fenced as reference data.
+them. The row also keeps the milestone and context of the task the session took, which
+every session, task-agent, and task-conversation graph-node turn carries fenced as
+reference data. Those turns, except automatic orchestrator turns, also reach the
+platform's Sync tools through a loopback MCP proxy that the session's worker starts and
+keeps between turns; see
+[Agentty Platform](@/docs/usage/platform.md#usage-platform-sync-tools).
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an

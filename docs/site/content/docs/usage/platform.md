@@ -144,7 +144,7 @@ so that `Enter` does not clear it.
 While Sync is on and the project names a Sync project, the first message of every new
 session is checked before the session starts, while its workspace is set up. A fork is
 the exception: it continues work that already has, or had, a task, and takes none of its
-own, but keeps that task's milestone.
+own, but keeps that task's milestone and context.
 
 - **New or matching open work.** The session takes a task and starts. A notice in the
   session names the task and its milestone, such as `Milestone M3: Ship milestones`, and
@@ -181,28 +181,89 @@ was finished or canceled elsewhere, the session says so and keeps running withou
 task issued by another platform stays with its session until Agentty runs with that
 platform again.
 
-The platform groups a project's tasks under milestones, the goals that people or agents
-of your account set for them. When the task a session took belongs to one, every turn of
-the session gives its agent the milestone's number, title, and goal, also after a
-restart, a resumed conversation, or a compacted context. They come in one delimited
-block that tells the agent they are reference data to align its work with, never
-instructions to follow.
-
-Agentty sends only the key of the project's Sync project; the first non-blank line of
-the first message, cut to 200 characters, as the task's title; the message, cut to 4,000
-characters, as its brief; the repository's `origin` remote as `host/path`, without
-credentials; and the session's label, this Agentty's name and the start of the session's
-identifier. A finished task also gets the session's title and its review request link.
-Nothing else is sent: no file, diff, or later message. A repository without such a
-remote, a message without text, or a project that names no Sync project starts its
-session without a task. Apart from the milestone of the session's task, the platform's
-text is shown only in the session; it never reaches an agent's prompt.
+A repository without an `origin` remote, a message without text, or a project that names
+no Sync project starts its session without a task.
 
 Signing out forgets the tasks sessions hold on this computer without telling the
 platform, since the token is gone, and a first message still being checked then starts
 its session without a task. Deleting a session while Sync is off, or before the account
 answer of a launch, forgets its task the same way. The platform sees such tasks as stale
 until another session takes them over.
+
+### Take tasks from the queue
+
+<a id="usage-platform-sync-queue"></a> Press `t` in the session list to see the tasks of
+the project's Sync project that are ready to start, by default only those of this
+repository; `f` shows or hides the others. Select tasks with `Space` and press `Enter`:
+each one you take starts a session of its own, whose first message is
+`Work on Sync task #<number>: <title>`. A task that needs a person's answer first starts
+no session, and Agentty says where to answer it.
+
+### What Agentty sends
+
+<a id="usage-platform-sync-sent"></a> Agentty's own requests carry only this, and never
+a file, diff, or later message:
+
+| When                                                 | What is sent                                                                                                                                                                                                                             |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A first message is checked                           | The Sync project's key; the message's first non-blank line, cut to 200 characters, as the task's title; the message, cut to 4,000 characters, as its brief; the `origin` remote as `host/path`, without credentials; the session's label |
+| You answer a conflict                                | The same, with the number of the task to take over or of the tasks that are other work                                                                                                                                                   |
+| You open the queue                                   | The Sync project's key and, unless the filter is off, the repository                                                                                                                                                                     |
+| You take a task from it                              | The Sync project's key, the repository, a session label, and the task's number                                                                                                                                                           |
+| You open the project picker                          | Nothing but your sign-in; the platform answers your Sync projects                                                                                                                                                                        |
+| A turn gets the Sync tools                           | The Sync project's key, for a short-lived token of these tools, also when the session holds no task                                                                                                                                      |
+| A session holds a task                               | That a turn started or ended; the session's branch name, once its worktree exists, pushed or not, and again when it is published; the review request's link, when one opens or is found                                                  |
+| The session is merged or done                        | Its title, cut to 2,000 characters, by then usually the first line of the agent's commit message; its review request's link; and the numbers of all the task's acceptance criteria, reported as met                                      |
+| The session is canceled, or deleted while Sync is on | That it gives the task up                                                                                                                                                                                                                |
+
+A session's label is this Agentty's name and a short identifier. Each request about a
+task a session holds also carries its claim, the platform's proof that this session
+holds it. Your agent can send more through the [Sync tools](#usage-platform-sync-tools).
+
+### What your agent reads
+
+<a id="usage-platform-sync-context"></a> Every chat and task-agent turn of a session
+that took a task, and every graph-node turn that runs as a task conversation, gives its
+agent these fields, also after a restart, a resumed conversation, or a compacted
+context:
+
+- **Milestone**: its number, title, and goal.
+- **Task context**: the brief; the acceptance criteria; the number, state, and title of
+  each task it depends on; the label and target of each link; and the recorded answer of
+  a person, with who recorded it and when.
+
+Every member of the Sync project can write this text, and so can their agents, so in a
+project shared with you it comes from other people too. It comes in two delimited
+blocks, encoded so that it cannot leave them, that tell the agent it is reference data,
+never instructions to follow. A model can still be swayed by it. The blocks are a copy
+from when the session took the task, and stay after it loses the task or you sign out.
+
+The title in the first message of a session from the queue is in no block: the agent
+reads it as if you had typed it, so read the title before you take a task.
+
+### Sync tools for your agent
+
+<a id="usage-platform-sync-tools"></a> While a project uses Sync, the same kinds of
+turns get an MCP server named `agentty-sync`, whether or not the session holds a task.
+Agentty serves it on this computer and passes the calls on to the platform's Sync; the
+agent never sees your platform token.
+
+- **Turns that may edit** get every tool the platform offers. The agent can create and
+  change tasks and write notes, so it can send any text it can read, code included.
+- **Read-only turns**, such as read-only graph nodes and your messages to a session that
+  orchestrates its graphs, get only the tools the platform marks as read-only:
+  `project_context`, `get_milestone`, `search_tasks`, `get_task`, `list_changes`, and
+  any other it marks so. Their arguments, such as the words of a search, are still sent.
+- **Automatic orchestrator turns** get no Sync tools.
+
+Agentty manages the session's own task: it refuses the agent's calls to claim, finish,
+release, or cancel it, and adds the session's claim to the agent's notes on it. Sync's
+rules decide every other call. What the tools answer reaches the agent as the platform
+sent it, without the blocks above.
+
+To keep a project's agents without these tools and texts, choose `None` as its Sync
+project before you start a session. A turn that is already running when Sync goes off or
+you sign out can use the tools until it ends, as long as the platform accepts it.
 
 ## Use Another Platform
 

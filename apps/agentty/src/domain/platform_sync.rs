@@ -1,6 +1,7 @@
-//! What a session tells a platform's Sync, and nothing more: the title and
-//! brief of its first message, its repository, its label, and the summary
-//! it finishes with.
+//! The text of a session that Agentty's own requests tell a platform's
+//! Sync: the title and brief of its first message, its repository, its
+//! label, and the summary it finishes with. `app::platform_sync` lists what
+//! else those requests carry.
 //!
 //! The platform's Sync is the account's shared record of the work its
 //! sessions do. It is unrelated to syncing a project with its default

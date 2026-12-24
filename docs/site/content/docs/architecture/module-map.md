@@ -108,12 +108,14 @@ invalidation in `app/`, totals in `domain/`, and display formatting in `ui/`. A
 platform's Sync puts its HTTP routes in `infra/platform.rs`, what a request may say in
 `domain/platform_sync.rs`, the start gate and task lifecycle in `app/platform_sync.rs`,
 the Sync project each project names, and the picker that chooses it, in
-`app/sync_project.rs`, the credential-free remote `host/path` in `ag-forge`, the held
-task in `ag-store`, and the fenced milestone block of session turns in `ag-agent`. It is
-unrelated to project sync in `app/sync.rs`. Node worktree publishing keeps its
-pull-request check, forge calls, stacking, and restacking in the `node_*` modules of
-`app/` and `app/session/workflow/`, and decides through the stages and steps in
-`ag-session`; `task_worktree_integration.rs` frees the worktree of a merged node. See
+`app/sync_project.rs`, the queue picker in `app/sync_queue.rs`, the MCP proxy that gives
+agents the Sync tools in `infra/sync_mcp_proxy.rs`, the credential-free remote
+`host/path` in `ag-forge`, the held task in `ag-store`, and the fenced milestone and
+task context blocks of session turns in `ag-agent`. It is unrelated to project sync in
+`app/sync.rs`. Node worktree publishing keeps its pull-request check, forge calls,
+stacking, and restacking in the `node_*` modules of `app/` and `app/session/workflow/`,
+and decides through the stages and steps in `ag-session`; `task_worktree_integration.rs`
+frees the worktree of a merged node. See
 [Node Pull Request](@/docs/core-components/durable-components/node-pull-request.md).
 
 See [Testability Boundaries](@/docs/architecture/testability-boundaries.md) for external

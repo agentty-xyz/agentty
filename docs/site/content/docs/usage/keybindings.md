@@ -23,6 +23,7 @@ For session states and behavior, see [Workflow](@/docs/usage/workflow.md).
 | `s`                 | Sync active project branch                                                                       |
 | `r`                 | Sync all running and review-ready sessions                                                       |
 | `c`                 | Cancel selected session after confirmation                                                       |
+| `t`                 | Open the Sync queue                                                                              |
 | `Enter`             | Open session, or load more / show less archive rows                                              |
 | `j` / `k`           | Navigate sessions                                                                                |
 | `p`                 | Open project switcher popup                                                                      |
@@ -41,6 +42,11 @@ cancels. See [Session Types](@/docs/usage/workflow.md#session-types) and
 most-recently-opened order, marks the active one with `* `, and shows `▶ N` for projects
 with running sessions. Use `j` / `k` to move, `Enter` to switch projects, and `Esc` or
 `q` to close.
+
+<a id="usage-session-list-sync-queue"></a> In the Sync queue, `j` / `k` move, `Space`
+selects a task, `f` shows or hides tasks of other repositories, `Enter` takes the
+selected tasks, and `Esc` or `q` closes. See
+[Take tasks from the queue](@/docs/usage/platform.md#usage-platform-sync-queue).
 
 ## Project List
 

@@ -17,11 +17,16 @@
 //! failure, and none delays or fails the user's action.
 //!
 //! Every request runs in the background and reports through
-//! [`AppEvent::PlatformTaskUpdated`]. What a request sends is limited to
-//! what `domain::platform_sync` builds. Of an answer's text, only the
-//! milestone of the task a session holds reaches an agent: every turn of
-//! the session carries its number, title, and goal as fenced reference
-//! data. Everything else is shown only in the session's transient output.
+//! [`AppEvent::PlatformTaskUpdated`]. The text a request takes from a
+//! session is built in `domain::platform_sync`; requests about a held task
+//! also carry its claim, the session's branch and review request links, and
+//! on finishing the numbers of its acceptance criteria. Of an answer's
+//! text, the milestone and context of the task a session took reach its
+//! agent as fenced reference data (`load_task_context`), and the title of
+//! a task taken from the queue is part of the session's first prompt.
+//! Everything else is shown only in the session's transient output. What an
+//! agent itself sends and reads through the Sync tools passes
+//! `infra::sync_mcp_proxy` instead.
 //!
 //! The first message records a `checking` row and sends its start request in
 //! the background, beside workspace preparation. Every start of a first

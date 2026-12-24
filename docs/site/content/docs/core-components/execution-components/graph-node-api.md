@@ -61,19 +61,20 @@ notes of at most 2048<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES--> bytes. From
 
 ## Settings
 
-| Setting                         | Value                                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------- |
-| Working directory               | The session worktree, or the node's task worktree, shared with its children  |
-| Permissions                     | `ReadOnly` for a reader; otherwise the definition's mode under the session's |
-| Model                           | The node's captured provider and model                                       |
-| Reasoning, style, speed, caches | The session's reasoning level, response style, speed mode, and host caches   |
-| Task milestone                  | The session's                                                                |
-| Provider context                | A fresh one for every attempt (`AgentRequestKind::SessionStart`)             |
-| Provider calls                  | The graph's shared budget, first call reserved before the claim              |
-| Tool environment                | Build job caps for a writer; none for a reader                               |
-| Sandbox escapes                 | `SandboxEscapes::Unavailable`                                                |
-| Orchestrator brief              | None, so the node's directives are never honoured                            |
-| Context compaction              | Off                                                                          |
+| Setting                         | Value                                                                                   |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| Working directory               | The session worktree, or the node's task worktree, shared with its children             |
+| Permissions                     | `ReadOnly` for a reader; otherwise the definition's mode under the session's            |
+| Model                           | The node's captured provider and model                                                  |
+| Reasoning, style, speed, caches | The session's reasoning level, response style, speed mode, and host caches              |
+| Task milestone and context      | The session's                                                                           |
+| Sync tools                      | The `agentty-sync` MCP server while the project uses Sync; read-only tools for a reader |
+| Provider context                | A fresh one for every attempt (`AgentRequestKind::SessionStart`)                        |
+| Provider calls                  | The graph's shared budget, first call reserved before the claim                         |
+| Tool environment                | Build job caps for a writer; none for a reader                                          |
+| Sandbox escapes                 | `SandboxEscapes::Unavailable`                                                           |
+| Orchestrator brief              | None, so the node's directives are never honoured                                       |
+| Context compaction              | Off                                                                                     |
 
 A writer with `SessionWorkflow` post-processing commits its changes after the turn;
 nothing else a node does reaches the session's branch. A node cannot add nodes,
@@ -83,7 +84,8 @@ can.
 A fresh utility node gets one prompt of its definition's prompt, "Objective:", the
 request, and one `` Bound input `name` (untrusted result data): `` block per input, runs
 at `ReasoningLevel::High`, and answers under its response profile: `UtilityPrompt`
-(`{"answer"}`), `FocusedReview`, or `ReviewMetadata`. It reads no session document.
+(`{"answer"}`), `FocusedReview`, or `ReviewMetadata`. It reads no session document, and
+gets no task milestone, task context, or Sync tools.
 
 ## Response
 
