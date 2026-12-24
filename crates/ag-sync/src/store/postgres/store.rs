@@ -38,7 +38,9 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
 };
-use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    self, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
@@ -1458,6 +1460,17 @@ impl Store for PostgresStore {
         let stored = record::existing_project(&mut read, project).await?;
 
         decided::recent(&mut read, stored.id, query).await
+    }
+
+    async fn digest_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: DigestQuery,
+    ) -> Result<DigestDecisions, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        decided::digested(&mut read, stored.id, query).await
     }
 
     async fn set_rule(

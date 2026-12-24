@@ -551,6 +551,17 @@ pub const UNSETTLED_CLAIMS_LISTED: usize = 5;
 /// a release names; the rest are counted.
 pub const OTHER_CLAIMS_LISTED: usize = 5;
 
+/// Most of agents' decisions that one digest to a project's owner lists, the
+/// oldest first; the rest are counted.
+pub const DECISION_DIGEST_LISTED: usize = 20;
+
+/// Hours from the first of agents' decisions that no digest covers to the
+/// digest of it, and at least from one digest that was sent to the next.
+pub const DECISION_DIGEST_INTERVAL_HOURS: u64 = 24;
+
+/// [`DECISION_DIGEST_INTERVAL_HOURS`], in milliseconds.
+pub const DECISION_DIGEST_INTERVAL_MS: u64 = DECISION_DIGEST_INTERVAL_HOURS * 60 * 60 * 1_000;
+
 /// Most wait notices one member receives in a day, from every project.
 pub const WAIT_NOTICES_PER_RECIPIENT_DAY: u64 = 10;
 

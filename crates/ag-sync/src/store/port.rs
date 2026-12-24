@@ -27,7 +27,9 @@ use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
-use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
@@ -1406,6 +1408,18 @@ pub trait Store: Send + Sync {
         query: RecentQuery<'_>,
     ) -> Result<RecentDecisions, SyncError>;
 
+    /// Returns the project's live decisions of agents that `query` asks for,
+    /// the oldest first, each with its task's title, in one read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn digest_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: DigestQuery,
+    ) -> Result<DigestDecisions, SyncError>;
+
     /// Records the rule `draft` as `actor` at `at_ms`, under the project's
     /// lock, as [`crate::domain::decision_record::rule`] decides, ends the
     /// rule it replaces, and appends `rule_set`, which names the rule and
@@ -2759,8 +2773,10 @@ pub trait Store: Send + Sync {
 
     /// Records the decision digest `key` of the project as pending and due at
     /// `due_at_ms`, inserted at `now_ms`, unless the project has one through
-    /// that decision, and returns whether it did. Runs under the project's
-    /// lock and appends no event.
+    /// that decision or a later one, in any status, and returns whether it
+    /// did: a digest covers every decision before its last, so a process that
+    /// read the decisions earlier and inserts later adds none. Runs under the
+    /// project's lock and appends no event.
     ///
     /// # Errors
     ///

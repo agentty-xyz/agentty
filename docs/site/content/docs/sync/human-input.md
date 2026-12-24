@@ -143,14 +143,47 @@ A decision is the agent's choice and never a person's answer. `get_task` and
 `claim_task` show it in a block of its own, which names the session and the account and
 gives the choice, the reason, and how to undo it. It applies to its task only and is
 information, not permission. The project's owner or the task's creator can
-[change it](#sync-human-input-change) at any time. Later tasks may see it among the
-[earlier decisions](@/docs/sync/search.md#sync-search-decisions) on similar questions.
+[change it](#sync-human-input-change) at any time. The owner reads what agents decided
+in a [daily digest](#sync-human-input-digest), and later tasks may see a decision among
+the [earlier decisions](@/docs/sync/search.md#sync-search-decisions) on similar
+questions.
 
 While `agents_decide` is on, only the questions that need a person wait on one: in
 "Waiting on you" and "Waiting on others", in the board's health, and in the count of a
 project's list. When it is off, every unanswered question does, except one that an agent
 settled before. Changing the question, kind, or topic of a settled forecast
 [opens it again](@/docs/sync/model.md#sync-model-decisions).
+
+## The Daily Digest of Decisions
+
+<a id="sync-human-input-digest"></a>
+
+Nobody is asked before an agent decides, so Sync tells the project's owner afterwards,
+in at most one digest every 24<!--=DECISION_DIGEST_INTERVAL_HOURS--> hours. It goes out
+through the notifier of the program that embeds Sync; `sync-server`
+[has none](@/docs/sync/configuration.md#sync-config-serve).
+
+- A digest is due 24<!--=DECISION_DIGEST_INTERVAL_HOURS--> hours after the first
+  decision that no digest covers, and never sooner than that after the last one that was
+  sent. When agents decided nothing, no digest goes out.
+- It lists at most 20<!--=DECISION_DIGEST_LISTED--> decisions, the oldest first, and
+  counts the rest. Each names its task, question, choice, reason, how to undo it, and
+  the session.
+- It says that agents decided these, that a person can
+  [change](#sync-human-input-change) any of them, and that the owner can make one a
+  [rule](#sync-human-input-rules). None of them needs an answer.
+- Sync reads the decisions again right before each attempt. One that was replaced
+  meanwhile, by another decision or a person's answer, is left out, and a digest with
+  none left ends without a call.
+- A failed attempt is tried again, like every other notice. A digest whose last attempt
+  failed counts as an [undelivered notice](@/docs/sync/model.md#sync-model-health), and
+  its decisions join the next digest, which the next decision starts.
+- Any other ending counts as told, so no decision is listed again: the digest was sent,
+  or the delivery skipped it because the owner has no address, opted out, or may not be
+  told, or because it sends no digests.
+
+A question that only a person answers never waits for a digest: the notice that a
+`required` question is about to stop work goes out on its own.
 
 ## Changing What an Agent Decided
 

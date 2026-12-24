@@ -6,8 +6,9 @@
 //! repositories, and verification of extra credentials. It serves the MCP tools
 //! an agent calls over Streamable HTTP, behind the tokens it stores and the
 //! signed tokens a host verifies. Background workers fill the embeddings, plan
-//! submitted ideas, file due reviews, send question notices, act on the
-//! blocks whose date passed, and warn of and release abandoned claims.
+//! submitted ideas, file due reviews, send question notices and the digests of
+//! agents' decisions, act on the blocks whose date passed, and warn of and
+//! release abandoned claims.
 //!
 //! The `test-utils` feature adds `store::test_support`, whose `FailingStore`
 //! fails every operation, so a program that embeds the crate can test what it
@@ -16,6 +17,7 @@
 pub mod access;
 pub mod body;
 pub mod clock;
+mod decision_digests;
 pub mod domain;
 pub mod embedding;
 pub mod entropy;

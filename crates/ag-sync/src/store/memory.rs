@@ -42,7 +42,9 @@ use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
     ReleaseStep,
 };
-use crate::domain::decision_record::{self, DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    self, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
@@ -1183,6 +1185,14 @@ impl Store for MemoryStore {
         query: RecentQuery<'_>,
     ) -> Result<RecentDecisions, SyncError> {
         Ok(self.state().ledger(project)?.recent_agent_decisions(query))
+    }
+
+    async fn digest_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: DigestQuery,
+    ) -> Result<DigestDecisions, SyncError> {
+        Ok(self.state().ledger(project)?.digest_decisions(query))
     }
 
     async fn set_rule(
@@ -3244,7 +3254,7 @@ impl Store for MemoryStore {
         if ledger.record_of(key.through_seq).is_none() {
             return Err(notice::no_such_decision().into());
         }
-        if ledger.digests.contains_key(&key) {
+        if ledger.digests.range(key..).next().is_some() {
             return Ok(false);
         }
         ledger

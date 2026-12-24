@@ -38,6 +38,28 @@ pub struct RecentQuery<'login> {
     pub since_ms: u64,
 }
 
+/// Which of a project's live decisions of agents a digest reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DigestQuery {
+    /// Only those recorded after the event of this `seq`.
+    pub after_seq: u64,
+    /// The most it lists, at least 1.
+    pub limit: usize,
+    /// Only those recorded by the event of this `seq` or before it.
+    pub through_seq: u64,
+}
+
+/// What a [`DigestQuery`] answers.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DigestDecisions {
+    /// The `seq` of the latest of them all, listed or not; none without any.
+    pub last_seq: Option<u64>,
+    /// The decisions, the oldest first, at most the query's limit.
+    pub listed: Vec<DecidedTask>,
+    /// How many there are in all.
+    pub total: u64,
+}
+
 /// An agent's decision with the title of its task.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DecidedTask {

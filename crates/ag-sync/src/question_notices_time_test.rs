@@ -1,5 +1,6 @@
-//! When a question, milestone-closed, or stale-claim notice changed: once the
-//! delivery answered, so that the notices of every worker compare in time.
+//! When a question, milestone-closed, or stale-claim notice, or a digest of
+//! decisions, changed: once the delivery answered, so that the notices of every
+//! worker compare in time.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,13 +9,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 
+use super::digest::{DAY_MS, decided_task, digests_of};
 use super::{
     DELAY_MS, QUIET_MS, TestResult, file, filed_at, finish_the_last_task, hold, required, stored,
     stored_closure, stored_stale,
 };
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
-use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice};
+use crate::notice::{
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice,
+};
 use crate::notifier::{Notifier, NotifyFailure};
 use crate::question_notices::Worker;
 use crate::service::test_support::{Harness, STALE_AFTER_MS, octocat};
@@ -63,6 +67,13 @@ impl Notifier for SlowNotifier {
     async fn send_stale_claim(
         &self,
         _notice: &StaleClaimNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        self.answer()
+    }
+
+    async fn send_decision_digest(
+        &self,
+        _notice: &DecisionDigestNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
         self.answer()
     }
@@ -157,6 +168,26 @@ async fn a_stale_claim_notice_changes_when_the_delivery_answered() -> TestResult
             Some(answered_at_ms),
             "{answer:?}"
         );
+    }
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_decision_digest_changes_when_the_delivery_answered() -> TestResult {
+    for answer in ANSWERS {
+        // Arrange
+        let harness = Harness::new().await?;
+        decided_task(&harness, "Pick a store").await?;
+        harness.clock.advance(DAY_MS - DELAY_MS);
+
+        // Act
+        let answered_at_ms = answered_at(&harness, answer).await;
+
+        // Assert
+        let digests = digests_of(&harness).await?;
+        assert_eq!(digests.len(), 1);
+        assert_eq!(digests[0].updated_at_ms, answered_at_ms, "{answer:?}");
     }
 
     Ok(())
