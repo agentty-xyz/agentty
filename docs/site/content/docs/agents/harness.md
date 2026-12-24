@@ -39,10 +39,7 @@ Provider notes:
   its Guangzhou site do not work on the international one.
 - Gemini: costs assume the Standard paid tier's prices, and a Google AI Studio key
   works. A model Antigravity also serves runs through the Gemini API on `ag-harness` and
-  through the `agy` CLI on Antigravity, as the agent you picked it under. Through a
-  gateway such as OpenRouter, a model named `google/<model>`, such as
-  `google/gemini-4-neon`, gets the limits, reasoning levels, and list prices of
-  `<model>`.
+  through the `agy` CLI on Antigravity, as the agent you picked it under.
 
 Every reasoning level in `/reasoning` works on these models: a provider that accepts
 fewer efforts receives the nearest one it supports. GLM takes `low`, `high`, and `max`,

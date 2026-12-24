@@ -1132,17 +1132,19 @@ that thinking shares. Both always think: Gemini 4 Neon takes efforts up to `xhig
 `max` goes out as `xhigh`, and Gemini 4 Carbon up to `high`. Each step's tool calls
 carry thought signatures, which replay to the same model and endpoint only. Their
 catalog prices are the Standard paid tier's; `gemini/gemini-4-carbon` is the last
-`Role::SMART` candidate. MiniMax (`ModelProvider::MiniMax`, `MINIMAX_API_KEY`, needs
-`providers-anthropic`) serves `MiniMax-M3.1-Flash` (`MINIMAX_M3_1_FLASH`, which reads
-images) through MiniMax's Anthropic-compatible Messages API at
-`https://api.minimax.io/anthropic/v1` (override with `MINIMAX_BASE_URL`, which may also
-name the `https://api.minimax.io/anthropic` root), with a 1,000,000-token window and a
-524,288-token output limit. It always thinks, takes all five efforts, and replays its
-signed thinking unchanged between MiniMax models, as Claude's is between Claude models.
-MiniMax documents no native `output_config.format`, so its schema always stays in the
-prompt: it has no structured-output fallback, rejects
-`StructuredOutputMode::JsonSchema`, and does not declare the `structured_output`
-capability:
+`Role::SMART` candidate. Through a gateway such as OpenRouter, a model named
+`google/<model>` has `<model>`'s catalog entry: its profile, output limit, capabilities,
+list prices, and efforts. Its `ModelId` and requests keep the configured name. MiniMax
+(`ModelProvider::MiniMax`, `MINIMAX_API_KEY`, needs `providers-anthropic`) serves
+`MiniMax-M3.1-Flash` (`MINIMAX_M3_1_FLASH`, which reads images) through MiniMax's
+Anthropic-compatible Messages API at `https://api.minimax.io/anthropic/v1` (override
+with `MINIMAX_BASE_URL`, which may also name the `https://api.minimax.io/anthropic`
+root), with a 1,000,000-token window and a 524,288-token output limit. It always thinks,
+takes all five efforts, and replays its signed thinking unchanged between MiniMax
+models, as Claude's is between Claude models. MiniMax documents no native
+`output_config.format`, so its schema always stays in the prompt: it has no
+structured-output fallback, rejects `StructuredOutputMode::JsonSchema`, and does not
+declare the `structured_output` capability:
 
 ```rust
 use ag_harness::provider::{GPT_6_1_SOL, ModelConfiguration, ModelProvider};

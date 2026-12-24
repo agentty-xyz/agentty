@@ -28,6 +28,9 @@ refused.
   its cost limit applies. Any other model runs under the other
   [limits](@/docs/vision/limits.md) alone, and the job summary shows its cost as not
   priced.
+- A Gemini model reached through a gateway such as OpenRouter, named
+  `gemini/google/<model>` with `base-url` set to the gateway, is the listed `<model>`
+  with its prices and reasoning levels.
 
 ## Use a Local Model
 

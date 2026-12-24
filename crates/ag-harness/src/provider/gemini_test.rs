@@ -188,9 +188,11 @@ fn declares_documented_window_and_output_limit_with_default_estimator() {
 }
 
 #[tokio::test]
-async fn bounds_and_reasons_a_gateway_model_id_as_its_native_id() {
+async fn sends_a_cataloged_gateway_model_id_its_native_ids_turn_request() {
     // Arrange
-    // OpenRouter names Gemini 4 Neon `google/gemini-4-neon`.
+    // OpenRouter names Gemini 4 Neon `google/gemini-4-neon`. Its catalog
+    // entry drives the turn, so its request differs from the native id's
+    // in the model name alone.
     let gateway_id = "google/gemini-4-neon";
     let prompt = "extract the name";
     let server = MockServer::start().await;
