@@ -1829,7 +1829,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "77eccbdd1c31cbd21fac9a01c8bb9d84dec2ba70522dae9e979676e99e48f68b"
+sha256 = "b77eb148e56a6d5038a1da5749fb70bb362395f30e44439e8356d440bc70ef49"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -1905,6 +1905,7 @@ cases = [
     "sync-fixes-landed-work-before-it-starts-other-work",
     "sync-drops-a-fix-whose-report-is-wrong",
     "sync-files-no-second-bug-for-a-failure-already-reported",
+    "sync-asks-its-user-a-question-its-edit-took-from-a-decision",
 ]
 
 [[instruction]]

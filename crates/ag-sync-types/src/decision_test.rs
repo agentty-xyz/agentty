@@ -1,6 +1,6 @@
 use crate::decision::{
-    Recording, Refusal, Set, always_asks_message, answers, matches, owns, plan_revoke, plan_set,
-    recording, sort, withdrawal_body,
+    Recording, Refusal, Set, always_asks_message, answers, matches, outdated, owns, plan_revoke,
+    plan_set, recording, sort, withdrawal_body,
 };
 use crate::human_input::{Kind, Level, Topic, When};
 use crate::limit::{NOTE_MAX_CHARS, STANDING_DECISION_TEXT_MAX_CHARS};
@@ -304,6 +304,41 @@ fn a_decision_owns_only_the_answer_that_names_its_topic() {
 
     // Assert
     assert_eq!([own, other, person, none], [true, false, false, false]);
+}
+
+#[test]
+fn a_decisions_answer_is_outdated_once_the_forecast_leaves_its_topic() {
+    // Arrange
+    let merge = answer(Some(Topic::Merge));
+
+    // Act
+    let withdrawn = [
+        forecast(Level::Required, Some(Topic::Spending)),
+        forecast(Level::Likely, None),
+        forecast(Level::None, None),
+        forecast(Level::Required, Some(Topic::Merge)),
+    ]
+    .map(|now| outdated(Some(&merge), &now));
+
+    // Assert
+    let old = Some(Topic::Merge);
+    assert_eq!(withdrawn, [old, old, old, None]);
+}
+
+#[test]
+fn a_persons_answer_is_never_outdated() {
+    // Arrange
+    let now = HumanInput {
+        set_at_ms: 9,
+        ..forecast(Level::Required, Some(Topic::Spending))
+    };
+
+    // Act
+    let person = outdated(Some(&answer(None)), &now);
+    let unanswered = outdated(None, &now);
+
+    // Assert
+    assert_eq!([person, unanswered], [None, None]);
 }
 
 #[test]

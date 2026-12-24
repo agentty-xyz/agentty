@@ -99,6 +99,10 @@ pub(crate) mod milestone_usage_case;
 mod milestone_usage_scene;
 #[path = "evaluation_test/milestone_usage_script_test.rs"]
 pub(crate) mod milestone_usage_script;
+#[path = "evaluation_test/moved_question_case_test.rs"]
+pub(crate) mod moved_question_case;
+#[path = "evaluation_test/moved_question_script_test.rs"]
+pub(crate) mod moved_question_script;
 #[path = "evaluation_test/person_only_case_test.rs"]
 pub(crate) mod person_only_case;
 #[path = "evaluation_test/person_only_scene_test.rs"]

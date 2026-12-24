@@ -444,6 +444,7 @@ macro_rules! scenarios {
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,
             decision_answer_test::editing_a_decision_re_records_the_open_tasks_it_answered,
             decision_answer_test::revoking_a_decision_withdraws_only_its_answers_on_open_tasks_and_they_gate_again,
+            decision_answer_test::a_forecast_that_leaves_its_decisions_topic_loses_the_answer_and_a_persons_stays,
             idea_test::a_member_submits_ideas_and_every_read_answers_them_and_each_is_an_event,
             idea_test::the_twenty_first_idea_of_a_utc_day_is_refused_and_the_next_day_takes_one,
             idea_test::another_projects_ideas_are_never_read_or_counted,

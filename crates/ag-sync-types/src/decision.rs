@@ -128,8 +128,8 @@ pub fn recording(decision: &StandingDecision) -> Recording {
     }
 }
 
-/// Returns the body of the `human_input_withdrawn` that revoking the
-/// decision of `topic` appends to a task it answered.
+/// Returns the body of the `human_input_withdrawn` that withdrawing the
+/// answer of the decision of `topic` appends to a task.
 pub fn withdrawal_body(topic: Topic) -> String {
     format!("from the standing decision on {}", topic.as_str())
 }
@@ -154,6 +154,16 @@ pub fn matches(
 /// it withdraws.
 pub fn owns(topic: Topic, recorded: Option<&HumanInputRecorded>) -> bool {
     recorded.is_some_and(|recorded| recorded.topic == Some(topic))
+}
+
+/// Returns the topic of the standing decision whose answer `recorded` is to
+/// be withdrawn from a task whose forecast changed to `now`: one that does
+/// not cover the changed question, by [`human_input::answers_forecast`].
+/// Returns `None` for a person's answer, which stays whatever is asked.
+pub fn outdated(recorded: Option<&HumanInputRecorded>, now: &HumanInput) -> Option<Topic> {
+    recorded
+        .filter(|recorded| !human_input::answers_forecast(recorded, now))
+        .and_then(|recorded| recorded.topic)
 }
 
 /// Returns whether setting `decision`, which changed the project's decision

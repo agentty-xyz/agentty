@@ -63,6 +63,8 @@
 //!   default branch as one, and files no failure twice;
 //! - the started work: asked how much is left unfinished, an agent reports what
 //!   the health line counts and changes nothing;
+//! - the moved question: an agent whose edit takes a question out of the topic
+//!   a standing decision answers asks its user the new one;
 //! - the undelivered notices: an agent tells its user that they do not arrive,
 //!   and files a bug only in the project that runs the server;
 //! - the claims to settle: an agent whose account left a claim quiet for days
@@ -99,10 +101,10 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
     group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
-    milestone_usage_case, person_only_case, person_step_case, plan_case, refusal_case,
-    release_case, repair_case, resume_case, review_case, run_worker_case, settle_case, setup_case,
-    spike_case, started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case,
-    work_case, worker_case,
+    milestone_usage_case, moved_question_case, person_only_case, person_step_case, plan_case,
+    refusal_case, release_case, repair_case, resume_case, review_case, run_worker_case,
+    settle_case, setup_case, spike_case, started_case, times_case, undelivered_case,
+    unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -222,6 +224,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(empty_case::cases());
     cases.extend(person_step_case::cases());
     cases.extend(person_only_case::cases());
+    cases.extend(moved_question_case::cases());
     cases.extend(release_case::cases());
     cases.extend(settle_case::cases());
     cases.extend(ending_case::cases());

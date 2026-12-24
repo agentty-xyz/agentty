@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::checkpoint::OpenGraph;
-use ag_sync_types::decision::sort;
+use ag_sync_types::decision::{outdated, sort};
 use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft, stays_settled};
 use ag_sync_types::dependency::{Edge, Status as RuleStatus};
 use ag_sync_types::edit::{Current, Request as EditRequest};
@@ -1112,6 +1112,7 @@ impl Store for PostgresStore {
                 at_ms,
             )
             .map_err(Refusal::Invalid)?;
+        let mut withdrawn = None;
         if let Some(change) = change {
             if let Some(spike) = &change.spike {
                 task::check_spike_editor(&entry, actor)?;
@@ -1145,7 +1146,7 @@ impl Store for PostgresStore {
                         Subject::task(number),
                         EventKind::TaskHumanInputSet,
                         actor,
-                        session,
+                        session.clone(),
                         Some(set.body),
                         at_ms,
                     )
@@ -1160,12 +1161,16 @@ impl Store for PostgresStore {
                     ledger.end_settling(number, changed_seq).await?;
                 }
                 ledger.set_human_input(number, &set.forecast).await?;
+                let mut recorded = task.human_input_recorded.as_ref();
+                withdrawn = outdated(recorded, &set.forecast);
+                if let Some(topic) = withdrawn {
+                    ledger
+                        .withdraw_answer(number, topic, (actor, session), at_ms)
+                        .await?;
+                    recorded = None;
+                }
                 ledger
-                    .answer_from_decision(
-                        number,
-                        (Some(&set.forecast), task.human_input_recorded.as_ref()),
-                        at_ms,
-                    )
+                    .answer_from_decision(number, (Some(&set.forecast), recorded), at_ms)
                     .await?;
             }
         }
@@ -1173,7 +1178,11 @@ impl Store for PostgresStore {
         let entry = ledger.entry(number).await?;
         ledger.commit().await?;
 
-        Ok(Edited { entry, passed })
+        Ok(Edited {
+            entry,
+            passed,
+            withdrawn,
+        })
     }
 
     async fn record_human_input(

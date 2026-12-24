@@ -18,6 +18,7 @@ use ag_sync_types::model::{
     OwnerQueueTask, Parallel, Project, Task, TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState,
     TaskSummary, Wait,
 };
+use ag_sync_types::owner_queue::queued;
 use ag_sync_types::person_input::{Findings, Steps};
 use ag_sync_types::proposal::{Proposal, ProposedMilestone};
 use ag_sync_types::review::{Outcome, ReviewRecord, Severity};
@@ -1465,16 +1466,35 @@ fn link_text(link: &TaskLink) -> String {
     }
 }
 
-/// Returns the answer of `edit_task`: the task's title, as stored.
+/// Returns the answer of `edit_task`: the task's title, as stored, and, for
+/// an edit that set the forecast, the forecast and what it did to a standing
+/// decision's answer: that the answer of the decision on `withdrawn` is gone,
+/// and the answer a decision gives the question asked now.
 pub(crate) fn edited(
     task: &Task,
-    forecast_given: bool,
+    (forecast_given, withdrawn): (bool, Option<Topic>),
     passed: Option<Passed>,
     person_findings: &Findings,
 ) -> String {
     let mut text = format!("#{} is titled: {}.", task.number, task.title);
     if let Some(forecast) = task.human_input.as_ref().filter(|_| forecast_given) {
         let _ = write!(text, "\nHuman input: {}", forecast.forecast().words());
+        let recorded = task.human_input_recorded.as_ref();
+        if let Some(topic) = withdrawn {
+            let _ = write!(
+                text,
+                "\nThe answer of the standing decision on {} was withdrawn: the forecast left its \
+                 topic.",
+                topic.as_str()
+            );
+            if queued(Some(forecast), recorded) {
+                text.push_str(" The question waits on a person's answer.");
+            }
+        }
+        if let Some(answer) = decision_answer_lines(recorded, "") {
+            text.push('\n');
+            text.push_str(&answer);
+        }
     }
     person_warnings(&mut text, task.number, person_findings, "");
     time_box_notice(&mut text, task.number, passed);
@@ -2021,7 +2041,7 @@ pub(crate) fn created(created: &CreatedTask) -> String {
     }
     person_warnings(&mut text, task.number, &created.person_findings, "");
     text.push_str(&cost_lines(&created.costs, ""));
-    if let Some(answer) = decision_answer_lines(task, "") {
+    if let Some(answer) = decision_answer_lines(task.human_input_recorded.as_ref(), "") {
         text.push('\n');
         text.push_str(&answer);
     }
@@ -2038,15 +2058,12 @@ pub(crate) fn created(created: &CreatedTask) -> String {
     text
 }
 
-/// Returns the lines of the answer a standing decision gave a task that was
-/// just created, each starting with `indent`, and none for a task it did not
-/// answer: what a read of the task shows, so that the session that filed it
-/// knows the answer without asking.
-fn decision_answer_lines(task: &TaskSummary, indent: &str) -> Option<String> {
-    let recorded = task
-        .human_input_recorded
-        .as_ref()
-        .filter(|recorded| recorded.topic.is_some())?;
+/// Returns the lines of `recorded` when a standing decision gave it, each
+/// starting with `indent`, and none for a person's or a missing one: what a
+/// read of the task shows, so that the session that filed the task or changed
+/// its forecast knows the answer without asking.
+fn decision_answer_lines(recorded: Option<&HumanInputRecorded>, indent: &str) -> Option<String> {
+    let recorded = recorded.filter(|recorded| recorded.topic.is_some())?;
     let mut lines = String::new();
     answer_lines(&mut lines, recorded);
 
@@ -2260,7 +2277,7 @@ pub(crate) fn created_call(created: &[CreatedTask]) -> String {
         }
         person_warnings(&mut text, task.number, &created.person_findings, INDENT);
         text.push_str(&cost_lines(&created.costs, INDENT));
-        if let Some(answer) = decision_answer_lines(task, INDENT) {
+        if let Some(answer) = decision_answer_lines(task.human_input_recorded.as_ref(), INDENT) {
             text.push('\n');
             text.push_str(&answer);
         }
