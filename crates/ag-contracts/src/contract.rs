@@ -529,8 +529,8 @@ pub struct TaskContextLink {
 }
 
 /// The milestone a session's shared task belongs to: a higher-level goal
-/// that people or agents of the same account wrote, which helps the agent
-/// align its work. Every field is untrusted text; adapters fence and
+/// that members of its Sync project or their agents wrote, which helps the
+/// agent align its work. Every field is untrusted text; adapters fence and
 /// neutralize it before it reaches a prompt.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskMilestone {

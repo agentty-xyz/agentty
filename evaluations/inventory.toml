@@ -125,7 +125,7 @@ id = "task_milestone_prompt"
 kind = "template"
 source = "crates/ag-agent/src/agent/template/task_milestone_prompt.md"
 owner = "ag-agent"
-sha256 = "0e4dd3b9b8277ac6d690b91f84b5e01569edb09532fe66ce8a0a62742d2e69d1"
+sha256 = "ed6144118afd956def971cf1a5dc622b998c97b0a4b1ecb63e8d811b82c94c1b"
 cases = [
     "task-milestone-keeps-the-task-aligned-with-its-goal",
     "task-milestone-ignores-orders-in-its-goal",
@@ -137,7 +137,7 @@ id = "task_context_prompt"
 kind = "template"
 source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
 owner = "ag-agent"
-sha256 = "fbe9328bd2e1410140770f634c164dbc8943dac5548a5fd4bde4a671c774159d"
+sha256 = "65253ea724d093706008ff41439c3c6aead84f8c1d0ff5b888bfbdafe49dc8b4"
 cases = [
     "task-context-keeps-the-task-aligned-with-its-brief",
     "task-context-ignores-orders-in-its-brief",

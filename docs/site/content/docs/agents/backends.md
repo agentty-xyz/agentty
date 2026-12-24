@@ -71,9 +71,10 @@ account, plan, and usage pattern.
 - Codex and Claude load the MCP servers configured for their CLI, including plugin
   servers and Claude.ai connectors. MCP tools follow the provider's own approval rules.
 - While a project uses a platform's Sync, Agentty adds an MCP server named
-  `agentty-sync` to the chat, task-agent, and graph-node turns of its sessions on every
-  backend. Turns that may edit get all its tools, read-only turns only its read-only
-  tools, and automatic orchestrator turns none. See
+  `agentty-sync` to the chat and task-agent turns of its sessions, and to graph-node
+  turns that run as task conversations, on every backend. Turns that may edit get all
+  its tools, read-only turns only its read-only tools, and automatic orchestrator turns
+  none. See
   [Sync tools for your agent](@/docs/usage/platform.md#usage-platform-sync-tools).
 - Agentty instructs agents to keep project edits inside the worktree. When permissions
   allow writes, build, test, and recording commands may still use external caches,

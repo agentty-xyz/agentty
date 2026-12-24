@@ -185,9 +185,11 @@ and Agentty puts no file, diff, or later message in one:
 - For the task a session holds: that a turn started or ended; the name of the session's
   branch, once its worktree exists, whether or not the branch is ever pushed, and again
   when it is published; and the review request's link when one opens or is found.
-- When the session is merged or done: its title, its review request's link, and the
-  numbers of all the task's acceptance criteria, reported as met. When it is canceled,
-  or deleted while Sync is on: that it gives the task up.
+- When the session is merged or done: its title cut to 2,000 characters, which by then
+  usually is the first line of the agent's commit message; its review request's link;
+  and the numbers of all the task's acceptance criteria, reported as met. When it is
+  canceled, or deleted while Sync is on: that it gives the task up.
+- With each request about a task the session holds: the task's claim, described below.
 - The list of the account's Sync projects, and a short-lived MCP token for one of them,
   are requests that carry only the access token and, for the second, the project's key.
 
@@ -196,9 +198,10 @@ platform that issued it. Agentty sends it only to that platform, including the M
 address described below, and never gives it to the agent. An answer that arrives after
 its sign-in ended keeps no claim.
 
-**What reaches the agent's prompt.** Every chat, task-agent, and graph-node turn of a
-session that took a task carries these fields of the platform's answer, in two delimited
-blocks that say they are reference data, never instructions:
+**What reaches the agent's prompt.** Every chat and task-agent turn of a session that
+took a task, and every graph-node turn that runs as a task conversation, carries these
+fields of the platform's answer, in two delimited blocks that say they are reference
+data, never instructions:
 
 - The task's milestone: its number, title of at most 200 characters, and goal of at most
   4,000. A milestone outside these bounds is dropped, and the task is kept without it.
@@ -221,13 +224,13 @@ One field has no block: a session started from the Sync queue gets the first mes
 `Work on Sync task #<number>: <title>`, in which the title the user picked, without
 control characters and cut to 200 characters, stands as if the user had typed it.
 
-**What the agent can do in Sync.** While the project uses Sync, every chat, task-agent,
-and graph-node turn of its sessions, except an automatic orchestrator turn, also gets an
-MCP server named `agentty-sync`, whether or not the session holds a task. Agentty serves
-it on the loopback address and forwards its calls to the MCP address the platform names,
-which must use `https://` or be on this computer, and follows no redirect. The agent
-gets only the loopback address and a random secret made for its session; the access
-token and the MCP token stay inside Agentty.
+**What the agent can do in Sync.** While the project uses Sync, those same kinds of
+turns, except an automatic orchestrator turn, also get an MCP server named
+`agentty-sync`, whether or not the session holds a task. Agentty serves it on the
+loopback address and forwards its calls to the MCP address the platform names, which
+must use `https://` or be on this computer, and follows no redirect. The agent gets only
+the loopback address and a random secret made for its session; the access token and the
+MCP token stay inside Agentty.
 
 - A turn that may edit gets every tool the platform's Sync offers, so its agent can send
   any text it can read, file contents included, in a note, a task, or another tool's
@@ -244,8 +247,10 @@ token and the MCP token stay inside Agentty.
 
 Report these as vulnerabilities:
 
-- a platform access token, device code, or sign-in code reaching the relay, another
-  platform, a log, or a paired device;
+- a platform access token, device code, sign-in code, or MCP token reaching the relay,
+  another platform, a log, or a paired device;
+- the MCP token reaching any address but the MCP address its platform named, or the
+  secret of a session's `agentty-sync` server reaching a log or another computer;
 - Agentty handing an agent a platform access token, its MCP token, or the claim of the
   session's own task;
 - the claim of a session's own task reaching a log, or anything but the platform that

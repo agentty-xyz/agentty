@@ -80,6 +80,13 @@ fn task_context_is_fenced_inside_milestone_and_before_response_style() {
             .text
             .contains("\n</task-context>\n\n# Response Style\n\n")
     );
+    assert_eq!(
+        prompt
+            .text
+            .matches("of its Sync project or their agents")
+            .count(),
+        2
+    );
     let decoded: serde_json::Value =
         serde_json::from_str(context_line(&prompt.text)).expect("context block should be JSON");
     assert_eq!(
