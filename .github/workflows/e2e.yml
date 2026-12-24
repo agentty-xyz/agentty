@@ -61,6 +61,9 @@ jobs:
           exact-cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
           container: ghcr.io/agentty-xyz/agentty-e2e@sha256:34a5ea6a890603f4c272c380ccf554d289a89933e727288cf8e019445786d128
 
+      - name: Prepare hooks
+        run: .github/actions/setup-rust-prek/prepare-hooks.sh test-agentty-e2e
+
       - name: Run end-to-end feature suite
         id: e2e-tests
         run: prek run test-agentty-e2e --all-files --hook-stage manual
