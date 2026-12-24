@@ -8,6 +8,10 @@
 //! signed tokens a host verifies. Background workers fill the embeddings, plan
 //! submitted ideas, file due reviews, send question notices, act on the
 //! blocks whose date passed, and warn of and release abandoned claims.
+//!
+//! The `test-utils` feature adds `store::test_support`, whose `FailingStore`
+//! fails every operation, so a program that embeds the crate can test what it
+//! does when its store is down.
 
 pub mod access;
 pub mod body;
