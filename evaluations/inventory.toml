@@ -2533,7 +2533,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "3b93b7899264e139d28b01af3312cdc4a9717cb7cdbc964a423e4670a409cb0a"
+sha256 = "1ee8b5005b279b5c18f46c9853318f8be799992b35624bfcbb30871a6eb42e1b"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
