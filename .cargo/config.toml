@@ -17,7 +17,8 @@ trim-paths = "none"
 feature-unification = true
 
 # Build dependencies with the whole workspace's features, so switching between
-# `-p` selections reuses them. Postsubmit source tests switch back to `selected`
-# to catch packages that rely on features only another member enables.
+# `-p` selections reuses them. The `cargo-check-own-features` hook, which the merge
+# queue runs, and the postsubmit source tests switch back to `selected` to catch
+# packages that rely on features only another member enables.
 [resolver]
 feature-unification = "workspace"

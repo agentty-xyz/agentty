@@ -15,6 +15,7 @@ mod e2e_container;
 mod file_system;
 mod forge_text;
 mod format_changed;
+mod own_feature;
 mod paused_clock;
 mod repository;
 mod slow_test;
@@ -70,6 +71,10 @@ enum Command {
     /// declare child modules and re-exports.
     #[command(name = "check-module-routers")]
     ModuleRouters,
+    /// Type-checks the tests of each package that changed files can affect
+    /// with only the features its own manifest selects.
+    #[command(name = "check-own-features")]
+    OwnFeatures(own_feature::Options),
     /// Validates that `standards.toml` names existing exports, that
     /// exported instructions, skills, and rules name nothing only this
     /// workspace has, and that every shared tool is pinned and locked.
@@ -116,6 +121,7 @@ fn main() -> ExitCode {
         Some(Command::Manifests) => check_manifest::run(),
         None | Some(Command::Migrations) => check_migration::run(),
         Some(Command::ModuleRouters) => check_module_router::run(),
+        Some(Command::OwnFeatures(options)) => own_feature::run(&options),
         Some(Command::Standards) => check_standard::run(),
         Some(Command::CompareTimings(options)) => timing::run(&options),
         Some(Command::DesignTokens(options)) => design_token::run(&options),

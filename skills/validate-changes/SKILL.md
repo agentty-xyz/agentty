@@ -127,6 +127,8 @@ validation or creates a reusable success stamp.
   and `skills/refresh-feature-recordings/SKILL.md` for published recordings.
 - **Coverage gaps, `ag-harness` feature builds, and SonarQube issues:** follow
   `skills/validate-changes/references/coverage.md`.
+- **A `cargo-check-own-features` failure in the merge queue:** follow "Own Features" in
+  `skills/validate-changes/references/coordinated-validation.md`.
 - **Public API snapshots:** `public-api` compares `crates/ag-harness/public-api.txt` and
   `crates/ag-router/public-api.txt` with the current APIs. When the diff is an intended,
   reviewed change, rewrite both with

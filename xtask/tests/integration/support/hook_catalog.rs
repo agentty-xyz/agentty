@@ -5,9 +5,8 @@ use std::io;
 
 use serde_yaml_ng::Value;
 
-/// Returns the `entry` command of the hook with `id` in
-/// `.pre-commit-config.yaml`.
-pub(crate) fn entry(id: &str) -> Result<String, Box<dyn Error>> {
+/// Returns the definition of the hook with `id` in `.pre-commit-config.yaml`.
+pub(crate) fn hook(id: &str) -> Result<Value, Box<dyn Error>> {
     let catalog: Value =
         serde_yaml_ng::from_str(include_str!("../../../../.pre-commit-config.yaml"))?;
     let hook = catalog["repos"]
@@ -25,7 +24,13 @@ pub(crate) fn entry(id: &str) -> Result<String, Box<dyn Error>> {
         .find(|hook| hook["id"].as_str() == Some(id))
         .ok_or_else(|| io::Error::other(format!("hook catalog has no `{id}` hook")))?;
 
-    Ok(hook["entry"]
+    Ok(hook.clone())
+}
+
+/// Returns the `entry` command of the hook with `id` in
+/// `.pre-commit-config.yaml`.
+pub(crate) fn entry(id: &str) -> Result<String, Box<dyn Error>> {
+    Ok(hook(id)?["entry"]
         .as_str()
         .ok_or_else(|| io::Error::other(format!("`{id}` hook has no command")))?
         .to_string())
