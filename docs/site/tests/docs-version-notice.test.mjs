@@ -29,7 +29,12 @@ function buildPages() {
 
 /** Return the text a reader sees in `html`, with its whitespace collapsed. */
 function visibleText(html) {
-  return html.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ');
+  // Splitting at every `<` leaves none in the result, unlike removing whole tags once.
+  const [text, ...tagged] = html.split('<');
+
+  return [text, ...tagged.map((part) => part.slice(part.indexOf('>') + 1))]
+    .join('')
+    .replace(/\s+/g, ' ');
 }
 
 test('every documentation page, and no other, says which version it describes', () => {
