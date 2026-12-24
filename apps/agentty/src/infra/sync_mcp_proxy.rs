@@ -23,11 +23,12 @@ use axum::routing::post;
 use axum::{Json, Router};
 use reqwest::Client;
 use reqwest::header::ACCEPT;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::domain::platform_sync::is_closing_check;
 use crate::infra::clock::Clock;
 use crate::infra::db::{AppRepositories, DbError, PlatformTaskState};
 use crate::infra::platform::{
@@ -62,6 +63,9 @@ const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct HeldTask {
     /// Server-issued claim proof required for mutations on this task.
     pub claim_id: ClaimId,
+    /// Whether the task is its milestone's closing check, which the agent
+    /// finishes or releases itself.
+    pub is_closing_check: bool,
     /// Task number within `project`.
     pub number: u64,
     /// Project key owning the held task.
@@ -159,6 +163,10 @@ impl HeldTaskSource for StoreHeldTaskSource {
         {
             return Ok(None);
         }
+        let is_closing_check = is_closing_check(
+            row.task_title.as_deref(),
+            row.milestone.as_ref().map(|milestone| milestone.number),
+        );
         let (Some(claim_id), Some(number), Some(project)) =
             (row.claim_id, row.task_number, row.task_project)
         else {
@@ -167,6 +175,7 @@ impl HeldTaskSource for StoreHeldTaskSource {
 
         Ok(Some(HeldTask {
             claim_id: ClaimId::new(claim_id),
+            is_closing_check,
             number,
             project,
         }))
@@ -463,6 +472,12 @@ impl McpJsonRpcClient for SyncMcpProxy {
 /// (`isError: true`). Injects `held.claim_id` into `add_note` arguments
 /// targeting `held` when omitted or empty, returning `None` so the updated
 /// request is forwarded upstream.
+///
+/// A closing check is the exception: only whoever compared the milestone's
+/// criteria with what landed may confirm them, so `finish_task` and
+/// `release_task` on it are forwarded with `held.claim_id`, the one claim that
+/// proves the session holds it. A refused `claim_task` or `cancel_task` on it
+/// says so, since the agent was never given a claim.
 pub fn coordinate_tool_call(
     request: &mut Value,
     proxy_project: &str,
@@ -627,6 +642,21 @@ fn coordinate_object(request: &mut Value, held: &HeldTask) -> Option<Value> {
     }
 
     match tool_name.as_str() {
+        "finish_task" | "release_task" if held.is_closing_check => {
+            insert_claim_id(arguments, held);
+            None
+        }
+        "cancel_task" | "claim_task" if held.is_closing_check => {
+            let message = format!(
+                "Task #{} in project `{}` is a closing check that this Agentty session already \
+                 holds; `{tool_name}` cannot be called on it from inside the session. When every \
+                 criterion holds, call `finish_task` with `criteria_met` naming each one you \
+                 confirmed; otherwise record the gap and call `release_task`. Send any `claim_id` \
+                 to these two: the session replaces it with its own.",
+                held.number, held.project
+            );
+            Some(tool_error_response(request_id, &message))
+        }
         "cancel_task" | "claim_task" | "finish_task" | "release_task" => {
             let message = format!(
                 "Task #{} in project `{}` is already claimed and managed by this Agentty session; \
@@ -641,15 +671,20 @@ fn coordinate_object(request: &mut Value, held: &HeldTask) -> Option<Value> {
                 .and_then(Value::as_str)
                 .is_none_or(str::is_empty);
             if needs_claim_id {
-                arguments.insert(
-                    "claim_id".to_string(),
-                    Value::String(held.claim_id.expose().to_string()),
-                );
+                insert_claim_id(arguments, held);
             }
             None
         }
         _ => None,
     }
+}
+
+/// Sets the `claim_id` of a tool call's `arguments` to the one of `held`.
+fn insert_claim_id(arguments: &mut Map<String, Value>, held: &HeldTask) {
+    arguments.insert(
+        "claim_id".to_string(),
+        Value::String(held.claim_id.expose().to_string()),
+    );
 }
 
 /// Loopback bearer secret presented by agent child processes to the proxy.

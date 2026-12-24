@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use ag_contracts::TaskMilestone;
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use reqwest::Client;
@@ -100,6 +101,7 @@ impl HeldTaskSource for FailingHeldTaskSource {
 fn held_task() -> HeldTask {
     HeldTask {
         claim_id: ClaimId::new(CLAIM_ID.to_string()),
+        is_closing_check: false,
         number: 42,
         project: "agentty".to_string(),
     }
@@ -265,6 +267,123 @@ fn coordinate_tool_call_enforces_claim_rules_and_leaves_unrelated_calls_alone() 
     assert_eq!(
         explicit_note["params"]["arguments"]["claim_id"],
         json!("clm_explicit")
+    );
+}
+
+#[test]
+fn the_agent_finishes_or_releases_a_closing_check_with_only_the_criteria_it_names() {
+    // Arrange
+    let held = HeldTask {
+        is_closing_check: true,
+        ..held_task()
+    };
+    let call = |tool_name: &str, arguments: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": tool_name, "arguments": arguments },
+        })
+    };
+
+    // Act & Assert: the call goes to Sync as the agent wrote it, with the
+    // session's own claim in place of one the agent cannot know.
+    for (tool_name, mut arguments) in [
+        (
+            "finish_task",
+            json!({ "number": 42, "criteria_met": [1, 2], "summary": "Compared." }),
+        ),
+        ("finish_task", json!({ "number": 42, "summary": "A gap." })),
+        (
+            "release_task",
+            json!({ "number": 42, "claim_id": "unknown", "note": "Waits for #43." }),
+        ),
+    ] {
+        let mut request = call(tool_name, arguments.clone());
+        assert!(coordinate_tool_call(&mut request, "agentty", Some(&held)).is_none());
+        arguments["claim_id"] = json!(CLAIM_ID);
+        assert_eq!(request, call(tool_name, arguments));
+    }
+
+    // Claiming it again or canceling it stays refused, and the refusal says
+    // how the check ends instead.
+    for tool_name in ["cancel_task", "claim_task"] {
+        let mut request = call(tool_name, json!({ "number": 42 }));
+        let refusal = coordinate_tool_call(&mut request, "agentty", Some(&held))
+            .expect("the call should be refused");
+        assert_eq!(refusal["result"]["isError"], json!(true));
+        assert_eq!(
+            refusal["result"]["content"][0]["text"],
+            json!(format!(
+                "Task #42 in project `agentty` is a closing check that this Agentty session \
+                 already holds; `{tool_name}` cannot be called on it from inside the session. \
+                 When every criterion holds, call `finish_task` with `criteria_met` naming each \
+                 one you confirmed; otherwise record the gap and call `release_task`. Send any \
+                 `claim_id` to these two: the session replaces it with its own."
+            ))
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_stored_title_and_milestone_mark_a_held_closing_check() {
+    // Arrange
+    let database = Database::open_in_memory()
+        .await
+        .expect("in-memory db should open");
+    let project_id = database
+        .projects()
+        .upsert_project("/repo", Some("main".to_string()))
+        .await
+        .expect("project");
+    database
+        .sessions()
+        .insert_session("sess-1", "gpt-5", "main", "Review", project_id)
+        .await
+        .expect("session");
+    let repositories = AppRepositories::from(database);
+    let tasks = repositories.platform_tasks();
+    tasks
+        .begin_platform_task(NewPlatformTask {
+            brief: "Check",
+            platform_url: "https://platform.example",
+            session_id: "sess-1",
+            title: "Check",
+        })
+        .await
+        .expect("begin");
+    let milestone = TaskMilestone {
+        goal: String::new(),
+        number: 4,
+        title: "Ship it".to_string(),
+    };
+    tasks
+        .hold_platform_task(
+            "sess-1",
+            PlatformTaskName {
+                milestone: Some(&milestone),
+                number: 42,
+                project: "agentty",
+                task_context: None,
+                title: "Check the criteria of M4 before it closes",
+                url: None,
+            },
+            CLAIM_ID,
+        )
+        .await
+        .expect("hold");
+    let source = StoreHeldTaskSource::new(repositories, "sess-1", "https://platform.example");
+
+    // Act
+    let held = source.held_task().await.expect("lookup");
+
+    // Assert
+    assert_eq!(
+        held,
+        Some(HeldTask {
+            is_closing_check: true,
+            ..held_task()
+        })
     );
 }
 

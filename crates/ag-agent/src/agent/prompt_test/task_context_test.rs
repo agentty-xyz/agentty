@@ -87,6 +87,12 @@ fn task_context_is_fenced_inside_milestone_and_before_response_style() {
             .count(),
         2
     );
+    let (rules, _) = prompt
+        .text
+        .split_once("\n<task-context>\n")
+        .expect("context block should open");
+    assert!(rules.contains("`finish_task` yourself, with `criteria_met`"));
+    assert!(rules.contains("the session replaces it with its own"));
     let decoded: serde_json::Value =
         serde_json::from_str(context_line(&prompt.text)).expect("context block should be JSON");
     assert_eq!(

@@ -13,6 +13,7 @@ pub mod calendar;
 pub mod calibration;
 pub mod checkpoint;
 pub mod claim;
+pub mod closing_check;
 pub mod decision;
 pub mod dependency;
 pub mod edit;

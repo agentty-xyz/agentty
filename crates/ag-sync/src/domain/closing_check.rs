@@ -49,10 +49,7 @@ pub fn new_task(milestone: &Milestone, owner: Account, now_ms: u64) -> NewTask {
             brief: brief(milestone.number),
             human_input: Some(forecast(milestone)),
             milestone: milestone.number,
-            title: format!(
-                "Check the criteria of M{} before it closes",
-                milestone.number
-            ),
+            title: ag_sync_types::closing_check::title(milestone.number),
         },
         follows_up: None,
         guard: None,
