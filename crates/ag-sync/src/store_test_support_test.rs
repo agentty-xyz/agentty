@@ -1,4 +1,5 @@
-//! Store doubles shared by the sync unit suites.
+//! Store doubles for the tests of this crate and, behind the `test-utils`
+//! feature, of a program that embeds it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -61,8 +62,12 @@ use crate::embedding::{Pending, PendingDecision, Position};
 /// every token as one account, so a suite can reach the failure after
 /// authentication, or do an agent's work in another store, so a suite can
 /// reach the failures after a claim or a decision committed.
+///
+/// Available with the `test-utils` feature, which a program enables in its
+/// development dependencies. It implements every method of [`Store`], so a
+/// program needs no double of its own that follows the port.
 #[derive(Default)]
-pub(crate) struct FailingStore {
+pub struct FailingStore {
     authenticates: Option<Account>,
     works_in: Option<Arc<dyn Store>>,
 }
@@ -70,7 +75,7 @@ pub(crate) struct FailingStore {
 impl FailingStore {
     /// Returns a store that authenticates every token as `account` and
     /// fails everything else.
-    pub(crate) fn authenticating(account: Account) -> Self {
+    pub fn authenticating(account: Account) -> Self {
         Self {
             authenticates: Some(account),
             works_in: None,
@@ -79,7 +84,7 @@ impl FailingStore {
 
     /// Returns a store that claims a task, records an agent's decision, and
     /// reads a task and the milestones in `store`, and fails everything else.
-    pub(crate) fn working_in(store: Arc<dyn Store>) -> Self {
+    pub fn working_in(store: Arc<dyn Store>) -> Self {
         Self {
             authenticates: None,
             works_in: Some(store),
@@ -97,6 +102,8 @@ fn unavailable() -> SyncError {
     SyncError::Internal("store is unavailable".into())
 }
 
+// A provided method of the port must fail here too, not run its default.
+#[deny(clippy::missing_trait_methods)]
 #[async_trait]
 impl Store for FailingStore {
     async fn create_project(&self, _project: Project, _seed: Seed) -> Result<Project, SyncError> {

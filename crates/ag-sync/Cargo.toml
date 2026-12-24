@@ -13,6 +13,11 @@ categories = ["development-tools", "web-programming::http-server"]
 [lints]
 workspace = true
 
+[features]
+# Exports `store::test_support::FailingStore`, a store that fails every
+# operation, for the tests of a program that embeds the crate.
+test-utils = []
+
 [dependencies]
 ag-harness = { workspace = true, features = ["providers-anthropic", "providers-compat", "providers-openai"] }
 ag-router.workspace = true

@@ -4,16 +4,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ag_router::{EmbeddingModel, FakeEmbeddingProvider};
+use ag_sync::clock::SystemClock;
 use ag_sync::domain::account::Account;
 use ag_sync::domain::claim::ClaimRequest;
 use ag_sync::domain::milestone::MilestoneDraft;
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use ag_sync::domain::refusal::SyncError;
 use ag_sync::domain::search::Semantic;
 use ag_sync::domain::secret::SecretHash;
 use ag_sync::domain::task::{Draft, KindChange, Staleness};
 use ag_sync::embedding::query::{Queries, Unavailable};
 use ag_sync::store::memory::MemoryStore;
+use ag_sync::store::test_support::FailingStore;
 use ag_sync::store::{NewMilestone, NewTask, Seed, Store};
+use ag_sync::wait_notices::{Round, Worker as WaitWorker};
 use ag_sync_types::block::Request;
 use ag_sync_types::model::Wait;
 use axum::Router;
@@ -202,7 +206,7 @@ async fn serve_answers_the_probe_until_the_stop_resolves() {
     let router = ag_sync::http::router(
         Arc::new(ag_sync::service::SyncService::new(
             Arc::new(MemoryStore::default()),
-            Arc::new(ag_sync::clock::SystemClock),
+            Arc::new(SystemClock),
             Arc::new(ag_sync::entropy::OsEntropy),
             1_000,
             Arc::new(Notify::new()),
@@ -383,4 +387,30 @@ async fn the_server_ends_a_block_whose_date_passed_and_warns_of_an_abandoned_cla
     // Assert
     assert!(!blocked);
     assert!(warned);
+}
+
+#[tokio::test]
+async fn a_failing_store_interrupts_the_round_of_dates_and_claims() {
+    // Arrange
+    let store = Arc::new(FailingStore::default());
+    let worker = WaitWorker::new(
+        (Arc::clone(&store) as Arc<dyn Store>, Arc::new(SystemClock)),
+        None,
+        Arc::new(Notify::new()),
+        Duration::from_secs(1),
+    );
+
+    // Act
+    let refused = store.next_waits(1).await;
+    let round = worker.round().await;
+
+    // Assert
+    assert!(matches!(refused, Err(SyncError::Internal(_))));
+    assert_eq!(
+        round,
+        Round {
+            interrupted: true,
+            ..Round::default()
+        }
+    );
 }

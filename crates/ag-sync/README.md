@@ -31,3 +31,6 @@ cargo add ag-sync --git https://github.com/agentty-xyz/agentty
 ```
 
 From a release that publishes the crate, `cargo add ag-sync` is enough.
+
+To test how your program answers when its store fails, enable the `test-utils` feature
+in your `[dev-dependencies]` and use `store::test_support::FailingStore`.

@@ -35,6 +35,6 @@ pub use port::{
 #[path = "store/contract_test.rs"]
 pub(crate) mod contract;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 #[path = "store_test_support_test.rs"]
-pub(crate) mod test_support;
+pub mod test_support;
