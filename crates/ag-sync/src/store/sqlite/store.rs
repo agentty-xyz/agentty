@@ -32,7 +32,9 @@ use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
-use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
@@ -608,6 +610,19 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Read,
             recent_agent_decisions(project, query)
+        )
+    }
+
+    async fn digest_decisions(
+        &self,
+        project: &ProjectAccess,
+        query: DigestQuery,
+    ) -> Result<DigestDecisions, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            digest_decisions(project, query)
         )
     }
 

@@ -1,7 +1,8 @@
 //! The notifier boundary: the calls that tell a task's creator that an
 //! unanswered question is about to stop the work, a project's owner that Sync
-//! closed a milestone, the account that holds a claim that it went stale, and a
-//! member that the date of a block that waits on them came. The program that
+//! closed a milestone, the account that holds a claim that it went stale, a
+//! member that the date of a block that waits on them came, and a project's
+//! owner what agents decided. The program that
 //! embeds Sync chooses the adapter, and none is built when it configures no
 //! destination. A failure names what went wrong and never a credential, the
 //! answer, or any task text, because each failed attempt is logged with the
@@ -13,7 +14,8 @@ use std::fmt::{self, Display, Formatter};
 use async_trait::async_trait;
 
 use crate::notice::{
-    MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice, WaitNotice,
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice,
+    WaitNotice,
 };
 
 /// A port that delivers the notices Sync sends.
@@ -64,6 +66,26 @@ pub trait Notifier: Send + Sync {
     /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
     /// was not answered with an outcome. Every failure is retried.
     async fn send_wait(&self, _notice: &WaitNotice) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Unconfigured)
+    }
+
+    /// Returns what the delivery did with `notice`, which tells the owner of
+    /// a project what agents decided. It ends the notice, and every outcome,
+    /// sent or not, counts as told: none of its decisions is listed again. The
+    /// call can come again for a notice that was sent, from another process or
+    /// after a crash, so a delivery sends once per
+    /// [`DecisionDigestNotice::notice_id`]. One that does not send these
+    /// answers [`NoticeOutcome::Unconfigured`], as this default does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
+    /// was not answered with an outcome. Every failure is retried, and the
+    /// decisions of a digest that gave up join the next one.
+    async fn send_decision_digest(
+        &self,
+        _notice: &DecisionDigestNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
         Ok(NoticeOutcome::Unconfigured)
     }
 }

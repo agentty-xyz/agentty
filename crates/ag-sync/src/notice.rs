@@ -2,8 +2,9 @@
 //! question notice tells who must answer that an unanswered forecast is about
 //! to stop the work, a milestone-closed notice tells a project's owner
 //! that Sync closed a milestone because its last open task closed, a
-//! stale-claim notice tells an account that a claim it holds went stale, and a
-//! wait notice tells a member that the date of a block that waits on them came.
+//! stale-claim notice tells an account that a claim it holds went stale, a
+//! wait notice tells a member that the date of a block that waits on them came,
+//! and a decision digest tells a project's owner what agents decided.
 //! Each carries the project, what it is about, and an identifier that a
 //! delivery can send under once.
 
@@ -158,6 +159,55 @@ pub struct WaitNotice {
     pub recipient_github_id: u64,
     /// The blocked task.
     pub task: NoticeTask,
+}
+
+/// A decision that a digest lists. Every text is as the agent wrote it, so a
+/// delivery escapes it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NoticeDecision {
+    /// The option the agent chose.
+    pub choice: String,
+    /// The question it decided.
+    pub question: String,
+    /// Why it chose so.
+    pub reason: String,
+    /// The sequence number of the event that recorded the decision, which
+    /// names it within the project.
+    pub seq: u64,
+    /// The label of the session that decided, when it gave one.
+    pub session: Option<String>,
+    /// The task the decision is about.
+    pub task: NoticeTask,
+    /// How to undo the choice.
+    pub undo: String,
+}
+
+/// What agents decided in a project since its owner was last told. It is sent
+/// to the owner alone, at most once a day, and asks for no answer.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DecisionDigestNotice {
+    /// The decisions, the oldest first, at least one and at most
+    /// [`DECISION_DIGEST_LISTED`](ag_sync_types::limit::DECISION_DIGEST_LISTED).
+    pub decisions: Vec<NoticeDecision>,
+    /// The notice's identifier, unique per digest; a delivery that sends under
+    /// it sends nothing twice. A retry keeps it, though its list may be
+    /// shorter.
+    pub notice_id: String,
+    /// How many decisions the list leaves out.
+    pub omitted: u64,
+    /// The GitHub identifier of the project's owner, who is told.
+    pub owner_github_id: u64,
+    /// The project.
+    pub project: NoticeProject,
+    /// What the reader must be told beside the list:
+    /// [`Self::STATEMENT`], in plain text.
+    pub statement: &'static str,
+}
+
+impl DecisionDigestNotice {
+    /// Who decided, and what a person can still do about it.
+    pub const STATEMENT: &str = "Agents decided these without asking a person. A person can \
+                                 change any of them, and the project's owner can make one a rule.";
 }
 
 /// What a delivery did with a notice. Each ends it, and none is retried.

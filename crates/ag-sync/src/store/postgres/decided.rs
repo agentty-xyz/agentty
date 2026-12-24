@@ -8,7 +8,9 @@ use ag_sync_types::human_input::Topic;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool};
 
-use crate::domain::decision_record::{DecidedTask, DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    DecidedTask, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::notice::{self, DigestKey, Notice};
 use crate::domain::refusal::SyncError;
@@ -87,17 +89,61 @@ pub(super) async fn recent(
     .await?;
     let mut recent = RecentDecisions::default();
     for row in &rows {
-        let number: i64 = column(row, "number")?;
-        let total: i64 = column(row, "total")?;
-        recent.total = total.cast_unsigned();
-        recent.listed.push(DecidedTask {
-            decision: decision_of(row)?,
-            number: number.cast_unsigned(),
-            title: column(row, "title")?,
-        });
+        recent.total = total_of(row)?;
+        recent.listed.push(decided_task_of(row)?);
     }
 
     Ok(recent)
+}
+
+/// Returns the live decisions of agents of the project whose row is `project`
+/// that `query` asks for, the oldest first, with how many there are in all and
+/// the latest of them.
+pub(super) async fn digested(
+    connection: &mut PgConnection,
+    project: i64,
+    query: DigestQuery,
+) -> Result<DigestDecisions, SyncError> {
+    let rows = sqlx::query(decisions!(
+        ", t.number, t.title, count(*) OVER () AS total, max(d.seq) OVER () AS last_seq",
+        "d JOIN tasks t ON t.project_id = d.project_id AND t.number = d.task_number WHERE \
+         d.project_id = $1 AND d.basis = 'agent' AND d.ended_seq IS NULL AND d.seq > $2 AND d.seq \
+         <= $3 ORDER BY d.seq LIMIT $4"
+    ))
+    .bind(project)
+    .bind(bound(query.after_seq))
+    .bind(bound(query.through_seq))
+    .bind(record::limit(query.limit))
+    .fetch_all(connection)
+    .await?;
+    let mut found = DigestDecisions::default();
+    for row in &rows {
+        let last_seq: i64 = column(row, "last_seq")?;
+        found.last_seq = Some(last_seq.cast_unsigned());
+        found.total = total_of(row)?;
+        found.listed.push(decided_task_of(row)?);
+    }
+
+    Ok(found)
+}
+
+/// Returns the decision a row holds, with the number and title of its task.
+fn decided_task_of(row: &PgRow) -> Result<DecidedTask, SyncError> {
+    let number: i64 = column(row, "number")?;
+
+    Ok(DecidedTask {
+        decision: decision_of(row)?,
+        number: number.cast_unsigned(),
+        title: column(row, "title")?,
+    })
+}
+
+/// Returns how many decisions there are in all, as each row of a limited read
+/// holds.
+fn total_of(row: &PgRow) -> Result<u64, SyncError> {
+    let total: i64 = column(row, "total")?;
+
+    Ok(total.cast_unsigned())
 }
 
 /// Returns the decision `seq` of the project whose row is `project`, if it
@@ -310,7 +356,8 @@ pub(super) async fn earlier(
 }
 
 /// Inserts the pending digest `digest` of the project whose row is `project`
-/// unless its key has a row, and returns whether it did.
+/// unless it has one through the same decision or a later one, and returns
+/// whether it did. The caller holds the project's lock.
 pub(super) async fn insert_digest(
     connection: &mut PgConnection,
     project: i64,
@@ -318,8 +365,8 @@ pub(super) async fn insert_digest(
 ) -> Result<bool, SyncError> {
     let done = sqlx::query(
         "INSERT INTO decision_digests (project_id, through_seq, status, attempts, due_at_ms, \
-         created_at_ms, updated_at_ms) VALUES ($1, $2, 'pending', 0, $3, $4, $4) ON CONFLICT \
-         (project_id, through_seq) DO NOTHING",
+         created_at_ms, updated_at_ms) SELECT $1, $2, 'pending', 0, $3, $4, $4 WHERE NOT EXISTS \
+         (SELECT 1 FROM decision_digests WHERE project_id = $1 AND through_seq >= $2)",
     )
     .bind(project)
     .bind(bound(digest.key.through_seq))

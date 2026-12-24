@@ -852,6 +852,9 @@ pub(crate) async fn a_digest_is_recorded_once_per_last_decision_and_ends_once(
 ) -> TestResult {
     // Arrange
     seed(store).await?;
+    let passed = DigestKey {
+        through_seq: approve(store, rule("Zero"), 1).await?.seq,
+    };
     let first = DigestKey {
         through_seq: approve(store, rule("One"), 1).await?.seq,
     };
@@ -868,13 +871,16 @@ pub(crate) async fn a_digest_is_recorded_once_per_last_decision_and_ends_once(
     // Act
     let inserted = [
         store
-            .insert_decision_digest(&key()?, second, 700, 100)
-            .await?,
-        store
             .insert_decision_digest(&key()?, first, 900, 100)
             .await?,
         store
-            .insert_decision_digest(&key()?, first, 999, 200)
+            .insert_decision_digest(&key()?, second, 700, 100)
+            .await?,
+        store
+            .insert_decision_digest(&key()?, second, 999, 200)
+            .await?,
+        store
+            .insert_decision_digest(&key()?, passed, 999, 200)
             .await?,
     ];
     let unknown = store
@@ -900,7 +906,11 @@ pub(crate) async fn a_digest_is_recorded_once_per_last_decision_and_ends_once(
     let ended = store.decision_digests(&key()?).await?;
 
     // Assert
-    assert_eq!(inserted, [true, true, false]);
+    assert_eq!(
+        inserted,
+        [true, true, false, false],
+        "none through a decision that a digest covers"
+    );
     assert!(
         matches!(&unknown, Err(SyncError::Refused(Refusal::Invalid(why)))
             if why.starts_with("through_seq must name")),

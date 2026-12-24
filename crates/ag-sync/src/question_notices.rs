@@ -1,11 +1,13 @@
 //! The notifier: one background task that tells a task's creator, through
 //! the [`crate::notifier::Notifier`], that their unanswered question is
 //! about to stop the work, a project's owner that Sync closed a milestone
-//! because its last open task closed, and the account that holds a claim that
-//! the claim went stale. It reads each
-//! project that changed since it last looked, or whose next claim turns stale,
-//! records a notice for each gate with a low runway and for each stale claim,
-//! and, once a notice is due, checks the question or the claim again
+//! because its last open task closed, the account that holds a claim that
+//! the claim went stale, and a project's owner, once a day, what agents
+//! decided. It reads each
+//! project that changed since it last looked, whose next claim turns stale, or
+//! whose next digest comes due, records a notice for each gate with a low
+//! runway and for each stale claim, and the digest that is due, and, once a
+//! notice is due, checks the question, the claim, or the decisions again
 //! before it calls the notifier. It runs at start and after each write that
 //! wakes it, and sleeps until the next notice is due or the next claim turns
 //! stale; it never runs on a write's path.
@@ -21,6 +23,7 @@ use ag_sync_types::owner_queue::Gate;
 use tokio::sync::Notify;
 
 use crate::clock::Clock;
+use crate::decision_digests::Digests;
 use crate::domain::claim::{ClaimRelease, QuietClaim};
 use crate::domain::member::Members;
 use crate::domain::notice::{
@@ -55,10 +58,14 @@ const MIN_PAUSE: Duration = Duration::from_secs(1);
 /// question, or an address.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Round {
+    /// Digests put off because the owner was told less than a day ago, or an
+    /// earlier digest is still pending.
+    pub deferred: u64,
     /// Notices that gave up after the last attempt failed.
     pub failed: u64,
-    /// Notices recorded for gates that read as low and for stale claims, two
-    /// for each claim: its first notice and its reminder.
+    /// Notices recorded for gates that read as low, for stale claims, two for
+    /// each claim: its first notice and its reminder, and for what agents
+    /// decided.
     pub inserted: u64,
     /// Notices that no longer applied when they came due.
     pub obsolete: u64,
@@ -78,7 +85,8 @@ struct Asked {
     notice: QuestionNotice,
 }
 
-/// Sends question, milestone-closed, and stale-claim notices.
+/// Sends question, milestone-closed, and stale-claim notices, and the digests
+/// of agents' decisions.
 pub struct Worker {
     /// Whether Sync releases claims, whose date a stale-claim notice then
     /// names; off until [`Self::with_claim_release`].
@@ -86,6 +94,8 @@ pub struct Worker {
     clock: Arc<dyn Clock>,
     /// How long after a gate first reads as low its notice is due.
     delay_ms: u64,
+    /// Records and sends the digests of agents' decisions.
+    digests: Digests,
     /// The `seq` of each project's latest event and its member count at the
     /// last read, by key.
     heads: Mutex<BTreeMap<String, (u64, u64)>>,
@@ -115,8 +125,9 @@ impl Worker {
     ) -> Self {
         Self {
             claim_release: ClaimRelease::Off,
-            clock,
+            clock: Arc::clone(&clock),
             delay_ms,
+            digests: Digests::new(Arc::clone(&store), clock, Arc::clone(&notifier)),
             heads: Mutex::new(BTreeMap::new()),
             notifier,
             retry_after,
@@ -156,19 +167,20 @@ impl Worker {
     }
 
     /// Returns how long to sleep before the next round, or `None` to wait for
-    /// a wake alone: no notice is pending and no claim is about to turn
-    /// stale. A pending notice is read as the earliest of all, which the
-    /// store lists when asked for the notices due at the end of time, of
-    /// every kind.
+    /// a wake alone: no notice is pending, no claim is about to turn stale,
+    /// and no digest comes due. A pending notice is read as the earliest of
+    /// all, which the store lists when asked for the notices due at the end of
+    /// time, of every kind.
     async fn pause(&self, round: &Round) -> Option<Duration> {
         if round.interrupted {
             return Some(self.retry_after);
         }
 
-        let (Ok(questions), Ok(closures), Ok(stale)) = (
+        let (Ok(questions), Ok(closures), Ok(stale), Ok(digest)) = (
             self.store.due_notices(u64::MAX, 1).await,
             self.store.due_closures(u64::MAX, 1).await,
             self.store.due_stale_notices(u64::MAX, 1).await,
+            self.digests.next_at_ms().await,
         ) else {
             return Some(self.retry_after);
         };
@@ -185,6 +197,7 @@ impl Worker {
             .into_iter()
             .chain(closures.first().map(|next| next.notice.due_at_ms))
             .chain(stale.first().map(|next| next.notice.due_at_ms))
+            .chain(digest)
             .chain(turning)
             .min()?;
 
@@ -212,8 +225,10 @@ impl Worker {
         for head in self.store.project_heads().await? {
             if self.read_at(&head) != Some((head.latest_seq, head.members))
                 || self.is_turning_stale(&head.project)
+                || self.digests.is_coming_due(&head.project)
             {
                 round.inserted += self.record(&head.project).await?;
+                round.inserted += self.digests.record(&head.project).await?;
                 self.heads
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -247,12 +262,14 @@ impl Worker {
                 .due_stale_notices(self.clock.now_ms(), PAGE)
                 .await?;
             if due.is_empty() {
-                return Ok(());
+                break;
             }
             for notice in due {
                 self.deliver_stale(notice, round).await?;
             }
         }
+
+        self.digests.send_due(round).await
     }
 
     /// Returns the `seq` of the latest event and the member count of `head`'s
@@ -285,7 +302,7 @@ impl Worker {
 
     /// Returns the owner's access to `project`, which every project has a
     /// member for.
-    fn access(project: &ProjectId) -> ProjectAccess {
+    pub(crate) fn access(project: &ProjectId) -> ProjectAccess {
         ProjectAccess {
             member: project.owner,
             project: project.clone(),

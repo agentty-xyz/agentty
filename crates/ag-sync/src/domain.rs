@@ -13,6 +13,7 @@ pub mod decision;
 pub mod decision_change;
 pub mod decision_record;
 pub mod dependency;
+pub mod digest;
 pub mod earlier_decision;
 pub mod empty_milestone;
 pub mod event;

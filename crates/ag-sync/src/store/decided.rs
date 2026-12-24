@@ -11,7 +11,7 @@ use crate::body::FiledFollowUp;
 use crate::domain::account::Account;
 use crate::domain::decision_change::{self, DecisionChange, Filed};
 use crate::domain::decision_record::{
-    self, DecidedTask, DecisionQuery, RecentDecisions, RecentQuery,
+    self, DecidedTask, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
 };
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::event::Subject;
@@ -234,6 +234,43 @@ impl Ledger {
         listed.truncate(query.limit);
 
         RecentDecisions { listed, total }
+    }
+
+    /// Returns the live decisions of agents `query` asks for, as
+    /// [`crate::store::Store::digest_decisions`] describes.
+    pub(super) fn digest_decisions(&self, query: DigestQuery) -> DigestDecisions {
+        let live: Vec<&DecisionRecord> = self
+            .records
+            .iter()
+            .map(|kept| &kept.record)
+            .filter(|record| {
+                record.basis == DecisionBasis::Agent
+                    && record.ended_seq.is_none()
+                    && record.seq > query.after_seq
+                    && record.seq <= query.through_seq
+            })
+            .collect();
+
+        DigestDecisions {
+            last_seq: live.last().map(|record| record.seq),
+            listed: live
+                .iter()
+                .take(query.limit)
+                .filter_map(|record| self.decided_task(record))
+                .collect(),
+            total: u64::try_from(live.len()).unwrap_or(u64::MAX),
+        }
+    }
+
+    /// Returns `record` with the title of its task, if it names one.
+    fn decided_task(&self, record: &DecisionRecord) -> Option<DecidedTask> {
+        let task = self.entry(record.task?).ok()?.task;
+
+        Some(DecidedTask {
+            decision: record.clone(),
+            number: task.number,
+            title: task.title,
+        })
     }
 
     /// Records the rule `draft` as the member `member`, as

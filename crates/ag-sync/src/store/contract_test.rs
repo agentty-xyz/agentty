@@ -32,6 +32,8 @@ pub(crate) mod decision_answer_test;
 pub(crate) mod decision_test;
 #[path = "contract_test/dependency_test.rs"]
 pub(crate) mod dependency_test;
+#[path = "contract_test/digest_test.rs"]
+pub(crate) mod digest_test;
 #[path = "contract_test/earlier_decision_test.rs"]
 pub(crate) mod earlier_decision_test;
 #[path = "contract_test/edit_test.rs"]
@@ -451,6 +453,7 @@ macro_rules! scenarios {
             recorded_decision_test::recorded_decisions_do_not_exist_for_an_account_that_is_no_member,
             agent_decision_test::only_a_question_that_needs_a_person_waits_where_agents_decide,
             agent_decision_test::recent_decisions_are_the_live_ones_of_agents_by_the_tasks_creator,
+            digest_test::a_digest_reads_the_live_decisions_of_agents_in_its_range_oldest_first,
             change_decision_test::each_answer_of_a_person_is_a_decision_that_ends_the_one_before,
             change_decision_test::an_open_task_finishes_only_once_its_work_follows_the_change,
             change_decision_test::a_merge_leaves_a_task_open_whose_decision_a_person_changed,

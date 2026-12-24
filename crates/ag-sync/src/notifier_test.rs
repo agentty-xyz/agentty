@@ -1,16 +1,17 @@
 use async_trait::async_trait;
 
 use super::test_support::{
-    RecordingNotifier, sample_closure, sample_notice, sample_stale_claim, sample_wait,
+    RecordingNotifier, sample_closure, sample_digest, sample_notice, sample_stale_claim,
+    sample_wait,
 };
 use super::{Notifier, NotifyFailure};
 use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice};
 
-/// A delivery written before wait notices existed.
-struct WithoutWaits;
+/// A delivery that sends only the notices every delivery must.
+struct RequiredOnly;
 
 #[async_trait]
-impl Notifier for WithoutWaits {
+impl Notifier for RequiredOnly {
     async fn send(&self, _notice: &QuestionNotice) -> Result<NoticeOutcome, NotifyFailure> {
         Ok(NoticeOutcome::Sent)
     }
@@ -118,18 +119,20 @@ async fn the_recording_notifier_keeps_each_stale_claim_notice_apart_from_the_oth
 }
 
 #[tokio::test]
-async fn a_delivery_that_knows_no_wait_notice_answers_unconfigured() {
+async fn a_delivery_that_knows_no_wait_notice_and_no_digest_answers_unconfigured() {
     // Act
-    let question = WithoutWaits.send(&sample_notice()).await;
-    let closure = WithoutWaits.send_milestone_closed(&sample_closure()).await;
-    let stale = WithoutWaits.send_stale_claim(&sample_stale_claim()).await;
-    let wait = WithoutWaits.send_wait(&sample_wait()).await;
+    let question = RequiredOnly.send(&sample_notice()).await;
+    let closure = RequiredOnly.send_milestone_closed(&sample_closure()).await;
+    let stale = RequiredOnly.send_stale_claim(&sample_stale_claim()).await;
+    let wait = RequiredOnly.send_wait(&sample_wait()).await;
+    let digest = RequiredOnly.send_decision_digest(&sample_digest()).await;
 
     // Assert
     assert_eq!(question, Ok(NoticeOutcome::Sent));
     assert_eq!(closure, Ok(NoticeOutcome::Sent));
     assert_eq!(stale, Ok(NoticeOutcome::Sent));
     assert_eq!(wait, Ok(NoticeOutcome::Unconfigured));
+    assert_eq!(digest, Ok(NoticeOutcome::Unconfigured));
 }
 
 #[tokio::test]

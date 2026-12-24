@@ -29,7 +29,9 @@ use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
-use crate::domain::decision_record::{DecisionQuery, RecentDecisions, RecentQuery};
+use crate::domain::decision_record::{
+    DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
+};
 use crate::domain::dependency::DependencyChange;
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
@@ -395,6 +397,14 @@ impl Store for FailingStore {
         _project: &ProjectAccess,
         _query: RecentQuery<'_>,
     ) -> Result<RecentDecisions, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn digest_decisions(
+        &self,
+        _project: &ProjectAccess,
+        _query: DigestQuery,
+    ) -> Result<DigestDecisions, SyncError> {
         Err(unavailable())
     }
 

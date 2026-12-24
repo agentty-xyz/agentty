@@ -12,8 +12,8 @@ use tracing::subscriber::{DefaultGuard, NoSubscriber};
 
 use super::{Notifier, NotifyFailure};
 use crate::notice::{
-    MilestoneClosedNotice, NoticeMilestone, NoticeOutcome, NoticeProject, NoticeQuestion,
-    NoticeTask, QuestionNotice, StaleClaimNotice, WaitNotice,
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeDecision, NoticeMilestone, NoticeOutcome,
+    NoticeProject, NoticeQuestion, NoticeTask, QuestionNotice, StaleClaimNotice, WaitNotice,
 };
 
 /// Returns a notice about task 224 of the project `acme`.
@@ -104,12 +104,39 @@ pub(crate) fn sample_wait() -> WaitNotice {
     }
 }
 
+/// Returns a digest of the one decision an agent made in the project `acme`.
+pub(crate) fn sample_digest() -> DecisionDigestNotice {
+    DecisionDigestNotice {
+        decisions: vec![NoticeDecision {
+            choice: "SQLite".to_owned(),
+            question: "Which store?".to_owned(),
+            reason: "One machine".to_owned(),
+            seq: 12,
+            session: Some("api".to_owned()),
+            task: NoticeTask {
+                number: 7,
+                title: "Pick a store".to_owned(),
+            },
+            undo: "Change the flag".to_owned(),
+        }],
+        notice_id: "0c3f8e61-4444-4555-b666-c77788889999".to_owned(),
+        omitted: 0,
+        owner_github_id: 583_231,
+        project: NoticeProject {
+            key: "acme".to_owned(),
+            name: "Acme".to_owned(),
+        },
+        statement: DecisionDigestNotice::STATEMENT,
+    }
+}
+
 /// A notifier that sends nothing. It records each notice and answers from a
 /// script, `sent` once the script is empty.
 #[derive(Default)]
 pub(crate) struct RecordingNotifier {
     answers: Mutex<VecDeque<Result<NoticeOutcome, NotifyFailure>>>,
     closures: Mutex<Vec<MilestoneClosedNotice>>,
+    digests: Mutex<Vec<DecisionDigestNotice>>,
     sent: Mutex<Vec<QuestionNotice>>,
     stale: Mutex<Vec<StaleClaimNotice>>,
     waits: Mutex<Vec<WaitNotice>>,
@@ -121,6 +148,7 @@ impl RecordingNotifier {
         Self {
             answers: Mutex::new(answers.into()),
             closures: Mutex::new(Vec::new()),
+            digests: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
             stale: Mutex::new(Vec::new()),
             waits: Mutex::new(Vec::new()),
@@ -130,6 +158,14 @@ impl RecordingNotifier {
     /// Returns every wait notice sent so far, in order.
     pub(crate) fn waits(&self) -> Vec<WaitNotice> {
         self.waits
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Returns every decision digest sent so far, in order.
+    pub(crate) fn digests(&self) -> Vec<DecisionDigestNotice> {
+        self.digests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -196,6 +232,22 @@ impl Notifier for RecordingNotifier {
         notice: &StaleClaimNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
         self.stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(notice.clone());
+
+        self.answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or(Ok(NoticeOutcome::Sent))
+    }
+
+    async fn send_decision_digest(
+        &self,
+        notice: &DecisionDigestNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        self.digests
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(notice.clone());
