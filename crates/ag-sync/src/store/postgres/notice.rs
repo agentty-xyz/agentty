@@ -13,9 +13,10 @@ pub(super) const UNDELIVERED: &str =
     "WITH ended AS (SELECT status, updated_at_ms FROM question_notices WHERE project_id = $1 \
      UNION ALL SELECT status, updated_at_ms FROM closure_notices WHERE project_id = $1 UNION ALL \
      SELECT status, updated_at_ms FROM stale_claim_notices WHERE project_id = $1 UNION ALL SELECT \
-     status, updated_at_ms FROM wait_notices WHERE project_id = $1) SELECT count(*) FROM ended \
-     WHERE status = 'failed' AND updated_at_ms > COALESCE((SELECT max(updated_at_ms) FROM ended \
-     WHERE status = 'sent'), -1)";
+     status, updated_at_ms FROM wait_notices WHERE project_id = $1 UNION ALL SELECT status, \
+     updated_at_ms FROM decision_digests WHERE project_id = $1) SELECT count(*) FROM ended WHERE \
+     status = 'failed' AND updated_at_ms > COALESCE((SELECT max(updated_at_ms) FROM ended WHERE \
+     status = 'sent'), -1)";
 
 /// Returns how many notices of the project whose row is `project` never
 /// arrived.

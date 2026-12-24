@@ -14,6 +14,7 @@ pub mod calibration;
 pub mod checkpoint;
 pub mod claim;
 pub mod decision;
+pub mod decision_record;
 pub mod dependency;
 pub mod edit;
 pub mod error;

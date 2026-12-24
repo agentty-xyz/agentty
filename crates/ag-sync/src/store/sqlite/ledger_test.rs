@@ -3,7 +3,7 @@
 use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
 
 use super::{
-    Row, TaskStatus, claims, closures, invitations, notices, parse_status, project, runs,
+    Row, TaskStatus, claims, closures, digests, invitations, notices, parse_status, project, runs,
     stale_notices, status_name, task_row, tasks, token, usage, wait_notices, worker,
 };
 use crate::domain::task::test_support::open_task;
@@ -58,6 +58,7 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .text("octocat")
         .opt_int(None)
         .flag(false)
+        .opt_int(None)
         .opt_int(None)
         .opt_int(None)
         .opt_text(None)
@@ -156,6 +157,30 @@ fn a_stale_claim_notice_row_with_a_value_the_domain_refuses_is_malformed() {
     // Assert
     assert!(is_malformed(&bad_stale_outcome));
     assert!(is_malformed(&bad_stale_status));
+}
+
+#[test]
+fn a_decision_digest_row_with_a_name_no_rule_spells_is_malformed() {
+    // Arrange
+    let row = |outcome: Option<&str>, status: &str| {
+        Row::new()
+            .text("acme")
+            .int(1)
+            .int(0)
+            .int(0)
+            .int(0)
+            .opt_text(outcome)
+            .text(status)
+            .int(0)
+    };
+
+    // Act
+    let bad_outcome = digests(&[row(Some("lost"), "sent")]);
+    let bad_status = digests(&[row(None, "lost")]);
+
+    // Assert
+    assert!(is_malformed(&bad_outcome));
+    assert!(is_malformed(&bad_status));
 }
 
 #[test]

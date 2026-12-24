@@ -78,6 +78,8 @@ pub(crate) mod project_test;
 pub(crate) mod pull_request_test;
 #[path = "contract_test/quota_test.rs"]
 pub(crate) mod quota_test;
+#[path = "contract_test/recorded_decision_test.rs"]
+pub(crate) mod recorded_decision_test;
 #[path = "contract_test/released_test.rs"]
 pub(crate) mod released_test;
 #[path = "contract_test/repository_test.rs"]
@@ -417,6 +419,19 @@ macro_rules! scenarios {
             review_record_test::the_board_lens_keeps_a_daily_record_of_how_the_board_reads,
             review_record_test::a_finding_reported_as_still_open_adds_no_task_and_stays_in_the_standing,
             review_record_test::the_tasks_earlier_reviews_filed_are_listed_with_their_lens_state_and_severity,
+            recorded_decision_test::an_agents_decision_settles_its_tasks_question_and_never_reads_as_a_persons,
+            recorded_decision_test::no_agent_settles_a_question_that_needs_a_person,
+            recorded_decision_test::an_agent_decides_only_the_task_it_holds_and_settles_nothing_answered,
+            recorded_decision_test::a_changed_question_opens_again_and_the_same_one_stays_settled,
+            recorded_decision_test::a_persons_answer_ends_the_agents_decision_and_a_standing_one_leaves_it,
+            recorded_decision_test::recorded_decisions_are_read_latest_first_by_what_a_query_asks,
+            recorded_decision_test::a_rule_is_approved_replaced_and_revoked_and_settles_no_question,
+            recorded_decision_test::a_rule_names_only_a_decision_and_a_live_rule_of_the_project,
+            recorded_decision_test::agents_decide_in_a_project_until_its_owner_turns_it_off,
+            recorded_decision_test::a_decision_keeps_one_vector_of_its_question_which_only_a_live_one_answers,
+            recorded_decision_test::a_digest_is_recorded_once_per_last_decision_and_ends_once,
+            recorded_decision_test::due_digests_are_the_pending_ones_by_due_time_across_projects,
+            recorded_decision_test::recorded_decisions_do_not_exist_for_an_account_that_is_no_member,
             decision_answer_test::a_decision_answers_a_matching_task_at_filing_and_at_a_forecast_change,
             decision_answer_test::setting_a_decision_answers_each_matching_open_task_and_no_person_is_replaced,
             decision_answer_test::a_required_gate_a_decision_answered_lets_the_claim_and_the_finish_succeed,
@@ -462,6 +477,7 @@ macro_rules! joinable_scenarios {
             pull_request_test::an_owner_who_created_no_task_is_named_by_its_identifier,
             repository_test::only_the_owner_changes_the_repositories,
             decision_test::only_the_owner_changes_the_decisions_and_every_member_lists_them,
+            recorded_decision_test::only_the_owner_changes_the_rules_and_whether_agents_decide,
             review_schedule_test::only_the_owner_changes_the_review_schedules_and_every_member_lists_them,
             review_due_test::a_member_asks_for_a_review_and_it_is_filed_at_once_with_the_reason_in_its_event,
             review_due_test::a_second_ask_names_the_open_review_and_a_stranger_finds_no_project,

@@ -31,6 +31,7 @@ fn actor() -> Actor {
 
 fn project() -> Project {
     Project {
+        agents_decide: true,
         created_at_ms: 1_000,
         key: "acme".to_owned(),
         name: "Acme".to_owned(),
@@ -274,6 +275,7 @@ fn task_kinds_serialize_as_their_names() -> TestResult {
 
 fn project_json() -> Value {
     json!({
+        "agents_decide": true,
         "created_at_ms": 1000,
         "key": "acme",
         "name": "Acme",
@@ -531,7 +533,7 @@ fn project_status_has_stable_json() -> TestResult {
             "more_milestones": 4,
             "open_bugs": 1,
             "project": {
-                "created_at_ms": 1000, "key": "acme", "name": "Acme",
+                "agents_decide": true, "created_at_ms": 1000, "key": "acme", "name": "Acme",
                 "repositories": ["acme/docs"]
             },
             "read_at_ms": 7000,
@@ -557,7 +559,8 @@ fn a_status_with_health_names_it_and_one_without_leaves_it_out() -> TestResult {
         "active": [], "counts": counts_json(), "finished": [], "milestones": [],
         "more_milestones": 0,
         "project": {
-            "created_at_ms": 1000, "key": "acme", "name": "Acme", "repositories": []
+            "agents_decide": true, "created_at_ms": 1000, "key": "acme", "name": "Acme",
+            "repositories": []
         },
         "read_at_ms": 7000, "stale": [], "stale_after_ms": 14_400_000
     }))?;
@@ -1181,7 +1184,7 @@ fn a_roadmap_has_stable_json() -> TestResult {
             "more_lanes": 0, "more_tasks": 2, "overflow": false,
             "parallel": null,
             "project": {
-                "created_at_ms": 1000, "key": "acme", "name": "Acme",
+                "agents_decide": true, "created_at_ms": 1000, "key": "acme", "name": "Acme",
                 "repositories": ["acme/docs"]
             },
             "read_at_ms": 9000, "scope": { "milestone": 3 }, "stale_after_ms": 4000,
@@ -1620,6 +1623,52 @@ fn the_events_of_standing_decisions_serialize_as_their_names() -> TestResult {
 }
 
 #[test]
+fn the_events_of_recorded_decisions_serialize_as_their_names() -> TestResult {
+    // Arrange
+    let kinds = [
+        EventKind::DecisionRecorded,
+        EventKind::AgentsDecideSet,
+        EventKind::RuleSet,
+        EventKind::RuleRevoked,
+    ];
+    let names = [
+        "decision_recorded",
+        "agents_decide_set",
+        "rule_set",
+        "rule_revoked",
+    ];
+
+    // Act
+    let json = serde_json::to_value(kinds)?;
+
+    // Assert
+    assert_eq!(json, serde_json::json!(names));
+    assert_eq!(kinds.map(EventKind::as_str), names);
+
+    Ok(())
+}
+
+#[test]
+fn a_project_from_a_sync_older_than_the_setting_reads_as_one_whose_agents_decide() -> TestResult {
+    // Arrange
+    let older = serde_json::json!({ "created_at_ms": 1, "key": "acme", "name": "Acme" });
+    let off = Project {
+        agents_decide: false,
+        ..project()
+    };
+
+    // Act
+    let read: Project = serde_json::from_value(older)?;
+    let kept: Project = serde_json::from_value(serde_json::to_value(&off)?)?;
+
+    // Assert
+    assert!(read.agents_decide);
+    assert_eq!(kept, off);
+
+    Ok(())
+}
+
+#[test]
 fn the_event_of_a_passed_time_box_serializes_as_its_name() -> TestResult {
     // Act
     let json = serde_json::to_value(EventKind::TimeBoxPassed)?;
@@ -1945,7 +1994,7 @@ fn complete_values_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
         r#"{"actor":"octocat","at_ms":5000,"body":"Started","kind":"note_added","milestone":null,"seq":7,"session":null,"task":12}"#,
         r#"{"closed_at_ms":null,"created_at_ms":1000,"created_by":"octocat","depends_on":[1,2],"goal":"Customers sign in with a link.","number":3,"position":1,"status":"open","title":"Passwordless sign-in","updated_at_ms":2000}"#,
         r#"{"canceled":1,"closed":4,"done":3,"in_progress":2,"stale":1,"unclaimed":3}"#,
-        r#"{"created_at_ms":1000,"key":"acme","name":"Acme","repositories":["acme/docs"]}"#,
+        r#"{"agents_decide":true,"created_at_ms":1000,"key":"acme","name":"Acme","repositories":["acme/docs"]}"#,
         r#"{"holder":null,"milestone":3,"number":12,"state":"in_progress","title":"Task 12","updated_at_ms":4000}"#,
         r#"{"brief":"Goal","closed_at_ms":6000,"created_at_ms":1000,"created_by":"octocat","depends_on":[3,5],"follows_up":9,"links":[{"label":"pull request","target":"https://github.com/acme/docs/pull/1"}],"milestone":3,"number":12,"result_url":"https://github.com/acme/docs/pull/1","state":"done","summary":"Added search","title":"Add search","updated_at_ms":6000}"#,
         r#"{"brief":"","closed_at_ms":null,"created_at_ms":1000,"created_by":"octocat","depends_on":null,"follows_up":null,"human_input":{"kind":"decision","level":"required","set_at_ms":1500,"what":"pick the model","topic":"merge","when":"before_start"},"links":null,"milestone":3,"number":13,"result_url":null,"state":"unclaimed","summary":null,"title":"Task 13","updated_at_ms":1000}"#,

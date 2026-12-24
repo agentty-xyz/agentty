@@ -113,13 +113,18 @@ pub enum Refusal {
         project: String,
     },
     /// Only the project's owner changes its invitations, its members, its
-    /// ownership, its repositories, and its standing decisions, decides the
+    /// ownership, its repositories, its standing decisions, its rules, and
+    /// whether agents decide in it, decides the
     /// proposals for its ideas, and removes another account's usage report,
     /// and the asking member is not it.
     NotOwner,
     /// A standing decision was asked for a topic a person always answers;
     /// the message names those topics.
     AlwaysAsks(String),
+    /// An agent may not decide the question: only a person answers it, it has
+    /// an answer, the task asks none, or agents do not decide in the project;
+    /// the message says which.
+    NotDecidable(String),
     /// The account to invite is a member of the project already.
     AlreadyMember,
     /// The project or the account has as many of something as it may, such

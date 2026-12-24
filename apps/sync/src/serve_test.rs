@@ -306,6 +306,7 @@ async fn the_server_ends_a_block_whose_date_passed_and_warns_of_an_abandoned_cla
         project: id.clone(),
     };
     let project = Project {
+        agents_decide: true,
         created_at_ms: 1,
         created_by: owner.github_id,
         id,

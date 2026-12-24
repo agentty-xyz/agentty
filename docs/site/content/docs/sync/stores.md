@@ -5,10 +5,11 @@ weight = 8
 +++
 
 <a id="sync-stores"></a> Sync keeps everything in one store behind one interface: the
-projects, members, tasks, claims, tokens, ideas, standing decisions, the event log, and
-the vectors of [search](@/docs/sync/search.md). The server runs on exactly one of three
-stores, chosen at start, and every store applies the same rules, so a project behaves
-the same on each.
+projects, members, tasks, claims, tokens, ideas,
+[decisions](@/docs/sync/model.md#sync-model-decisions), the event log, and the vectors
+of [search](@/docs/sync/search.md). The server runs on exactly one of three stores,
+chosen at start, and every store applies the same rules, so a project behaves the same
+on each.
 
 <!-- more -->
 
@@ -68,6 +69,21 @@ URL, and a URL that does not parse fails at startup without being quoted.
   consistent state.
 - The server holds at most 5 connections and keeps none open while idle, so a database
   that pauses when unused can pause.
+
+## Upgrades
+
+<a id="sync-stores-upgrades"></a>
+
+A newer server migrates a SQLite file or a Postgres database when it opens it. An older
+server refuses to open a store that a newer one migrated, but one that is already
+running does not notice the change and may write rows that the newer one misreads. Stop
+the old server and back the store up before you start the new one.
+
+A store from before [decisions](@/docs/sync/model.md#sync-model-decisions) were kept
+gets one `person` decision for each task whose recorded answer is no older than its
+forecast. The migration copies no other answer: not one that a standing decision gave,
+and not one from before the forecast last changed. Every answer, event, and standing
+decision stays as it was.
 
 ## Memory
 

@@ -1048,7 +1048,7 @@ fn checkouts_without_a_planner_are_refused() {
 #[test]
 fn project_commands_parse_their_arguments() {
     // Arrange
-    let lines: [&[&str]; 8] = [
+    let lines: [&[&str]; 10] = [
         &[
             "project",
             "create",
@@ -1077,6 +1077,8 @@ fn project_commands_parse_their_arguments() {
         &["project", "member", "list", "acme"],
         &["project", "member", "remove", "acme", "bob"],
         &["project", "show", "acme", "--json"],
+        &["project", "agents-decide", "acme", "on"],
+        &["project", "agents-decide", "acme", "off"],
     ];
 
     // Act
@@ -1121,6 +1123,29 @@ fn project_commands_parse_their_arguments() {
             if key == "acme" && login == "bob"
     ));
     assert!(matches!(&commands[7], Command::Project { output, .. } if output.json));
+    assert!(matches!(
+        &commands[8],
+        Command::Project { command: ProjectCommand::AgentsDecide { key, on: true }, .. }
+            if key == "acme"
+    ));
+    assert!(matches!(
+        &commands[9],
+        Command::Project { command: ProjectCommand::AgentsDecide { key, on: false }, .. }
+            if key == "acme"
+    ));
+}
+
+#[test]
+fn whether_agents_decide_is_on_or_off_and_nothing_else() {
+    // Act
+    let refused = Cli::try_parse_from(["sync-server", "project", "agents-decide", "acme", "yes"]);
+
+    // Assert
+    assert!(
+        refused
+            .err()
+            .is_some_and(|error| error.to_string().contains("must be on or off"))
+    );
 }
 
 #[test]

@@ -806,6 +806,16 @@ pub struct SetStandingDecision {
     pub text: String,
 }
 
+/// Sets whether agents decide in a project, for its owner.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SetAgentsDecide {
+    /// The person who sets it, whom the event names.
+    pub actor: Actor,
+    /// Whether an agent may settle a question of its task that does not need
+    /// a person.
+    pub agents_decide: bool,
+}
+
 /// The standing decisions a project keeps, ordered by
 /// topic as [`ag_sync_types::human_input::Topic::ALL`] lists them.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

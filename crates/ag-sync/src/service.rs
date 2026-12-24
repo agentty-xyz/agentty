@@ -1901,6 +1901,27 @@ impl SyncService {
             .await
     }
 
+    /// Sets whether agents decide in the project `project` names, as `request`
+    /// asks, for its owner, and returns the project.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
+    /// internal failure of the store.
+    pub async fn set_agents_decide(
+        &self,
+        project: &ProjectAccess,
+        request: &body::SetAgentsDecide,
+    ) -> Result<model::Project, SyncError> {
+        let actor = Account::from_actor(&request.actor)?;
+        let project = self
+            .store
+            .set_agents_decide(project, request.agents_decide, &actor, self.clock.now_ms())
+            .await?;
+
+        Ok(project.to_api())
+    }
+
     /// Returns the review schedules of the project `project` names, ordered
     /// by lens.
     ///
@@ -5695,6 +5716,10 @@ fn member_id(member: &str) -> Result<u64, Refusal> {
 #[cfg(test)]
 #[path = "service_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service_decision_test.rs"]
+mod decision_tests;
 
 #[cfg(test)]
 #[path = "service_edit_test.rs"]

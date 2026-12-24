@@ -12,6 +12,8 @@ mod block_wait_test;
 mod contract_test;
 #[path = "postgres_test/database_test.rs"]
 mod database_test;
+#[path = "postgres_test/decided_test.rs"]
+mod decided_test;
 #[path = "postgres_test/failure_test.rs"]
 mod failure_test;
 #[path = "postgres_test/notice_test.rs"]

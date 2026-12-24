@@ -3,13 +3,14 @@
 
 use super::closure_test::{finish, hold};
 use super::invitation_test::as_member;
+use super::recorded_decision_test::{approve, rule};
 use super::stale_notice_test::{OTHER, seed_other};
 use super::support_test::{
     OWNER, TestResult, create_tasks, key, new_milestone, new_task_in, owned, seed,
 };
 use super::wait_test::{admit_hubot, notice, record};
 use crate::clock::test_support::TEST_NOW_MS;
-use crate::domain::notice::{NoticeChange, NoticeEnding, NoticeKey, StaleKey};
+use crate::domain::notice::{DigestKey, NoticeChange, NoticeEnding, NoticeKey, StaleKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::notice::NoticeOutcome;
 use crate::store::Store;
@@ -21,13 +22,20 @@ const SENT: NoticeEnding = NoticeEnding::Answered(NoticeOutcome::Sent);
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Closure,
+    Digest,
     Question,
     Stale,
     Wait,
 }
 
 /// Every kind of notice.
-const KINDS: [Kind; 4] = [Kind::Question, Kind::Closure, Kind::Stale, Kind::Wait];
+const KINDS: [Kind; 5] = [
+    Kind::Question,
+    Kind::Closure,
+    Kind::Stale,
+    Kind::Wait,
+    Kind::Digest,
+];
 
 /// Creates the project [`key`] with a member to wait on, task 1 in M1, and one
 /// task in each of M2 and M3. Tasks 2 and 3 are done, so each of the two has a
@@ -76,6 +84,17 @@ async fn end(store: &dyn Store, kind: Kind, ending: NoticeEnding, offset_ms: u64
                 .notice
                 .key;
             store.finish_closure(&own, key, ending, now_ms).await?
+        }
+        Kind::Digest => {
+            let key = DigestKey {
+                through_seq: approve(store, rule("Prefer SQLite"), offset_ms).await?.seq,
+            };
+            store
+                .insert_decision_digest(&own, key, now_ms, TEST_NOW_MS)
+                .await?;
+            store
+                .change_decision_digest(&own, key, NoticeChange::End(ending), now_ms)
+                .await?
         }
         Kind::Stale => {
             let key = StaleKey {
@@ -129,10 +148,10 @@ pub(crate) async fn a_failed_notice_of_each_kind_counts_and_the_next_sent_one_of
 
     // Assert
     assert_eq!(none, 0, "a pending notice is not a failure");
-    assert_eq!(failed, [1, 2, 3, 4], "each kind counts");
+    assert_eq!(failed, [1, 2, 3, 4, 5], "each kind counts");
     assert_eq!(
         cleared,
-        [0, 1, 0, 1, 0, 1, 0, 1],
+        [0, 1, 0, 1, 0, 1, 0, 1, 0, 1],
         "a sent one of each kind clears what failed before it, and only that"
     );
 

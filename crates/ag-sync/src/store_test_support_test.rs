@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
@@ -25,6 +26,7 @@ use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
+use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
@@ -33,7 +35,8 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
+    ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
+    StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
@@ -324,6 +327,74 @@ impl Store for FailingStore {
         _actor: &Account,
         _at_ms: u64,
     ) -> Result<(), SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_agents_decide(
+        &self,
+        _project: &ProjectAccess,
+        _on: bool,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn record_agent_decision(
+        &self,
+        _project: &ProjectAccess,
+        _number: u64,
+        _proof: SecretHash,
+        _decision: AgentDecision,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn decision_records(
+        &self,
+        _project: &ProjectAccess,
+        _query: DecisionQuery,
+    ) -> Result<Vec<DecisionRecord>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn set_rule(
+        &self,
+        _project: &ProjectAccess,
+        _draft: RuleDraft,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn revoke_rule(
+        &self,
+        _project: &ProjectAccess,
+        _seq: u64,
+        _actor: &Account,
+        _at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn store_decision_embedding(
+        &self,
+        _project: &ProjectAccess,
+        _seq: u64,
+        _model: &str,
+        _vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn decision_embeddings(
+        &self,
+        _project: &ProjectAccess,
+        _model: &str,
+    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
         Err(unavailable())
     }
 
@@ -993,6 +1064,41 @@ impl Store for FailingStore {
         _recipient_github_id: u64,
         _after_ms: u64,
     ) -> Result<Vec<SentWait>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn insert_decision_digest(
+        &self,
+        _project: &ProjectAccess,
+        _key: DigestKey,
+        _due_at_ms: u64,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn decision_digests(
+        &self,
+        _project: &ProjectAccess,
+    ) -> Result<Vec<Notice<DigestKey>>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn due_decision_digests(
+        &self,
+        _now_ms: u64,
+        _limit: usize,
+    ) -> Result<Vec<DueNotice<DigestKey>>, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn change_decision_digest(
+        &self,
+        _project: &ProjectAccess,
+        _key: DigestKey,
+        _change: NoticeChange,
+        _now_ms: u64,
+    ) -> Result<bool, SyncError> {
         Err(unavailable())
     }
 

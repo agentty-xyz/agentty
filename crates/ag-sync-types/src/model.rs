@@ -240,6 +240,20 @@ pub enum EventKind {
     /// The owner revoked a standing decision; the body is its topic. The
     /// event names neither a task nor a milestone.
     DecisionRevoked,
+    /// An agent that holds the task made a choice; the body is the question on
+    /// its first line and the choice from the second on. The choice is the
+    /// agent's and never a person's answer.
+    DecisionRecorded,
+    /// The owner said whether agents decide questions of their tasks; the
+    /// body is `on` or `off`. The event names neither a task nor a milestone.
+    AgentsDecideSet,
+    /// The owner approved a rule or replaced one; the body is its question on
+    /// the first line and its text from the second on. The event names
+    /// neither a task nor a milestone.
+    RuleSet,
+    /// The owner revoked a rule; the body is its question. The event names
+    /// neither a task nor a milestone.
+    RuleRevoked,
     /// A person submitted an idea; the body is its identifier. The event
     /// names neither a task nor a milestone.
     IdeaSubmitted,
@@ -313,6 +327,10 @@ impl EventKind {
             Self::ProjectRepositoryRemoved => "project_repository_removed",
             Self::DecisionSet => "decision_set",
             Self::DecisionRevoked => "decision_revoked",
+            Self::DecisionRecorded => "decision_recorded",
+            Self::AgentsDecideSet => "agents_decide_set",
+            Self::RuleSet => "rule_set",
+            Self::RuleRevoked => "rule_revoked",
             Self::IdeaSubmitted => "idea_submitted",
             Self::IdeaProposed => "idea_proposed",
             Self::IdeaFailed => "idea_failed",
@@ -329,6 +347,11 @@ impl EventKind {
 /// A project.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Project {
+    /// Whether an agent may settle a question of its task that does not need
+    /// a person. A Sync older than the field leaves it out, which a caller
+    /// reads as the default, on.
+    #[serde(default = "agents_decide_by_default")]
+    pub agents_decide: bool,
     /// When the project was created.
     pub created_at_ms: u64,
     /// Identifies the project in URLs; it never changes.
@@ -342,6 +365,11 @@ pub struct Project {
     /// which a caller reads as empty.
     #[serde(default)]
     pub repositories: Vec<String>,
+}
+
+/// Returns whether agents decide in a project whose owner never said.
+pub fn agents_decide_by_default() -> bool {
+    true
 }
 
 /// How many tasks of a project or a milestone are in each state.

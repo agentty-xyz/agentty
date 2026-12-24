@@ -171,12 +171,34 @@ pub(crate) enum ProjectCommand {
         #[arg(long = "remove", value_name = "REPOSITORY")]
         remove: Vec<String>,
     },
+    /// Says whether agents may decide questions of their tasks that do not
+    /// need a person, as the project's owner.
+    AgentsDecide {
+        /// The project's key.
+        key: String,
+        /// `on`, the default of every project, or `off`.
+        #[arg(value_name = "on|off", action = clap::ArgAction::Set, value_parser = switch)]
+        on: bool,
+    },
     /// Manages who belongs to a project.
     Member {
         /// What to do with its members.
         #[command(subcommand)]
         command: ProjectMemberCommand,
     },
+}
+
+/// Returns whether `value` is `on`.
+///
+/// # Errors
+///
+/// Returns what the values are for any but `on` and `off`.
+fn switch(value: &str) -> Result<bool, String> {
+    match value {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        _ => Err("must be on or off".to_owned()),
+    }
 }
 
 /// What `sync-server project member` does. A member of the roster joins at

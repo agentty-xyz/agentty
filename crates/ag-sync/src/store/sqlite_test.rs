@@ -34,11 +34,11 @@ use crate::store::contract::{
     idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
     milestone_dependency_test, milestone_test, milestone_usage_test, notice_test,
     noticed_scenarios, other_claims_test, ownership_test, person_only_test, person_wait_test,
-    project_test, pull_request_test, quota_test, released_test, repository_test, review_due_test,
-    review_record_test, review_schedule_test, roadmap_test, roster_test, scenarios, settle_test,
-    spike_test, stale_notice_test, status_test, task_test, task_time_test, token_test,
-    undelivered_test, unfinished_test, usage_test, wait_test, work_test, work_time_test,
-    worker_test,
+    project_test, pull_request_test, quota_test, recorded_decision_test, released_test,
+    repository_test, review_due_test, review_record_test, review_schedule_test, roadmap_test,
+    roster_test, scenarios, settle_test, spike_test, stale_notice_test, status_test, task_test,
+    task_time_test, token_test, undelivered_test, unfinished_test, usage_test, wait_test,
+    work_test, work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
@@ -297,7 +297,7 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
         authenticated.map(|token| token.account.github_id),
         Some(octocat().github_id)
     );
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
 
     Ok(())
 }
@@ -338,7 +338,7 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
     assert!(spike.entry.task.spike.is_some());
 
     Ok(())
@@ -425,7 +425,7 @@ async fn the_review_task_migration_applies_to_a_file_that_holds_rows() -> TestRe
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
     assert_eq!(after.entry.task.review, None);
 
     Ok(())
@@ -465,7 +465,7 @@ async fn the_review_record_migration_applies_to_a_file_that_holds_rows_and_recor
     // Assert
     assert_eq!(after, before);
     assert_eq!(records, Vec::new());
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
 
     Ok(())
 }
@@ -575,7 +575,7 @@ async fn the_stale_claim_notice_migration_applies_to_a_file_that_holds_rows_and_
 
     // Assert
     assert_eq!(after, before);
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
     assert_eq!(
         ended.map(|notice| (notice.status, notice.outcome, notice.attempts)),
         Some((NoticeStatus::Skipped, Some(NoticeOutcome::OptedOut), 1))
@@ -697,7 +697,7 @@ async fn a_file_written_before_creators_is_migrated_and_each_project_starts_with
         project.map(|project| (project.id.owner, project.created_by)),
         Some((STRANGER, STRANGER))
     );
-    assert_eq!(migrations, 13);
+    assert_eq!(migrations, 14);
 
     Ok(())
 }

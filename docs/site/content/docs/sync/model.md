@@ -28,6 +28,9 @@ A project has:
 - an owner and up to 20<!--=PROJECT_MEMBERS_MAX--> members, the owner included.
 - the account that created it, which stays the same when the owner hands the project to
   another member.
+- `agents_decide`, whether an agent may [decide](#sync-model-decisions) a question of
+  its task instead of asking a person. It is on for every project until the owner turns
+  it off.
 
 Creating a project also files its first milestone, `Sync onboarding`, with one open task
 for each listed repository (one task when the project lists none). Each task asks to add
@@ -45,7 +48,8 @@ to creation by an agent: an operator creates projects without them.
 
 The members are the people whose agents use the project. Every member does all of the
 project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
-canceling them included. Only the owner changes the project's repositories, sets its
+canceling them included. Only the owner changes the project's repositories and its
+`agents_decide`, sets its
 [standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), accepts or
 rejects [ideas](@/docs/sync/planner.md), and removes another account's
 [usage report](#sync-model-usage). Every read and write finds a project through the
@@ -849,14 +853,14 @@ A chain that passes an open checkpoint takes at least that many tasks, and a pro
 with more open tasks than a roadmap reads has no chain to judge.
 
 A notice is undelivered once the last attempt to send it failed. Every kind counts: a
-question to a person, a closed milestone, a stale claim or its reminder, and a wait. A
-notice that Sync will still try again does not count, nor does one it skipped, because
-the account has no address, opted out, or may not be told, or the host has no notifier,
-nor one that ended without a call. The next notice of any kind that Sync sends for the
-project shows that sending works again and clears the signal. `project_context` tells
-the agent to pass this on to its user, and to file a bug only when the project is the
-one that runs the server, since no other project can repair it. It names no address,
-title, or question, and Sync files no task for it.
+question to a person, a closed milestone, a stale claim or its reminder, a wait, and a
+digest of decisions. A notice that Sync will still try again does not count, nor does
+one it skipped, because the account has no address, opted out, or may not be told, or
+the host has no notifier, nor one that ended without a call. The next notice of any kind
+that Sync sends for the project shows that sending works again and clears the signal.
+`project_context` tells the agent to pass this on to its user, and to file a bug only
+when the project is the one that runs the server, since no other project can repair it.
+It names no address, title, or question, and Sync files no task for it.
 
 A task is started once a session has claimed it. It stays started until it closes, and
 its age counts from that first claim, so releasing a claim lowers the stale claims and
@@ -899,11 +903,52 @@ An age is left out when there is nothing to age, and `undelivered_notices` when 
 A Sync older than a figure leaves it out, which reads as none, and one older than the
 field leaves `health` out.
 
+## Decisions
+
+<a id="sync-model-decisions"></a>
+
+A project keeps the answers to its questions as decisions. Each is named by its `seq`,
+the event that recorded it, and says on what basis it stands:
+
+| Basis    | Whose choice it is                          | Choice                                                   |
+| -------- | ------------------------------------------- | -------------------------------------------------------- |
+| `person` | A person's answer to a task's question      | Up to 2,000<!--=HUMAN_INPUT_TEXT_MAX_CHARS--> characters |
+| `agent`  | The choice of the agent that holds the task | Up to 500<!--=AGENT_CHOICE_MAX_CHARS--> characters       |
+| `rule`   | Guidance the owner approved for later work  | Up to 300<!--=RULE_TEXT_MAX_CHARS--> characters          |
+
+Every decision holds its question, one line of up to
+200<!--=DECISION_QUESTION_MAX_CHARS--> characters, its topic if it has one, who made it,
+and when. An agent's also holds the 2<!--=DECISION_OPTIONS_MIN--> to
+5<!--=DECISION_OPTIONS_MAX--> options it chose from, its reason, and how to undo the
+choice, the last two of up to 1,000<!--=DECISION_REASON_MAX_CHARS--> characters each. A
+rule names no task, and may name the decision it was made from.
+
+The text of a decision never changes. A decision that is replaced or revoked keeps its
+text and names the event that ended it.
+
+An agent's decision can settle its task's
+[forecast](@/docs/sync/human-input.md#sync-human-input-forecast), and always reads as
+the agent's, never as a person's answer. It cannot settle a forecast that
+[only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only), one
+that has a recorded answer, or any forecast while the project's `agents_decide` is off.
+The question opens again when the forecast's level becomes one that needs a person or
+`none`, or when its `what`, `kind`, or `topic` changes. Any change of a forecast that a
+person's answer settles opens the question again too. The change that opens a question
+ends the decision that settled it, and so does a person's new answer. A standing
+decision set later leaves a settled forecast alone. A rule settles nothing.
+
+The server has no tool that records a decision or a rule, so every question that no
+[standing decision](@/docs/sync/human-input.md#sync-human-input-decisions) answers waits
+for a person, whatever `agents_decide` says, and the setting takes effect with such a
+tool. [`record_input`](@/docs/sync/human-input.md#sync-human-input-record) keeps a
+person's answer on the task alone. The decisions a project holds are the answers that an
+[upgrade](@/docs/sync/stores.md#sync-stores-upgrades) copied.
+
 ## Events
 
 <a id="sync-model-events"></a>
 
-Every change of a project's tasks, milestones, repositories, decisions, review
+Every change of a project's tasks, milestones, repositories, settings, decisions, review
 schedules, or ideas appends one event to the project's log, in the same step as the
 change. Events are never edited or deleted. An event has a `seq` that counts from 1
 inside the project without gaps, a `kind` such as `task_created`, `task_claimed`,

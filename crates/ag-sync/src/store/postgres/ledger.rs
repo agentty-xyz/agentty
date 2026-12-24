@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ag_sync_types::block::{self, Change};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision as standing;
+use ag_sync_types::decision_record::{DecisionRecord, Planned};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Kind, Topic, When};
 use ag_sync_types::idea::Idea;
@@ -38,9 +39,11 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Finish, Hold, KindChange, TaskEntry, TaskStatus};
 use crate::domain::time_box::{self, Passed};
-use crate::domain::{checkpoint, closing_check, dependency, guard, pull_request, repository};
-use crate::store::postgres::invitation;
+use crate::domain::{
+    checkpoint, closing_check, decision_record, dependency, guard, pull_request, repository,
+};
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
+use crate::store::postgres::{decided, invitation};
 use crate::store::{Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
 
 /// A project's change in progress. Dropping it without
@@ -894,8 +897,8 @@ impl Ledger {
     /// Returns the project this change holds the lock of.
     pub(crate) async fn project(&mut self) -> Result<Project, SyncError> {
         let row = sqlx::query(
-            "SELECT key, name, repositories, created_at_ms, owner_github_id, created_by_github_id \
-             FROM projects WHERE id = $1",
+            "SELECT key, name, repositories, created_at_ms, owner_github_id, \
+             created_by_github_id, agents_decide FROM projects WHERE id = $1",
         )
         .bind(self.project)
         .fetch_one(&mut *self.transaction)
@@ -1333,7 +1336,8 @@ impl Ledger {
 
     /// Answers task `number`, whose forecast and recorded input are the ones
     /// given, from the project's standing decision of the forecast's topic
-    /// when it [`standing::matches`] them, recording it at `at_ms`.
+    /// when it [`standing::matches`] them and no recorded decision settles
+    /// it, recording it at `at_ms`.
     pub(crate) async fn answer_from_decision(
         &mut self,
         number: u64,
@@ -1346,7 +1350,9 @@ impl Ledger {
         let Some(decision) = self.decision(topic).await? else {
             return Ok(());
         };
-        if standing::matches(&decision, forecast, recorded) {
+        if standing::matches(&decision, forecast, recorded)
+            && self.settling(number).await?.is_none()
+        {
             self.record_decision(number, &decision, at_ms).await?;
         }
 
@@ -1385,11 +1391,13 @@ impl Ledger {
     ) -> Result<(), SyncError> {
         for entry in self.open_entries().await? {
             let task = &entry.task;
-            if standing::answers(
-                decision,
-                task.human_input.as_ref(),
-                task.human_input_recorded.as_ref(),
-            ) {
+            if task.decided_seq.is_none()
+                && standing::answers(
+                    decision,
+                    task.human_input.as_ref(),
+                    task.human_input_recorded.as_ref(),
+                )
+            {
                 self.record_decision(task.number, decision, at_ms).await?;
             }
         }
@@ -1756,6 +1764,50 @@ impl Ledger {
             .await?;
 
         Ok(())
+    }
+
+    /// Returns the recorded decision that settles task `number`'s forecast, if
+    /// one does.
+    pub(crate) async fn settling(&mut self, number: u64) -> Result<Option<u64>, SyncError> {
+        Ok(self.entry(number).await?.task.decided_seq)
+    }
+
+    /// Ends the recorded decision that settled task `number`'s forecast, if
+    /// one did, by the event `ended_seq` that answers it anew or opens it
+    /// again.
+    pub(crate) async fn end_settling(
+        &mut self,
+        number: u64,
+        ended_seq: u64,
+    ) -> Result<(), SyncError> {
+        if let Some(settled) = self.settling(number).await? {
+            decided::end(&mut self.transaction, self.project, settled, ended_seq).await?;
+            decided::settle(&mut self.transaction, self.project, number, None).await?;
+        }
+
+        Ok(())
+    }
+
+    /// Appends the event of `planned`, which `event` gives with its subject,
+    /// as `by` at `at_ms`, and stores and returns the decision it names.
+    pub(crate) async fn keep_decision(
+        &mut self,
+        (subject, kind): (Subject, EventKind),
+        planned: Planned,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let body = planned.body();
+        let seq = self
+            .append(subject, kind, actor, session.clone(), Some(body), at_ms)
+            .await?;
+        let record = planned.recorded(
+            subject.task,
+            decision_record::stamp(actor, session, seq, at_ms),
+        );
+        decided::insert(&mut self.transaction, self.project, &record).await?;
+
+        Ok(record)
     }
 
     /// Stores task `number` as `blocked`, or as not blocked.

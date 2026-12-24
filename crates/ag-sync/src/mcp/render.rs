@@ -2690,7 +2690,9 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             .to_owned(),
         Refusal::AlwaysAsks(message) => message.clone(),
         Refusal::AlreadyMember => "That account is a member of the project already.".to_owned(),
-        Refusal::LimitReached(message) | Refusal::IdeaLimit(message) => format!("{message}."),
+        Refusal::LimitReached(message)
+        | Refusal::IdeaLimit(message)
+        | Refusal::NotDecidable(message) => format!("{message}."),
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
         Refusal::IdeaNotFound => "There is no such idea.".to_owned(),

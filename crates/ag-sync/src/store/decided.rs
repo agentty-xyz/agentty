@@ -1,0 +1,240 @@
+//! The recorded decisions of the in-memory store's ledger, which the SQLite
+//! store runs its operations over too, and what settles its tasks' forecasts.
+
+use ag_sync_types::decision_record::{
+    AgentDecision, DecisionRecord, Planned, RuleDraft, stays_settled,
+};
+use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded};
+
+use crate::domain::account::Account;
+use crate::domain::decision_record::{self, DecisionQuery};
+use crate::domain::event::Subject;
+use crate::domain::refusal::{Refusal, SyncError};
+use crate::domain::secret::SecretHash;
+use crate::store::memory::Ledger;
+
+/// A recorded decision with what may change beside its text.
+#[derive(Clone)]
+pub(super) struct KeptDecision {
+    /// The vector of its question, with the model that made it.
+    pub(super) embedding: Option<(String, Vec<f32>)>,
+    /// The decision.
+    pub(super) record: DecisionRecord,
+}
+
+impl Ledger {
+    /// Records an agent's `decision` on task `number` as
+    /// [`crate::store::Store::record_agent_decision`] describes.
+    pub(super) fn record_agent_decision(
+        &mut self,
+        number: u64,
+        proof: &SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let session = self.proven_session(number, proof)?;
+        let task = self.entry(number)?.task;
+        let settles = decision.settles_forecast();
+        let planned = decision_record::agent(decision, &task, self.project.agents_decide)?;
+        self.touch(number, at_ms);
+        let record = self.keep_decision(
+            (Subject::task(number), EventKind::DecisionRecorded),
+            planned,
+            (actor, session),
+            at_ms,
+        );
+        if settles {
+            self.end_settling(number, record.seq);
+            self.settle(number, Some(record.seq));
+        }
+
+        Ok(record)
+    }
+
+    /// Returns the recorded decisions `query` asks for, the latest first.
+    pub(super) fn decision_records(&self, query: DecisionQuery) -> Vec<DecisionRecord> {
+        self.records
+            .iter()
+            .rev()
+            .map(|kept| &kept.record)
+            .filter(|record| query.matches(record))
+            .take(query.limit)
+            .cloned()
+            .collect()
+    }
+
+    /// Records the rule `draft` as the member `member`, as
+    /// [`crate::store::Store::set_rule`] describes.
+    pub(super) fn set_rule(
+        &mut self,
+        member: u64,
+        draft: &RuleDraft,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let role = self.role_of(member).ok_or(Refusal::ProjectNotFound)?;
+        let planned = decision_record::rule(
+            role,
+            draft,
+            draft.source.and_then(|seq| self.record_of(seq)),
+            draft.replaces.and_then(|seq| self.record_of(seq)),
+        )?;
+        let record = self.keep_decision(
+            (Subject::project(), EventKind::RuleSet),
+            planned,
+            (actor, None),
+            at_ms,
+        );
+        if let Some(replaced) = draft.replaces {
+            self.end_decision(replaced, record.seq);
+        }
+
+        Ok(record)
+    }
+
+    /// Ends the live rule `seq` as the member `member`, as
+    /// [`crate::store::Store::revoke_rule`] describes.
+    pub(super) fn revoke_rule(
+        &mut self,
+        member: u64,
+        seq: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let role = self.role_of(member).ok_or(Refusal::ProjectNotFound)?;
+        let revoked = decision_record::revoke(role, self.record_of(seq))?.clone();
+        let ended_seq = self.append(
+            Subject::project(),
+            EventKind::RuleRevoked,
+            actor,
+            None,
+            Some(revoked.question.clone()),
+            at_ms,
+        );
+        self.end_decision(seq, ended_seq);
+
+        Ok(DecisionRecord {
+            ended_seq: Some(ended_seq),
+            ..revoked
+        })
+    }
+
+    /// Stores `vector`, made by `model`, as the vector of the decision `seq`,
+    /// and returns whether the project has the decision.
+    pub(super) fn embed_decision(&mut self, seq: u64, model: &str, vector: &[f32]) -> bool {
+        let Some(kept) = self.records.iter_mut().find(|kept| kept.record.seq == seq) else {
+            return false;
+        };
+        kept.embedding = Some((model.to_owned(), vector.to_vec()));
+
+        true
+    }
+
+    /// Returns the vectors `model` made of the live decisions, by `seq`.
+    pub(super) fn decision_embeddings(&self, model: &str) -> Vec<(u64, Vec<f32>)> {
+        self.records
+            .iter()
+            .filter(|kept| kept.record.ended_seq.is_none())
+            .filter_map(|kept| {
+                kept.embedding
+                    .as_ref()
+                    .filter(|(made_by, _)| made_by == model)
+                    .map(|(_, vector)| (kept.record.seq, vector.clone()))
+            })
+            .collect()
+    }
+
+    /// Returns the recorded decision `seq`, if the project has it.
+    pub(super) fn record_of(&self, seq: u64) -> Option<&DecisionRecord> {
+        self.records
+            .iter()
+            .map(|kept| &kept.record)
+            .find(|record| record.seq == seq)
+    }
+
+    /// Opens task `number`'s question again, and ends the decision that
+    /// settled it, when the event `changed_seq` changed its forecast from `was`
+    /// to `now` and that, with the input `recorded`, leaves it unsettled.
+    pub(super) fn reopen_question(
+        &mut self,
+        (number, changed_seq): (u64, u64),
+        recorded: Option<&HumanInputRecorded>,
+        was: Option<&HumanInput>,
+        now: &HumanInput,
+    ) {
+        if !stays_settled(recorded, was, now) {
+            self.end_settling(number, changed_seq);
+        }
+    }
+
+    /// Returns whether a recorded decision settles task `number`'s forecast.
+    pub(super) fn is_settled(&self, number: u64) -> bool {
+        self.settling(number).is_some()
+    }
+
+    /// Ends the decision that settled task `number`'s forecast, if one did,
+    /// by the event `ended_seq` that answers it anew or opens it again.
+    pub(super) fn end_settling(&mut self, number: u64, ended_seq: u64) {
+        if let Some(settled) = self.settling(number) {
+            self.end_decision(settled, ended_seq);
+        }
+        self.settle(number, None);
+    }
+
+    /// Returns the decision that settles task `number`'s forecast, if one does.
+    fn settling(&self, number: u64) -> Option<u64> {
+        self.tasks
+            .iter()
+            .find(|task| task.number == number)
+            .and_then(|task| task.decided_seq)
+    }
+
+    /// Appends the event of `planned`, which `event` gives with its subject,
+    /// as `by` at `at_ms`, and keeps and returns the decision it names.
+    fn keep_decision(
+        &mut self,
+        (subject, kind): (Subject, EventKind),
+        planned: Planned,
+        (actor, session): (&Account, Option<String>),
+        at_ms: u64,
+    ) -> DecisionRecord {
+        let seq = self.append(
+            subject,
+            kind,
+            actor,
+            session.clone(),
+            Some(planned.body()),
+            at_ms,
+        );
+        let record = planned.recorded(
+            subject.task,
+            decision_record::stamp(actor, session, seq, at_ms),
+        );
+        self.records.push(KeptDecision {
+            embedding: None,
+            record: record.clone(),
+        });
+
+        record
+    }
+
+    /// Marks the live decision `seq` ended by the event `ended_seq`.
+    fn end_decision(&mut self, seq: u64, ended_seq: u64) {
+        for kept in self
+            .records
+            .iter_mut()
+            .filter(|kept| kept.record.seq == seq)
+        {
+            kept.record.ended_seq.get_or_insert(ended_seq);
+        }
+    }
+
+    /// Stores the decision `seq`, or none, as what settles task `number`'s
+    /// forecast.
+    fn settle(&mut self, number: u64, seq: Option<u64>) {
+        for stored in self.tasks.iter_mut().filter(|task| task.number == number) {
+            stored.decided_seq = seq;
+        }
+    }
+}

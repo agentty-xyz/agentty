@@ -632,6 +632,7 @@ fn a_review_without_a_lens_or_a_creator_plans_nothing() {
     };
     let no_creator = Task {
         created_by_github_id: None,
+        decided_seq: None,
         ..review_task(7)
     };
     let proposing = Report {

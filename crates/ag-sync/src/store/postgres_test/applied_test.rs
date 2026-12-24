@@ -19,7 +19,7 @@ use crate::store::postgres::store::MIGRATOR;
 /// byte in a migration, or a migration that replaces one, fails here before it
 /// can reach such a database. Add the line of a new migration; never change
 /// one.
-const PINNED: [(i64, &str); 13] = [
+const PINNED: [(i64, &str); 14] = [
     (1, "38b9afc7e2cc0330d6949088888de9f22343e40ee8fc37de4ba9c42842238ba26a5dec4e30c4a3406a8f20a6a9eb9907"),
     (2, "53eef0cb518c7c764cbec2ffb50af17bbe9fe553631e43e364cb0557fea15426945f70bc5b8765ba8e9dcc15abb0c4e6"),
     (3, "90ae0cac0fb4bc916416257e1e7d5a9299929c3458515da0f6084ebe65f5d332994ecbea557dd729387b97e0dadb233b"),
@@ -33,6 +33,7 @@ const PINNED: [(i64, &str); 13] = [
     (11, "3e72ce95212691f3fbb9b7de37719ab950e8adda1017776c713eda7cb31e1549995c55668185ba4679feacdba01fb3f1"),
     (12, "48f863cef182bf2bee6675ac5aa99ea9262095d56f7cffad9f6be4d5e210fc633dfd09f509e27854e0ae1fc7c7b6141c"),
     (13, "8decf628fbbcb1b7623c7c18c417df935f00340310c82fa44fc4b29aa410ee5f7e764b287a44c0e5c823424bf61f67ea"),
+    (14, "c7f8e3356249ab3f71e156f2c0edcbb6ede59efe9f487865dc9e88c4cafedc32c4c85b9c940ded0c79db8a02e37bb5a3"),
 ];
 
 #[test]
@@ -59,7 +60,7 @@ fn pinned() -> Vec<(i64, String)> {
 }
 
 /// Returns what `_sqlx_migrations` holds, in order.
-async fn recorded(
+pub(super) async fn recorded(
     connection: &mut PgConnection,
 ) -> Result<Vec<(i64, String, bool, i64, String)>, sqlx::Error> {
     let rows = sqlx::query(
@@ -91,7 +92,10 @@ async fn migrated_as_before(connection: &mut PgConnection) -> Result<(), sqlx::E
 
 /// Does what [`migrated_as_before`] does for the first `count` migrations
 /// alone, which is what a service that predates the others left.
-async fn migrated_through(connection: &mut PgConnection, count: usize) -> Result<(), sqlx::Error> {
+pub(super) async fn migrated_through(
+    connection: &mut PgConnection,
+    count: usize,
+) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
         "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
          installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, checksum \

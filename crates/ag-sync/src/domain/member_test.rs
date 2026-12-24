@@ -151,6 +151,7 @@ fn members_answer_the_owner_first_and_invitations_oldest_first() -> Result<(), R
 fn a_received_invitation_names_its_project_and_owner() -> Result<(), Refusal> {
     // Arrange
     let project = Project {
+        agents_decide: true,
         created_by: 1,
         created_at_ms: 10,
         id: ProjectId {
