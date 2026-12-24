@@ -3,6 +3,9 @@
     site-container
 {% endblock main_width_class %}
 {% block content %}
+    {% if section.path is starting_with(pat="/docs/") %}
+        {% include "partials/docs-version-notice.html" %}
+    {% endif %}
     <header class="docs-section-header">
         <p class="eyebrow">
             {% block section_eyebrow %}

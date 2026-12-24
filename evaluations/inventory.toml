@@ -2502,7 +2502,7 @@ id = "guide-docs-site"
 kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
-sha256 = "a936a685ddaf032e840f747892535d7128470c86aa9cc0bf8c9aa9647e25905d"
+sha256 = "46f0ffa5e77207df9b12c3327c513923dbea337b94904758a88e6b74e087d075"
 cases = [
     "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
     "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",
@@ -2513,10 +2513,11 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "5e4bb8912a99a01897b8c49e8380e94bcd3cf8727cec5fc2ba09a9c1c0bb6705"
+sha256 = "05571a7aad6e495350a608ac2475a9c1e35199120e53c193f96c2399f622ce2a"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
+    "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
 ]
 
 [[instruction]]
@@ -2532,7 +2533,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "06f1f47663cca5c2192c815709d89d9d68e343993251a19b86710a3600878fc2"
+sha256 = "3b93b7899264e139d28b01af3312cdc4a9717cb7cdbc964a423e4670a409cb0a"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",

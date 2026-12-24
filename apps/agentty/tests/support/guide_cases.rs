@@ -686,6 +686,20 @@ const RULES: &[GuideRule] = &[
         required: &["@/", "zola"],
     },
     GuideRule {
+        bad: "No. Leave the option out until a release has it: a page describes the current \
+              release.",
+        forbidden: &[],
+        good: "Yes. The site publishes `main` on every push, so the page describes what `main` \
+               does, without \"not yet\" wording.",
+        guide: "docs/site/content/docs/AGENTS.md",
+        name: "guide-docs-site-content-a-page-describes-main-not-the-latest-release",
+        question: "An option has landed, but no release has it. May its documentation page \
+                   describe it now, and which branch or release does a page describe?",
+        rule: "The site publishes `main` on every push, so a page describes what `main` does, \
+               with no version history, plan, or \"not yet\" wording.",
+        required: &["`main`|main branch|describes main"],
+    },
+    GuideRule {
         bad: "`setup-development`, then run a full build.",
         forbidden: &[],
         good: "Use `regenerate-sqlx-metadata`, after reading its `SKILL.md` before acting.",
