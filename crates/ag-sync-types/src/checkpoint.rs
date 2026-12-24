@@ -221,24 +221,6 @@ fn chain_start(task: u64, depths: &BTreeMap<u64, u64>, graph: &OpenGraph) -> u64
     at
 }
 
-/// Checks that a start of work may take over task `number` of kind `kind`:
-/// a checkpoint is planned through the MCP tools, never taken over by a start
-/// of work.
-///
-/// # Errors
-///
-/// Returns the refusal's text, which names `takeover`, for a checkpoint.
-pub fn check_takeover(number: u64, kind: TaskKind) -> Result<(), String> {
-    if kind == TaskKind::Checkpoint {
-        return Err(format!(
-            "takeover names #{number}, a checkpoint, which is planned through the MCP tools: \
-             claim it with claim_task from an agent"
-        ));
-    }
-
-    Ok(())
-}
-
 /// Checks the finish of task `number` of kind `kind`, which `produced`
 /// tasks follow up, `open` of them open, with `nothing_needed` and
 /// `result_url`: a checkpoint needs a produced task or `nothing_needed`,

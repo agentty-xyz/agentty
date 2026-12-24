@@ -6,12 +6,12 @@
 
 use std::cmp::Reverse;
 
-use ag_sync_types::checkpoint;
 use ag_sync_types::limit::{
     REPOSITORY_MAX_CHARS, WORK_IN_PROGRESS_TASKS, WORK_REPOSITORY_MIN_CHARS,
     WORK_REPOSITORY_PUNCTUATION,
 };
-use ag_sync_types::model::{TaskKind, TaskSummary};
+use ag_sync_types::model::TaskSummary;
+use ag_sync_types::start;
 
 use crate::body::StartWork;
 use crate::domain::account::Account;
@@ -56,7 +56,8 @@ pub fn check_repository(value: &str) -> Result<(), Refusal> {
 pub enum WorkTarget {
     /// Claims or takes over `number`, ignoring title similarity.
     Takeover(u64),
-    /// Explicitly claims open non-checkpoint task `number`.
+    /// Explicitly claims open task `number`, of a kind [`start::takes`]
+    /// allows.
     Task(u64),
     /// Matches open tasks against `wording`, skipping `not_duplicates`, or
     /// creates a task under the closest open milestone.
@@ -168,16 +169,15 @@ pub enum Start {
 /// least the task it names, if that task exists; otherwise it holds at least
 /// every open task of the project.
 ///
-/// An explicit `task_number` claims that open non-checkpoint task under the
-/// claim rules. A takeover claims the task it names under the claim rules,
-/// whatever its title, unless it is a checkpoint or no task of the project.
-/// Otherwise the title is compared with the open tasks that are no
-/// checkpoint and that `work`'s `not_duplicates` does not name by the
-/// duplicate guard's rule, with the words common to all the open tasks'
-/// titles: the start is refused with the most similar of them that a
-/// session holds, claims the most similar one when none is held, and creates
-/// the task when none is similar, under the open milestone
-/// [`milestone::closest`] picks.
+/// A start only takes a task of a kind [`start::takes`] allows. An explicit
+/// `task_number` claims that open task under the claim rules. A takeover
+/// claims the task it names under the claim rules, whatever its title.
+/// Otherwise the title is compared with the open tasks of those kinds that
+/// `work`'s `not_duplicates` does not name by the duplicate guard's rule,
+/// with the words common to all the open tasks' titles: the start is refused
+/// with the most similar of them that a session holds, claims the most
+/// similar one when none is held, and creates the task when none is similar,
+/// under the open milestone [`milestone::closest`] picks.
 ///
 /// # Errors
 ///
@@ -188,9 +188,9 @@ pub enum Start {
 /// [`Refusal::MilestoneRequired`] when it would create the task and no open
 /// milestone is close enough, [`Refusal::MilestoneNotFound`] when the held
 /// task's milestone is not among `milestones`,
-/// [`Refusal::Invalid`] naming `takeover` or `task_number` when missing or
-/// a checkpoint, and [`Refusal::TaskClosed`] for a takeover or explicit claim
-/// of a closed task.
+/// [`Refusal::Invalid`] naming `takeover` or `task_number` when the project
+/// has no such task or its kind is one a start does not take, and
+/// [`Refusal::TaskClosed`] for a takeover or explicit claim of a closed task.
 pub fn decide(
     work: &Work,
     key: &ProjectKey,
@@ -230,7 +230,7 @@ pub fn decide(
                     "takeover names #{number}, which is no task of the project"
                 ))
             })?;
-            checkpoint::check_takeover(*number, target.task.kind).map_err(Refusal::Invalid)?;
+            start::check("takeover", *number, target.task.kind).map_err(Refusal::Invalid)?;
 
             return claim_target(target);
         }
@@ -240,12 +240,7 @@ pub fn decide(
                     "task_number names #{number}, which is no task of the project"
                 ))
             })?;
-            if target.task.kind == TaskKind::Checkpoint {
-                return Err(Refusal::invalid(format!(
-                    "task_number cannot claim checkpoint #{number}: plan checkpoints with Sync's \
-                     MCP tools"
-                )));
-            }
+            start::check("task_number", *number, target.task.kind).map_err(Refusal::Invalid)?;
 
             return claim_target(target);
         }
@@ -260,7 +255,7 @@ pub fn decide(
     let common = guard::common_words(open.clone().map(|entry| entry.task.title.as_str()));
     let candidates = open
         .filter(|entry| {
-            entry.task.kind != TaskKind::Checkpoint && !not_duplicates.contains(&entry.task.number)
+            start::takes(entry.task.kind) && !not_duplicates.contains(&entry.task.number)
         })
         .map(|entry| (entry.task.number, entry.task.title.as_str()));
     let similar: Vec<&TaskEntry> = guard::similar(&wording.title, candidates, &common)

@@ -16,9 +16,9 @@
 //! deleted or canceled. A finish confirms no acceptance criterion, since
 //! nobody told Agentty that one was checked. A milestone's closing check is
 //! therefore released instead: only its agent, through the session's Sync
-//! MCP proxy, finishes it with the criteria it compared. None of these
-//! requests is repeated after a failure, and none delays or fails the user's
-//! action.
+//! MCP proxy, finishes it with the criteria it compared. No request delays
+//! or fails the user's action, and none is repeated after a failure, except
+//! the finish or release of an ended session, as described below.
 //!
 //! Every request runs in the background and reports through
 //! [`AppEvent::PlatformTaskUpdated`]. The text a request takes from a
@@ -39,11 +39,17 @@
 //! answer stores its claim only while the sign-in it was sent under lasts,
 //! and the session then starts from its workspace preparation, which takes
 //! over the kept prompt and keeps it with its images when the start fails.
-//! Each session reload finishes or releases the claims this platform issued
-//! for sessions that reached `Merged`, `Done`, or `Canceled`, taking each
-//! claim from its row first so it is sent once. Startup marks unanswered
-//! starts `interrupted` instead of repeating them, and moves the kept prompt
-//! of an answered start that never ran into a failed workspace preparation.
+//!
+//! Each session reload finishes or releases the tasks that sessions which
+//! reached `Merged`, `Done`, or `Canceled` still hold on this platform. The
+//! claim leaves its row only once Sync accepts that, or says that the
+//! session no longer holds the task; [`TaskSettlement`] keeps a reload from
+//! sending it twice meanwhile. A refusal is shown in the session, and the
+//! next account answer sends the request again.
+//!
+//! Startup marks unanswered starts `interrupted` instead of repeating them, and
+//! moves the kept prompt of an answered start that never ran into a failed
+//! workspace preparation.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -66,7 +72,7 @@ use crate::domain::transient_message::{
 use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{
     AppRepositories, NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRow,
-    PlatformTaskState, SessionPreparationState,
+    PlatformTaskState, SessionPreparationState, SettledPlatformTask,
 };
 use crate::infra::platform::{
     AccessToken, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart, SyncTask, SyncTaskLink,
@@ -138,6 +144,16 @@ enum PlatformTaskAnswer {
     TakeOver,
 }
 
+/// How the finish or release of an ended session's task stands.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum TaskSettlement {
+    /// Sync did not accept it, so the session keeps its claim and shows the
+    /// notice, which says why.
+    Refused(String),
+    /// It was sent and has no answer yet.
+    Sent,
+}
+
 /// Answer of a background Sync request delivered to the reducer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PlatformTaskUpdate {
@@ -158,13 +174,18 @@ pub(crate) enum PlatformTaskUpdate {
         /// Session that held the task.
         session_id: String,
     },
-    /// The closing check a session still held when it ended was released,
-    /// so its milestone stays open.
-    ClosingCheckReleased {
-        /// Number of the released task.
+    /// The finish or release of an ended session's task was answered.
+    Settled {
+        /// How the session's end settles the task.
+        kind: SettlementKind,
+        /// Number of the task.
         number: u64,
-        /// Session that held the task.
+        /// Whether Sync accepted it.
+        result: Result<(), SyncError>,
+        /// Session that holds the task.
         session_id: String,
+        /// Sign-in and account answer the request was sent under.
+        ticket: SyncTicket,
     },
     /// The platform no longer offers Sync to the account.
     Disabled {
@@ -350,41 +371,97 @@ impl App {
                     .await;
             }
             PlatformTaskUpdate::Lost { error, session_id } => {
-                let claim = self
-                    .services
-                    .db()
-                    .platform_tasks()
-                    .take_platform_task_claim(&session_id, &self.platform.view().platform_url)
-                    .await
-                    .ok()
-                    .flatten();
-                let number =
-                    claim.map_or_else(String::new, |claim| format!(" #{}", claim.task_number));
-                let notice = if error == SyncError::ClaimLost {
-                    format!(
-                        "This session no longer holds task{number} on the platform's Sync, so it \
-                         no longer reports its work there: another session took the task over, or \
-                         its claim was released, by this session's agent or by Sync after days \
-                         without activity."
-                    )
-                } else {
-                    format!(
-                        "Task{number} was finished or canceled on the platform's Sync, so this \
-                         session no longer reports its work there."
-                    )
-                };
-                self.post_platform_task_notice(&session_id, notice);
+                self.lose_platform_task(&session_id, &error).await;
             }
-            PlatformTaskUpdate::ClosingCheckReleased { number, session_id } => {
-                let notice = format!(
-                    "This session ended without finishing the closing check, task #{number} on \
-                     the platform's Sync, so Agentty released it. Its milestone stays open until \
-                     a session finishes the check."
-                );
-                self.post_platform_task_notice(&session_id, notice);
+            PlatformTaskUpdate::Settled {
+                kind,
+                number,
+                result,
+                session_id,
+                ticket,
+            } => {
+                self.apply_platform_task_settlement(&session_id, number, kind, result, ticket)
+                    .await;
             }
             PlatformTaskUpdate::Disabled { ticket } => self.platform.disable_sync(ticket),
         }
+    }
+
+    /// Forgets the claim of `session_id`, which Sync said with `error` no
+    /// longer holds its task, and tells the user.
+    async fn lose_platform_task(&mut self, session_id: &str, error: &SyncError) {
+        let number = self
+            .take_claim(session_id)
+            .await
+            .map_or_else(String::new, |claim| format!(" #{}", claim.task_number));
+        let notice = if *error == SyncError::ClaimLost {
+            format!(
+                "This session no longer holds task{number} on the platform's Sync, so it no \
+                 longer reports its work there: another session took the task over, or its claim \
+                 was released, by this session's agent or by Sync after days without activity."
+            )
+        } else {
+            format!(
+                "Task{number} was finished or canceled on the platform's Sync, so this session no \
+                 longer reports its work there."
+            )
+        };
+        self.post_platform_task_notice(session_id, notice);
+    }
+
+    /// Applies the answer to the settlement, of kind `kind` and sent under
+    /// `ticket`, of task `number` that the ended session `session_id` holds:
+    /// its claim is forgotten once Sync accepted the settlement, and any
+    /// refusal but a lost task keeps the claim and is shown. The answer is
+    /// dropped when the session was deleted or its sign-in ended meanwhile.
+    async fn apply_platform_task_settlement(
+        &mut self,
+        session_id: &str,
+        number: u64,
+        kind: SettlementKind,
+        result: Result<(), SyncError>,
+        ticket: SyncTicket,
+    ) {
+        if !self.platform.end_task_settlement(session_id) {
+            return;
+        }
+        match result {
+            Ok(()) => {
+                self.take_claim(session_id).await;
+                if kind == SettlementKind::ReleaseClosingCheck {
+                    let notice = format!(
+                        "This session ended without finishing the closing check, task #{number} \
+                         on the platform's Sync, so Agentty released it. Its milestone stays open \
+                         until a session finishes the check."
+                    );
+                    self.post_platform_task_notice(session_id, notice);
+                }
+            }
+            Err(error @ (SyncError::ClaimLost | SyncError::TaskClosed)) => {
+                self.lose_platform_task(session_id, &error).await;
+            }
+            Err(error) => {
+                let notice = refused_settlement_notice(kind, number, &error);
+                self.platform
+                    .set_task_settlement(session_id, TaskSettlement::Refused(notice.clone()));
+                self.post_platform_task_notice(session_id, notice);
+                if error == SyncError::SyncDisabled {
+                    self.platform.disable_sync(ticket);
+                }
+            }
+        }
+    }
+
+    /// Removes and returns the claim of `session_id` when this platform
+    /// issued it.
+    async fn take_claim(&self, session_id: &str) -> Option<PlatformTaskClaim> {
+        self.services
+            .db()
+            .platform_tasks()
+            .take_platform_task_claim(session_id, &self.platform.view().platform_url)
+            .await
+            .ok()
+            .flatten()
     }
 
     /// Reports activity of the task `session_id` holds, as each turn
@@ -460,9 +537,11 @@ impl App {
 
     /// Finishes the held tasks of sessions that were merged or are done,
     /// with their criteria unconfirmed, and releases those of canceled
-    /// sessions, each claim at most once. A closing check is released either
-    /// way: still held, its agent did not confirm the milestone's criteria,
-    /// so it waits for the next session that compares them.
+    /// sessions. A closing check is released either way: still held, its
+    /// agent did not confirm the milestone's criteria, so it waits for the
+    /// next session that compares them. A task whose settlement was sent
+    /// already is not sent again; when Sync refused it, a session loaded
+    /// since then shows why.
     pub(crate) async fn settle_platform_tasks(&mut self) {
         let Some(access) = self.platform.sync_access() else {
             return;
@@ -471,58 +550,56 @@ impl App {
             .services
             .db()
             .platform_tasks()
-            .take_settled_platform_tasks(&access.platform_url)
+            .load_settled_platform_tasks(&access.platform_url)
             .await
             .unwrap_or_default();
         for task in settled {
-            let (task_ref, claim_id) = claim_parts(task.claim);
-            let settlement = if task.status == Status::Canceled.to_string() {
-                Settlement::Release
-            } else if is_closing_check(task.task_title.as_deref(), task.milestone_number) {
-                Settlement::ReleaseClosingCheck
-            } else {
-                Settlement::Finish {
-                    result_url: task.review_request_url,
-                    summary: finish_summary(task.title.as_deref()),
+            match self.platform.task_settlement(&task.session_id).cloned() {
+                None => {
+                    self.platform
+                        .set_task_settlement(&task.session_id, TaskSettlement::Sent);
+                    send_settlement(&access, self.services.event_sender(), task);
                 }
-            };
-            send_settlement(
-                &access,
-                self.services.event_sender(),
-                task.session_id,
-                task_ref,
-                claim_id,
-                settlement,
-            );
+                Some(TaskSettlement::Refused(notice)) => {
+                    let is_unseen =
+                        self.sessions
+                            .session_for_id(&task.session_id)
+                            .is_some_and(|session| {
+                                session
+                                    .transient_messages
+                                    .get(TransientMessageSlot::PlatformSync)
+                                    .is_none()
+                            });
+                    if is_unseen {
+                        self.post_platform_task_notice(&task.session_id, notice);
+                    }
+                }
+                Some(TaskSettlement::Sent) => {}
+            }
         }
     }
 
     /// Releases the task `session_id` holds before the session is deleted,
-    /// reading the claim before its row disappears.
+    /// reading the claim before its row disappears. A finish or release of an
+    /// ended session that still waits for its answer settles the task, so
+    /// nothing else is sent.
     pub(crate) async fn release_platform_task_before_delete(&mut self, session_id: &str) {
         self.platform.set_task_choice(session_id, None);
+        let is_settling = self.platform.end_task_settlement(session_id);
         // Without Sync, the claim goes with the row and nothing is sent.
-        let Some(access) = self.platform.sync_access() else {
+        let Some(access) = self.platform.sync_access().filter(|_| !is_settling) else {
             return;
         };
-        let claim = self
-            .services
-            .db()
-            .platform_tasks()
-            .take_platform_task_claim(session_id, &access.platform_url)
-            .await
-            .ok()
-            .flatten();
+        let claim = self.take_claim(session_id).await;
         let Some((task_ref, claim_id)) = claim.map(claim_parts) else {
             return;
         };
-        send_settlement(
+        send_release(
             &access,
             self.services.event_sender(),
             session_id.to_string(),
             task_ref,
             claim_id,
-            Settlement::Release,
         );
     }
 
@@ -582,11 +659,15 @@ impl App {
     }
 
     /// Returns active Sync credentials together with the held claim of
-    /// `session_id`, if any.
+    /// `session_id`, if any. A session whose end is being settled reports
+    /// nothing else about its task.
     async fn held_claim_access(
         &self,
         session_id: &str,
     ) -> Option<(SyncAccess, SyncTaskRef, ClaimId)> {
+        if self.platform.task_settlement(session_id).is_some() {
+            return None;
+        }
         let access = self.platform.sync_access()?;
         let task = self
             .services
@@ -690,13 +771,12 @@ impl App {
         if !is_waiting {
             let access = self.platform.sync_access().filter(is_same_sign_in);
             if let (Ok(start), Some(access)) = (&result, access) {
-                send_settlement(
+                send_release(
                     &access,
                     self.services.event_sender(),
                     session_id.to_string(),
                     start.task.reference(),
                     start.claim_id.clone(),
-                    Settlement::Release,
                 );
             }
 
@@ -1121,61 +1201,114 @@ pub(crate) fn human_input_required_notice(message: Option<&str>, task: &SyncTask
     }
 }
 
-/// How a session that ends settles the Sync task it holds.
-enum Settlement {
-    /// Finishes the task, its criteria unconfirmed.
-    Finish {
-        /// Review request URL attached as the finished result, if any.
-        result_url: Option<String>,
-        /// Concise completion summary.
-        summary: String,
-    },
-    /// Releases the task of a session that was canceled or deleted.
+/// How the end of a session settles the Sync task it holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SettlementKind {
+    /// Finishes the task of a merged or done session, its criteria
+    /// unconfirmed.
+    Finish,
+    /// Releases the task of a canceled session.
     Release,
     /// Releases the closing check of a session that ended without its agent
     /// finishing it, and tells the user that the milestone stays open.
     ReleaseClosingCheck,
 }
 
-/// Sends the `settlement` of a held task in the background.
+impl SettlementKind {
+    /// Returns how the end of the session holding `task` settles it.
+    fn of(task: &SettledPlatformTask) -> Self {
+        if task.status == Status::Canceled.to_string() {
+            Self::Release
+        } else if is_closing_check(task.task_title.as_deref(), task.milestone_number) {
+            Self::ReleaseClosingCheck
+        } else {
+            Self::Finish
+        }
+    }
+}
+
+/// Finishes or releases `task`, which an ended session holds, in the
+/// background and reports the answer.
 fn send_settlement(
     access: &SyncAccess,
     event_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
-    session_id: String,
-    task_ref: SyncTaskRef,
-    claim_id: ClaimId,
-    settlement: Settlement,
+    task: SettledPlatformTask,
 ) {
     let client = Arc::clone(&access.client);
     let ticket = access.ticket;
     let token = access.token.clone();
     spawn::spawn_detached(async move {
-        let is_closing_check = matches!(settlement, Settlement::ReleaseClosingCheck);
-        let result = match settlement {
-            Settlement::Finish {
-                result_url,
-                summary,
-            } => {
+        let kind = SettlementKind::of(&task);
+        let (task_ref, claim_id) = claim_parts(task.claim);
+        let result = match kind {
+            SettlementKind::Finish => {
+                let summary = finish_summary(task.title.as_deref());
                 client
-                    .finish_sync_task(&token, &task_ref, &claim_id, &summary, result_url)
+                    .finish_sync_task(
+                        &token,
+                        &task_ref,
+                        &claim_id,
+                        &summary,
+                        task.review_request_url,
+                    )
                     .await
             }
-            Settlement::Release | Settlement::ReleaseClosingCheck => {
+            SettlementKind::Release | SettlementKind::ReleaseClosingCheck => {
                 client.release_sync_task(&token, &task_ref, &claim_id).await
             }
         };
-        let update = if is_closing_check && result.is_ok() {
-            Some(PlatformTaskUpdate::ClosingCheckReleased {
-                number: task_ref.number,
-                session_id,
-            })
-        } else {
-            failure_update(&session_id, ticket, result)
+        let update = PlatformTaskUpdate::Settled {
+            kind,
+            number: task_ref.number,
+            result,
+            session_id: task.session_id,
+            ticket,
         };
-        if let Some(update) = update {
+        let _ = event_tx.send(AppEvent::PlatformTaskUpdated { update });
+    });
+}
+
+/// Releases, in the background, a task whose claim no row keeps: the one of
+/// a deleted session, or one given to a session that no longer waits.
+fn send_release(
+    access: &SyncAccess,
+    event_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
+    session_id: String,
+    task_ref: SyncTaskRef,
+    claim_id: ClaimId,
+) {
+    let client = Arc::clone(&access.client);
+    let ticket = access.ticket;
+    let token = access.token.clone();
+    spawn::spawn_detached(async move {
+        let result = client.release_sync_task(&token, &task_ref, &claim_id).await;
+        if let Some(update) = failure_update(&session_id, ticket, result) {
             let _ = event_tx.send(AppEvent::PlatformTaskUpdated { update });
         }
     });
+}
+
+/// Returns the notice of an ended session whose settlement, of kind `kind`,
+/// of task `number` did not go through: Sync's reason, where to answer a
+/// question that is missing, and what happens next.
+fn refused_settlement_notice(kind: SettlementKind, number: u64, error: &SyncError) -> String {
+    let action = match kind {
+        SettlementKind::Finish => "finished",
+        SettlementKind::Release | SettlementKind::ReleaseClosingCheck => "released",
+    };
+    let mut notice =
+        format!("Task #{number} could not be {action} on the platform's Sync: {error}");
+    if let SyncError::HumanInputRequired { task, .. } = error
+        && let Some(url) = &task.url
+    {
+        let _ = write!(notice, "\nAnswer it on Sync: {url}");
+    }
+    notice.push_str(
+        "\nThis session still holds the task. Agentty asks again when it next checks your \
+         account, as each launch does.",
+    );
+
+    notice
 }
 
 /// Returns the update a failed request about a held task, sent under

@@ -1,0 +1,193 @@
+//! Tests of how an ended session's task is finished or released when Sync
+//! refuses or answers late.
+
+use super::*;
+use crate::app::platform_sync::{SettlementKind, TaskSettlement};
+
+/// Returns a platform that answers finishes and releases with `answers`.
+fn settling_with(answers: Vec<Result<(), SyncError>>) -> Arc<ScriptedSync> {
+    Arc::new(ScriptedSync {
+        settle_answers: Mutex::new(answers.into()),
+        ..ScriptedSync::with_starts(Vec::new())
+    })
+}
+
+/// Returns the refusal of a finish whose task still waits for a person.
+fn answer_missing(message: Option<&str>) -> SyncError {
+    SyncError::HumanInputRequired {
+        message: message.map(str::to_string),
+        task: Box::new(task()),
+    }
+}
+
+/// Creates a session that holds task `number`.
+async fn holding(app: &mut App, runs: &TestSessionRunFactory, number: u64) -> String {
+    let session_id = create_session(app, runs).await;
+    record_held(app, &session_id, PLATFORM_URL, number).await;
+
+    session_id
+}
+
+/// Returns the claim the session keeps.
+async fn claim(app: &App, session_id: &str) -> Option<String> {
+    platform_task(app, session_id).await.claim_id
+}
+
+/// Forgets the session's notice, as loading its page again does.
+fn forget_notice(app: &mut App, session_id: &str) {
+    app.sessions
+        .state_mut()
+        .session_mut_for_id(session_id)
+        .expect("session should be loaded")
+        .transient_messages
+        .retract(TransientMessageSlot::PlatformSync);
+}
+
+#[tokio::test]
+async fn a_finish_refused_for_a_missing_answer_is_shown_and_keeps_the_claim_until_accepted() {
+    // Arrange
+    let platform = settling_with(vec![
+        Err(answer_missing(Some("Which name should the flag have?"))),
+        Ok(()),
+    ]);
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = holding(&mut app, &runs, 12).await;
+
+    // Act: the refusal arrives, and the session reloads and reports.
+    end_session(&mut app, &session_id, "Done").await;
+    drive_until(&mut app, |app| notice(app, &session_id).is_some()).await;
+    let shown = notice(&app, &session_id);
+    let kept = claim(&app, &session_id).await;
+    forget_notice(&mut app, &session_id);
+    app.settle_platform_tasks().await;
+    let shown_again = notice(&app, &session_id);
+    app.settle_platform_tasks().await;
+    app.report_platform_task_activity(&session_id).await;
+    // The next account answer asks again.
+    app.activate_platform().await;
+    let calls = drive_until_calls(&mut app, &platform, "", 2).await;
+    drive_until(&mut app, |app| {
+        app.platform.task_settlement(&session_id).is_none()
+    })
+    .await;
+
+    // Assert
+    assert_eq!(
+        shown.as_deref(),
+        Some(
+            "Task #12 could not be finished on the platform's Sync: Which name should the flag \
+             have?\nAnswer it on Sync: https://platform.example/sync/projects/agentty/tasks/12\n\
+             This session still holds the task. Agentty asks again when it next checks your \
+             account, as each launch does."
+        )
+    );
+    assert_eq!(kept.as_deref(), Some(CLAIM));
+    assert_eq!(shown_again, shown);
+    assert_eq!(calls, ["finish 12 clm_secret Finished in Agentty. "; 2]);
+    assert_eq!(claim(&app, &session_id).await, None);
+}
+
+#[tokio::test]
+async fn every_other_refusal_is_shown_with_its_reason_and_keeps_the_claim() {
+    // Arrange
+    let mut without_page = task();
+    without_page.url = None;
+    let cases = [
+        (
+            "Done",
+            SyncError::Failed(PlatformError::Rejected {
+                message: Some("outcome must say what the spike found".to_string()),
+                status: 422,
+            }),
+            "Task #31 could not be finished on the platform's Sync: The platform refused the \
+             request (422): outcome must say what the spike found",
+        ),
+        (
+            "Merged",
+            SyncError::HumanInputRequired {
+                message: None,
+                task: Box::new(without_page),
+            },
+            "Task #31 could not be finished on the platform's Sync: Task #12 requires a person's \
+             input first.",
+        ),
+        (
+            "Canceled",
+            SyncError::Failed(PlatformError::Unreachable),
+            "Task #31 could not be released on the platform's Sync: ",
+        ),
+        (
+            "Done",
+            SyncError::SyncDisabled,
+            "Task #31 could not be finished on the platform's Sync: The platform does not offer \
+             Sync to this account.",
+        ),
+    ];
+
+    for (status, error, expected) in cases {
+        let is_disabled = error == SyncError::SyncDisabled;
+        let platform = settling_with(vec![Err(error)]);
+        let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+        let session_id = holding(&mut app, &runs, 31).await;
+
+        // Act
+        end_session(&mut app, &session_id, status).await;
+        drive_until(&mut app, |app| notice(app, &session_id).is_some()).await;
+
+        // Assert
+        let shown = notice(&app, &session_id).unwrap_or_default();
+        assert!(shown.starts_with(expected), "{shown}");
+        assert_eq!(claim(&app, &session_id).await.as_deref(), Some(CLAIM));
+        assert_eq!(app.platform.sync_access().is_none(), is_disabled);
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_session_releases_a_refused_task_but_not_one_still_being_settled() {
+    // Arrange: Sync refused the first session's finish and has not answered
+    // the second one's.
+    let platform = settling_with(vec![Err(answer_missing(None))]);
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let refused = holding(&mut app, &runs, 12).await;
+    end_session(&mut app, &refused, "Done").await;
+    drive_until(&mut app, |app| notice(app, &refused).is_some()).await;
+    let settling = holding(&mut app, &runs, 13).await;
+    app.platform
+        .set_task_settlement(&settling, TaskSettlement::Sent);
+
+    // Act
+    app.release_platform_task_before_delete(&settling).await;
+    app.release_platform_task_before_delete(&refused).await;
+    let released = drive_until_calls(&mut app, &platform, "release", 1).await;
+    let ticket = ticket(&app);
+    app.apply_platform_task_update(PlatformTaskUpdate::Settled {
+        kind: SettlementKind::Finish,
+        number: 13,
+        result: Err(answer_missing(None)),
+        session_id: settling.clone(),
+        ticket,
+    })
+    .await;
+
+    // Assert: the late answer changes nothing.
+    assert_eq!(released, ["release 12 clm_secret"]);
+    assert_eq!(app.platform.task_settlement(&settling), None);
+    assert_eq!(notice(&app, &settling), None);
+}
+
+#[tokio::test]
+async fn signing_out_forgets_what_was_being_settled() {
+    // Arrange
+    let platform = settling_with(Vec::new());
+    let (mut app, _base_dir, runs) = sync_app(Arc::clone(&platform), Some(ORIGIN)).await;
+    let session_id = holding(&mut app, &runs, 12).await;
+    app.platform
+        .set_task_settlement(&session_id, TaskSettlement::Sent);
+
+    // Act
+    app.sign_out_platform().await;
+
+    // Assert
+    assert_eq!(app.platform.task_settlement(&session_id), None);
+    assert_eq!(claim(&app, &session_id).await, None);
+}

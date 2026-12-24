@@ -293,9 +293,9 @@ async fn a_fork_keeps_only_its_sources_milestone_without_a_task_or_claim() {
         .await
         .expect("task should load");
     let settled = tasks
-        .take_settled_platform_tasks(PLATFORM_URL)
+        .load_settled_platform_tasks(PLATFORM_URL)
         .await
-        .expect("settled tasks should be taken");
+        .expect("settled tasks should load");
 
     // Assert
     assert_eq!(held_fork.state, PlatformTaskState::Resolved);
@@ -465,13 +465,9 @@ async fn only_tasks_holding_their_sessions_back_are_waiting() {
 }
 
 #[tokio::test]
-async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_its_own() {
+async fn settled_sessions_keep_their_claims_until_taken_and_sign_out_forgets_only_its_own() {
     // Arrange
-    let milestone = TaskMilestone {
-        goal: String::new(),
-        number: 3,
-        title: "Ship milestones".to_string(),
-    };
+    let milestone = milestone_three();
     let (database, _) = database_with_sessions(&[
         ("canceled", "Canceled"),
         ("done", "Done"),
@@ -511,17 +507,21 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
 
     // Act
     let elsewhere = tasks
-        .take_settled_platform_tasks("https://other.example")
+        .load_settled_platform_tasks("https://other.example")
         .await
-        .expect("settled tasks should be taken");
+        .expect("settled tasks should load");
     let settled = tasks
-        .take_settled_platform_tasks(PLATFORM_URL)
+        .load_settled_platform_tasks(PLATFORM_URL)
         .await
-        .expect("settled tasks should be taken");
+        .expect("settled tasks should load");
+    let taken = tasks
+        .take_platform_task_claim("merged", PLATFORM_URL)
+        .await
+        .expect("the accepted claim should be taken");
     let settled_again = tasks
-        .take_settled_platform_tasks(PLATFORM_URL)
+        .load_settled_platform_tasks(PLATFORM_URL)
         .await
-        .expect("settled tasks should be taken");
+        .expect("settled tasks should load");
     tasks
         .forget_platform_task_claims("https://other.example")
         .await
@@ -565,7 +565,8 @@ async fn settled_sessions_give_up_their_claims_once_and_sign_out_forgets_only_it
     );
     assert!(!format!("{settled:?}").contains("clm_secret"));
     assert_eq!(elsewhere, Vec::new());
-    assert_eq!(settled_again, Vec::new());
+    assert_eq!(taken, Some(claim.clone()));
+    assert_eq!(settled_again, settled[..2]);
     assert_eq!(after_other_sign_out.as_deref(), Some("clm_secret"));
     assert_eq!(after_sign_out, None);
 }

@@ -189,7 +189,9 @@ and Agentty puts no file, diff, or later message in one:
   usually is the first line of the agent's commit message, and its review request's
   link. It reports no acceptance criterion as met. When it is canceled, or deleted while
   Sync is on, or is merged or done while it still holds a milestone's closing check:
-  that it gives the task up.
+  that it gives the task up. What the end of a session sends, but not its deletion, is
+  sent again after a later account check until the platform accepts it or says that the
+  session no longer holds the task.
 - With each request about a task the session holds: the task's claim, described below.
 - The list of the account's Sync projects, and a short-lived MCP token for one of them,
   are requests that carry only the access token and, for the second, the project's key.
