@@ -734,6 +734,23 @@ pub enum SyncError {
     Failed(PlatformError),
 }
 
+impl SyncError {
+    /// Returns why Sync refused a takeover that this error answered, or
+    /// `None` when the error is no such refusal. A refusal gives this
+    /// session no claim; the task's holder may have released it meanwhile.
+    pub fn takeover_refusal(&self) -> Option<String> {
+        match self {
+            Self::TaskInProgress { .. } | Self::HumanInputRequired { .. } => Some(self.to_string()),
+            Self::Failed(PlatformError::Rejected { message, status })
+                if *status == StatusCode::UNPROCESSABLE_ENTITY.as_u16() =>
+            {
+                Some(message.clone().unwrap_or_else(|| self.to_string()))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Hosted remote control that a platform offers.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteControlService {
@@ -1276,7 +1293,13 @@ fn sync_error_for(
             message: answer.message.as_deref().and_then(sync_message_text),
         },
         (StatusCode::FORBIDDEN, "sync_disabled") => SyncError::SyncDisabled,
-        _ => SyncError::Failed(error_for(status, body, retry_after)),
+        _ => SyncError::Failed(match error_for(status, body, retry_after) {
+            PlatformError::Rejected { status, .. } => PlatformError::Rejected {
+                message: answer.message.as_deref().and_then(sync_message_text),
+                status,
+            },
+            error => error,
+        }),
     }
 }
 

@@ -574,6 +574,31 @@ async fn sync_failures_map_to_what_the_session_does_next() {
 }
 
 #[tokio::test]
+async fn a_refused_takeover_says_why_in_full() {
+    // Arrange: a reason longer than other platform errors keep.
+    let reason = format!(
+        "takeover names #12: {}.",
+        "ask the owner ".repeat(15).trim()
+    );
+    let (_server, client) = fake_sync(
+        "/api/v1/sync/work",
+        ResponseTemplate::new(422)
+            .set_body_json(json!({ "error": "invalid_request", "message": reason })),
+    )
+    .await;
+
+    // Act
+    let refused = client
+        .start_sync_work(&token(), &work())
+        .await
+        .expect_err("the takeover should be refused");
+
+    // Assert
+    assert_eq!(refused.takeover_refusal(), Some(reason));
+    assert_eq!(SyncError::ClaimLost.takeover_refusal(), None);
+}
+
+#[tokio::test]
 async fn a_milestone_required_answer_keeps_only_a_plain_bounded_message() {
     // Arrange: the status, the body, then the error.
     let cases = [

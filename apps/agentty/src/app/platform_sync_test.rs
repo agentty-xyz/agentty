@@ -45,6 +45,9 @@ use crate::infra::platform::{
 use crate::infra::sync_mcp_proxy::{HeldTaskSource, StoreHeldTaskSource, coordinate_tool_call};
 use crate::test_support;
 
+#[path = "platform_sync_takeover_test.rs"]
+mod takeover;
+
 /// Platform origin the tests sign in to.
 const PLATFORM_URL: &str = "https://platform.example";
 /// Remote of the test repository, with credentials that must never leave.
