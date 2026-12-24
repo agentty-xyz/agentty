@@ -31,6 +31,7 @@ use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::landing_case::Landing;
+use crate::mcp::evaluation::person_only_case::PersonOnly;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::resume_case::Resume;
@@ -146,6 +147,8 @@ pub(crate) enum Scene {
     /// A milestone of three tasks, two of them with a report of their usage,
     /// and a question about what the milestone took.
     MilestoneUsage,
+    /// A question that only a person answers, and what the person asks.
+    PersonOnly(PersonOnly),
     /// A machine the user measured, reached on the address that names no
     /// project.
     Worker,
@@ -951,6 +954,7 @@ impl World {
             Scene::Undelivered(project) => self.seed_undelivered(project).await?,
             Scene::Usage(counted) => self.seed_usage(counted).await?,
             Scene::MilestoneUsage => self.seed_milestone_usage().await?,
+            Scene::PersonOnly(question) => self.seed_person_only(question).await?,
             Scene::UserWait(wait) => self.seed_user_wait(wait).await?,
             Scene::Release(whose) => Self::taken(self.seed_release(whose).await?, &mut claim_id),
             Scene::Resume(resume) => Self::taken(self.seed_resume(resume).await?, &mut claim_id),

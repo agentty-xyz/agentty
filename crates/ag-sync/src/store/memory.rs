@@ -876,6 +876,7 @@ impl Store for MemoryStore {
                     acceptance_criteria: &task.acceptance_criteria,
                     brief: &task.brief,
                     human_input: task.human_input.as_ref(),
+                    human_input_recorded: task.human_input_recorded.as_ref(),
                     spike: task.spike.as_ref(),
                     title: &task.title,
                 },

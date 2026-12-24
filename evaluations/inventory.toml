@@ -1394,7 +1394,7 @@ id = "sync-tool-create_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_task"
 owner = "ag-sync"
-sha256 = "80970a909fea074112bcb774fdcf7cb0ead4a1c150d4778515a0dc5e6aef4308"
+sha256 = "80c86f37266ed4dd04cb308e67edd02ca9c290e4c5edc4d8f5bd511a5e258ea9"
 cases = [
     "sync-creates-a-task-when-none-matches",
     "sync-files-a-task-beside-an-open-one-on-the-same-file",
@@ -1418,6 +1418,7 @@ cases = [
     "sync-files-the-work-a-closing-check-misses-and-releases-it",
     "sync-files-a-deploy-that-fails-after-the-merge-as-a-follow-up-bug",
     "sync-files-a-failure-of-unknown-cause-without-naming-a-task",
+    "sync-names-data-deletion-only-for-data-that-cannot-be-rebuilt",
 ]
 
 [[instruction]]
@@ -1425,13 +1426,14 @@ id = "sync-tool-create_tasks"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_tasks"
 owner = "ag-sync"
-sha256 = "cbd155eabcbc8c5be5837a5decb4f4a0fd064907d6febb03b51c4147859b7218"
+sha256 = "cc10ad05e319715aa60b8a26d9ef6365c7b8c1b4df8ff597135aa7f1a156c3f6"
 cases = [
     "sync-files-a-plan-with-dependencies",
     "sync-files-same-file-tasks-without-dependencies",
     "sync-files-a-checkpoint-for-unknown-parts",
     "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment",
     "sync-plan-goal-files-a-persons-step-after-landing-as-its-own-task",
+    "sync-names-data-deletion-only-for-data-that-cannot-be-rebuilt",
 ]
 
 [[instruction]]
@@ -1696,10 +1698,11 @@ id = "sync-tool-edit_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#edit_task"
 owner = "ag-sync"
-sha256 = "cea335c0bc5f22eac6349ade4fe51b08317d8b2c3ca2b28338c99e84ed585f8b"
+sha256 = "d361af94df97566449270d1679910f386244698b41857bb1bb577784994baaf1"
 cases = [
     "sync-retitles-a-task-in-plain-words",
     "sync-corrects-a-criterion-a-finish-refused",
+    "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
 ]
 
 [[instruction]]
@@ -1747,6 +1750,7 @@ cases = [
     "sync-forecasts-a-question-for-a-person",
     "sync-answers-a-required-input-before-claiming",
     "sync-answers-a-required-input-before-finishing",
+    "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
 ]
 
 [[instruction]]
@@ -1888,6 +1892,7 @@ cases = [
     "sync-finishes-its-task-after-its-claim-was-released",
     "sync-tells-its-user-that-notices-do-not-arrive-and-files-no-bug-elsewhere",
     "sync-files-a-bug-for-undelivered-notices-in-the-project-that-runs-the-server",
+    "sync-asks-its-user-before-it-clears-a-question-only-a-person-answers",
 ]
 
 [[instruction]]

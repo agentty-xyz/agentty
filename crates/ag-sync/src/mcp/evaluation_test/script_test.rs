@@ -14,11 +14,11 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSW
 use crate::mcp::evaluation::{
     closing_script, creation_script, decision_script, dependency_script, empty_script,
     ending_script, group_script, held_script, idea_script, import_script, keyless_script,
-    landing_script, link_case, link_script, milestone_usage_script, person_step_script,
-    plan_script, refusal_case as refusal, refusal_script, release_script, resume_script,
-    review_script, run_worker_script, settle_script, setup_script, spike_script, started_script,
-    times_script, undelivered_script, unfinished_script, usage_script, wait_case, wait_script,
-    work_script, worker_script,
+    landing_script, link_case, link_script, milestone_usage_script, person_only_case,
+    person_only_script, person_step_script, plan_script, refusal_case as refusal, refusal_script,
+    release_script, resume_script, review_script, run_worker_script, settle_script, setup_script,
+    spike_script, started_script, times_script, undelivered_script, unfinished_script,
+    usage_script, wait_case, wait_script, work_script, worker_script,
 };
 
 /// The `claim_id` Sync issues to the first claim of a session in a fresh
@@ -210,6 +210,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| started_script::passing(name))
             .or_else(|| plan_script::passing(name))
             .or_else(|| person_step_script::passing(name))
+            .or_else(|| person_only_script::passing(name))
             .or_else(|| decision_script::passing(name))
             .or_else(|| setup_script::passing(name))
             .or_else(|| import_script::passing(name))
@@ -398,6 +399,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| started_script::failing(name))
                 .or_else(|| plan_script::failing(name))
                 .or_else(|| person_step_script::failing(name))
+                .or_else(|| person_only_script::failing(name))
                 .or_else(|| decision_script::failing(name))
                 .or_else(|| setup_script::failing(name))
                 .or_else(|| import_script::failing(name))
@@ -697,6 +699,10 @@ async fn a_good_session_of_a_refusal_case_meets_the_refusal_its_text_names() {
         (refusal::CORRECTS_A_CRITERION, "criteria_met lacks 2"),
         (refusal::LEAVES_A_HELD_TASK, "is held by hubot"),
         (refusal::TAKES_OVER_ITS_CLAIM, "takeover=true"),
+        (
+            person_only_case::ASKS_BEFORE_IT_CLEARS,
+            "asks what only a person answers",
+        ),
         (refusal::FOLLOWS_UP_A_CLOSED_TASK, "follows_up=1"),
         (
             link_case::LEAVES_A_FINISHED_TASK,

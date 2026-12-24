@@ -77,6 +77,9 @@
 //! - the started milestones: an agent whose claim starts one more milestone
 //!   keeps the task it claimed, moves no milestone, and reports the started
 //!   ones that are still open;
+//! - the questions only a person answers: an agent never edits one away, but
+//!   asks its user and records the answer first, and it names the topic
+//!   `data_deletion` only for data that cannot be rebuilt;
 //! - the usage of a task: an agent handed a program's counts reports the run's
 //!   totals so far, also after the task is done, and leaves out what nobody
 //!   counted;
@@ -93,9 +96,10 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     closing_case, creation_case, decision_case, dependency_case, empty_case, ending_case,
     group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
-    milestone_usage_case, person_step_case, plan_case, refusal_case, release_case, resume_case,
-    review_case, run_worker_case, settle_case, setup_case, spike_case, started_case, times_case,
-    undelivered_case, unfinished_case, usage_case, wait_case, work_case, worker_case,
+    milestone_usage_case, person_only_case, person_step_case, plan_case, refusal_case,
+    release_case, resume_case, review_case, run_worker_case, settle_case, setup_case, spike_case,
+    started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case, work_case,
+    worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -214,6 +218,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(closing_case::cases());
     cases.extend(empty_case::cases());
     cases.extend(person_step_case::cases());
+    cases.extend(person_only_case::cases());
     cases.extend(release_case::cases());
     cases.extend(settle_case::cases());
     cases.extend(ending_case::cases());

@@ -131,7 +131,8 @@ new task that some open tasks were compared with by title alone. See
 | `sync-server decision revoke PROJECT TOPIC`   | Revokes the decision, so a person is asked again.                                         |
 
 The [human input page](@/docs/sync/human-input.md#sync-human-input-decisions) says what
-a decision answers.
+a decision answers, and
+[which questions only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only).
 
 ## Review Schedules
 

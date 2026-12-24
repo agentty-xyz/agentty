@@ -5,8 +5,8 @@
 //! Sync finishes one only when nothing about it still asks for a person, and
 //! leaves a note in every other case.
 
-use ag_sync_types::human_input::{Kind, Level};
-use ag_sync_types::model::{EventKind, HumanInput, HumanInputRecorded, TaskKind, TaskLink};
+use ag_sync_types::human_input::{Kind, Level, answers_forecast};
+use ag_sync_types::model::{EventKind, TaskKind, TaskLink};
 use ag_sync_types::{link, person_input, repository};
 
 use crate::clock::rfc3339;
@@ -298,18 +298,6 @@ fn forecast_obstacle(task: &Task) -> Option<String> {
             Some("it needs a person's action, which an answer does not prove was done".into())
         }
         _ => Some("the input it needs from a person is not recorded".into()),
-    }
-}
-
-/// Returns whether `recorded` answers the question `forecast` asks now. A
-/// task keeps its answer when its forecast changes, so a person's answer
-/// counts only when it is no older than the forecast. A standing decision's
-/// carries the time the decision was set, and counts for every question of its
-/// topic and no other.
-fn answers_forecast(recorded: &HumanInputRecorded, forecast: &HumanInput) -> bool {
-    match recorded.topic {
-        Some(topic) => forecast.topic == Some(topic),
-        None => recorded.at_ms >= forecast.set_at_ms,
     }
 }
 

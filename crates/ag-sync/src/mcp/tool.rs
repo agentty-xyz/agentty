@@ -527,7 +527,8 @@ pub(crate) enum InputTopicArgument {
     Takeover,
     /// A pin moves or a dependency updates.
     DependencyBump,
-    /// Stored data is deleted; always asks a person.
+    /// Stored data that cannot be rebuilt is deleted, not a cache, build
+    /// output, or test data; always asks a person.
     DataDeletion,
     /// Money is spent; always asks a person.
     Spending,
@@ -1205,10 +1206,14 @@ pub(crate) struct EditArguments {
     pub(crate) brief: Option<String>,
     /// The corrected forecast of the input a person must give, as
     /// `create_task` takes it: `{ "level": "none" }` says none is needed, and
-    /// left out, it stays. It never unsets the forecast, and a `required` one
-    /// cannot be changed or cleared here: the user answers it with
-    /// `record_input` or on the task's page, so raising a forecast to
-    /// `required` is one-way for you. Only an open task's forecast changes.
+    /// left out, it stays. It never unsets the forecast. Only a person answers
+    /// one whose kind is `access` or `manual_action`, whose topic always asks a
+    /// person, or whose level is `required`: until their answer is recorded
+    /// with `record_input` or on the task's page, no edit makes it one that
+    /// needs no person or gives it a topic that a standing decision may answer,
+    /// and of a `required` one only `what` changes, so you cannot take back a
+    /// raise to `required`. Correct the wording of `what` at
+    /// any time. Only an open task's forecast changes.
     /// Name its `topic` as `create_task` does. Send the `snake_case` words, as
     /// `before_start`, even where a read shows them as `before start`.
     #[serde(default)]

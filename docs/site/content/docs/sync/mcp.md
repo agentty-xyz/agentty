@@ -345,7 +345,9 @@ warn when a criterion names
 [a person's approval](@/docs/sync/human-input.md#sync-human-input-warning) that the
 forecast leaves out, and when a task holds
 [a step that only a person takes](@/docs/sync/human-input.md#sync-human-input-step), so
-that its own change cannot finish it. A warning refuses nothing.
+that its own change cannot finish it. A warning refuses nothing. `edit_task` does refuse
+to edit away a
+[question only a person answers](@/docs/sync/human-input.md#sync-human-input-person-only).
 
 ### Holding and Finishing a Task
 

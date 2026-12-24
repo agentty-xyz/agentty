@@ -133,7 +133,8 @@ pub enum Topic {
     Takeover,
     /// A pin moves or a dependency updates.
     DependencyBump,
-    /// Stored data is deleted.
+    /// Stored data that cannot be rebuilt is deleted: not a cache, build
+    /// output, or test data.
     DataDeletion,
     /// Money is spent.
     Spending,
@@ -181,6 +182,22 @@ impl Topic {
             self,
             Self::DataDeletion | Self::Spending | Self::Release | Self::PublicApiBreak
         )
+    }
+}
+
+/// Returns whether only a person answers a forecast of `level`, `kind`, and
+/// `topic`. One above `none` is a person's when its kind is
+/// [`Kind::Access`] or [`Kind::ManualAction`], when its topic is one that
+/// [`Topic::always_asks`] names, or when its level is [`Level::Required`].
+/// The kind [`Kind::Approval`] alone does not make it one.
+pub fn needs_person(level: Level, kind: Option<Kind>, topic: Option<Topic>) -> bool {
+    match level {
+        Level::None => false,
+        Level::Required => true,
+        Level::Likely | Level::Certain => {
+            matches!(kind, Some(Kind::Access | Kind::ManualAction))
+                || topic.is_some_and(Topic::always_asks)
+        }
     }
 }
 
@@ -400,6 +417,18 @@ pub fn answer(value: &str) -> Result<String, String> {
     Ok(text)
 }
 
+/// Returns whether `recorded` answers the question `forecast` asks now. A
+/// task keeps its answer when its forecast changes, so a person's answer
+/// counts only when it is no older than the forecast. A standing decision's
+/// carries the time the decision was set, and counts for every question of its
+/// topic and no other.
+pub fn answers_forecast(recorded: &HumanInputRecorded, forecast: &HumanInput) -> bool {
+    match recorded.topic {
+        Some(topic) => forecast.topic == Some(topic),
+        None => recorded.at_ms >= forecast.set_at_ms,
+    }
+}
+
 /// Returns whether a `required` forecast due `when` that has no recorded
 /// input gates the task: `before_start` refuses a claim and `at_landing` a
 /// finish. An answer recorded at any
@@ -464,6 +493,9 @@ pub fn takes_answer(current: Option<&HumanInput>) -> bool {
     current.is_some_and(|forecast| forecast.level != Level::None)
 }
 
+#[cfg(test)]
+#[path = "human_input_person_test.rs"]
+mod person_tests;
 #[cfg(test)]
 #[path = "human_input_test.rs"]
 mod tests;

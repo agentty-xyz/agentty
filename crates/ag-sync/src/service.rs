@@ -1661,8 +1661,9 @@ impl SyncService {
     /// or spike fields of task `number` of `project` to those given, as
     /// `actor`, whose session is labeled `session`, with or without a claim,
     /// and returns the task with every event and the time box the edit
-    /// found passed. It is an agent's correction, which never changes or
-    /// clears a `required` forecast.
+    /// found passed. It is an agent's correction, which never moves a
+    /// forecast that only a person answers out of that set before a person
+    /// answered it.
     ///
     /// # Errors
     ///
@@ -1680,7 +1681,7 @@ impl SyncService {
         let forecast_given = human_input.is_some();
         let request = EditRequest::new(title, brief, criteria, human_input, spike)
             .map_err(Refusal::Invalid)?
-            .keeping_required();
+            .keeping_person_only();
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
         let edited = self
             .store
