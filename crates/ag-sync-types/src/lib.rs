@@ -15,6 +15,7 @@ pub mod checkpoint;
 pub mod claim;
 pub mod closing_check;
 pub mod decision;
+pub mod decision_record;
 pub mod dependency;
 pub mod edit;
 pub mod error;

@@ -34,7 +34,7 @@ pub(super) fn forecast(level: Level, when: When, what: &str) -> Forecast {
 }
 
 /// Returns `octocat`'s new task titled `title` forecast as `forecast`.
-pub(super) fn task_with(title: &str, forecast: &Forecast) -> TestResult<NewTask> {
+pub(crate) fn task_with(title: &str, forecast: &Forecast) -> TestResult<NewTask> {
     let task = new_task(title)?;
 
     Ok(NewTask {
@@ -45,7 +45,7 @@ pub(super) fn task_with(title: &str, forecast: &Forecast) -> TestResult<NewTask>
 
 /// Sets task `number`'s forecast, and its title when given, `offset_ms`
 /// after [`TEST_NOW_MS`], as `admin`.
-pub(super) async fn set(
+pub(crate) async fn set(
     store: &dyn Store,
     number: u64,
     (title, forecast): (Option<&str>, Forecast),
@@ -69,7 +69,7 @@ pub(super) async fn set(
 
 /// Records `text` for task `number` as `octocat`, `offset_ms` after
 /// [`TEST_NOW_MS`].
-pub(super) async fn record(
+pub(crate) async fn record(
     store: &dyn Store,
     number: u64,
     text: &str,

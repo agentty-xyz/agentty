@@ -314,7 +314,7 @@ async fn a_project_is_created_listed_shown_and_changes_its_repositories() {
     assert_eq!(
         shown,
         Ok(format!(
-            "key\tacme\nname\tAcme\nowner\talice\nrepositories\tacme/app\n{}",
+            "key\tacme\nname\tAcme\nowner\talice\nrepositories\tacme/app\nagents decide\ton\n{}",
             format_args!("member\t{ALICE}\talice\towner\n")
         ))
     );
@@ -324,6 +324,36 @@ async fn a_project_is_created_listed_shown_and_changes_its_repositories() {
     );
     assert!(held.is_err_and(|error| error.contains("open tasks name")));
     assert!(after.is_ok_and(|text| text.contains("repositories\tacme/app,acme/docs,acme/site\n")));
+}
+
+#[tokio::test]
+async fn whether_agents_decide_is_on_until_the_operator_turns_it_off() {
+    // Arrange
+    let fixture = Fixture::new();
+    fixture.acme().await;
+    let switch = |key: &str, on: bool| ProjectCommand::AgentsDecide {
+        key: key.to_owned(),
+        on,
+    };
+
+    // Act
+    let off = fixture.project(switch("acme", false)).await;
+    let shown = fixture.project(show("acme")).await;
+    let listed = fixture
+        .json(operator::Action::Project(ProjectCommand::List))
+        .await;
+    let on = fixture.project(switch("acme", true)).await;
+    let unknown = fixture.project(switch("beta", true)).await;
+
+    // Assert
+    assert_eq!(off, Ok("agents decide\toff\n".to_owned()));
+    assert!(shown.is_ok_and(|text| text.contains("agents decide\toff\n")));
+    assert_eq!(listed[0]["agents_decide"], false);
+    assert_eq!(on, Ok("agents decide\ton\n".to_owned()));
+    assert_eq!(
+        unknown,
+        Err("no project of a member has that key".to_owned())
+    );
 }
 
 #[tokio::test]

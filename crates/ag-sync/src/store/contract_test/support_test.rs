@@ -135,6 +135,7 @@ pub(crate) fn cancellation() -> Cancellation {
 /// Returns the project `key` of [`OWNER`], created at [`TEST_NOW_MS`].
 pub(crate) fn project(key: &str) -> TestResult<Project> {
     Ok(Project {
+        agents_decide: true,
         created_by: OWNER,
         created_at_ms: TEST_NOW_MS,
         id: owned(key, OWNER)?.project,

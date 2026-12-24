@@ -27,6 +27,7 @@ pub(crate) fn open_task(number: u64, title: &str) -> Task {
         created_at_ms: TEST_NOW_MS,
         created_by: "octocat".to_owned(),
         created_by_github_id: Some(1),
+        decided_seq: None,
         follows_up: None,
         milestone: 1,
         number,

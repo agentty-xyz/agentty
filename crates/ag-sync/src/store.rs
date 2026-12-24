@@ -17,6 +17,7 @@
 //! which must never carry task text, tokens, or claim ids, because it is
 //! logged.
 
+mod decided;
 pub mod memory;
 mod port;
 pub mod postgres;

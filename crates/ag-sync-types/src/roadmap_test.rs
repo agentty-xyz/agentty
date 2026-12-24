@@ -24,6 +24,7 @@ const TIME: ReadTime = ReadTime {
 
 fn project() -> Project {
     Project {
+        agents_decide: true,
         created_at_ms: 1,
         key: "acme".to_owned(),
         name: "Acme".to_owned(),

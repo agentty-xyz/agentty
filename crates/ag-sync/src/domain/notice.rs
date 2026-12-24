@@ -2,6 +2,7 @@
 //! a question is asked about once, and how a notice ends or tries again.
 
 use crate::domain::project::{ProjectId, ProjectKey};
+use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
 use crate::notice::NoticeOutcome;
 
@@ -120,6 +121,34 @@ impl WaitKey {
 
         hex::encode(SecretHash::of(&name).as_bytes())
     }
+}
+
+/// What names a decision digest within its project: the last decision it
+/// covers.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DigestKey {
+    /// The `seq` of the last decision the digest covers.
+    pub through_seq: u64,
+}
+
+impl DigestKey {
+    /// Returns the identifier of the digest in the project `project`: the hex
+    /// of a SHA-256 over the project and the last decision, so it is unique
+    /// per digest and a delivery can send under it once.
+    pub fn id(&self, project: &ProjectKey) -> String {
+        let name = format!(
+            "sync/decision-digest/v1/{}/{}",
+            project.as_str(),
+            self.through_seq
+        );
+
+        hex::encode(SecretHash::of(&name).as_bytes())
+    }
+}
+
+/// Returns the refusal of a digest through a decision its project lacks.
+pub fn no_such_decision() -> Refusal {
+    Refusal::invalid("through_seq must name a recorded decision of the project")
 }
 
 /// Where a notice stands.
@@ -245,7 +274,8 @@ pub enum NoticeChange {
 
 /// A notice as the store keeps it, named by `Key`: a [`NoticeKey`] for a
 /// question, a [`ClosureKey`] for a milestone that closed, a [`StaleKey`] for a
-/// claim that went stale, a [`WaitKey`] for a block that waits on a member.
+/// claim that went stale, a [`WaitKey`] for a block that waits on a member, a
+/// [`DigestKey`] for what agents decided.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Notice<Key = NoticeKey> {
     /// How many calls were made for it.

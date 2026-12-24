@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::calibration::{Closed, status_forecast};
+use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
@@ -25,6 +26,7 @@ use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
+use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::event::Event;
@@ -35,7 +37,8 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
+    ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
+    StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
@@ -391,6 +394,7 @@ impl Status {
 fn without_text(mut entry: TaskEntry) -> TaskEntry {
     entry.task.blocked = entry.blocked();
     entry.task.brief.clear();
+    entry.task.decided_seq = None;
     entry.task.human_input = None;
     entry.task.human_input_recorded = None;
     entry.task.result_url = None;
@@ -1188,7 +1192,10 @@ pub trait Store: Send + Sync {
     /// `task_human_input_set` when it changes the forecast, and last
     /// `time_box_passed` when the time box the edit leaves has passed, by
     /// [`crate::domain::time_box::due`]. A forecast stores `at_ms` as the
-    /// time it was set, and the recorded input never changes with it.
+    /// time it was set, and the recorded input never changes with it. The
+    /// `task_human_input_set` ends the recorded decision that settled the
+    /// forecast unless
+    /// [`ag_sync_types::decision_record::stays_settled`] still holds.
     ///
     /// # Errors
     ///
@@ -1309,6 +1316,121 @@ pub trait Store: Send + Sync {
         actor: &Account,
         at_ms: u64,
     ) -> Result<(), SyncError>;
+
+    /// Sets whether agents decide in the project to `on` as `actor` at
+    /// `at_ms`, under the project's lock, as
+    /// [`crate::domain::decision_record::agents_decide`] decides, and appends
+    /// `agents_decide_set`, naming neither a task nor a milestone. Setting
+    /// what the project has changes nothing and appends nothing. Returns the
+    /// project.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound` or `NotOwner`.
+    async fn set_agents_decide(
+        &self,
+        project: &ProjectAccess,
+        on: bool,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Project, SyncError>;
+
+    /// Records an agent's `decision` on task `number` as `actor` at `at_ms`,
+    /// under the project's lock, when `proof` is the hash of the task's live
+    /// claim by [`crate::domain::claim::check_proof`] and
+    /// [`crate::domain::decision_record::agent`] allows it. It appends
+    /// `decision_recorded`, which names the decision, with the claim's session
+    /// label, and counts as the claim's activity. A decision about the
+    /// forecast settles it and ends the agent's decision that settled it
+    /// before; the task's recorded input stays empty. Returns the decision.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `TaskNotFound`, `TaskClosed`,
+    /// `NotYourClaim`, `NotDecidable`, or `Invalid` naming the field.
+    async fn record_agent_decision(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError>;
+
+    /// Returns the project's recorded decisions that `query` asks for, the
+    /// latest first, in one read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn decision_records(
+        &self,
+        project: &ProjectAccess,
+        query: DecisionQuery,
+    ) -> Result<Vec<DecisionRecord>, SyncError>;
+
+    /// Records the rule `draft` as `actor` at `at_ms`, under the project's
+    /// lock, as [`crate::domain::decision_record::rule`] decides, ends the
+    /// rule it replaces, and appends `rule_set`, which names the rule and
+    /// neither a task nor a milestone. A rule settles no forecast. Returns the
+    /// rule.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, or `Invalid` naming the
+    /// field.
+    async fn set_rule(
+        &self,
+        project: &ProjectAccess,
+        draft: RuleDraft,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError>;
+
+    /// Ends the live rule `seq` as `actor` at `at_ms`, under the project's
+    /// lock, as [`crate::domain::decision_record::revoke`] decides, and
+    /// appends `rule_revoked`, naming neither a task nor a milestone. The rule
+    /// stays readable. Returns it as it ended.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, `NotOwner`, or `Invalid` for a `seq`
+    /// that names no live rule.
+    async fn revoke_rule(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError>;
+
+    /// Stores `vector`, made by `model`, as the vector of the question of the
+    /// recorded decision `seq`, replacing the one before, and returns whether
+    /// the project has the decision. Appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn store_decision_embedding(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError>;
+
+    /// Returns the vector of every live recorded decision that has one made
+    /// by `model`, by the decision's `seq`, ascending, in one read.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn decision_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError>;
 
     /// Returns the project's review schedules, ordered by lens as
     /// [`ag_sync_types::review::Lens::ALL`] lists them, in one read. A member
@@ -2565,6 +2687,63 @@ pub trait Store: Send + Sync {
         recipient_github_id: u64,
         after_ms: u64,
     ) -> Result<Vec<SentWait>, SyncError>;
+
+    /// Records the decision digest `key` of the project as pending and due at
+    /// `due_at_ms`, inserted at `now_ms`, unless the project has one through
+    /// that decision, and returns whether it did. Runs under the project's
+    /// lock and appends no event.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`, or `Invalid` for a `through_seq` that
+    /// names no recorded decision of the project.
+    async fn insert_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
+
+    /// Returns every decision digest of the project, in every status, by the
+    /// last decision each covers, ascending.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn decision_digests(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<Notice<DigestKey>>, SyncError>;
+
+    /// Returns at most `limit` pending decision digests of every project that
+    /// are due at `now_ms`, the earliest `due_at_ms` first, then by project key
+    /// and last decision, each with its project. Like [`Store::due_notices`],
+    /// it is the notifier's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn due_decision_digests(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<DigestKey>>, SyncError>;
+
+    /// Changes the pending decision digest `key` of the project at `now_ms` as
+    /// `change` says, and returns whether it did: a missing or ended one stays
+    /// as it is.
+    ///
+    /// # Errors
+    ///
+    /// Refuses with `ProjectNotFound`.
+    async fn change_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError>;
 
     /// Stores `token`.
     async fn create_token(&self, token: NewToken) -> Result<Token, SyncError>;

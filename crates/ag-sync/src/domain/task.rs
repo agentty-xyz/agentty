@@ -58,6 +58,10 @@ pub struct Task {
     /// Whether the session that finished it confirmed its criteria; only a
     /// done task can be confirmed.
     pub criteria_confirmed: bool,
+    /// The `seq` of the recorded decision that settles its forecast, if one
+    /// does. With no recorded input it is an agent's, and otherwise the
+    /// person's whose answer the input is.
+    pub decided_seq: Option<u64>,
     /// When the earliest `task_claimed` event that names it happened, read
     /// from the log by a store; `None` for a task never claimed.
     pub first_claimed_at_ms: Option<u64>,

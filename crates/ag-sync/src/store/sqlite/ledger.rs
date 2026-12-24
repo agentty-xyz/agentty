@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use Kind::{Blob, Int, Text};
+use ag_sync_types::decision_record::DecisionRecord;
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{Actor, StandingDecision, TaskLink};
@@ -21,13 +22,16 @@ use crate::domain::account::Account;
 use crate::domain::event::Event;
 use crate::domain::member::{Invitation, InvitationId, Member};
 use crate::domain::milestone::Milestone;
-use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, NoticeStatus, StaleKey, WaitKey};
+use crate::domain::notice::{
+    self, ClosureKey, DigestKey, Notice, NoticeKey, NoticeStatus, StaleKey, WaitKey,
+};
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::roster::RosterMember;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Hold, Task, TaskStatus};
 use crate::domain::token::Token;
 use crate::domain::worker::Reported;
+use crate::store::decided::KeptDecision;
 use crate::store::memory::{IdeaRun, Ledger, LiveClaim};
 
 /// The one row of a project.
@@ -39,6 +43,7 @@ static PROJECT: Table = Table {
         ("created_at_ms", Int),
         ("repositories", Text),
         ("created_by", Int),
+        ("agents_decide", Int),
     ],
     key: 1,
     name: "project",
@@ -111,6 +116,7 @@ static TASK: Table = Table {
         ("created_by", Text),
         ("created_by_github_id", Int),
         ("criteria_confirmed", Int),
+        ("decided_seq", Int),
         ("first_claimed_at_ms", Int),
         ("follows_up", Int),
         ("found_in", Text),
@@ -370,6 +376,39 @@ static TASK_USAGE: Table = Table {
     order: "task, github_id, source",
 };
 
+/// A project's recorded decisions by `seq`: each as it was recorded, and,
+/// beside it, what may change of it.
+static DECISION_RECORD: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("seq", Int),
+        ("record", Text),
+        ("ended_seq", Int),
+        ("model", Text),
+        ("vector", Blob),
+    ],
+    key: 2,
+    name: "decision_record",
+    order: "seq",
+};
+
+/// A project's decision digests.
+static DECISION_DIGEST: Table = Table {
+    columns: &[
+        ("project", Text),
+        ("through_seq", Int),
+        ("attempts", Int),
+        ("created_at_ms", Int),
+        ("due_at_ms", Int),
+        ("outcome", Text),
+        ("status", Text),
+        ("updated_at_ms", Int),
+    ],
+    key: 2,
+    name: "decision_digest",
+    order: "through_seq",
+};
+
 /// The live tokens, found by the hash of their secret.
 static TOKEN: Table = Table {
     columns: &[
@@ -520,6 +559,7 @@ pub(super) async fn load(
         claims: claims(&CLAIM.select(connection, own).await?)?,
         closures: closures(&CLOSURE_NOTICE.select(connection, own).await?)?,
         decisions: decisions(&DECISION.select(connection, own).await?)?,
+        digests: digests(&DECISION_DIGEST.select(connection, own).await?)?,
         dependencies: dependencies(&DEPENDENCY.select(connection, own).await?)?,
         embeddings: embeddings(&EMBEDDING.select(connection, own).await?)?,
         events: events(&EVENT.select(connection, own).await?)?,
@@ -530,6 +570,7 @@ pub(super) async fn load(
         milestones: milestones(&MILESTONE.select(connection, own).await?)?,
         notices: notices(&NOTICE.select(connection, own).await?)?,
         project,
+        records: decision_records(&DECISION_RECORD.select(connection, own).await?)?,
         review_records: review_records(&REVIEW_RECORD.select(connection, own).await?)?,
         review_schedules: review_schedules(&REVIEW_SCHEDULE.select(connection, own).await?)?,
         runs: runs(&IDEA_RUN.select(connection, own).await?)?,
@@ -565,6 +606,34 @@ fn dump_reviews(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), SqliteEr
                 .json(&kept.schedule.lens)?
                 .int(position)
                 .json(kept)?,
+        );
+    }
+
+    Ok(())
+}
+
+/// Adds the recorded decisions and their digests of `ledger` to `snapshot`.
+///
+/// # Errors
+///
+/// Returns an error when a value has no JSON form.
+fn dump_decided(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), SqliteError> {
+    let project = ledger.project.id.key.as_str();
+    for kept in &ledger.records {
+        snapshot.insert(&DECISION_RECORD, decision_record_row(project, kept)?);
+    }
+    for digest in ledger.digests.values() {
+        snapshot.insert(
+            &DECISION_DIGEST,
+            Row::new()
+                .text(project)
+                .int(digest.key.through_seq)
+                .int(digest.attempts)
+                .int(digest.created_at_ms)
+                .int(digest.due_at_ms)
+                .opt_text(digest.outcome.map(notice::outcome_name))
+                .text(digest.status.as_str())
+                .int(digest.updated_at_ms),
         );
     }
 
@@ -635,6 +704,7 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
                 .json(decision)?,
         );
     }
+    dump_decided(ledger, snapshot)?;
     dump_reviews(ledger, snapshot)?;
     for (position, idea) in (0..).zip(&ledger.ideas) {
         snapshot.insert(
@@ -829,7 +899,8 @@ fn project_row(project: &Project) -> Result<Row, SqliteError> {
         .text(&project.name)
         .int(project.created_at_ms)
         .json(&project.repositories)?
-        .int(project.created_by))
+        .int(project.created_by)
+        .flag(project.agents_decide))
 }
 
 /// Reads a project from its row.
@@ -843,9 +914,11 @@ fn project(row: &Row) -> Result<Project, SqliteError> {
     let created_at_ms = cells.int()?;
 
     let repositories = cells.json()?;
+    let created_by = cells.int()?;
 
     Ok(Project {
-        created_by: cells.int()?,
+        agents_decide: cells.flag()?,
+        created_by,
         created_at_ms,
         id: ProjectId { key, owner },
         name,
@@ -985,6 +1058,7 @@ fn task_row(project: &str, task: &Task) -> Result<Row, SqliteError> {
         .text(&task.created_by)
         .opt_int(task.created_by_github_id)
         .flag(task.criteria_confirmed)
+        .opt_int(task.decided_seq)
         .opt_int(task.first_claimed_at_ms)
         .opt_int(task.follows_up)
         .opt_json(task.found_in.as_ref())?
@@ -1017,6 +1091,7 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
         let created_by = cells.text()?;
         let created_by_github_id = cells.opt_int()?;
         let criteria_confirmed = cells.flag()?;
+        let decided_seq = cells.opt_int()?;
         let first_claimed_at_ms = cells.opt_int()?;
         let follows_up = cells.opt_int()?;
         let found_in = cells.opt_json()?;
@@ -1039,6 +1114,7 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
             created_by,
             created_by_github_id,
             criteria_confirmed,
+            decided_seq,
             first_claimed_at_ms,
             follows_up,
             found_in,
@@ -1219,6 +1295,78 @@ fn decisions(rows: &[Row]) -> Result<Vec<StandingDecision>, SqliteError> {
             cells.int()?;
 
             cells.json()
+        })
+        .collect()
+}
+
+/// Returns the row of the recorded decision `kept` of the project `project`.
+/// The JSON is the decision as it was recorded; the event that ended it is
+/// beside it.
+fn decision_record_row(project: &str, kept: &KeptDecision) -> Result<Row, SqliteError> {
+    let recorded = DecisionRecord {
+        ended_seq: None,
+        ..kept.record.clone()
+    };
+    let row = Row::new()
+        .text(project)
+        .int(recorded.seq)
+        .json(&recorded)?
+        .opt_int(kept.record.ended_seq);
+
+    Ok(match &kept.embedding {
+        Some((model, vector)) => row.text(model).vector(vector),
+        None => row.opt_text(None).opt_text(None),
+    })
+}
+
+/// Reads the recorded decisions of a project by `seq`.
+fn decision_records(rows: &[Row]) -> Result<Vec<KeptDecision>, SqliteError> {
+    let mut records = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = after_project(row)?;
+        cells.int()?;
+        let recorded: DecisionRecord = cells.json()?;
+        let ended_seq = cells.opt_int()?;
+        let embedding = match cells.opt_text()? {
+            Some(model) => Some((model, cells.vector()?)),
+            None => None,
+        };
+        records.push(KeptDecision {
+            embedding,
+            record: DecisionRecord {
+                ended_seq,
+                ..recorded
+            },
+        });
+    }
+
+    Ok(records)
+}
+
+/// Reads the decision digests of a project.
+fn digests(rows: &[Row]) -> Result<BTreeMap<DigestKey, Notice<DigestKey>>, SqliteError> {
+    rows.iter()
+        .map(|row| {
+            let mut cells = after_project(row)?;
+            let key = DigestKey {
+                through_seq: cells.int()?,
+            };
+
+            Ok((
+                key,
+                Notice {
+                    attempts: cells.int()?,
+                    created_at_ms: cells.int()?,
+                    due_at_ms: cells.int()?,
+                    key,
+                    outcome: cells
+                        .opt_text()?
+                        .map(|name| notice::parse_outcome(&name).ok_or(SqliteError::Malformed))
+                        .transpose()?,
+                    status: NoticeStatus::parse(&cells.text()?).ok_or(SqliteError::Malformed)?,
+                    updated_at_ms: cells.int()?,
+                },
+            ))
         })
         .collect()
 }

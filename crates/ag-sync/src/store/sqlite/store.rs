@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use ag_sqlite::{OpenOptions, OperationLabels};
 use ag_sync_types::block::Request as BlockRequest;
+use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
@@ -30,6 +31,7 @@ use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
+use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::DependencyChange;
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
@@ -38,7 +40,8 @@ use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey, WaitKey,
+    ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
+    StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
@@ -544,6 +547,109 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             revoke_decision(project, topic, actor, at_ms)
+        )
+    }
+
+    async fn set_agents_decide(
+        &self,
+        project: &ProjectAccess,
+        on: bool,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            set_agents_decide(project, on, actor, at_ms)
+        )
+    }
+
+    async fn record_agent_decision(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            record_agent_decision(project, number, proof, decision, actor, at_ms)
+        )
+    }
+
+    async fn decision_records(
+        &self,
+        project: &ProjectAccess,
+        query: DecisionQuery,
+    ) -> Result<Vec<DecisionRecord>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            decision_records(project, query)
+        )
+    }
+
+    async fn set_rule(
+        &self,
+        project: &ProjectAccess,
+        draft: RuleDraft,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            set_rule(project, draft, actor, at_ms)
+        )
+    }
+
+    async fn revoke_rule(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            revoke_rule(project, seq, actor, at_ms)
+        )
+    }
+
+    async fn store_decision_embedding(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            store_decision_embedding(project, seq, model, vector)
+        )
+    }
+
+    async fn decision_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            decision_embeddings(project, model)
         )
     }
 
@@ -1519,6 +1625,61 @@ impl Store for SqliteStore {
             Scope::all(),
             Mode::Read,
             sent_wait_notices(recipient_github_id, after_ms)
+        )
+    }
+
+    async fn insert_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            insert_decision_digest(project, key, due_at_ms, now_ms)
+        )
+    }
+
+    async fn decision_digests(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<Notice<DigestKey>>, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Read,
+            decision_digests(project)
+        )
+    }
+
+    async fn due_decision_digests(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<DigestKey>>, SyncError> {
+        delegate!(
+            self,
+            Scope::all(),
+            Mode::Read,
+            due_decision_digests(now_ms, limit)
+        )
+    }
+
+    async fn change_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        delegate!(
+            self,
+            Scope::project(project),
+            Mode::Write,
+            change_decision_digest(project, key, change, now_ms)
         )
     }
 

@@ -79,6 +79,7 @@ fn projects_belong_to_their_owner_keep_their_creator_clean_their_text_and_answer
     assert_eq!(
         project.to_api(),
         model::Project {
+            agents_decide: true,
             created_at_ms: 1_000,
             key: "acme".to_owned(),
             name: "Acme".to_owned(),

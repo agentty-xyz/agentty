@@ -69,7 +69,7 @@ macro_rules! human_input {
     () => {
         "t.human_input_level, t.human_input_kind, t.human_input_when, t.human_input_what, \
          t.human_input_topic, t.human_input_set_at_ms, t.human_input_text, t.human_input_by, \
-         t.human_input_at_ms, t.human_input_decision"
+         t.human_input_at_ms, t.human_input_decision, t.decided_seq"
     };
 }
 
@@ -462,7 +462,7 @@ pub(crate) use idea_columns;
 macro_rules! project_columns {
     () => {
         "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
-         p.created_by_github_id, p.next_event_seq"
+         p.created_by_github_id, p.agents_decide, p.next_event_seq"
     };
 }
 
@@ -606,10 +606,10 @@ pub(crate) async fn insert_project(
 ) -> Result<bool, SyncError> {
     let inserted = sqlx::query(
         "WITH project AS (INSERT INTO projects (owner_github_id, key, name, repositories, \
-         created_at_ms, created_by_github_id) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (key) \
-         DO NOTHING RETURNING id, owner_github_id, created_at_ms) INSERT INTO project_members \
-         (project_id, github_id, role, added_by, added_at_ms) SELECT id, owner_github_id, \
-         'owner', owner_github_id, created_at_ms FROM project",
+         created_at_ms, created_by_github_id, agents_decide) VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         ON CONFLICT (key) DO NOTHING RETURNING id, owner_github_id, created_at_ms) INSERT INTO \
+         project_members (project_id, github_id, role, added_by, added_at_ms) SELECT id, \
+         owner_github_id, 'owner', owner_github_id, created_at_ms FROM project",
     )
     .bind(project.id.owner.cast_signed())
     .bind(project.id.key.as_str())
@@ -617,6 +617,7 @@ pub(crate) async fn insert_project(
     .bind(&project.repositories)
     .bind(project.created_at_ms.cast_signed())
     .bind(project.created_by.cast_signed())
+    .bind(project.agents_decide)
     .execute(connection)
     .await?;
 
@@ -1692,7 +1693,7 @@ pub(crate) fn notice_of(row: &PgRow) -> Result<Notice, SyncError> {
 
 /// Returns the notice `key` names with the status, outcome, attempts, and times
 /// a row of either notice's columns holds.
-fn notice_state<Key>(row: &PgRow, key: Key) -> Result<Notice<Key>, SyncError> {
+pub(crate) fn notice_state<Key>(row: &PgRow, key: Key) -> Result<Notice<Key>, SyncError> {
     let status: String = column(row, "status")?;
     let outcome: Option<String> = column(row, "outcome")?;
     let attempts: i64 = column(row, "attempts")?;
@@ -1725,6 +1726,7 @@ pub(crate) fn project_of(row: &PgRow) -> Result<Project, SyncError> {
     let created_by: i64 = column(row, "created_by_github_id")?;
 
     Ok(Project {
+        agents_decide: column(row, "agents_decide")?,
         created_by: created_by.cast_unsigned(),
         created_at_ms: created_at_ms.cast_unsigned(),
         id: project_id_of(row)?,
@@ -1804,6 +1806,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     let found_in_label: Option<String> = column(row, "found_in_label")?;
     let first_claimed_at_ms: Option<i64> = column(row, "first_claimed_at_ms")?;
     let created_by_github_id: Option<i64> = column(row, "created_by_github_id")?;
+    let decided_seq: Option<i64> = column(row, "decided_seq")?;
     let human_input = human_input_of(row)?;
     let spike = spike_of(row)?;
     let review = review_of(row)?;
@@ -1817,6 +1820,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         created_at_ms: created_at_ms.cast_unsigned(),
         created_by: column(row, "created_by")?,
         created_by_github_id: created_by_github_id.map(i64::cast_unsigned),
+        decided_seq: decided_seq.map(i64::cast_unsigned),
         first_claimed_at_ms: first_claimed_at_ms.map(i64::cast_unsigned),
         follows_up: follows_up.map(i64::cast_unsigned),
         found_in: found_in_target.map(|target| TaskLink {
@@ -2191,6 +2195,10 @@ pub(crate) fn kind_of(text: &str) -> Result<EventKind, SyncError> {
         "project_repository_removed" => Ok(EventKind::ProjectRepositoryRemoved),
         "decision_set" => Ok(EventKind::DecisionSet),
         "decision_revoked" => Ok(EventKind::DecisionRevoked),
+        "decision_recorded" => Ok(EventKind::DecisionRecorded),
+        "agents_decide_set" => Ok(EventKind::AgentsDecideSet),
+        "rule_set" => Ok(EventKind::RuleSet),
+        "rule_revoked" => Ok(EventKind::RuleRevoked),
         "idea_submitted" => Ok(EventKind::IdeaSubmitted),
         "idea_proposed" => Ok(EventKind::IdeaProposed),
         "idea_failed" => Ok(EventKind::IdeaFailed),

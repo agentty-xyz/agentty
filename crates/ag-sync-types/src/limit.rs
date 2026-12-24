@@ -278,6 +278,27 @@ pub const HUMAN_INPUT_TEXT_MAX_CHARS: usize = 2_000;
 /// Most characters of a standing decision's `text`.
 pub const STANDING_DECISION_TEXT_MAX_CHARS: usize = 2_000;
 
+/// Most characters of the question a recorded decision answers, on one line.
+pub const DECISION_QUESTION_MAX_CHARS: usize = 200;
+
+/// Fewest options an agent's decision chooses from, its choice included.
+pub const DECISION_OPTIONS_MIN: usize = 2;
+
+/// Most options an agent's decision chooses from, its choice included.
+pub const DECISION_OPTIONS_MAX: usize = 5;
+
+/// Most characters of an agent's choice, and of each option it had.
+pub const AGENT_CHOICE_MAX_CHARS: usize = 500;
+
+/// Most characters of a rule's text.
+pub const RULE_TEXT_MAX_CHARS: usize = 300;
+
+/// Most characters of the reason of a decision.
+pub const DECISION_REASON_MAX_CHARS: usize = 1_000;
+
+/// Most characters of what undoes a decision.
+pub const DECISION_UNDO_MAX_CHARS: usize = 1_000;
+
 /// Most ideas a project takes per UTC day, counted at submission: the
 /// 21st is refused until the next day.
 pub const IDEAS_PER_DAY: usize = 20;

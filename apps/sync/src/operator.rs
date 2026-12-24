@@ -13,8 +13,8 @@ use std::io::Write;
 use ag_sync::BoxError;
 use ag_sync::body::{
     AcceptIdea, ApplyReviewPreset, ChangeProjectRepositories, CreateProject, IdeaAccepted,
-    InviteMember, ProjectMember, RejectIdea, RelatedReason, SetReviewSchedule, SetStandingDecision,
-    TaskAction,
+    InviteMember, ProjectMember, RejectIdea, RelatedReason, SetAgentsDecide, SetReviewSchedule,
+    SetStandingDecision, TaskAction,
 };
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectKey};
 use ag_sync::domain::refusal::{Refusal, SyncError};
@@ -175,6 +175,7 @@ impl Operator<'_> {
                     writeln!(out, "name\t{}", one_line(&project.name))?;
                     writeln!(out, "owner\t{}", shown.listed.owner)?;
                     writeln!(out, "repositories\t{}", project.repositories.join(","))?;
+                    agents_decide_line(out, project)?;
                     shown
                         .members
                         .iter()
@@ -196,6 +197,22 @@ impl Operator<'_> {
                     .map_err(reason)?;
 
                 self.print(out, &listed(&owned.owner.login, project), project_line)
+            }
+            ProjectCommand::AgentsDecide { key, on } => {
+                let owned = self.find(&key).await?;
+                let request = SetAgentsDecide {
+                    actor: owned.actor(),
+                    agents_decide: on,
+                };
+                let project = self
+                    .service
+                    .set_agents_decide(&owned.access, &request)
+                    .await
+                    .map_err(reason)?;
+
+                self.print(out, &listed(&owned.owner.login, project), |out, listed| {
+                    agents_decide_line(out, &listed.project)
+                })
             }
             ProjectCommand::Member { command } => self.member(command, out).await,
         }
@@ -627,6 +644,13 @@ fn project_line(out: &mut dyn Write, project: &Listed) -> std::io::Result<()> {
         project.owner,
         project.project.repositories.join(",")
     )
+}
+
+/// Writes the line that says whether agents decide in `project`.
+fn agents_decide_line(out: &mut dyn Write, project: &model::Project) -> std::io::Result<()> {
+    let answer = if project.agents_decide { "on" } else { "off" };
+
+    writeln!(out, "agents decide\t{answer}")
 }
 
 /// Returns the line of a member of a project: identifier, login, and role.

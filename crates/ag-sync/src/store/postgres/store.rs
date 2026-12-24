@@ -8,6 +8,7 @@ use std::time::Duration;
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::sort;
+use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft, stays_settled};
 use ag_sync_types::dependency::{Edge, Status as RuleStatus};
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::OnboardingFunnel;
@@ -35,6 +36,7 @@ use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
 };
+use crate::domain::decision_record::{self, DecisionQuery};
 use crate::domain::dependency::{self, DependencyChange};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::Subject;
@@ -44,8 +46,8 @@ use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead, StaleKey,
-    WaitKey,
+    self, ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey,
+    ProjectHead, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{
@@ -69,8 +71,9 @@ use crate::domain::{checkpoint, decision, idea, project, repository, review, roa
 use crate::embedding::{Pending, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
+use crate::store::postgres::notice::count_undelivered;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
-use crate::store::postgres::{invitation, notice, record, roster, usage as usage_rows, worker};
+use crate::store::postgres::{decided, invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, Edited, Filing,
     FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask,
@@ -285,9 +288,9 @@ impl Store for PostgresStore {
         let mut read = self.read().await?;
         let rows = sqlx::query(record::projects_joined!(
             "p.id, p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
-             p.created_by_github_id, (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND \
-             t.status = 'done') AS done, (SELECT count(*) FROM tasks t WHERE t.project_id = p.id \
-             AND t.status = 'canceled') AS canceled",
+             p.created_by_github_id, p.agents_decide, (SELECT count(*) FROM tasks t WHERE \
+             t.project_id = p.id AND t.status = 'done') AS done, (SELECT count(*) FROM tasks t \
+             WHERE t.project_id = p.id AND t.status = 'canceled') AS canceled",
             " ORDER BY p.key, p.owner_github_id"
         ))
         .bind(record::bound(member))
@@ -332,7 +335,7 @@ impl Store for PostgresStore {
         let mut connection = self.pool.acquire().await?;
         let rows = sqlx::query(record::projects_joined!(
             "p.key, p.name, p.repositories, p.created_at_ms, p.owner_github_id, \
-             p.created_by_github_id",
+             p.created_by_github_id, p.agents_decide",
             " ORDER BY p.key, p.owner_github_id"
         ))
         .bind(record::bound(member))
@@ -1134,8 +1137,7 @@ impl Store for PostgresStore {
                     .await?;
             }
             if let Some(set) = change.human_input {
-                ledger.set_human_input(number, &set.forecast).await?;
-                ledger
+                let changed_seq = ledger
                     .append(
                         Subject::task(number),
                         EventKind::TaskHumanInputSet,
@@ -1145,6 +1147,16 @@ impl Store for PostgresStore {
                         at_ms,
                     )
                     .await?;
+                if !stays_settled(
+                    task.human_input_recorded.as_ref(),
+                    task.human_input.as_ref(),
+                    &set.forecast,
+                ) {
+                    // First, since the table refuses a decision that settles a
+                    // forecast it may not.
+                    ledger.end_settling(number, changed_seq).await?;
+                }
+                ledger.set_human_input(number, &set.forecast).await?;
                 ledger
                     .answer_from_decision(
                         number,
@@ -1172,25 +1184,26 @@ impl Store for PostgresStore {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         task::check_takes_input(&ledger.entry(number).await?.task)?;
         let text = human_input::answer(text).map_err(Refusal::Invalid)?;
+        let seq = ledger
+            .append(
+                Subject::task(number),
+                EventKind::HumanInputRecorded,
+                actor,
+                None,
+                Some(text.clone()),
+                at_ms,
+            )
+            .await?;
+        ledger.end_settling(number, seq).await?;
         ledger
             .set_recorded_input(
                 number,
                 &HumanInputRecorded {
                     at_ms,
                     by: actor.github_login.clone(),
-                    text: text.clone(),
+                    text,
                     topic: None,
                 },
-            )
-            .await?;
-        ledger
-            .append(
-                Subject::task(number),
-                EventKind::HumanInputRecorded,
-                actor,
-                None,
-                Some(text),
-                at_ms,
             )
             .await?;
         let entry = ledger.entry(number).await?;
@@ -1355,6 +1368,173 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(())
+    }
+
+    async fn set_agents_decide(
+        &self,
+        project: &ProjectAccess,
+        on: bool,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let mut stored = ledger.project().await?;
+        let body = decision_record::agents_decide(ledger.role(), stored.agents_decide, on)?;
+        if let Some(body) = body {
+            stored.agents_decide = on;
+            let (connection, id) = ledger.connection();
+            decided::set_agents_decide(connection, id, on).await?;
+            ledger
+                .append(
+                    Subject::project(),
+                    EventKind::AgentsDecideSet,
+                    actor,
+                    None,
+                    Some(body.to_owned()),
+                    at_ms,
+                )
+                .await?;
+        }
+        ledger.commit().await?;
+
+        Ok(stored)
+    }
+
+    async fn record_agent_decision(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let session = ledger.proven_session(number, &proof).await?;
+        let task = ledger.entry(number).await?.task;
+        let agents_decide = ledger.project().await?.agents_decide;
+        let settles = decision.settles_forecast();
+        let planned = decision_record::agent(decision, &task, agents_decide)?;
+        ledger.touch_claim(number, at_ms).await?;
+        let record = ledger
+            .keep_decision(
+                (Subject::task(number), EventKind::DecisionRecorded),
+                planned,
+                (actor, session),
+                at_ms,
+            )
+            .await?;
+        if settles {
+            ledger.end_settling(number, record.seq).await?;
+            let (connection, id) = ledger.connection();
+            decided::settle(connection, id, number, Some(record.seq)).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(record)
+    }
+
+    async fn decision_records(
+        &self,
+        project: &ProjectAccess,
+        query: DecisionQuery,
+    ) -> Result<Vec<DecisionRecord>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        decided::list(&mut read, stored.id, query).await
+    }
+
+    async fn set_rule(
+        &self,
+        project: &ProjectAccess,
+        draft: RuleDraft,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let (connection, id) = ledger.connection();
+        let mut named = [None, None];
+        for (found, seq) in named.iter_mut().zip([draft.source, draft.replaces]) {
+            if let Some(seq) = seq {
+                *found = decided::find(connection, id, seq).await?;
+            }
+        }
+        let [source, replaced] = named;
+        let planned =
+            decision_record::rule(ledger.role(), &draft, source.as_ref(), replaced.as_ref())?;
+        let record = ledger
+            .keep_decision(
+                (Subject::project(), EventKind::RuleSet),
+                planned,
+                (actor, None),
+                at_ms,
+            )
+            .await?;
+        if let Some(replaced) = draft.replaces {
+            let (connection, id) = ledger.connection();
+            decided::end(connection, id, replaced, record.seq).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(record)
+    }
+
+    async fn revoke_rule(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let (connection, id) = ledger.connection();
+        let found = decided::find(connection, id, seq).await?;
+        let rule = decision_record::revoke(ledger.role(), found.as_ref())?.clone();
+        let ended_seq = ledger
+            .append(
+                Subject::project(),
+                EventKind::RuleRevoked,
+                actor,
+                None,
+                Some(rule.question.clone()),
+                at_ms,
+            )
+            .await?;
+        let (connection, id) = ledger.connection();
+        decided::end(connection, id, seq, ended_seq).await?;
+        ledger.commit().await?;
+
+        Ok(DecisionRecord {
+            ended_seq: Some(ended_seq),
+            ..rule
+        })
+    }
+
+    async fn store_decision_embedding(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let (connection, id) = ledger.connection();
+        let stored = decided::embed(connection, id, seq, (model, vector)).await?;
+        ledger.commit().await?;
+
+        Ok(stored)
+    }
+
+    async fn decision_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        decided::embeddings(&mut read, stored.id, model).await
     }
 
     async fn review_schedules(
@@ -3143,7 +3323,7 @@ impl Store for PostgresStore {
         let mut read = self.read().await?;
         let stored = record::existing_project(&mut read, project).await?;
 
-        notice::count_undelivered(&mut read, stored.id).await
+        count_undelivered(&mut read, stored.id).await
     }
 
     async fn other_claims(
@@ -3498,6 +3678,85 @@ impl Store for PostgresStore {
                 })
             })
             .collect()
+    }
+
+    async fn insert_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let (connection, id) = ledger.connection();
+        if decided::find(connection, id, key.through_seq)
+            .await?
+            .is_none()
+        {
+            return Err(notice::no_such_decision().into());
+        }
+        let digest = Notice::new(key, due_at_ms, now_ms);
+        let inserted = decided::insert_digest(connection, id, &digest).await?;
+        ledger.commit().await?;
+
+        Ok(inserted)
+    }
+
+    async fn decision_digests(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<Notice<DigestKey>>, SyncError> {
+        let mut read = self.read().await?;
+        let stored = record::existing_project(&mut read, project).await?;
+
+        decided::digests(&mut read, stored.id).await
+    }
+
+    async fn due_decision_digests(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<DigestKey>>, SyncError> {
+        let rows = sqlx::query(concat!(
+            "SELECT ",
+            decided::digest_columns!(),
+            ", p.key, p.owner_github_id FROM decision_digests n JOIN projects p ON p.id = \
+             n.project_id WHERE n.status = 'pending' AND n.due_at_ms <= $1 ORDER BY n.due_at_ms, \
+             p.key, n.through_seq LIMIT $2"
+        ))
+        .bind(record::bound(now_ms))
+        .bind(record::limit(limit))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter()
+            .map(|row| {
+                Ok(DueNotice {
+                    notice: decided::digest_of(row)?,
+                    project: record::project_id_of(row)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn change_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut ledger = Ledger::lock(&self.pool, project).await?;
+        let (connection, id) = ledger.connection();
+        let changed = decided::find_digest(connection, id, key)
+            .await?
+            .and_then(|digest| digest.changed(change, now_ms));
+        if let Some(changed) = &changed {
+            decided::store_digest(connection, id, changed).await?;
+        }
+        ledger.commit().await?;
+
+        Ok(changed.is_some())
     }
 
     async fn create_token(&self, token: NewToken) -> Result<Token, SyncError> {

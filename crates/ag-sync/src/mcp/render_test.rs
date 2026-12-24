@@ -205,6 +205,7 @@ fn board(repositories: &[&str]) -> Board {
         owner_queue: Vec::new(),
         owner_queue_more: 0,
         project: Project {
+            agents_decide: true,
             created_at_ms: TEST_NOW_MS,
             key: "acme".to_owned(),
             name: "Acme".to_owned(),
@@ -3033,6 +3034,18 @@ fn foreign_claim() -> Refusal {
         lost: LostClaim::Other,
         number: 12,
     }
+}
+
+#[test]
+fn a_question_that_is_not_an_agents_to_decide_says_why() {
+    // Arrange
+    let refused = Refusal::NotDecidable("Only a person answers the task's question".to_owned());
+
+    // Act
+    let text = refusal(&refused, STALE_AFTER_MS);
+
+    // Assert
+    assert_eq!(text, "Only a person answers the task's question.");
 }
 
 #[test]

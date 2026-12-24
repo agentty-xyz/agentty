@@ -34,5 +34,8 @@ pub use error::SqliteError;
 pub use store::SqliteStore;
 
 #[cfg(test)]
+#[path = "sqlite_decided_test.rs"]
+mod decided_tests;
+#[cfg(test)]
 #[path = "sqlite_test.rs"]
 mod tests;

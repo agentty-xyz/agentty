@@ -10,6 +10,7 @@ use ag_sync_types::block::{self, Change, Request as BlockRequest};
 use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{self as standing, sort};
+use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::{self, OnboardingFunnel};
@@ -40,6 +41,7 @@ use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
     ReleaseStep,
 };
+use crate::domain::decision_record::{self, DecisionQuery};
 use crate::domain::dependency::{self, Cost, DependencyChange};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::{Event, Subject};
@@ -51,8 +53,8 @@ use crate::domain::member::{
 };
 use crate::domain::milestone::{self, AutomaticClosure, Milestone, MilestoneEdit, Settlement};
 use crate::domain::notice::{
-    ClosureKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus,
-    ProjectHead, StaleKey, WaitKey, undelivered,
+    self, ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey,
+    NoticeStatus, ProjectHead, StaleKey, WaitKey, undelivered,
 };
 use crate::domain::project::{Holdings, Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{
@@ -79,6 +81,7 @@ use crate::domain::{
     checkpoint, closing_check, decision, guard, idea, project, repository, review, roadmap,
 };
 use crate::embedding::{Pending, Position, Source};
+use crate::store::decided::KeptDecision;
 use crate::store::{
     Acceptance, Accepted, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
     EmptiedMilestone, Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits,
@@ -918,13 +921,19 @@ impl Store for MemoryStore {
                 for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
                     stored.human_input = Some(set.forecast.clone());
                 }
-                ledger.append(
+                let changed_seq = ledger.append(
                     Subject::task(number),
                     EventKind::TaskHumanInputSet,
                     actor,
                     session,
                     Some(set.body),
                     at_ms,
+                );
+                ledger.reopen_question(
+                    (number, changed_seq),
+                    task.human_input_recorded.as_ref(),
+                    task.human_input.as_ref(),
+                    &set.forecast,
                 );
                 ledger.answer_from_decision(
                     number,
@@ -1106,6 +1115,101 @@ impl Store for MemoryStore {
         }
 
         Ok(())
+    }
+
+    async fn set_agents_decide(
+        &self,
+        project: &ProjectAccess,
+        on: bool,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<Project, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        let role = ledger
+            .role_of(project.member)
+            .ok_or(Refusal::ProjectNotFound)?;
+        let body = decision_record::agents_decide(role, ledger.project.agents_decide, on)?;
+        if let Some(body) = body {
+            ledger.project.agents_decide = on;
+            ledger.append(
+                Subject::project(),
+                EventKind::AgentsDecideSet,
+                actor,
+                None,
+                Some(body.to_owned()),
+                at_ms,
+            );
+        }
+
+        Ok(ledger.project.clone())
+    }
+
+    async fn record_agent_decision(
+        &self,
+        project: &ProjectAccess,
+        number: u64,
+        proof: SecretHash,
+        decision: AgentDecision,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        self.state()
+            .ledger_mut(project)?
+            .record_agent_decision(number, &proof, decision, actor, at_ms)
+    }
+
+    async fn decision_records(
+        &self,
+        project: &ProjectAccess,
+        query: DecisionQuery,
+    ) -> Result<Vec<DecisionRecord>, SyncError> {
+        Ok(self.state().ledger(project)?.decision_records(query))
+    }
+
+    async fn set_rule(
+        &self,
+        project: &ProjectAccess,
+        draft: RuleDraft,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        self.state()
+            .ledger_mut(project)?
+            .set_rule(project.member, &draft, actor, at_ms)
+    }
+
+    async fn revoke_rule(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        actor: &Account,
+        at_ms: u64,
+    ) -> Result<DecisionRecord, SyncError> {
+        self.state()
+            .ledger_mut(project)?
+            .revoke_rule(project.member, seq, actor, at_ms)
+    }
+
+    async fn store_decision_embedding(
+        &self,
+        project: &ProjectAccess,
+        seq: u64,
+        model: &str,
+        vector: &[f32],
+    ) -> Result<bool, SyncError> {
+        Ok(self
+            .state()
+            .ledger_mut(project)?
+            .embed_decision(seq, model, vector))
+    }
+
+    async fn decision_embeddings(
+        &self,
+        project: &ProjectAccess,
+        model: &str,
+    ) -> Result<Vec<(u64, Vec<f32>)>, SyncError> {
+        Ok(self.state().ledger(project)?.decision_embeddings(model))
     }
 
     async fn review_schedules(
@@ -1654,7 +1758,7 @@ impl Store for MemoryStore {
                 topic: None,
             });
         }
-        ledger.append(
+        let seq = ledger.append(
             Subject::task(number),
             EventKind::HumanInputRecorded,
             actor,
@@ -1662,6 +1766,7 @@ impl Store for MemoryStore {
             Some(text),
             at_ms,
         );
+        ledger.end_settling(number, seq);
 
         Ok(ledger.entry(number)?)
     }
@@ -3097,6 +3202,69 @@ impl Store for MemoryStore {
         Ok(sent)
     }
 
+    async fn insert_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        due_at_ms: u64,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+        if ledger.record_of(key.through_seq).is_none() {
+            return Err(notice::no_such_decision().into());
+        }
+        if ledger.digests.contains_key(&key) {
+            return Ok(false);
+        }
+        ledger
+            .digests
+            .insert(key, Notice::new(key, due_at_ms, now_ms));
+
+        Ok(true)
+    }
+
+    async fn decision_digests(
+        &self,
+        project: &ProjectAccess,
+    ) -> Result<Vec<Notice<DigestKey>>, SyncError> {
+        Ok(self
+            .state()
+            .ledger(project)?
+            .digests
+            .values()
+            .copied()
+            .collect())
+    }
+
+    async fn due_decision_digests(
+        &self,
+        now_ms: u64,
+        limit: usize,
+    ) -> Result<Vec<DueNotice<DigestKey>>, SyncError> {
+        Ok(due_in(
+            &self.state(),
+            |ledger| &ledger.digests,
+            now_ms,
+            limit,
+        ))
+    }
+
+    async fn change_decision_digest(
+        &self,
+        project: &ProjectAccess,
+        key: DigestKey,
+        change: NoticeChange,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let mut state = self.state();
+        let ledger = state.ledger_mut(project)?;
+
+        Ok(change_in(&mut ledger.digests, key, |digest| {
+            digest.changed(change, now_ms)
+        }))
+    }
+
     async fn authenticate(
         &self,
         hash: SecretHash,
@@ -3373,6 +3541,8 @@ impl State {
         let mut ledger = Ledger {
             claims: HashMap::new(),
             decisions: Vec::new(),
+            digests: BTreeMap::new(),
+            records: Vec::new(),
             dependencies: BTreeSet::new(),
             embeddings: HashMap::new(),
             links: HashMap::new(),
@@ -3502,6 +3672,10 @@ pub(super) struct Ledger {
     pub(super) claims: HashMap<u64, LiveClaim>,
     /// Its standing decisions, ordered by topic.
     pub(super) decisions: Vec<StandingDecision>,
+    /// Its decision digests by key, in every status.
+    pub(super) digests: BTreeMap<DigestKey, Notice<DigestKey>>,
+    /// Its recorded decisions, by `seq`, the ended ones too.
+    pub(super) records: Vec<KeptDecision>,
     /// Its review records, oldest first.
     pub(super) review_records: Vec<ReviewRecord>,
     /// Its review schedules, ordered by lens.
@@ -3619,7 +3793,8 @@ impl Ledger {
 
     /// Answers task `number`, whose forecast and recorded input are the ones
     /// given, from the project's standing decision of the forecast's topic
-    /// when it matches them, recording it at `at_ms`.
+    /// when it matches them and no recorded decision settles it, recording it
+    /// at `at_ms`.
     fn answer_from_decision(
         &mut self,
         number: u64,
@@ -3630,6 +3805,7 @@ impl Ledger {
             .and_then(|forecast| forecast.topic)
             .and_then(|topic| self.decision_of(topic))
             .filter(|decision| standing::matches(decision, forecast, recorded))
+            .filter(|_| !self.is_settled(number))
             .cloned();
         if let Some(decision) = decision {
             self.record_decision(number, &decision, at_ms);
@@ -3659,7 +3835,7 @@ impl Ledger {
         let answered: Vec<u64> = self
             .tasks
             .iter()
-            .filter(|task| task.status == TaskStatus::Open)
+            .filter(|task| task.status == TaskStatus::Open && task.decided_seq.is_none())
             .filter(|task| {
                 standing::answers(
                     decision,
@@ -3779,7 +3955,7 @@ impl Ledger {
     }
 
     /// Returns the role of the member `github_id`, if it is one.
-    fn role_of(&self, github_id: u64) -> Option<MemberRole> {
+    pub(super) fn role_of(&self, github_id: u64) -> Option<MemberRole> {
         self.members.get(&github_id).map(|member| member.role)
     }
 
@@ -4195,7 +4371,7 @@ impl Ledger {
     }
 
     /// Returns task `number` with its claim.
-    fn entry(&self, number: u64) -> Result<TaskEntry, Refusal> {
+    pub(super) fn entry(&self, number: u64) -> Result<TaskEntry, Refusal> {
         let index = usize::try_from(number)
             .ok()
             .and_then(|number| number.checked_sub(1));
@@ -4527,6 +4703,7 @@ impl Ledger {
             created_by: task.creator.github_login.clone(),
             created_by_github_id: Some(task.creator.github_id),
             criteria_confirmed: false,
+            decided_seq: None,
             first_claimed_at_ms: None,
             follows_up: task.follows_up,
             found_in: task.kind.found_in,
@@ -4591,7 +4768,11 @@ impl Ledger {
 
     /// Returns the session label of task `number`'s live claim when `proof`
     /// is the hash of its `claim_id`.
-    fn proven_session(&self, number: u64, proof: &SecretHash) -> Result<Option<String>, Refusal> {
+    pub(super) fn proven_session(
+        &self,
+        number: u64,
+        proof: &SecretHash,
+    ) -> Result<Option<String>, Refusal> {
         let entry = self.entry(number)?;
         let live = self.claims.get(&number);
         claim::check_proof(
@@ -4691,7 +4872,7 @@ impl Ledger {
     }
 
     /// Counts `at_ms` as the activity of task `number`'s live claim.
-    fn touch(&mut self, number: u64, at_ms: u64) {
+    pub(super) fn touch(&mut self, number: u64, at_ms: u64) {
         self.claims
             .entry(number)
             .and_modify(|live| live.hold.last_activity_at_ms = at_ms);
@@ -4769,6 +4950,7 @@ impl Ledger {
             .chain(endings(&self.closures))
             .chain(endings(&self.stale_notices))
             .chain(endings(&self.wait_notices))
+            .chain(endings(&self.digests))
     }
 
     /// Returns whether the project has a wait notice for task `task` and the
@@ -4782,7 +4964,7 @@ impl Ledger {
     /// Appends the event `kind` naming `subject` as `actor`, marks the task
     /// and the milestone it names changed at `at_ms`, and returns the
     /// event's `seq`.
-    fn append(
+    pub(super) fn append(
         &mut self,
         subject: Subject,
         kind: EventKind,

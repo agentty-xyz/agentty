@@ -8,6 +8,7 @@
 //! in one read-only, repeatable-read transaction, so it sees one state.
 //! Queries are checked at run time, so a build needs no database.
 
+mod decided;
 pub mod failure;
 mod invitation;
 mod ledger;

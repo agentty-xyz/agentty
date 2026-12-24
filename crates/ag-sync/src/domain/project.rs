@@ -73,6 +73,9 @@ pub struct ProjectAccess {
 /// A project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Project {
+    /// Whether an agent may settle a question of its task that does not need
+    /// a person. It is on until the owner turns it off.
+    pub agents_decide: bool,
     /// The GitHub identifier of the account that created it. It never
     /// changes: handing the project to another owner leaves it, so it says
     /// who made the project and not who has it now.
@@ -98,6 +101,7 @@ impl Project {
     /// limits.
     pub fn new(owner: u64, request: &CreateProject, created_at_ms: u64) -> Result<Self, Refusal> {
         Ok(Self {
+            agents_decide: model::agents_decide_by_default(),
             created_by: request.actor.github_id,
             created_at_ms,
             id: ProjectId {
@@ -112,6 +116,7 @@ impl Project {
     /// Returns the project as the API answers it.
     pub fn to_api(&self) -> model::Project {
         model::Project {
+            agents_decide: self.agents_decide,
             created_at_ms: self.created_at_ms,
             key: self.id.key.as_str().to_owned(),
             name: ag_sync_types::text::line(&self.name),

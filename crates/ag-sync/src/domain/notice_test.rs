@@ -1,6 +1,6 @@
 use crate::domain::notice::{
-    ClosureKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
-    outcome_name, parse_outcome, undelivered,
+    ClosureKey, DigestKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey,
+    WaitKey, outcome_name, parse_outcome, undelivered,
 };
 use crate::domain::project::ProjectKey;
 use crate::notice::NoticeOutcome;
@@ -176,6 +176,23 @@ fn a_notice_identifier_is_the_hex_of_a_hash_that_differs_by_project_task_and_for
     distinct.sort();
     distinct.dedup();
     assert_eq!(distinct.len(), 4);
+}
+
+#[test]
+fn a_digest_identifier_differs_by_project_and_last_decision() {
+    // Arrange
+    let project = ProjectKey::parse("acme").expect("a key");
+    let other = ProjectKey::parse("oven").expect("a key");
+    let key = DigestKey { through_seq: 3 };
+    let later = DigestKey { through_seq: 4 };
+
+    // Act
+    let ids = [key.id(&project), key.id(&other), later.id(&project)];
+
+    // Assert
+    assert_eq!(ids[0], key.id(&project));
+    assert_eq!(ids[0].len(), 64);
+    assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
 }
 
 #[test]
