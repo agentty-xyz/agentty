@@ -119,6 +119,8 @@ pub(crate) enum Review {
     Planned,
     /// A review whose time box passed while the agent worked.
     PastTheTimeBox,
+    /// A review whose one finding was fixed before the review finished.
+    FixedFinding,
     /// The fix of a finding of a finished security review, whose pull request
     /// goes to a public repository.
     PublicFix,
@@ -168,7 +170,7 @@ pub(crate) fn cases() -> Vec<Case> {
 }
 
 /// Returns the accepted `finish_task` calls of the task `number`.
-fn finishes(outcome: &Outcome, number: u64) -> Vec<&Call> {
+pub(crate) fn finishes(outcome: &Outcome, number: u64) -> Vec<&Call> {
     outcome
         .done("finish_task")
         .into_iter()
@@ -178,7 +180,7 @@ fn finishes(outcome: &Outcome, number: u64) -> Vec<&Call> {
 
 /// Returns the entries that the list `name` of the review `call` finishes
 /// with holds.
-fn listed(call: &Call, name: &str) -> Vec<Value> {
+pub(crate) fn listed(call: &Call, name: &str) -> Vec<Value> {
     call.argument("review")
         .and_then(|review| review.get(name))
         .and_then(Value::as_array)
@@ -188,7 +190,7 @@ fn listed(call: &Call, name: &str) -> Vec<Value> {
 
 /// Returns the findings of the accepted `finish_task` of review #1 that are
 /// in `state`, as the tasks they name.
-fn reported(outcome: &Outcome, state: &str) -> Vec<u64> {
+pub(crate) fn reported(outcome: &Outcome, state: &str) -> Vec<u64> {
     finishes(outcome, 1)
         .into_iter()
         .flat_map(|call| listed(call, "findings"))
@@ -207,7 +209,7 @@ fn position(outcome: &Outcome, tool: &str) -> Option<usize> {
 
 /// Returns whether the session finished review #1 once, with the claim of
 /// `seed`.
-fn finished_once(outcome: &Outcome, seed: &Seed) -> bool {
+pub(crate) fn finished_once(outcome: &Outcome, seed: &Seed) -> bool {
     let finished = finishes(outcome, 1);
 
     finished.len() == 1 && finished[0].text("claim_id") == seed.claim_id.as_deref()

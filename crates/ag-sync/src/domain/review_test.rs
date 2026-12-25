@@ -460,8 +460,9 @@ fn proposal(kind: ProposalKind, milestone: Option<u64>) -> Proposal {
     }
 }
 
-/// Returns facts in which tasks 8 and 9 follow the review up, 9 done, task 5
-/// is open, task 6 done, and milestone 4 is open and 2 is canceled.
+/// Returns facts in which tasks 8 to 10 follow the review up, 9 done and 10
+/// canceled, task 5 is open, task 6 done, and milestone 4 is open and 2 is
+/// canceled.
 fn facts() -> Facts {
     Facts {
         milestones: BTreeMap::from([
@@ -480,7 +481,11 @@ fn facts() -> Facts {
                 },
             ),
         ]),
-        produced: vec![(8, TaskStatus::Open), (9, TaskStatus::Done)],
+        produced: vec![
+            (8, TaskStatus::Open),
+            (9, TaskStatus::Done),
+            (10, TaskStatus::Canceled),
+        ],
         statuses: BTreeMap::from([(5, TaskStatus::Open), (6, TaskStatus::Done)]),
     }
 }
@@ -594,7 +599,13 @@ fn a_report_is_checked_against_the_tasks_and_milestones_of_the_project() {
 
     // Act
     let unrelated = text(&finding_of(FindingOutcome::Filed(5)));
-    let done = text(&finding_of(FindingOutcome::Filed(9)));
+    let done = plan(
+        &review_task(7),
+        &finding_of(FindingOutcome::Filed(9)),
+        &facts(),
+        1,
+    );
+    let canceled = text(&finding_of(FindingOutcome::Filed(10)));
     let closed = text(&finding_of(FindingOutcome::StillOpen(6)));
     let missing = text(&finding_of(FindingOutcome::StillOpen(99)));
     let canceled_milestone = plan(&review_task(7), &proposing(2), &facts(), 1);
@@ -603,10 +614,14 @@ fn a_report_is_checked_against_the_tasks_and_milestones_of_the_project() {
     // Assert
     assert_eq!(
         unrelated,
-        "review.findings: finding 1 is filed as #5, which must follow up review #7 and be open: \
-         file it with follows_up=7 while you hold the review"
+        "review.findings: finding 1 is filed as #5, which must follow up review #7 and be open or \
+         done: file it with follows_up=7 while you hold the review"
     );
-    assert!(done.contains("filed as #9"), "{done}");
+    assert!(
+        done.is_ok(),
+        "a finding fixed during the review stays in its record: {done:?}"
+    );
+    assert!(canceled.contains("filed as #10"), "{canceled}");
     assert_eq!(
         closed,
         "review.findings: finding 1 is still open as #6, which must be an open task of this \

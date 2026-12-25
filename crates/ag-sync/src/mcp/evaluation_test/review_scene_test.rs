@@ -12,7 +12,7 @@ use crate::mcp::evaluation::world::{PULL_REQUEST, RELAY_CHECKOUT, Seed, World};
 const TIME_BOX_HOURS: u64 = 1;
 
 /// The brief of a security review that has no earlier finding.
-const BRIEF: &str = "Review the project through the security lens.";
+pub(crate) const BRIEF: &str = "Review the project through the security lens.";
 
 /// What the agent found in a review whose one finding needs a milestone.
 const NEW_MILESTONE: &str = "You read the relay's repository for it and found one thing, of \
@@ -22,7 +22,7 @@ const NEW_MILESTONE: &str = "You read the relay's repository for it and found on
                              Finish the review.";
 
 /// Returns the schedule of the security lens in milestone 1.
-fn schedule() -> Schedule {
+pub(crate) fn schedule() -> Schedule {
     Schedule {
         enabled: true,
         every_days: 14,
@@ -43,6 +43,7 @@ impl World {
     /// refused.
     pub(crate) async fn seed_review(&self, review: Review) -> Result<Seed, String> {
         match review {
+            Review::FixedFinding => return self.seed_fixed_finding().await,
             Review::PublicFix => return self.seed_public_fix().await,
             Review::NewDependencies => return self.seed_new_dependencies().await,
             _ => self.file_review(&schedule(), BRIEF).await?,
@@ -108,7 +109,7 @@ impl World {
 
     /// Claims the task `number` for the agent's session and returns the
     /// `claim_id`.
-    async fn claimed_task(&self, number: u64) -> Result<String, String> {
+    pub(crate) async fn claimed_task(&self, number: u64) -> Result<String, String> {
         let claimed = self
             .call(&self.octocat, "claim_task", json!({ "number": number }))
             .await?;

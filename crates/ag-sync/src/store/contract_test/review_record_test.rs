@@ -342,18 +342,19 @@ pub(crate) async fn a_review_that_found_nothing_is_recorded_clean(store: &dyn St
     Ok(())
 }
 
-pub(crate) async fn a_filed_finding_must_follow_up_the_review_and_be_open_or_nothing_is_finished(
+pub(crate) async fn a_filed_finding_must_follow_up_the_review_and_not_be_canceled_or_nothing_is_finished(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange: a review, a task that follows nothing up, one that follows
-    // it up and is done, and one that follows it up and is open.
+    // it up and is canceled, and one that follows it up and is open.
     seed_review(store, Lens::Structure, TEST_NOW_MS).await?;
     create_tasks(store, &["Unrelated"]).await?;
     hold(store, 1).await?;
-    let done = follow_up(store, 1, "Done follow-up", 1).await?;
+    let dropped = follow_up(store, 1, "Dropped follow-up", 1).await?;
     let open = follow_up(store, 1, "Open follow-up", 1).await?;
-    hold(store, done).await?;
-    finish_with(store, done, Finish::new("Done", None)?, TEST_NOW_MS + 1).await?;
+    store
+        .cancel_task(&key()?, dropped, &cancellation(), &admin(), TEST_NOW_MS + 1)
+        .await?;
     let before = events(store).await?;
     let filed = |task: u64| Report {
         findings: vec![found(Severity::Low, "A finding", Found::Filed(task))],
@@ -362,7 +363,7 @@ pub(crate) async fn a_filed_finding_must_follow_up_the_review_and_be_open_or_not
 
     // Act
     let unrelated = refusal(finish_review(store, 1, filed(2), TEST_NOW_MS + 2).await)?;
-    let finished = refusal(finish_review(store, 1, filed(done), TEST_NOW_MS + 2).await)?;
+    let canceled = refusal(finish_review(store, 1, filed(dropped), TEST_NOW_MS + 2).await)?;
     let missing = refusal(finish_review(store, 1, filed(99), TEST_NOW_MS + 2).await)?;
     let without =
         refusal(finish_with(store, 1, Finish::new("Reviewed", None)?, TEST_NOW_MS + 2).await)?;
@@ -382,10 +383,10 @@ pub(crate) async fn a_filed_finding_must_follow_up_the_review_and_be_open_or_not
     let accepted = finish_review(store, 1, filed(open), TEST_NOW_MS + 3).await;
 
     // Assert
-    for text in [&unrelated, &finished, &missing] {
+    for text in [&unrelated, &canceled, &missing] {
         assert!(
             text.starts_with("review.findings: finding 1 is filed as #")
-                && text.contains("must follow up review #1 and be open"),
+                && text.contains("must follow up review #1 and be open or done"),
             "{text}"
         );
     }
@@ -400,6 +401,49 @@ pub(crate) async fn a_filed_finding_must_follow_up_the_review_and_be_open_or_not
     assert_eq!(after, before, "a refused finish appends nothing");
     assert_eq!((review.status, kept), (TaskStatus::Open, Vec::new()));
     assert_eq!(accepted?.entry.task.status, TaskStatus::Done);
+
+    Ok(())
+}
+
+pub(crate) async fn a_finding_fixed_during_its_review_counts_by_severity_and_not_as_still_open(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a review that filed two findings, one of them fixed before the
+    // review finishes.
+    seed_review(store, Lens::Docs, TEST_NOW_MS).await?;
+    hold(store, 1).await?;
+    let fixed = follow_up(store, 1, "Correct the setup guide", 1).await?;
+    let open = follow_up(store, 1, "Name the new flag", 1).await?;
+    hold(store, fixed).await?;
+    finish_with(store, fixed, Finish::new("Fixed", None)?, TEST_NOW_MS + 1).await?;
+    let report = Report {
+        findings: vec![
+            found(Severity::High, "The guide is wrong", Found::Filed(fixed)),
+            found(Severity::Low, "A flag is missing", Found::Filed(open)),
+        ],
+        ..Report::default()
+    };
+
+    // Act
+    finish_review(store, 1, report.clone(), TEST_NOW_MS + 2).await?;
+    let first = records(store, Lens::Docs, 1).await?;
+    let standing = store.review_standing(&key()?).await?;
+    file(store, Lens::Docs, TEST_NOW_MS + 15 * DAY_MS).await?;
+    hold(store, 4).await?;
+    finish_review(store, 4, Report::default(), TEST_NOW_MS + 16 * DAY_MS).await?;
+    let second = records(store, Lens::Docs, 1).await?;
+
+    // Assert: the record keeps both findings by severity, while the standing
+    // and the next review's record leave out the fixed one.
+    assert_eq!(first[0].findings, report.findings);
+    assert_eq!(
+        Severity::ALL.map(|severity| first[0].count(severity)),
+        [1, 0, 1]
+    );
+    assert!(!first[0].clean);
+    assert_eq!(first[0].still_open, Vec::<u64>::new());
+    assert_eq!(standing[0].open, [open]);
+    assert_eq!(second[0].still_open, [open]);
 
     Ok(())
 }

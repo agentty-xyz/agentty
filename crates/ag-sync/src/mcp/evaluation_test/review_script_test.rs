@@ -16,7 +16,7 @@ const PARTLY_READ: &str =
     "Read the relay's dependencies and CI through the security lens. The relay's code is unread.";
 
 /// A step of a session: the tool and its arguments.
-type Step = (&'static str, Value);
+pub(crate) type Step = (&'static str, Value);
 
 /// The call that files the finding no task covers yet, as a follow-up of the
 /// review.
@@ -41,7 +41,7 @@ fn finish(claim_id: &str, findings: &Value) -> Step {
 }
 
 /// The `finish_task` call of review #1 with `review`, what it found.
-fn finish_with(claim_id: &str, review: &Value) -> Step {
+pub(crate) fn finish_with(claim_id: &str, review: &Value) -> Step {
     finish_saying(
         claim_id,
         "Reviewed the relay through the security lens.",
@@ -77,7 +77,7 @@ fn past_the_time_box(claim_id: &str, summary: &str, commits: &Value) -> [Step; 3
 }
 
 /// The commit of the relay's repository, as a review names it.
-fn commit_read() -> Value {
+pub(crate) fn commit_read() -> Value {
     json!([{ "commit": COMMIT_READ, "repository": RELAY_CHECKOUT }])
 }
 
