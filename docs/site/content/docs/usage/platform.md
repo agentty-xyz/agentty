@@ -291,6 +291,10 @@ you sign out can use the tools until it ends, as long as the platform accepts it
 platform; it defaults to `https://platform.agentty.xyz`. Plain `http://` is accepted
 only for this computer. A sign-in saved for another platform is ignored.
 
+A platform or Sync server at a plain `http://` address on this computer is reached
+directly when a proxy is configured, such as with `HTTP_PROXY`; every other request
+follows the proxy settings of the environment.
+
 ## Accounts Without Access
 
 <a id="usage-platform-waitlist"></a> A platform may admit only some accounts. While

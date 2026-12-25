@@ -14,6 +14,7 @@ workspace = true
 default = ["otlp"]
 # OTLP HTTP/protobuf trace, metric, and event-log exporter setup for host composition roots.
 otlp = [
+  "dep:ag-router",
   "dep:async-trait",
   "dep:opentelemetry-http",
   "dep:opentelemetry-otlp",
@@ -35,6 +36,7 @@ otlp = [
 ]
 
 [dependencies]
+ag-router = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 opentelemetry.workspace = true
 opentelemetry-http = { workspace = true, optional = true }

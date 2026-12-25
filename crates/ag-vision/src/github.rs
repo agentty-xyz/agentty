@@ -15,11 +15,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderValue, RETRY_AFTER, USER_AGENT};
+use reqwest::redirect::Policy;
 use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::BoxError;
+use crate::model::is_direct_url;
 use crate::render::{self, HeadSha};
 
 /// Reviews one page of a pull request's reviews holds.
@@ -257,12 +259,22 @@ pub struct GithubClient {
 
 impl GithubClient {
     /// Returns the client of the REST API at `api_url` that authenticates
-    /// with `token`.
+    /// with `token`. An API over plain `http` on this machine is reached
+    /// without a proxy.
     ///
     /// # Errors
     /// Returns [`ClientError`] when `api_url` is not an `http` or `https`
     /// URL, or the HTTP client cannot be built.
     pub fn new(api_url: &str, token: impl Into<String>) -> Result<Self, ClientError> {
+        Self::with_builder(api_url, token.into(), reqwest::Client::builder())
+    }
+
+    /// Returns the client of [`Self::new`], built from `builder`.
+    fn with_builder(
+        api_url: &str,
+        token: String,
+        builder: reqwest::ClientBuilder,
+    ) -> Result<Self, ClientError> {
         let api = Url::parse(api_url)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https") && !url.cannot_be_a_base())
@@ -274,17 +286,21 @@ impl GithubClient {
             HeaderValue::from_static(API_VERSION),
         );
         headers.insert(USER_AGENT, HeaderValue::from_static(CLIENT_NAME));
-        let client = reqwest::Client::builder()
-            .default_headers(headers)
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(ClientError::Build)?;
+        let mut builder = builder.default_headers(headers).timeout(REQUEST_TIMEOUT);
+        if is_direct_url(api.as_str()) {
+            // Such a client follows no redirect to a URL that a configured
+            // proxy would serve.
+            builder = builder.no_proxy().redirect(Policy::custom(|attempt| {
+                if is_direct_url(attempt.url().as_str()) {
+                    Policy::default().redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }));
+        }
+        let client = builder.build().map_err(ClientError::Build)?;
 
-        Ok(Self {
-            api,
-            client,
-            token: token.into(),
-        })
+        Ok(Self { api, client, token })
     }
 
     /// Returns the URL of `pull_request`'s resource, followed by `tail`.
@@ -584,6 +600,10 @@ async fn text(request: &'static str, response: Response) -> Result<String, Githu
             source: source.into(),
         })
 }
+
+#[cfg(test)]
+#[path = "github_proxy_test.rs"]
+mod proxy_tests;
 
 #[cfg(test)]
 #[path = "github_test.rs"]

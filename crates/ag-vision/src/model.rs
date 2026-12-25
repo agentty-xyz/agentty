@@ -12,6 +12,7 @@ use std::env::VarError;
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
 
+pub(crate) use ag_harness::provider::is_direct_url;
 pub use ag_harness::provider::{InvalidBaseUrl, InvalidModelChoice, checked_base_url};
 use ag_harness::provider::{ModelChoice as Choice, ModelConfiguration};
 

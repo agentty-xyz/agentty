@@ -1984,6 +1984,7 @@ pub use ag_harness::provider::LocalServerError
 pub use ag_harness::provider::LocalServerKind
 pub use ag_harness::provider::RunningModel
 pub use ag_harness::provider::checked_base_url
+pub use ag_harness::provider::is_direct_url
 pub use ag_harness::provider::is_loopback_host
 #[non_exhaustive] pub enum ag_harness::provider::Auth
 pub ag_harness::provider::Auth::Bearer(alloc::string::String)

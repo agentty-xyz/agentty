@@ -5,6 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use ag_router::is_direct_url;
 use async_trait::async_trait;
 use opentelemetry::logs::{AnyValue, LogRecord as _, Logger as _, LoggerProvider as _, Severity};
 use opentelemetry::{KeyValue, global};
@@ -28,6 +29,7 @@ use opentelemetry_sdk::trace::{
     SpanExporter as SdkSpanExporter,
 };
 use prost::Message as _;
+use reqwest::redirect::Policy;
 use thiserror::Error;
 use tokio::task::JoinError;
 use tracing::{Event, Level, Subscriber};
@@ -310,6 +312,33 @@ impl OtlpExport {
         Some(sibling)
     }
 
+    /// Builds the client of the collector at `endpoint` from `builder`. A
+    /// collector over plain `http` on this machine is reached without a
+    /// proxy.
+    fn client(
+        endpoint: &str,
+        builder: reqwest::blocking::ClientBuilder,
+    ) -> Result<reqwest::blocking::Client, OtlpError> {
+        let mut builder = builder.timeout(Self::EXPORT_TIMEOUT);
+        if is_direct_url(endpoint) {
+            builder = builder.no_proxy().redirect(Self::direct_redirects());
+        }
+
+        builder.build().map_err(|_| OtlpError::Configuration)
+    }
+
+    /// Returns the redirect policy of a client without a proxy: it stops at a
+    /// redirect to a URL that a configured proxy would serve.
+    fn direct_redirects() -> Policy {
+        Policy::custom(|attempt| {
+            if is_direct_url(attempt.url().as_str()) {
+                Policy::default().redirect(attempt)
+            } else {
+                attempt.stop()
+            }
+        })
+    }
+
     fn build(
         endpoint: &str,
         events_endpoint: Option<&str>,
@@ -319,13 +348,9 @@ impl OtlpExport {
     ) -> Result<Self, OtlpError> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let failures = ExportFailures::new();
-        // One client serves every signal; each signal observes its own
-        // responses through an `ObservedClient`.
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Self::EXPORT_TIMEOUT)
-            .build()
-            .ok()
-            .ok_or(OtlpError::Configuration)?;
+        // One client serves every signal, since their endpoints share a host;
+        // each signal observes its own responses through an `ObservedClient`.
+        let client = Self::client(endpoint, reqwest::blocking::Client::builder())?;
         let recorder = SignalRecorder::new(&failures, Signal::Traces);
         let exporter = SpanExporter::builder()
             .with_http()
@@ -699,6 +724,10 @@ impl<Exporter: PushMetricExporter> PushMetricExporter for CountedExporter<Export
         self.exporter.temporality()
     }
 }
+
+#[cfg(test)]
+#[path = "otlp_proxy_test.rs"]
+mod proxy_tests;
 
 #[cfg(test)]
 #[path = "otlp_test.rs"]

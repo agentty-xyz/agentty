@@ -14,7 +14,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::base_url::is_direct;
+use crate::base_url::is_direct_url;
 use crate::exchange::{Exchange, ExchangeRecorder};
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::{ProgressWatch, StreamClosed};
@@ -195,7 +195,7 @@ pub(crate) struct HttpTransport {
     /// configured proxy, if any.
     client: reqwest::Client,
     clock: RetryClock,
-    /// Client without a proxy, for the endpoints [`is_direct`] accepts.
+    /// Client without a proxy, for the endpoints [`is_direct_url`] accepts.
     direct_client: reqwest::Client,
     /// Recorder each exchange is written to, when recording is on.
     recorder: Option<Arc<ExchangeRecorder>>,
@@ -349,7 +349,7 @@ impl HttpTransport {
     /// Returns the client that sends to `endpoint`. The transport serves the
     /// endpoints of many providers, so each request picks its own.
     fn client_for(&self, endpoint: &str) -> &reqwest::Client {
-        if is_direct(endpoint) {
+        if is_direct_url(endpoint) {
             &self.direct_client
         } else {
             &self.client

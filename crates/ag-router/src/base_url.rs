@@ -95,17 +95,18 @@ pub(crate) fn parsed_base_url(text: &str, has_key: bool) -> Result<Url, InvalidB
 }
 
 /// Returns whether a request to `url` goes straight to its address when a
-/// proxy is configured: over plain `http` to a loopback host, which only this
-/// machine reaches.
-pub(crate) fn is_direct(url: &str) -> bool {
+/// proxy is configured: over plain `http` to a loopback host, as
+/// [`is_loopback_host`] decides, which only this machine reaches. A client
+/// that sends to such a URL is built without a proxy.
+pub fn is_direct_url(url: &str) -> bool {
     Url::parse(url)
         .is_ok_and(|url| url.scheme() == "http" && url.host_str().is_some_and(is_loopback_host))
 }
 
 /// Returns `builder` for a client that sends only to `base_url`: without a
-/// proxy when [`is_direct`] holds, otherwise unchanged.
+/// proxy when [`is_direct_url`] holds, otherwise unchanged.
 pub(crate) fn client_builder_for(base_url: &str, builder: ClientBuilder) -> ClientBuilder {
-    if is_direct(base_url) {
+    if is_direct_url(base_url) {
         builder.no_proxy()
     } else {
         builder

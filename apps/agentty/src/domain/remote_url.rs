@@ -61,6 +61,13 @@ pub fn parse_platform_url(value: &str) -> Result<String, String> {
     Ok(url)
 }
 
+/// Returns whether a request to `url` goes straight to its address when a
+/// proxy is configured: [`parse_platform_url`] accepts it over plain `http`,
+/// so only this machine reaches it.
+pub(crate) fn is_direct_url(url: &str) -> bool {
+    parse_platform_url(url).is_ok_and(|url| url.starts_with("http://"))
+}
+
 /// Returns `value` without surrounding whitespace and a trailing slash when
 /// it starts with one of `schemes` and names a host without credentials,
 /// whitespace, query, or fragment.
