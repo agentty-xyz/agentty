@@ -29,10 +29,9 @@ use crate::app::chatgpt_sign_in::ChatGptSignInUpdate;
 use crate::app::node_pull_request_sync::{NodePullRequestPoll, store_poll};
 use crate::app::platform::PlatformUpdate;
 use crate::app::platform_sync::PlatformTaskUpdate;
-use crate::app::project::ProjectContext;
 use crate::app::prompt_intent::PromptImagePasteUpdate;
 use crate::app::session::{
-    SessionPage, SessionTaskService, StatusTransition, SyncSessionStartError, TurnAppliedState,
+    SessionTaskService, StatusTransition, SyncSessionStartError, TurnAppliedState,
 };
 use crate::app::session_state::SessionGitStatus;
 use crate::app::sync::{
@@ -138,12 +137,10 @@ pub(crate) enum AppEvent {
         session_id: SessionId,
     },
     /// Indicates the latest project-branch and session-branch ahead/behind
-    /// information of one polled project from the git status worker.
+    /// information from the git status worker.
     GitStatusUpdated {
         /// Sync-context generation used to reject stale completions.
         generation: u64,
-        /// Project whose branch and loaded sessions the snapshot describes.
-        project_id: i64,
         session_statuses: HashMap<SessionId, SessionGitStatus>,
         status: Option<(u32, u32)>,
     },
@@ -443,12 +440,11 @@ pub(super) struct SessionReviewCommentSnapshotUpdate {
     pub(super) session_id: SessionId,
 }
 
-/// Git status payload of one project from the newest status event for that
-/// project in one reducer batch.
+/// Git status payload from the newest status event in one reducer batch.
 pub(super) struct GitStatusBatchUpdate {
     /// Sync-context generation that produced this status snapshot.
     pub(super) generation: u64,
-    /// Ahead/behind snapshots of the project's loaded sessions.
+    /// Ahead/behind snapshots of the loaded sessions.
     pub(super) session_statuses: HashMap<SessionId, SessionGitStatus>,
     /// Ahead/behind counts of the project branch against its upstream, when
     /// available.
@@ -511,8 +507,8 @@ pub(super) struct AppEventBatch {
         Vec<crate::app::session_diff::DeferredAutoReviewPersistenceRetry>,
     pub(super) diff_preview_updates: Vec<DiffPreviewUpdate>,
     pub(super) focused_review_persistence_retries: Vec<FocusedReviewPersistenceRetry>,
-    /// Newest git status of each polled project, keyed by project id.
-    pub(super) git_status_updates: HashMap<i64, GitStatusBatchUpdate>,
+    /// Newest git status of the active project.
+    pub(super) git_status_update: Option<GitStatusBatchUpdate>,
     /// Retains every Implementer success, including duplicates, so ownership
     /// matching decides which completion may start review.
     pub(super) implementer_attempt_successes: Vec<(SessionId, String)>,
@@ -640,7 +636,7 @@ impl AppEventBatch {
             || self.agent_cli_updates.is_some()
             || self.harness_model_updates.is_some()
             || !self.chatgpt_sign_in_updates.is_empty()
-            || !self.git_status_updates.is_empty()
+            || self.git_status_update.is_some()
             || self.latest_available_version_update.is_some()
             || self.platform_link_copy.is_some()
             || !self.platform_updates.is_empty()
@@ -748,10 +744,9 @@ impl AppEventBatch {
             }
             AppEvent::GitStatusUpdated {
                 generation,
-                project_id,
                 session_statuses,
                 status,
-            } => self.collect_git_status_updated(project_id, generation, session_statuses, status),
+            } => self.collect_git_status_updated(generation, session_statuses, status),
             AppEvent::VersionAvailabilityUpdated {
                 latest_available_version,
             } => self.collect_version_availability_updated(latest_available_version),
@@ -1169,29 +1164,23 @@ impl AppEventBatch {
             .push(notice);
     }
 
-    /// Stores the newest git status event of `project_id` for this reducer
-    /// batch, keeping the newest one of every other project too.
+    /// Stores the newest git status event for this reducer batch.
     fn collect_git_status_updated(
         &mut self,
-        project_id: i64,
         generation: u64,
         session_statuses: HashMap<SessionId, SessionGitStatus>,
         status: Option<(u32, u32)>,
     ) {
-        let update = GitStatusBatchUpdate {
-            generation,
-            session_statuses,
-            status,
-        };
-        match self.git_status_updates.entry(project_id) {
-            Entry::Occupied(mut batched_update) => {
-                if update.generation >= batched_update.get().generation {
-                    batched_update.insert(update);
-                }
-            }
-            Entry::Vacant(slot) => {
-                slot.insert(update);
-            }
+        if self
+            .git_status_update
+            .as_ref()
+            .is_none_or(|batched_update| generation >= batched_update.generation)
+        {
+            self.git_status_update = Some(GitStatusBatchUpdate {
+                generation,
+                session_statuses,
+                status,
+            });
         }
     }
 
@@ -1766,15 +1755,15 @@ impl App {
         }
     }
 
-    /// Applies one terminal sync result now while a page of its project is
-    /// loaded, or defers project-scoped reconciliation until one loads.
+    /// Applies one terminal sync result now while its project is active, or
+    /// defers project-scoped reconciliation until the project becomes active.
     async fn apply_sync_main_completion(&mut self, mut completion: SyncMainCompletion) {
         if !self.is_latest_project_sync_operation(&completion.operation) {
             return;
         }
 
         let project_id = completion.operation.project_id;
-        if self.sessions.state().page_for_project(project_id).is_some() {
+        if project_id == self.active_project_id() {
             self.reconcile_project_sync_completion(&mut completion)
                 .await;
             self.set_project_sync_terminal_status(&completion);
@@ -1787,9 +1776,9 @@ impl App {
         self.resume_base_checkout_work().await;
     }
 
-    /// Reconciles a completed sync of `project_id` that was deferred while no
-    /// page of the project was loaded, once the project becomes active or a
-    /// session-API caller loads its page, then reloads the pages it changed.
+    /// Reconciles a completed sync of `project_id` that was deferred while the
+    /// terminal showed another project, once the project becomes active, then
+    /// reloads its sessions.
     pub(in crate::app) async fn apply_pending_project_sync_completion(&mut self, project_id: i64) {
         let Some(mut completion) = self.pending_project_sync_completions.remove(&project_id) else {
             return;
@@ -1835,11 +1824,8 @@ impl App {
         }
 
         let default_branch = sync_main_outcome.default_branch.clone();
-        self.finalize_merged_sessions_after_main_sync(
-            completion.operation.project_id,
-            &default_branch,
-        )
-        .await;
+        self.finalize_merged_sessions_after_main_sync(&default_branch)
+            .await;
     }
 
     /// Replaces the matching running status with a compact terminal phase.
@@ -2036,8 +2022,8 @@ impl App {
             self.services.replace_harness_model_options(options);
         }
 
-        for (project_id, git_status_update) in std::mem::take(&mut event_batch.git_status_updates) {
-            self.apply_git_status_update(project_id, git_status_update);
+        if let Some(git_status_update) = event_batch.git_status_update.take() {
+            self.apply_git_status_update(git_status_update);
         }
 
         for diff_preview_update in std::mem::take(&mut event_batch.diff_preview_updates) {
@@ -2079,23 +2065,19 @@ impl App {
         }
     }
 
-    /// Applies one project's git status to that project's context and its
-    /// loaded page, and to nothing else, when the status comes from the
-    /// context the host currently polls the project with.
+    /// Applies a git status to the active project and its loaded sessions.
     ///
-    /// A status computed before the project's polling inputs changed, or
-    /// for its earlier role as the active or a viewed project, carries a
-    /// generation the project's current context does not have and is
-    /// dropped; a project without a loaded page has no context or page to
-    /// change.
-    fn apply_git_status_update(&mut self, project_id: i64, update: GitStatusBatchUpdate) {
-        if self.sync_handle.generation_for(project_id) != Some(update.generation) {
+    /// A status computed before the polling inputs changed, such as one of
+    /// the project the terminal showed before a switch, carries an older
+    /// generation and is dropped.
+    fn apply_git_status_update(&mut self, update: GitStatusBatchUpdate) {
+        if self.sync_handle.current_generation() != update.generation {
             return;
         }
 
-        self.projects.set_git_status(project_id, update.status);
+        self.projects.set_git_status(update.status);
         self.sessions
-            .replace_session_git_statuses(project_id, update.session_statuses);
+            .replace_session_git_statuses(update.session_statuses);
     }
 
     /// Applies a worktree read only to its still-loading diff selection.
@@ -2609,8 +2591,7 @@ impl App {
     /// Returns the lookup root for one session's at-mention entries.
     ///
     /// Materialized sessions use their own worktree; unmaterialized drafts use
-    /// the checkout of the project whose loaded page holds them, or the
-    /// active project's for a session no page holds.
+    /// the active project's checkout.
     pub(crate) fn at_mention_lookup_root(&self, session_id: &str) -> PathBuf {
         let session_folder = self
             .sessions
@@ -2619,15 +2600,12 @@ impl App {
         let has_session_folder = session_folder
             .as_ref()
             .is_some_and(|folder| self.services.fs_client().is_dir(folder.clone()));
-        let project_root = self
-            .sessions
-            .state()
-            .session_project_id(session_id)
-            .and_then(|project_id| self.projects.context(project_id))
-            .map_or(self.working_dir(), ProjectContext::working_dir)
-            .to_path_buf();
 
-        at_mention_lookup_root(project_root, session_folder, has_session_folder)
+        at_mention_lookup_root(
+            self.working_dir().to_path_buf(),
+            session_folder,
+            has_session_folder,
+        )
     }
 
     /// Applies loaded entries to an active prompt, question, or diff-comment
@@ -2860,7 +2838,7 @@ impl App {
             }
             let loaded_status = self
                 .sessions
-                .active_page_session(session_id)
+                .session_for_id(session_id)
                 .map(|session| session.status);
             if loaded_status == Some(Status::InProgress) {
                 self.defer_auto_review_session(session_id).await;
@@ -2894,7 +2872,7 @@ impl App {
             .extend(persisted_session_ids.into_iter().map(SessionId::from));
         let mut loaded_session_ids = HashSet::new();
         for session_id in &self.deferred_auto_review_session_ids {
-            if self.sessions.is_in_active_page(session_id)
+            if self.sessions.session_for_id(session_id).is_some()
                 && !self.services.graph_holds_automatic_review(session_id).await
             {
                 loaded_session_ids.insert(session_id.clone());
@@ -3125,19 +3103,13 @@ impl App {
         (!warnings.is_empty()).then(|| warnings.join("\n"))
     }
 
-    /// Finalizes the read-only merged sessions on `project_id`'s loaded page
-    /// that reached the branch updated by a successful user-triggered sync of
-    /// that project.
-    async fn finalize_merged_sessions_after_main_sync(
-        &mut self,
-        project_id: i64,
-        default_branch: &str,
-    ) {
+    /// Finalizes the active project's read-only merged sessions that reached
+    /// the branch updated by a successful user-triggered sync of that
+    /// project.
+    async fn finalize_merged_sessions_after_main_sync(&mut self, default_branch: &str) {
         let session_ids = self
             .sessions
-            .state()
-            .page_for_project(project_id)
-            .map_or_default(SessionPage::sessions)
+            .sessions()
             .iter()
             .filter(|session| {
                 self.sessions

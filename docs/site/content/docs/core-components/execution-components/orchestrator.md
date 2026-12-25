@@ -140,8 +140,8 @@ The app starts an automatic orchestrator turn in a session that has an unclaimed
 younger than an hour once the whole session is quiescent; older events wait for the
 user's next brief. It looks at a session:
 
-- once for every session of every loaded page when the app starts, so events no turn
-  claimed before a quit start a turn if they are that young;
+- once for every loaded session when the app starts, so events no turn claimed before a
+  quit start a turn if they are that young;
 - whenever the app reports the session updated, which includes when a turn of the
   session ends, when the user cancels a proposal or a graph or withdraws a node, and
   when the session's last settlement reconcile in flight ends having recorded events or

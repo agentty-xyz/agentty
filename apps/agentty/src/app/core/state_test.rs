@@ -12,6 +12,9 @@ mod persistence;
 #[path = "state_test/project_test.rs"]
 mod project;
 
+#[path = "state_test/project_switch_test.rs"]
+mod project_switch;
+
 #[path = "state_test/prompt_test.rs"]
 mod prompt;
 

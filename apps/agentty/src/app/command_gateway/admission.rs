@@ -38,8 +38,6 @@ impl App {
     ///
     /// The session's orchestrator is refused anything but the mutations its
     /// directives apply; see [`SessionMutation::is_orchestrator_mutation`].
-    /// A session-API caller renews the lease of the page holding the session
-    /// it names.
     pub(crate) async fn admit_session_command(
         &mut self,
         command: SessionCommand,
@@ -69,9 +67,6 @@ impl App {
             return delivery.refuse(SessionError::Operation(
                 ORCHESTRATOR_NOT_ALLOWED.to_string(),
             ));
-        }
-        if let Some(session_id) = session_id.cloned() {
-            self.renew_session_page_lease(initiator, &session_id);
         }
         match delivery {
             CommandDelivery::Create {

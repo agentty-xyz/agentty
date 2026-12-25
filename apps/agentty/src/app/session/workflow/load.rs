@@ -69,17 +69,6 @@ pub(crate) type LoadedSessionPage = (
     ArchivePageInfo,
 );
 
-/// One project's loaded snapshots, worktree availability, and archive
-/// pagination, without the global activity history.
-pub(super) struct LoadedProjectSessions {
-    /// Archive pagination of the loaded window.
-    pub(super) archive_page: ArchivePageInfo,
-    /// Worktree availability keyed by session id.
-    pub(super) session_worktree_availability: HashMap<SessionId, bool>,
-    /// Loaded snapshots in list order.
-    pub(super) sessions: Vec<Session>,
-}
-
 /// Mutable context threaded through the per-row session-load helper.
 ///
 /// Keeps the per-row helper signature short while still letting it append
@@ -173,10 +162,9 @@ pub(crate) async fn migrate_session_off_retired_model(
 }
 
 impl SessionManager {
-    /// Registers only the newly persisted row, on the loaded page of its
-    /// project, which `projects` describes; creation never reloads every
-    /// session. A session of a project whose page is not loaded is left for
-    /// that page to load.
+    /// Registers only the newly persisted row; creation never reloads every
+    /// session. A session of another project than the active one `projects`
+    /// describes loads when the user opens its project.
     pub(crate) async fn register_created_session(
         &mut self,
         services: &AppServices,
@@ -192,13 +180,9 @@ impl SessionManager {
             .load_session(session_id)
             .await?
             .ok_or(SessionError::NotFound)?;
-        let Some(project) = row
-            .project_id
-            .filter(|project_id| self.state.page_for_project(*project_id).is_some())
-            .and_then(|project_id| projects.context(project_id))
-        else {
+        if row.project_id != Some(projects.active_project_id()) {
             return Ok(());
-        };
+        }
         let preparation = services
             .db()
             .sessions()
@@ -220,7 +204,7 @@ impl SessionManager {
                 handles: self.state.handles_mut(),
                 preparations: &preparations,
                 previous_transcripts: &mut HashMap::new(),
-                project_name: project
+                project_name: projects
                     .working_dir()
                     .file_name()
                     .and_then(std::ffi::OsStr::to_str)
@@ -232,7 +216,7 @@ impl SessionManager {
         )
         .await;
         for session in sessions {
-            self.state.push_project_session(project.id(), session);
+            self.state.push_session(session);
         }
         for (id, available) in availability {
             self.set_session_worktree_available(&id, available);
@@ -344,45 +328,12 @@ impl SessionManager {
         handles: &mut HashMap<SessionId, SessionHandles>,
         previous_transcripts: &mut HashMap<SessionId, SessionTranscript>,
     ) -> Result<LoadedSessionPage, DbError> {
-        let clock = input.clock;
-        let db = input.db;
-        let LoadedProjectSessions {
-            archive_page,
-            session_worktree_availability,
-            sessions,
-        } = Self::try_load_project_sessions(input, handles, previous_transcripts).await?;
-        let activity_timestamps = db
-            .activity()
-            .load_session_activity_timestamps()
-            .await
-            .unwrap_or_default();
-        let stats_activity = Self::daily_activity_from_timestamps(activity_timestamps, clock);
-
-        Ok((
-            sessions,
-            stats_activity,
-            session_worktree_availability,
-            archive_page,
-        ))
-    }
-
-    /// Loads one project's session snapshots, worktree availability, and
-    /// archive pagination without the global activity history, as
-    /// [`Self::try_load_sessions_with_fs_client`] loads them.
-    ///
-    /// # Errors
-    /// Returns an error when the project's session rows cannot be loaded.
-    pub(super) async fn try_load_project_sessions(
-        input: SessionLoadInput<'_>,
-        handles: &mut HashMap<SessionId, SessionHandles>,
-        previous_transcripts: &mut HashMap<SessionId, SessionTranscript>,
-    ) -> Result<LoadedProjectSessions, DbError> {
         let SessionLoadInput {
             active_project_id,
             active_session_id,
             archive_limit,
             base,
-            clock: _,
+            clock,
             db,
             fs_client,
             working_dir,
@@ -430,16 +381,23 @@ impl SessionManager {
         for row in db_rows {
             Self::push_loaded_session_row(&mut load_context, row).await;
         }
+        let activity_timestamps = db
+            .activity()
+            .load_session_activity_timestamps()
+            .await
+            .unwrap_or_default();
+        let stats_activity = Self::daily_activity_from_timestamps(activity_timestamps, clock);
 
-        Ok(LoadedProjectSessions {
-            archive_page: ArchivePageInfo {
+        Ok((
+            sessions,
+            stats_activity,
+            session_worktree_availability,
+            ArchivePageInfo {
                 archived_session_count: usize::try_from(archived_session_count)
                     .unwrap_or(usize::MAX),
                 has_more_archived_sessions,
             },
-            session_worktree_availability,
-            sessions,
-        })
+        ))
     }
 
     /// Aggregates persisted activity timestamps using the clock-provided

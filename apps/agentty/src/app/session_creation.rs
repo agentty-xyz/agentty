@@ -371,13 +371,13 @@ impl App {
         Ok(())
     }
 
-    /// Resumes the ready prompts of `project_id`'s sessions on its loaded
-    /// page: the active page when its sessions reload, or a viewed page when
-    /// it loads, so a prompt saved while no page held its session, such as
-    /// one whose viewed page was dropped during setup, still starts. It also
-    /// shows the platform Sync tasks that hold the page's sessions back and
-    /// settles the tasks of sessions that ended.
-    pub(crate) async fn resume_ready_workspace_prompts(&mut self, project_id: i64) {
+    /// Resumes the ready prompts of the active project's sessions when they
+    /// reload, so a prompt whose workspace became ready while the terminal
+    /// showed another project starts once the user opens this one. It also
+    /// shows the platform Sync tasks that hold the sessions back and settles
+    /// the tasks of sessions that ended.
+    pub(crate) async fn resume_ready_workspace_prompts(&mut self) {
+        let project_id = self.active_project_id();
         self.show_waiting_platform_tasks(project_id).await;
         self.settle_platform_tasks().await;
         let Ok(preparations) = self
@@ -394,9 +394,8 @@ impl App {
                 && preparation.prompt.is_some()
                 && self
                     .sessions
-                    .state()
-                    .session_project_id(&preparation.session_id)
-                    == Some(project_id)
+                    .session_for_id(&preparation.session_id)
+                    .is_some()
             {
                 self.dispatch_prepared_prompt(&preparation.session_id).await;
             }

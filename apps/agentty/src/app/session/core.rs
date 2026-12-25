@@ -354,31 +354,9 @@ impl SessionManager {
         self.state.table_state.select(session_index);
     }
 
-    /// Returns one immutable session snapshot by stable identifier from any
-    /// loaded page.
+    /// Returns one immutable session snapshot by stable identifier.
     pub(crate) fn session_for_id(&self, session_id: &str) -> Option<&Session> {
         self.state.session_for_id(session_id)
-    }
-
-    /// Returns whether `session_id` is on the active page, the one the
-    /// terminal shows.
-    ///
-    /// See [`SessionState::is_in_active_page`].
-    pub(crate) fn is_in_active_page(&self, session_id: &str) -> bool {
-        self.state.is_in_active_page(session_id)
-    }
-
-    /// Returns whether `project_id` is the project the active page holds,
-    /// the one the terminal shows.
-    pub(super) fn is_active_project(&self, project_id: i64) -> bool {
-        self.state.active_page().project_id() == project_id
-    }
-
-    /// Returns one session snapshot only when it is on the active page.
-    ///
-    /// See [`SessionState::active_page_session`].
-    pub(crate) fn active_page_session(&self, session_id: &str) -> Option<&Session> {
-        self.state.active_page_session(session_id)
     }
 
     /// Synchronizes one loaded session snapshot from its live runtime handle.
@@ -1046,8 +1024,8 @@ impl SessionManager {
     }
 
     /// Drops cached prompt transcript blocks for sessions that are no longer
-    /// loaded on any page or no longer running a turn, and prunes expired
-    /// `@`-mention indexes.
+    /// loaded or no longer running a turn, and prunes expired `@`-mention
+    /// indexes.
     pub(crate) fn retain_active_prompt_outputs(&mut self) {
         self.active_prompt_outputs.retain(|session_id, _| {
             self.state
@@ -1065,15 +1043,14 @@ impl SessionManager {
         self.prune_expired_at_mention_indexes();
     }
 
-    /// Replaces the cached session git-status snapshots of `project_id`'s
-    /// loaded page from the latest background poll of that project.
+    /// Replaces the cached session git-status snapshots from the latest
+    /// background poll.
     pub(crate) fn replace_session_git_statuses(
         &mut self,
-        project_id: i64,
         session_git_statuses: HashMap<SessionId, SessionGitStatus>,
     ) {
         self.state
-            .replace_session_git_statuses(project_id, session_git_statuses);
+            .replace_session_git_statuses(session_git_statuses);
     }
 
     /// Removes expired `@`-mention indexes so unused lookup roots do not
@@ -1096,8 +1073,7 @@ impl SessionManager {
             .replace_session_worktree_availability(session_worktree_availability);
     }
 
-    /// Returns whether one loaded session's worktree is available, as its
-    /// page caches it.
+    /// Returns whether one session's worktree is available, when cached.
     pub(crate) fn session_worktree_available(&self, session_id: &str) -> Option<bool> {
         self.state.session_worktree_available(session_id)
     }
@@ -1111,8 +1087,7 @@ impl SessionManager {
             .replace_session_branch_names(session_branch_names);
     }
 
-    /// Returns the cached or derived branch name for one loaded session,
-    /// from the page that holds it.
+    /// Returns the cached or derived branch name for one loaded session.
     pub(crate) fn session_branch_name(&self, session_id: &str) -> Option<&str> {
         self.state.session_branch_name(session_id)
     }
@@ -1162,7 +1137,7 @@ impl SessionManager {
 
     /// Detects the branch of each of `sessions` concurrently, falling back to
     /// its derived default session branch when detection is unavailable.
-    pub(super) async fn detect_session_branch_names(
+    async fn detect_session_branch_names(
         &self,
         sessions: &[Session],
     ) -> HashMap<SessionId, String> {

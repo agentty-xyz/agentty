@@ -537,13 +537,13 @@ impl App {
         .await;
     }
 
-    /// Has the reducer look at every session of every loaded page once the
-    /// app runs, so events no turn claimed before a quit start a turn in a
+    /// Has the reducer look at every loaded session once the app runs, so
+    /// events no turn claimed before a quit start a turn in a
     /// quiescent session; events older than
     /// [`SessionOrchestration::AUTOMATIC_TURN_EVENT_MAX_AGE_SECONDS`] wait
     /// for the user's next brief.
     pub(crate) fn look_at_every_session(&self) {
-        for session in self.sessions.state().all_sessions() {
+        for session in self.sessions.sessions() {
             SessionTaskService::emit_session_updated(
                 &self.services.event_sender(),
                 &self.services.session_update_versions(),

@@ -284,11 +284,11 @@ fn context(
         generation: 7,
         fs_client: Arc::new(MockFsClient::new()),
         git_client: Arc::new(git_client),
-        node_pull_requests: Some(NodePullRequestSources {
+        node_pull_requests: NodePullRequestSources {
             clock: Arc::new(TestClock),
             db: db.clone(),
             session_ids: vec![SESSION.into()],
-        }),
+        },
         project_branch_name: Some("main".to_string()),
         project_id: 1,
         project_name: "agentty".to_string(),
@@ -461,24 +461,6 @@ async fn a_pass_reads_the_open_records_of_its_sessions_only() {
             }
         )]
     );
-}
-
-#[tokio::test]
-async fn a_context_without_sources_polls_nothing() {
-    // Arrange
-    let db = store().await;
-    let context = SyncContext {
-        node_pull_requests: None,
-        ..context(&db, MockReviewRequestClient::new(), MockGitClient::new())
-    };
-    let mut poller = NodePullRequestPoller::default();
-
-    // Act
-    let (outcome, sent) = pass(&mut poller, &context).await;
-
-    // Assert
-    assert_eq!(name(outcome), "completed");
-    assert_eq!(sent.polls, []);
 }
 
 #[tokio::test]

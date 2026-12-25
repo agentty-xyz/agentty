@@ -92,28 +92,19 @@ sign-in either one saved is the other's.
 Workers and handles survive project switches; project reloads replace display snapshots,
 not execution ownership.
 
-<a id="architecture-runtime-flow-project-pages"></a> The host holds the session page of
-the terminal's project and, beside it, a leased viewed page for each other listed
-project (one the project switcher offers) that a session-API caller creates a session
-in. Creation loads the page in the turn that serves it, and each request for a session
-on the page renews its lease. A viewed page is dropped once its lease is idle, when more
-than a fixed number are held, or when its project leaves the list; a terminal switch
-promotes the target's viewed page and keeps the previous page loaded while its lease is
-live. Lookups by session id reach every loaded page, while the terminal's list,
-selection, and automation that applies the active project's settings stay on the active
-page. Sessions that a viewed project's callers create start from that project's own
-checkout and stored defaults and join its page rather than the terminal's list.
+<a id="architecture-runtime-flow-active-project"></a> The host holds the session page of
+one project, the active one, which the terminal shows. New sessions start in that
+project; the session API answers a creation that names another as not found. A switch
+replaces the page. Turns and graphs of the project left behind run on through their
+workers, handles, and the store. What needs the page waits there until the user opens
+the project: a deferred focused review and the first prompt of a prepared session start
+then, and a project sync that finished meanwhile is reported then.
 
-<a id="architecture-runtime-flow-git-status"></a> The sync orchestrator polls git status
-for exactly the loaded pages. It reads the active project in its own loop and starts a
-pass for each viewed project in a task of its own, at most one per project at a time, so
-a slow or failing project never delays the active one. Every project keeps its own fetch
-backoff, and two fetches or a fetch and a sync of one project never overlap. Each polled
-project has its own versioned context, and a result applies only to the project and page
-that its context still describes, so a result from before a reload, after a drop, or
-from the project's role before a terminal switch is discarded. The review-request
-refresh still covers the active project only: a viewed page's linked review requests
-wait for their project to become active, or for its sync. Beside each scheduled
+<a id="architecture-runtime-flow-git-status"></a> The sync orchestrator polls the git
+status and the linked review requests of the active project only. Every project keeps
+its own fetch backoff, and a fetch and a sync of one project never overlap. The polled
+context is versioned, and a result applies only while its context is current, so one
+from before a reload or a project switch is discarded. Beside each scheduled
 review-request pass, the orchestrator also polls the open node pull requests of the
 active page's sessions in a capped number of forge reads per pass and sends each reading
 as `AppEvent::NodePullRequestPolled`; the reducer stores the readings of the current
@@ -617,8 +608,7 @@ standard error instead. See [Session Traces](@/docs/usage/telemetry.md#session-t
 and [Local Usage Events](@/docs/usage/telemetry.md#local-usage-events).
 
 Host work outside turns has its own independent roots: startup, each sync orchestrator
-pass and each viewed project's pass, manual project sync, and foreground cycles slow
-enough to matter. A failed phase fails its pass while the best-effort snapshot is still
-emitted, and a superseded pass ends canceled. Their phases and attributes are documented
-where they are recorded, in `main.rs`, `app/sync.rs`, `app/node_pull_request_sync.rs`,
-and `runtime/latency.rs`.
+pass, manual project sync, and foreground cycles slow enough to matter. A failed phase
+fails its pass while the best-effort snapshot is still emitted, and a superseded pass
+ends canceled. Their phases and attributes are documented where they are recorded, in
+`main.rs`, `app/sync.rs`, `app/node_pull_request_sync.rs`, and `runtime/latency.rs`.

@@ -1,8 +1,7 @@
 //! Shared session lookup helpers using typed [`SessionError`] results.
 //!
-//! Every helper resolves a session by its stable identifier on any loaded
-//! page, never by a list position, so a position on one page is never used on
-//! another.
+//! Every helper resolves a session by its stable identifier, never by a list
+//! position, which a reload or a project switch changes.
 
 use crate::app::SessionManager;
 use crate::app::session::SessionError;

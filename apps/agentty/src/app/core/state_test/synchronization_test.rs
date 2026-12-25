@@ -2104,7 +2104,6 @@ async fn node_pull_requests_are_polled_for_the_page_sessions_in_sorted_order() {
     // Assert
     let session_ids = context
         .node_pull_requests
-        .expect("node pull request sources")
         .session_ids
         .iter()
         .map(ToString::to_string)

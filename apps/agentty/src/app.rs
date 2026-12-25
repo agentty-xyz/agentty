@@ -52,7 +52,6 @@ pub(crate) mod platform_sync;
 mod poll_schedule;
 mod project;
 mod project_catalog;
-mod project_page;
 mod project_remote;
 pub(crate) mod prompt_intent;
 mod reducer;

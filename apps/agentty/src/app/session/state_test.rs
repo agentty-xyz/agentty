@@ -1,13 +1,12 @@
 //! `SessionState` and `SessionPage` unit tests covering handle
-//! synchronization, session indexing, lookups by id versus the active page,
-//! viewed pages with their leases, eviction, and promotion, archive
-//! selection and accounting, git statuses, and follow-up tasks.
+//! synchronization, session indexing, lookups by id, project switches,
+//! archive selection and accounting, git statuses, and follow-up tasks.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use super::{MAX_VIEWED_PAGES, SessionGitStatus, SessionPage, SessionState, VIEWED_PAGE_IDLE};
+use super::{SessionGitStatus, SessionState};
 use crate::app::session::Clock;
 use crate::domain::agent::{AgentKind, AgentSelection};
 use crate::domain::selection::SelectionState;
@@ -499,27 +498,24 @@ fn retain_session_git_statuses_drops_removed_sessions() {
         0,
         0,
     );
-    state.replace_session_git_statuses(
-        1,
-        HashMap::from([
-            (
-                "session-1".into(),
-                SessionGitStatus {
-                    base_status: Some((1, 0)),
-                    has_merge_conflict: Some(false),
-                    remote_status: Some((0, 1)),
-                },
-            ),
-            (
-                "session-2".into(),
-                SessionGitStatus {
-                    base_status: Some((0, 2)),
-                    has_merge_conflict: Some(false),
-                    remote_status: None,
-                },
-            ),
-        ]),
-    );
+    state.replace_session_git_statuses(HashMap::from([
+        (
+            "session-1".into(),
+            SessionGitStatus {
+                base_status: Some((1, 0)),
+                has_merge_conflict: Some(false),
+                remote_status: Some((0, 1)),
+            },
+        ),
+        (
+            "session-2".into(),
+            SessionGitStatus {
+                base_status: Some((0, 2)),
+                has_merge_conflict: Some(false),
+                remote_status: None,
+            },
+        ),
+    ]));
     let active_session_ids = HashSet::from(["session-2".into()]);
 
     // Act
@@ -862,385 +858,29 @@ fn id_lookups_agree_with_active_page_indexes() {
 }
 
 #[test]
-/// Verifies only sessions on the active page count as on it.
-fn is_in_active_page_matches_the_active_pages_sessions() {
+/// Verifies a switch to another project starts its page empty, without the
+/// caches of the previous one, and a switch to the active project changes
+/// nothing.
+fn switch_active_page_starts_another_project_empty_and_keeps_the_active_one() {
     // Arrange
     let mut state = three_session_state();
-
-    // Act
-    state.replace_sessions(vec![
-        state_session_fixture("second", Status::Draft),
-        state_session_fixture("fourth", Status::Review),
-    ]);
-
-    // Assert
-    for session in state.sessions() {
-        assert!(state.is_in_active_page(&session.id));
-        assert_eq!(
-            state
-                .active_page_session(&session.id)
-                .map(|active_session| active_session.id.as_str()),
-            Some(session.id.as_str())
-        );
-    }
-    for session_id in ["first", "third", "missing"] {
-        assert!(!state.is_in_active_page(session_id));
-        assert!(state.active_page_session(session_id).is_none());
-    }
-}
-
-#[test]
-/// Verifies the sweep over every loaded page visits exactly the active
-/// page's sessions, in list order, while only one page is loaded.
-fn all_sessions_visits_the_active_pages_sessions() {
-    // Arrange
-    let mut state = three_session_state();
-
-    // Act
-    for session in state.all_sessions_mut() {
-        session.title = Some(format!("swept {}", session.id));
-    }
-
-    // Assert
-    let all_session_ids = state
-        .all_sessions()
-        .map(|session| session.id.as_str())
-        .collect::<Vec<_>>();
-    let active_session_ids = state
-        .sessions()
-        .iter()
-        .map(|session| session.id.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(all_session_ids, active_session_ids);
-    assert_eq!(all_session_ids, vec!["first", "second", "third"]);
-    for session in state.sessions() {
-        assert_eq!(
-            session.title.as_deref(),
-            Some(format!("swept {}", session.id).as_str())
-        );
-    }
-}
-
-/// Builds the three-session active page of project 1 beside viewed pages of
-/// projects 9 and 4, holding `ninth` and `fourth` with live handles.
-fn viewed_page_state() -> SessionState {
-    let mut state = three_session_state();
-    for (project_id, session_id) in [(9, "ninth"), (4, "fourth")] {
-        state.handles_mut().insert(
-            SessionId::from(session_id),
-            SessionHandles::new(Status::InProgress),
-        );
-        state
-            .viewed_page_mut_or_insert(project_id)
-            .replace_sessions(vec![state_session_fixture(session_id, Status::Review)]);
-    }
-
-    state
-}
-
-#[test]
-/// Verifies lookups by id and sweeps reach sessions on viewed pages, while
-/// the active page's list, positions, and active-page checks hold only the
-/// terminal's project.
-fn viewed_pages_are_reached_by_id_but_stay_off_the_active_page() {
-    // Arrange
-    let mut state = viewed_page_state();
-
-    // Act
-    state.sync_session_from_handle("ninth");
-    state
-        .session_mut_for_id("fourth")
-        .expect("viewed session should be found by id")
-        .title = Some("changed by id".to_string());
-
-    // Assert
-    assert_eq!(state.viewed_project_ids(), vec![4, 9]);
-    assert_eq!(
-        state
-            .all_sessions()
-            .map(|session| session.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["first", "second", "third", "fourth", "ninth"]
-    );
-    assert_eq!(
-        state.session_for_id("ninth").map(|session| session.status),
-        Some(Status::InProgress)
-    );
-    assert_eq!(
-        state
-            .viewed_page(4)
-            .map(|page| page.sessions()[0].title.clone()),
-        Some(Some("changed by id".to_string()))
-    );
-    assert_eq!(state.session_project_id("ninth"), Some(9));
-    assert_eq!(state.session_project_id("first"), Some(1));
-    assert_eq!(state.session_project_id("missing"), None);
-    assert_eq!(
-        state.page_for_project(1).map(SessionPage::project_id),
-        Some(1)
-    );
-    assert_eq!(
-        state.page_for_project(9).map(SessionPage::project_id),
-        Some(9)
-    );
-    assert!(state.page_for_project(5).is_none());
-    assert!(state.viewed_page(1).is_none());
-    assert!(!state.is_in_active_page("ninth"));
-    assert_eq!(state.session_index_for_id("ninth"), None);
-    assert_eq!(state.sessions().len(), 3);
-}
-
-#[test]
-/// Verifies a new session joins its own project's loaded page, so one of a
-/// viewed project leaves the terminal's list and selection alone, and one
-/// of a project with no loaded page joins none.
-fn push_project_session_appends_to_the_projects_own_page() {
-    // Arrange
-    let mut state = viewed_page_state();
-    state.table_state.select(Some(1));
-
-    // Act
-    state.push_project_session(1, state_session_fixture("active-new", Status::Draft));
-    state.push_project_session(9, state_session_fixture("viewed-new", Status::Draft));
-    state.push_project_session(5, state_session_fixture("unloaded-new", Status::Draft));
-
-    // Assert
-    assert_eq!(state.session_index_for_id("active-new"), Some(3));
-    assert_eq!(state.session_project_id("viewed-new"), Some(9));
-    assert!(!state.is_in_active_page("viewed-new"));
-    assert!(state.session_for_id("unloaded-new").is_none());
-    assert_eq!(state.sessions().len(), 4);
-    assert_eq!(state.table_state.selected(), Some(1));
-}
-
-#[test]
-/// Verifies each page keeps its own branch and worktree caches, which by-id
-/// accessors read and write on the page that holds the session.
-fn per_page_caches_are_read_and_written_on_the_sessions_page() {
-    // Arrange
-    let mut state = viewed_page_state();
-    state
-        .viewed_page_mut_or_insert(9)
-        .set_session_branch_names(HashMap::from([(
-            SessionId::from("ninth"),
-            "wt/ninth".to_string(),
-        )]));
-    state.replace_session_branch_names(HashMap::from([(
+    state.replace_session_git_statuses(HashMap::from([(
         SessionId::from("first"),
-        "wt/first".to_string(),
+        SessionGitStatus::default(),
     )]));
+    state.set_session_worktree_available("first", true);
 
     // Act
-    state.set_session_worktree_available("ninth", true);
-    state.set_session_worktree_available("first", false);
-    state.set_session_worktree_available("unloaded", true);
-    state.remove_session_worktree_availability("first");
+    state.switch_active_page(1);
+    let kept_session_count = state.sessions().len();
+    let kept_status_count = state.active_page().session_git_statuses().len();
+    state.switch_active_page(7);
 
     // Assert
-    assert_eq!(state.session_branch_name("ninth"), Some("wt/ninth"));
-    assert_eq!(state.session_branch_name("first"), Some("wt/first"));
-    assert_eq!(state.session_branch_name("fourth"), None);
-    assert_eq!(state.session_branch_name("missing"), None);
-    assert_eq!(state.session_worktree_available("ninth"), Some(true));
-    assert_eq!(state.session_worktree_available("first"), None);
-    assert_eq!(state.session_worktree_available("unloaded"), None);
-    assert_eq!(
-        state
-            .viewed_page(9)
-            .map(|page| page.session_worktree_availability.len()),
-        Some(1)
-    );
-    // A session no page holds yet is cached on the active page.
-    assert_eq!(
-        state
-            .active_page()
-            .session_worktree_availability
-            .get("unloaded"),
-        Some(&true)
-    );
-}
-
-#[test]
-/// Verifies leases renew for the page a project or session names, and that
-/// idle and excess viewed pages are dropped, the least recently requested
-/// first.
-fn viewed_pages_are_evicted_when_idle_or_past_the_bound() {
-    // Arrange
-    let start = Instant::now();
-    let mut state = three_session_state();
-    for project_id in 10..=10 + i64::try_from(MAX_VIEWED_PAGES).expect("bound fits") {
-        state.viewed_page_mut_or_insert(project_id);
-        let offset = u64::try_from(project_id - 10).expect("offset fits");
-        state.renew_project_page(project_id, start + Duration::from_secs(offset));
-    }
-    state.viewed_page_mut_or_insert(30);
-    state
-        .viewed_page_mut_or_insert(31)
-        .replace_sessions(vec![state_session_fixture("leased", Status::Review)]);
-
-    // Act
-    state.renew_session_page("leased", start + Duration::from_secs(60));
-    state.renew_session_page("missing", start);
-    state.renew_project_page(1, start);
-    state.renew_project_page(99, start);
-    state.evict_excess_viewed_pages();
-    let after_bound = state.viewed_project_ids();
-    state.evict_idle_viewed_pages(start + VIEWED_PAGE_IDLE + Duration::from_secs(2));
-    let after_idle = state.viewed_project_ids();
-
-    // Assert
-    // The page never requested goes first, then the oldest leases.
-    assert_eq!(after_bound, vec![12, 13, 14, 31]);
-    assert_eq!(after_idle, vec![13, 14, 31]);
-    assert_eq!(state.active_page().last_requested_at, Some(start));
-}
-
-#[test]
-/// Verifies a terminal switch promotes the target's viewed page and keeps
-/// the previous active page for its callers only while its lease is live
-/// and its archive window is on the first page.
-fn switch_active_page_promotes_the_target_and_demotes_a_leased_page() {
-    // Arrange
-    let start = Instant::now();
-    let live = start
-        + VIEWED_PAGE_IDLE
-            .checked_sub(Duration::from_secs(1))
-            .expect("the idle limit exceeds a second");
-    let idle = start + VIEWED_PAGE_IDLE;
-    let cases = [
-        ("leased", Some(start), false, live, true),
-        ("idle lease", Some(start), false, idle, false),
-        ("never requested", None, false, start, false),
-        ("expanded archive", Some(start), true, live, false),
-    ];
-
-    for (name, active_lease, is_expanded, now, expected_demotion) in cases {
-        let mut state = viewed_page_state();
-        for (project_id, session_id) in [(1, "first"), (9, "ninth")] {
-            state.replace_session_git_statuses(
-                project_id,
-                HashMap::from([(SessionId::from(session_id), SessionGitStatus::default())]),
-            );
-        }
-        if let Some(active_lease) = active_lease {
-            state.renew_project_page(1, active_lease);
-        }
-        if is_expanded {
-            state.active_page_mut().archive_limit = session_order::ARCHIVE_PAGE_SIZE * 2;
-        }
-        state.renew_project_page(9, start);
-
-        // Act
-        let is_demoted = state.switch_active_page(9, now);
-
-        // Assert
-        assert_eq!(is_demoted, expected_demotion, "{name}");
-        assert_eq!(state.active_page().project_id(), 9, "{name}");
-        assert_eq!(state.active_page().last_requested_at, Some(start), "{name}");
-        assert!(state.is_in_active_page("ninth"), "{name}");
-        // Neither page keeps statuses its earlier role's poll reported.
-        assert!(
-            state.active_page().session_git_statuses().is_empty(),
-            "{name}"
-        );
-        let demoted = state.viewed_page(1);
-        assert_eq!(demoted.is_some(), expected_demotion, "{name}");
-        assert!(
-            demoted.is_none_or(|page| page.session_git_statuses().is_empty()
-                && page.session_index_by_id().contains_key("first")),
-            "{name}"
-        );
-        assert_eq!(state.viewed_page(9).map(SessionPage::project_id), None);
-    }
-}
-
-#[test]
-/// Verifies a switch to a project without a viewed page starts an empty
-/// active page, and a switch to the active project changes nothing.
-fn switch_active_page_starts_unviewed_projects_empty_and_ignores_the_active_one() {
-    // Arrange
-    let now = Instant::now();
-    let mut state = viewed_page_state();
-
-    // Act
-    let to_active = state.switch_active_page(1, now);
-    let active_sessions = state.sessions().len();
-    let to_unviewed = state.switch_active_page(7, now);
-
-    // Assert
-    assert!(!to_active);
-    assert_eq!(active_sessions, 3);
-    assert!(!to_unviewed);
+    assert_eq!(kept_session_count, 3);
+    assert_eq!(kept_status_count, 1);
     assert_eq!(state.active_page().project_id(), 7);
     assert!(state.sessions().is_empty());
-    assert_eq!(state.active_page().last_requested_at, None);
-    assert_eq!(state.viewed_project_ids(), vec![4, 9]);
-}
-
-#[test]
-/// Verifies one project's poll result replaces only that project's page
-/// statuses, on the active or a viewed page, and none for an unloaded
-/// project.
-fn session_git_statuses_are_replaced_on_the_polled_projects_page_only() {
-    // Arrange
-    let mut state = viewed_page_state();
-    let conflict = SessionGitStatus {
-        has_merge_conflict: Some(true),
-        ..SessionGitStatus::default()
-    };
-    let statuses = |session_id: &str| HashMap::from([(SessionId::from(session_id), conflict)]);
-
-    // Act
-    state.replace_session_git_statuses(1, statuses("first"));
-    state.replace_session_git_statuses(9, statuses("ninth"));
-    state.replace_session_git_statuses(7, statuses("unloaded"));
-
-    // Assert
-    let page_statuses = |project_id: i64| {
-        state.page_for_project(project_id).map(|page| {
-            page.session_git_statuses()
-                .keys()
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(page_statuses(1), Some(vec![SessionId::from("first")]));
-    assert_eq!(page_statuses(9), Some(vec![SessionId::from("ninth")]));
-    assert_eq!(page_statuses(4), Some(Vec::new()));
-    assert_eq!(page_statuses(7), None);
-}
-
-#[test]
-/// Verifies viewed pages are dropped by the listing check, and that a viewed
-/// page's transcripts are moved out and restored only for a loaded page.
-fn viewed_pages_are_retained_and_keep_their_transcripts() {
-    // Arrange
-    let mut state = viewed_page_state();
-    state
-        .session_mut_for_id("ninth")
-        .expect("viewed session should be loaded")
-        .transcript = Some(crate::test_support::assistant_transcript("ninth reply"));
-
-    let has_transcript = |state: &SessionState| {
-        state
-            .session_for_id("ninth")
-            .is_some_and(|session| session.transcript.is_some())
-    };
-
-    // Act
-    let taken = state.take_viewed_page_transcripts(9);
-    let untranscribed = !has_transcript(&state);
-    state.restore_viewed_page_transcripts(9, taken);
-    let restored = has_transcript(&state);
-    state.restore_viewed_page_transcripts(5, HashMap::new());
-    let missing_page_transcripts = state.take_viewed_page_transcripts(5);
-    state.retain_viewed_pages(|project_id| project_id == 9);
-    let retained = state.viewed_project_ids();
-
-    // Assert
-    assert!(untranscribed);
-    assert!(restored);
-    assert!(missing_page_transcripts.is_empty());
-    assert_eq!(retained, vec![9]);
-    assert_eq!(state.sessions().len(), 3);
+    assert!(state.active_page().session_git_statuses().is_empty());
+    assert_eq!(state.session_worktree_available("first"), None);
 }

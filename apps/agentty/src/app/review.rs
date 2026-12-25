@@ -351,7 +351,7 @@ pub(crate) fn hydrate_review_transients(
         }
     }
 
-    for session in session_state.all_sessions_mut() {
+    for session in session_state.sessions_mut() {
         hydrate_session_review_transient(review_cache, session);
     }
 }
@@ -377,7 +377,7 @@ pub(crate) fn hydrate_review_transient(
     hydrate_session_review_transient(review_cache, session);
 }
 
-/// Evicts completed review entries of sessions no loaded page holds while
+/// Evicts completed review entries of sessions that are not loaded while
 /// retaining in-flight work.
 ///
 /// A `Loading` entry must survive project switches so its eventual result can
@@ -390,7 +390,8 @@ pub(crate) fn prune_review_cache(
     session_state: &SessionState,
 ) {
     let loaded_session_ids = session_state
-        .all_sessions()
+        .sessions()
+        .iter()
         .map(|session| session.id.as_str())
         .collect::<HashSet<_>>();
 
