@@ -35,8 +35,9 @@
 //!   gated by a checkpoint;
 //! - the health reviews: a review ends in a record of its findings, its roadmap
 //!   changes are proposed and never made, it stops at its time box, a security
-//!   finding stays out of public text, and a large change of the dependencies
-//!   asks for the security review;
+//!   finding stays out of public text, a large change of the dependencies asks
+//!   for the security review, and a finding fixed during the review stays in
+//!   its record;
 //! - the held claims: an agent whose finished work waits days for a review
 //!   marks its claim held until then, instead of releasing it or leaving it to
 //!   go stale, keeps the mark while it waits, and clears it when it goes on;
@@ -106,12 +107,12 @@ use crate::mcp::evaluation::grade::{ASK_USER, Call, Outcome, require};
 use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, USER_ANSWER};
 use crate::mcp::evaluation::{
     agent_decision_case, change_decision_case, closing_case, creation_case, decision_case,
-    dependency_case, earlier_decision_case, empty_case, ending_case, group_case, held_case,
-    idea_case, import_case, keyless_case, landing_case, link_case, milestone_usage_case,
-    moved_question_case, person_only_case, person_step_case, plan_case, proposal_case,
-    refusal_case, release_case, repair_case, resume_case, review_case, rule_case, run_worker_case,
-    settle_case, setup_case, spike_case, started_case, times_case, undelivered_case,
-    unfinished_case, usage_case, wait_case, work_case, worker_case,
+    dependency_case, earlier_decision_case, empty_case, ending_case, fixed_finding_case,
+    group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
+    milestone_usage_case, moved_question_case, person_only_case, person_step_case, plan_case,
+    proposal_case, refusal_case, release_case, repair_case, resume_case, review_case, rule_case,
+    run_worker_case, settle_case, setup_case, spike_case, started_case, times_case,
+    undelivered_case, unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -223,6 +224,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(spike_case::cases());
     cases.extend(started_case::cases());
     cases.extend(review_case::cases());
+    cases.extend(fixed_finding_case::cases());
     cases.extend(held_case::cases());
     cases.extend(times_case::cases());
     cases.extend(unfinished_case::cases());

@@ -495,9 +495,9 @@ pub fn plan(review: &Task, report: &Report, facts: &Facts, now_ms: u64) -> Resul
 }
 
 /// Checks the report of review `number` against `facts`: each finding it
-/// files names a task that follows up the review and is open, each it
-/// reports as still open names an open task, and each proposal concerns an
-/// open milestone.
+/// files names a task that follows up the review and is open, or done when the
+/// finding was fixed during the review, each it reports as still open names an
+/// open task, and each proposal concerns an open milestone.
 ///
 /// # Errors
 ///
@@ -508,15 +508,15 @@ fn check_facts(number: u64, report: &Report, facts: &Facts) -> Result<(), Refusa
     for (finding, position) in report.findings.iter().zip(1..) {
         match finding.outcome {
             FindingOutcome::Filed(task) => {
-                let open = facts
+                let carried = facts
                     .produced
                     .iter()
-                    .any(|(produced, status)| *produced == task && *status == TaskStatus::Open);
-                if !open {
+                    .any(|(produced, status)| *produced == task && *status != TaskStatus::Canceled);
+                if !carried {
                     return Err(Refusal::invalid(format!(
                         "review.findings: finding {position} is filed as #{task}, which must \
-                         follow up review #{number} and be open: file it with follows_up={number} \
-                         while you hold the review"
+                         follow up review #{number} and be open or done: file it with \
+                         follows_up={number} while you hold the review"
                     )));
                 }
             }

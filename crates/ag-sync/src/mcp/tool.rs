@@ -375,7 +375,8 @@ impl SeverityArgument {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FindingState {
     /// The review filed a task, bug, or spike for it, with `follows_up`
-    /// naming the review, while it held the review.
+    /// naming the review, while it held the review. Report it so too when the
+    /// task is done by now: a finding fixed during the review still counts.
     Filed,
     /// An earlier review found it, and its task is still open.
     StillOpen,

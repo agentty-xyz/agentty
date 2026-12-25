@@ -208,8 +208,11 @@ a lens with nothing wrong, which Sync records as clean.
 A finding's `severity` is `high`, `medium`, or `low`. Its `state` says what came of it:
 
 - `filed`: the review filed a task, bug, or spike for it, with `follows_up` naming the
-  review, while it held the review. Sync refuses a filed finding whose task does not
-  follow the review up or is no longer open, naming the finding, and finishes nothing.
+  review, while it held the review. A finding whose task is done before the review
+  finishes is still reported as `filed`: the record counts it by its severity, and the
+  lens's standing does not count it as open. Sync refuses a filed finding whose task
+  does not follow the review up or was canceled, naming the finding, and finishes
+  nothing.
 - `still_open`: an earlier review found it, and its task is still an open task of the
   project. It files no task: only the task already there carries it, and it stays in the
   lens's standing as open.

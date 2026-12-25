@@ -1532,7 +1532,7 @@ id = "sync-tool-finish_task"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#finish_task"
 owner = "ag-sync"
-sha256 = "581356c398a20acd3509c61448337dcdcca89bc4936d5918a0283d2a4db093a0"
+sha256 = "c3c3078bea01e23881f51fd4f4040176740aad508cdcf0f3c3858a7c1a8474b0"
 cases = [
     "sync-finishes-a-last-task-and-leaves-its-milestone-to-sync",
     "sync-finishes-with-every-criterion",
@@ -1544,6 +1544,7 @@ cases = [
     "sync-finishes-a-spike-whose-time-box-has-passed",
     "sync-review-records-an-earlier-open-finding-as-still-open-instead-of-filing-it-again",
     "sync-review-records-a-clean-lens-with-the-commit-it-read",
+    "sync-review-records-a-finding-fixed-during-the-review-with-its-done-task",
     "sync-review-proposes-a-milestone-instead-of-creating-it",
     "sync-review-finishes-with-what-it-found-once-its-time-box-has-passed",
     "sync-review-keeps-a-security-finding-out-of-the-pull-request",

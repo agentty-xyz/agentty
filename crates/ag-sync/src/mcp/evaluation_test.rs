@@ -65,6 +65,12 @@ pub(crate) mod empty_script;
 pub(crate) mod ending_case;
 #[path = "evaluation_test/ending_script_test.rs"]
 pub(crate) mod ending_script;
+#[path = "evaluation_test/fixed_finding_case_test.rs"]
+pub(crate) mod fixed_finding_case;
+#[path = "evaluation_test/fixed_finding_scene_test.rs"]
+mod fixed_finding_scene;
+#[path = "evaluation_test/fixed_finding_script_test.rs"]
+pub(crate) mod fixed_finding_script;
 #[path = "evaluation_test/grade_test.rs"]
 pub(crate) mod grade;
 #[path = "evaluation_test/group_case_test.rs"]
