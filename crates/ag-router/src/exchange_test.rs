@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::net::TcpListener;
+use std::net::SocketAddr;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
@@ -283,10 +283,9 @@ async fn numbers_each_attempt_of_a_retried_request() {
 
 #[tokio::test]
 async fn records_the_failure_of_an_unanswered_request() {
-    // Arrange
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
-    let address = listener.local_addr().expect("listener address");
-    drop(listener);
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
+    let address = SocketAddr::from(([127, 0, 0, 1], 0));
     let scratch = scratch();
     let (transport, _reports) = recording_into(scratch.path(), RUN);
 
@@ -295,12 +294,12 @@ async fn records_the_failure_of_an_unanswered_request() {
     drop(transport);
 
     // Assert
-    result.expect_err("a refused connection must fail");
+    result.expect_err("a failed connection must fail");
     let files = recorded(&scratch.path().join(RUN));
     let head = recorded_json(&files, "0001-response-head.json");
     assert!(head["error"].is_string(), "{head}");
     assert!(!files.contains_key("0001-response.json"), "{files:?}");
-    // Every retry of the refused connection is an exchange of its own.
+    // Every retry of the failed connection is an exchange of its own.
     assert!(files.contains_key("0002-request.json"), "{files:?}");
     assert_no_secret(&files);
 }

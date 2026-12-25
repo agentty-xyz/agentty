@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ag_contracts::TaskMilestone;
 use async_trait::async_trait;
 use axum::http::StatusCode;
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -423,6 +423,21 @@ fn coordinate_tool_call_handles_json_rpc_batches_safely() {
     assert_eq!(refusal[1]["result"]["isError"], json!(true));
 }
 
+/// Whether `request` gets the proxy's own answer to a body that is not JSON.
+async fn is_rejected_as_invalid_json(request: RequestBuilder) -> bool {
+    let Ok(response) = request.send().await else {
+        return false;
+    };
+    if response.status() != StatusCode::BAD_REQUEST {
+        return false;
+    }
+
+    response
+        .json::<Value>()
+        .await
+        .is_ok_and(|body| body == json!({ "error": "invalid_json" }))
+}
+
 #[tokio::test]
 async fn proxy_enforces_loopback_bearer_auth_and_rejects_bad_json() {
     // Arrange
@@ -462,17 +477,25 @@ async fn proxy_enforces_loopback_bearer_auth_and_rejects_bad_json() {
     let bad_json = http
         .post(proxy.url())
         .bearer_auth(proxy.bearer_token())
-        .body("not-json")
-        .send()
-        .await
-        .expect("bad json");
-    assert_eq!(bad_json.status(), StatusCode::BAD_REQUEST);
+        .body("not-json");
+    assert!(is_rejected_as_invalid_json(bad_json).await);
 
     // Dropping the proxy closes the loopback listener deterministically.
-    let proxy_url = proxy.url().to_string();
+    // Another test's server may take the freed port, so only this proxy's own
+    // answer counts as it still listening: a silent server ends the probe with
+    // its timeout, and any other answer has another body.
+    let probe = http
+        .post(proxy.url())
+        .bearer_auth(proxy.bearer_token())
+        .body("not-json")
+        .timeout(Duration::from_millis(500));
     drop(proxy);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while http.post(&proxy_url).send().await.is_ok() {
+        while is_rejected_as_invalid_json(
+            probe.try_clone().expect("the probe's body is not a stream"),
+        )
+        .await
+        {
             tokio::task::yield_now().await;
         }
     })
@@ -861,20 +884,17 @@ async fn proxy_reports_mint_unreachable_and_oversized_upstream_failures() {
         Err(ProxyError::UpstreamTooLarge)
     ));
 
-    // Closed upstream yields `ProxyError::Upstream`.
-    let closed_listener =
-        std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).expect("ephemeral bind");
-    let closed_addr = closed_listener.local_addr().expect("closed addr");
-    drop(closed_listener);
-    let dead_upstream_url = format!("http://{closed_addr}/mcp/agentty");
+    // An unreachable upstream yields `ProxyError::Upstream`. Nothing can
+    // listen on port 0, whereas another test's server can take a port freed
+    // after binding.
     let mut dead_platform = MockPlatformClient::new();
     dead_platform
         .expect_mint_sync_mcp_token()
         .times(1)
-        .returning(move |_, _| {
+        .returning(|_, _| {
             Ok(grant_with(
                 "ags_dead",
-                &dead_upstream_url,
+                "http://127.0.0.1:0/mcp/agentty",
                 BASE_NOW_MS + 600_000,
             ))
         });

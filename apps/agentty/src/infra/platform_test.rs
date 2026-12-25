@@ -422,11 +422,9 @@ async fn sign_out_revokes_the_token_it_presents() {
 
 #[tokio::test]
 async fn unreachable_platform_is_reported_as_such() {
-    // Arrange: nothing listens on the platform address.
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-    let address = unused.local_addr().expect("address");
-    drop(unused);
-    let client = HttpPlatformClient::new(&format!("http://{address}")).expect("client");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
+    let client = HttpPlatformClient::new("http://127.0.0.1:0").expect("client");
 
     // Act
     let result = client.revoke_token(&token()).await;

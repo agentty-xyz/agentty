@@ -109,11 +109,9 @@ async fn refuses_a_redirect_so_secrets_never_reach_its_target() {
 
 #[tokio::test]
 async fn transport_failures_never_name_the_url() {
-    // Arrange
-    let refused = TcpListener::bind("127.0.0.1:0")
-        .expect("listener should bind")
-        .local_addr()
-        .expect("listener should have an address");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
+    let unreachable = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
     let body = "{\"partial\":";
     let truncated = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -123,11 +121,11 @@ async fn transport_failures_never_name_the_url() {
     let client = transport(REQUEST_TIMEOUT);
 
     // Act
-    let refused_error = client
-        .post_json::<Value>(&gateway_request(refused))
+    let connection_error = client
+        .post_json::<Value>(&gateway_request(unreachable))
         .await
         .map(drop)
-        .expect_err("a refused connection must fail");
+        .expect_err("a failed connection must fail");
     let chunk_error = client
         .post_json::<Value>(&gateway_request(address))
         .await
@@ -136,7 +134,7 @@ async fn transport_failures_never_name_the_url() {
     server.await.expect("server should finish");
 
     // Assert
-    for error in [refused_error, chunk_error] {
+    for error in [connection_error, chunk_error] {
         assert!(matches!(error, TransportError::Transport(_)), "{error:?}");
         let chain = error_chain(&error);
         assert!(!chain.contains("query-secret"), "{chain}");

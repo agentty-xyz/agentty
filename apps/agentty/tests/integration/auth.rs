@@ -509,14 +509,14 @@ async fn a_second_logout_finds_nothing_to_sign_out_of() -> TestResult {
 
 #[tokio::test]
 async fn logout_signs_out_here_when_the_platform_is_offline_and_exits_3() -> TestResult {
-    // Arrange: nothing listens on the platform's address.
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
     let fixture = Fixture::new()?;
-    let address = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let platform_url = format!("http://{address}");
-    fixture.save_sign_in_at(&platform_url, OLD_TOKEN).await?;
+    let platform_url = "http://127.0.0.1:0";
+    fixture.save_sign_in_at(platform_url, OLD_TOKEN).await?;
 
     // Act
-    let output = fixture.logout_at(&platform_url).await?;
+    let output = fixture.logout_at(platform_url).await?;
 
     // Assert
     assert_eq!(output.status.code(), Some(3), "{}", stdout(&output));
