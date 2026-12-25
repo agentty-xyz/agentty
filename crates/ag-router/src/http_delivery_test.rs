@@ -67,7 +67,7 @@ fn transport() -> Arc<HttpTransport> {
             now: || SystemTime::UNIX_EPOCH,
             sleep: |_| tokio::time::sleep(Duration::ZERO),
         },
-        ..HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
+        ..HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
             .expect("HTTP client builds")
     })
 }

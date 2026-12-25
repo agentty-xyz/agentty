@@ -59,7 +59,7 @@ fn sends_a_call_identifier_over_the_limit_within_it_in_its_call_and_result() {
 fn sends_a_header_safe_cache_key_as_the_session_id_where_the_spec_asks() {
     // Arrange
     let http = Arc::new(
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(1))
+        HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(1))
             .expect("HTTP client builds"),
     );
     let base_url = "https://api.example.com/v1";

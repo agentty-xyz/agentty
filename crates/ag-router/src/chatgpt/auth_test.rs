@@ -13,6 +13,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::ChatGptAuth;
 use crate::chatgpt::credentials::ChatGptCredentials;
 use crate::chatgpt::error::ChatGptAuthError;
+use crate::chatgpt::token;
 use crate::credential::CredentialSource;
 
 const TOKEN_PATH: &str = "/api/accounts/oauth/token";
@@ -264,4 +265,18 @@ async fn keeps_the_sign_in_when_a_refresh_fails_temporarily() {
             .refresh_token,
         "stored-refresh"
     );
+}
+
+#[test]
+fn another_issuer_gets_a_client_of_its_own() {
+    // Arrange
+    let auth = ChatGptAuth::new("chatgpt.json");
+    let http = token::http_client(&auth.issuer).expect("HTTP client builds");
+    auth.http.set(http).expect("no client yet");
+
+    // Act
+    let moved = auth.with_issuer("http://127.0.0.1:8080");
+
+    // Assert
+    assert!(moved.http.get().is_none());
 }

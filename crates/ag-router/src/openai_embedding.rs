@@ -241,7 +241,7 @@ impl OpenAiEmbeddings {
             model,
             upstream,
             shortened,
-            HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT),
+            HttpTransport::with_builder(reqwest::Client::builder, REQUEST_TIMEOUT),
         )
     }
 

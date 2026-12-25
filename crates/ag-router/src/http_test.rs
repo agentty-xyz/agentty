@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde_json::Value;
+use wiremock::matchers::header;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::test_support::{PostJson as _, serve_chunked, serve_chunked_status};
+use super::test_support::{FakeProxy, PostJson as _, serve_chunked, serve_chunked_status};
 use super::{
     BodyTimedOut, ERROR_BODY_LIMIT_BYTES, HttpTransport, ProviderRequest, RequestBound, RetryClock,
     RetryCount, SUCCESS_BODY_LIMIT_BYTES, TransportError, append_success_chunk,
@@ -30,7 +32,7 @@ fn transport(request_timeout: Duration) -> HttpTransport {
             sleep: |_| tokio::time::sleep(Duration::ZERO),
             ..RetryClock::system()
         },
-        ..HttpTransport::with_builder(reqwest::Client::builder(), request_timeout)
+        ..HttpTransport::with_builder(reqwest::Client::builder, request_timeout)
             .expect("HTTP client builds")
     }
 }
@@ -499,7 +501,7 @@ fn a_stream_failure_with_usage_keeps_it_with_the_status_it_stands_for() {
 #[test]
 fn a_client_that_cannot_be_built_is_an_error_naming_why_instead_of_a_panic() {
     // Arrange
-    let builder = reqwest::Client::builder().use_preconfigured_tls(());
+    let builder = || reqwest::Client::builder().use_preconfigured_tls(());
 
     // Act
     let error = HttpTransport::with_builder(builder, REQUEST_TIMEOUT)
@@ -554,7 +556,7 @@ async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time(
     let streaming =
         HttpTransport::streaming(idle_timeout, idle_timeout).expect("HTTP client builds");
     let bounded = HttpTransport::with_builder(
-        reqwest::Client::builder().read_timeout(idle_timeout),
+        || reqwest::Client::builder().read_timeout(idle_timeout),
         idle_timeout,
     )
     .expect("HTTP client builds");
@@ -898,4 +900,64 @@ async fn reports_error_body_read_failure_without_partial_body() {
             if *status == reqwest::StatusCode::INTERNAL_SERVER_ERROR
     ));
     assert!(error.to_string().contains("[error body read failed:"));
+}
+
+#[tokio::test]
+async fn a_request_to_a_loopback_endpoint_goes_there_past_a_configured_proxy() {
+    // Arrange
+    let proxy = FakeProxy::start();
+    let transport = HttpTransport::with_builder(|| proxy.client_builder(), REQUEST_TIMEOUT)
+        .expect("HTTP client builds");
+    let server = MockServer::start().await;
+    Mock::given(header("authorization", "Bearer test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json([7]))
+        .mount(&server)
+        .await;
+    let request = request(*server.address()).with_retry(RetryPolicy::none(), None);
+
+    // Act
+    let answer = transport.post_json::<Vec<u8>>(&request).await;
+
+    // Assert
+    assert_eq!(answer.expect("the server's answer"), [7]);
+    assert_eq!(proxy.request_lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_request_over_https_goes_through_the_configured_proxy() {
+    for (endpoint, expected) in [
+        (
+            "https://models.example/v1",
+            "CONNECT models.example:443 HTTP/1.1",
+        ),
+        ("https://127.0.0.1/v1", "CONNECT 127.0.0.1:443 HTTP/1.1"),
+    ] {
+        // Arrange
+        let proxy = FakeProxy::start();
+        let transport = HttpTransport::with_builder(|| proxy.client_builder(), REQUEST_TIMEOUT)
+            .expect("HTTP client builds");
+        let request = ProviderRequest::new(HeaderMap::new(), endpoint.to_string(), Value::Null)
+            .with_retry(RetryPolicy::none(), None);
+
+        // Act
+        let answer = transport.post_json::<Value>(&request).await;
+
+        // Assert
+        assert!(answer.is_err(), "{endpoint}");
+        assert_eq!(proxy.request_lines(), [expected]);
+    }
+}
+
+#[test]
+fn plain_http_to_another_host_keeps_the_client_of_the_configured_proxy() {
+    // Arrange
+    let transport = transport(REQUEST_TIMEOUT);
+
+    // Act
+    let remote = transport.client_for("http://models.example/v1");
+    let loopback = transport.client_for("http://127.0.0.1:8000/v1");
+
+    // Assert
+    assert!(std::ptr::eq(remote, &raw const transport.client));
+    assert!(std::ptr::eq(loopback, &raw const transport.direct_client));
 }

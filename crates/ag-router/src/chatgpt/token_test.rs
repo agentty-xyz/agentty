@@ -11,6 +11,7 @@ use super::{
 };
 use crate::chatgpt::error::ChatGptAuthError;
 use crate::http::ERROR_BODY_LIMIT_BYTES;
+use crate::http::test_support::FakeProxy;
 
 const TOKEN_PATH: &str = "/api/accounts/oauth/token";
 
@@ -27,7 +28,7 @@ async fn token_server(response: ResponseTemplate) -> MockServer {
 
 async fn request(server: &MockServer) -> Result<TokenResponse, ChatGptAuthError> {
     request_tokens(
-        &http_client().expect("HTTP client builds"),
+        &http_client(&server.uri()).expect("HTTP client builds"),
         &server.uri(),
         &[("grant_type", "refresh_token")],
     )
@@ -57,7 +58,7 @@ async fn posts_the_form_and_decodes_a_successful_grant() {
 
     // Act
     let grant = request_tokens(
-        &http_client().expect("HTTP client builds"),
+        &http_client(&server.uri()).expect("HTTP client builds"),
         &format!("{}/", server.uri()),
         &[("grant_type", "refresh_token"), ("refresh_token", "a b&c")],
     )
@@ -205,7 +206,8 @@ async fn gives_up_on_a_token_endpoint_that_stops_responding() {
 
     // Act
     let result = request_tokens(
-        &http_client_with_timeout(Duration::from_millis(100)).expect("HTTP client builds"),
+        &http_client_with_timeout(&server.uri(), Duration::from_millis(100))
+            .expect("HTTP client builds"),
         &server.uri(),
         &[],
     )
@@ -225,7 +227,12 @@ async fn reports_an_unreachable_token_endpoint_as_transport_failure() {
     let issuer = "http://127.0.0.1:9";
 
     // Act
-    let result = request_tokens(&http_client().expect("HTTP client builds"), issuer, &[]).await;
+    let result = request_tokens(
+        &http_client(issuer).expect("HTTP client builds"),
+        issuer,
+        &[],
+    )
+    .await;
 
     // Assert
     assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));
@@ -237,8 +244,43 @@ fn a_client_that_cannot_be_built_is_an_http_client_error_instead_of_a_panic() {
     let builder = reqwest::Client::builder().use_preconfigured_tls(());
 
     // Act
-    let result = build_client(builder);
+    let result = build_client("https://auth.example", builder);
 
     // Assert
     assert!(matches!(result, Err(ChatGptAuthError::HttpClient(_))));
+}
+
+#[tokio::test]
+async fn a_loopback_issuer_gets_the_grant_directly_past_a_configured_proxy() {
+    // Arrange
+    let proxy = FakeProxy::start();
+    let server = token_server(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "access_token": "access",
+        "expires_in": 3600
+    })))
+    .await;
+    let issuer = server.uri();
+    let http = build_client(&issuer, proxy.client_builder()).expect("HTTP client builds");
+
+    // Act
+    let grant = request_tokens(&http, &issuer, &[]).await;
+
+    // Assert
+    assert_eq!(grant.expect("the issuer's grant").access_token, "access");
+    assert_eq!(proxy.request_lines(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn any_other_issuer_gets_the_grant_through_the_configured_proxy() {
+    // Arrange
+    let proxy = FakeProxy::start();
+    let issuer = "https://auth.example";
+    let http = build_client(issuer, proxy.client_builder()).expect("HTTP client builds");
+
+    // Act
+    let result = request_tokens(&http, issuer, &[]).await;
+
+    // Assert
+    assert!(matches!(result, Err(ChatGptAuthError::Transport(_))));
+    assert_eq!(proxy.request_lines(), ["CONNECT auth.example:443 HTTP/1.1"]);
 }

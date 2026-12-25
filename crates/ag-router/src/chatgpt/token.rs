@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::error::ChatGptAuthError;
-use crate::base_url::checked_base_url;
+use crate::base_url::{checked_base_url, client_builder_for};
 use crate::http::ERROR_BODY_LIMIT_BYTES;
 
 /// Deadline for one token request, including reading its response body.
@@ -45,43 +45,50 @@ struct TokenErrorBody {
     error: String,
 }
 
-/// Returns the HTTP client for token requests, which each fail after
-/// [`TOKEN_REQUEST_TIMEOUT`].
+/// Returns the HTTP client for token requests to `issuer`, which each fail
+/// after [`TOKEN_REQUEST_TIMEOUT`].
 ///
 /// # Errors
 /// Returns [`ChatGptAuthError::HttpClient`] when the client cannot be built,
 /// such as when the system provides no CA certificates.
-pub(super) fn http_client() -> Result<reqwest::Client, ChatGptAuthError> {
-    http_client_with_timeout(TOKEN_REQUEST_TIMEOUT)
+pub(super) fn http_client(issuer: &str) -> Result<reqwest::Client, ChatGptAuthError> {
+    http_client_with_timeout(issuer, TOKEN_REQUEST_TIMEOUT)
 }
 
-/// Returns an HTTP client whose requests each fail after `timeout`.
+/// Returns an HTTP client for `issuer` whose requests each fail after
+/// `timeout`.
 ///
 /// # Errors
 /// Returns [`ChatGptAuthError::HttpClient`] when the client cannot be built.
 pub(super) fn http_client_with_timeout(
+    issuer: &str,
     timeout: Duration,
 ) -> Result<reqwest::Client, ChatGptAuthError> {
-    build_client(reqwest::Client::builder().timeout(timeout))
+    build_client(issuer, reqwest::Client::builder().timeout(timeout))
 }
 
-/// Builds the client `builder` describes, following no redirect: a grant is
-/// sent only to the checked issuer, and a `3xx` fails as
-/// [`ChatGptAuthError::TokenRequest`].
+/// Builds the client `builder` describes for `issuer`, following no redirect:
+/// a grant is sent only to the checked issuer, and a `3xx` fails as
+/// [`ChatGptAuthError::TokenRequest`]. An issuer over plain `http` at a
+/// loopback host is reached without a proxy.
 ///
 /// # Errors
 /// Returns [`ChatGptAuthError::HttpClient`] when the client cannot be built.
-fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, ChatGptAuthError> {
+fn build_client(
+    issuer: &str,
+    builder: reqwest::ClientBuilder,
+) -> Result<reqwest::Client, ChatGptAuthError> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    builder
+    client_builder_for(issuer, builder)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(ChatGptAuthError::HttpClient)
 }
 
 /// Posts a form-encoded grant to the issuer's token endpoint, or sends
-/// nothing when `issuer` is no base URL a key may go to.
+/// nothing when `issuer` is no base URL a key may go to. `http` is the client
+/// [`http_client`] returned for the same issuer.
 pub(super) async fn request_tokens(
     http: &reqwest::Client,
     issuer: &str,
