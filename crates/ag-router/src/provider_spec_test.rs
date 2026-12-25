@@ -804,6 +804,7 @@ fn neither_debug_output_nor_validation_reveals_base_url_secrets() {
         "https://gw.example/v1?api-key=url-secret#frag-secret",
         "https://user:url-secret@gw.example/v1",
         "not a url-secret",
+        "user:url-secret@gw.example/v1",
     ]
     .map(|url| ProviderSpec::new("custom", WireProtocol::ChatCompletions, url));
 
@@ -822,4 +823,5 @@ fn neither_debug_output_nor_validation_reveals_base_url_secrets() {
     }
     assert!(outputs[0].0.contains("base_url: \"https://gw.example/v1\""));
     assert!(outputs[2].0.contains("base_url: \"<invalid>\""));
+    assert!(outputs[3].0.contains("base_url: \"<invalid>\""));
 }

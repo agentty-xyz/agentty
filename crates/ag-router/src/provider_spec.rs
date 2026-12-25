@@ -1280,11 +1280,14 @@ impl ProviderSpec {
 }
 
 /// Returns `base_url` without credentials, query, or fragment, which may
-/// carry keys, or `<invalid>` when it does not parse.
+/// carry keys, or `<invalid>` when it does not parse or names no host.
 fn redacted_base_url(base_url: &str) -> String {
     let Ok(mut url) = url::Url::parse(base_url) else {
         return "<invalid>".to_string();
     };
+    if !url.has_host() {
+        return "<invalid>".to_string();
+    }
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url.set_query(None);
