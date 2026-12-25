@@ -15,7 +15,6 @@ use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{DecisionRecord, Planned};
 use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Kind, Topic, When};
-use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
@@ -35,7 +34,6 @@ use crate::domain::decision_change::{DecisionChange, Filed};
 use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::Cost;
 use crate::domain::event::{Event, Subject};
-use crate::domain::idea::IdeaId;
 use crate::domain::milestone::{self, AutomaticClosure, Milestone, MilestoneText, Settlement};
 use crate::domain::notice::{self, ClosureKey, Notice, NoticeKey, StaleKey, WaitKey};
 use crate::domain::project::{Project, ProjectAccess};
@@ -738,151 +736,6 @@ impl Ledger {
             Some(milestone::AUTOMATIC_CLOSE_BODY.to_owned()),
             at_ms,
         )
-        .await?;
-
-        Ok(())
-    }
-
-    /// Returns how many ideas the project took from `from_ms` up to, not
-    /// including, `to_ms`.
-    pub(crate) async fn ideas_between(
-        &mut self,
-        from_ms: u64,
-        to_ms: u64,
-    ) -> Result<usize, SyncError> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM ideas WHERE project_id = $1 AND submitted_at_ms >= $2 AND \
-             submitted_at_ms < $3",
-        )
-        .bind(self.project)
-        .bind(bound(from_ms))
-        .bind(bound(to_ms))
-        .fetch_one(&mut *self.transaction)
-        .await?;
-
-        Ok(usize::try_from(count).unwrap_or(usize::MAX))
-    }
-
-    /// Inserts `idea`, which is new.
-    pub(crate) async fn insert_idea(&mut self, idea: &Idea) -> Result<(), SyncError> {
-        sqlx::query(
-            "INSERT INTO ideas (project_id, id, submitter, text, state, submitted_at_ms, \
-             updated_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $6)",
-        )
-        .bind(self.project)
-        .bind(&idea.id)
-        .bind(&idea.submitter)
-        .bind(&idea.text)
-        .bind(idea.state.as_str())
-        .bind(bound(idea.submitted_at_ms))
-        .execute(&mut *self.transaction)
-        .await?;
-
-        Ok(())
-    }
-
-    /// Returns the idea `id`, locking its row `FOR UPDATE`, if the project
-    /// has it.
-    pub(crate) async fn find_idea(&mut self, id: &IdeaId) -> Result<Option<Idea>, SyncError> {
-        let row = sqlx::query(concat!(
-            "SELECT ",
-            record::idea_columns!(),
-            " FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.project_id = $1 AND \
-             i.id = $2 FOR UPDATE OF i"
-        ))
-        .bind(self.project)
-        .bind(id.as_str())
-        .fetch_optional(&mut *self.transaction)
-        .await?;
-
-        row.as_ref().map(record::idea_of).transpose()
-    }
-
-    /// Returns the project's oldest `submitted` idea, locking its row
-    /// `FOR UPDATE`, if one waits.
-    pub(crate) async fn next_idea(&mut self) -> Result<Option<Idea>, SyncError> {
-        let row = sqlx::query(concat!(
-            "SELECT ",
-            record::idea_columns!(),
-            " FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.project_id = $1 AND \
-             i.state = 'submitted' ORDER BY i.submitted_at_ms, i.id LIMIT 1 FOR UPDATE OF i"
-        ))
-        .bind(self.project)
-        .fetch_optional(&mut *self.transaction)
-        .await?;
-
-        row.as_ref().map(record::idea_of).transpose()
-    }
-
-    /// Returns whether the run that took the idea `id` took it at `run_ms`,
-    /// which is never before the idea was submitted: a run that a recovery
-    /// ended, and another run replaced, did not.
-    pub(crate) async fn runs_since(&mut self, id: &IdeaId, run_ms: u64) -> Result<bool, SyncError> {
-        let since: Option<bool> = sqlx::query_scalar(
-            "SELECT updated_at_ms = GREATEST($3, submitted_at_ms) FROM ideas WHERE project_id = \
-             $1 AND id = $2",
-        )
-        .bind(self.project)
-        .bind(id.as_str())
-        .bind(bound(run_ms))
-        .fetch_optional(&mut *self.transaction)
-        .await?;
-
-        Ok(since.unwrap_or(false))
-    }
-
-    /// Counts a run that took the idea `id`.
-    pub(crate) async fn count_run(&mut self, id: &str) -> Result<(), SyncError> {
-        sqlx::query("UPDATE ideas SET attempts = attempts + 1 WHERE project_id = $1 AND id = $2")
-            .bind(self.project)
-            .bind(id)
-            .execute(&mut *self.transaction)
-            .await?;
-
-        Ok(())
-    }
-
-    /// Returns the project's oldest `planning` idea whose `planning` began
-    /// at `due_ms` or before, with how many runs took it, locking its row
-    /// `FOR UPDATE`, if one lapsed.
-    pub(crate) async fn lapsed_idea(
-        &mut self,
-        due_ms: i64,
-    ) -> Result<Option<(Idea, u32)>, SyncError> {
-        let row = sqlx::query(concat!(
-            "SELECT ",
-            record::idea_columns!(),
-            ", i.attempts FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.project_id \
-             = $1 AND i.state = 'planning' AND i.updated_at_ms <= $2 ORDER BY i.updated_at_ms, \
-             i.id LIMIT 1 FOR UPDATE OF i"
-        ))
-        .bind(self.project)
-        .bind(due_ms)
-        .fetch_optional(&mut *self.transaction)
-        .await?;
-
-        row.map(|row| {
-            let attempts: i32 = record::column(&row, "attempts")?;
-
-            Ok((record::idea_of(&row)?, attempts.cast_unsigned()))
-        })
-        .transpose()
-    }
-
-    /// Stores what `idea` changed: its state, failure, and proposal, and
-    /// when, which is never before it was submitted.
-    pub(crate) async fn store_idea(&mut self, idea: &Idea, at_ms: u64) -> Result<(), SyncError> {
-        sqlx::query(
-            "UPDATE ideas SET state = $3, failure = $4, proposal = $5, updated_at_ms = \
-             GREATEST($6, submitted_at_ms) WHERE project_id = $1 AND id = $2",
-        )
-        .bind(self.project)
-        .bind(&idea.id)
-        .bind(idea.state.as_str())
-        .bind(&idea.failure)
-        .bind(idea.proposal.as_ref().map(Json))
-        .bind(bound(at_ms))
-        .execute(&mut *self.transaction)
         .await?;
 
         Ok(())

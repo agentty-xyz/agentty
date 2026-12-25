@@ -79,17 +79,6 @@ async fn run(cli: Cli) -> Result<(), BoxError> {
             )
             .await
         }
-        Command::Idea {
-            storage,
-            output,
-            command,
-        } => {
-            operate(
-                storage.persistent()?,
-                Action::Operator(operator::Action::Idea(command), output.json),
-            )
-            .await
-        }
         Command::Decision {
             storage,
             output,

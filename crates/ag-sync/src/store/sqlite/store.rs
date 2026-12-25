@@ -11,10 +11,8 @@ use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
-use ag_sync_types::proposal::{Proposal, Snapshot as ProposalSnapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
@@ -39,7 +37,6 @@ use crate::domain::dependency::DependencyChange;
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
-use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
@@ -65,10 +62,9 @@ use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, PendingDecision, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited,
-    FinishedSpike, Listed, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
-    PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits,
-    Store, TakenIdea, TaskView,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser,
+    ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TaskView,
 };
 
 /// The migrations that create and change the file's tables.
@@ -824,124 +820,6 @@ impl Store for SqliteStore {
             Scope::project(project),
             Mode::Write,
             file_requested_review(project, lens, requester, request, now_ms)
-        )
-    }
-
-    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
-        delegate!(self, Scope::all(), Mode::Write, take_idea(at_ms))
-    }
-
-    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError> {
-        delegate!(
-            self,
-            Scope::all(),
-            Mode::Write,
-            recover_ideas(now_ms, lease_ms)
-        )
-    }
-
-    async fn propose_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        proposal: &Proposal,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Write,
-            propose_idea(project, id, run_ms, proposal, at_ms)
-        )
-    }
-
-    async fn fail_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        reason: &str,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Write,
-            fail_idea(project, id, run_ms, reason, at_ms)
-        )
-    }
-
-    async fn accept_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        acceptance: Acceptance,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Accepted, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Write,
-            accept_idea(project, id, acceptance, actor, at_ms)
-        )
-    }
-
-    async fn reject_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        reason: &str,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Write,
-            reject_idea(project, id, reason, actor, at_ms)
-        )
-    }
-
-    async fn proposal_snapshot(
-        &self,
-        project: &ProjectAccess,
-    ) -> Result<ProposalSnapshot, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Read,
-            proposal_snapshot(project)
-        )
-    }
-
-    async fn submit_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        text: &str,
-        submitter: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Write,
-            submit_idea(project, id, text, submitter, at_ms)
-        )
-    }
-
-    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError> {
-        delegate!(self, Scope::project(project), Mode::Read, idea(project, id))
-    }
-
-    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError> {
-        delegate!(
-            self,
-            Scope::project(project),
-            Mode::Read,
-            ideas(project, limit)
         )
     }
 

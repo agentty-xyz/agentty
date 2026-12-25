@@ -1,6 +1,6 @@
 use crate::BoxError;
 use crate::domain::secret::{
-    SecretHash, claim_id, idea_id, invitation_id, is_token_shaped, token, token_id,
+    SecretHash, claim_id, invitation_id, is_token_shaped, token, token_id,
 };
 use crate::entropy::test_support::{CountingEntropy, FailingEntropy};
 
@@ -14,14 +14,12 @@ fn secrets_carry_their_prefix_and_random_hexadecimal() -> Result<(), BoxError> {
     let claim_id = claim_id(&entropy)?;
     let token_id = token_id(&entropy)?;
     let invitation_id = invitation_id(&entropy)?;
-    let idea_id = idea_id(&entropy)?;
 
     // Assert
     assert_eq!(token, format!("ags_{}", "01".repeat(32)));
     assert_eq!(claim_id, format!("clm_{}", "02".repeat(16)));
     assert_eq!(token_id, format!("tok_{}", "03".repeat(12)));
     assert_eq!(invitation_id, format!("inv_{}", "04".repeat(12)));
-    assert_eq!(idea_id, format!("idea_{}", "05".repeat(12)));
     assert!(is_token_shaped(&token));
 
     Ok(())
@@ -38,7 +36,6 @@ fn issuing_fails_when_the_random_source_does() {
         claim_id(&entropy),
         token_id(&entropy),
         invitation_id(&entropy),
-        idea_id(&entropy),
     ];
 
     // Assert

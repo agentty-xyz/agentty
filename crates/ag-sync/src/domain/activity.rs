@@ -24,6 +24,14 @@ pub struct TaskTimes {
     pub status: TaskStatus,
 }
 
+/// Returns the UTC day of `at_ms` as the times it spans: its first
+/// millisecond and the first of the next day.
+pub fn day_of(at_ms: u64) -> (u64, u64) {
+    let start = at_ms - at_ms % DAY_MS;
+
+    (start, start.saturating_add(DAY_MS))
+}
+
 /// Returns the history of `tasks` over the [`STATUS_ACTIVITY_DAYS`] UTC
 /// days that end with the day of `now_ms`. A time before the window counts
 /// in `before`, and one after it on the window's last day, so the totals

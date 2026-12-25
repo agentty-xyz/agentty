@@ -18,7 +18,7 @@ use ag_sync::store::sqlite::SqliteStore;
 use serde_json::json;
 use support::{
     PROJECT, Server, TestDatabase, TestResult, all_text, command, create_task, get, log_lines, mcp,
-    own_project, propose_idea, run_to_completion, seed, tool_names, tool_text,
+    own_project, run_to_completion, seed, tool_names, tool_text,
 };
 use tempfile::TempDir;
 use wiremock::matchers::{header, method, path};
@@ -868,49 +868,6 @@ async fn a_sqlite_file_keeps_projects_and_members_that_the_service_then_serves()
         unknown.contains("no project of a member has that key"),
         "{unknown}"
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_sqlite_file_keeps_the_ideas_that_an_owner_accepts_or_rejects() -> TestResult {
-    // Arrange
-    let roster = Roster::new()?;
-    let owner = (roster.alice, "alice");
-    let idea = propose_idea(&roster.file, owner, "acme", "Add search").await?;
-    let turned_down = propose_idea(&roster.file, owner, "acme", "Add chat").await?;
-
-    // Act
-    let ideas = roster.run(&["idea", "list", "acme"])?;
-    let proposal = roster.run(&["idea", "show", "acme", &idea])?;
-    let accepted = roster.run(&["idea", "accept", "acme", &idea])?;
-    let again = roster.refused(&["idea", "accept", "acme", &idea])?;
-    let rejected = roster.run(&[
-        "idea",
-        "reject",
-        "acme",
-        &turned_down,
-        "--reason",
-        "Not now",
-    ])?;
-    let json: serde_json::Value =
-        serde_json::from_str(&roster.run(&["idea", "list", "acme", "--json"])?)?;
-
-    // Assert
-    assert!(
-        ideas.contains(&format!(
-            "{idea}\tproposed\talice\tAdd a search to the tool\n"
-        )),
-        "{ideas}"
-    );
-    assert!(proposal.contains("task\tAdd search\n"), "{proposal}");
-    assert!(
-        accepted.starts_with(&format!("{idea}\tM2\t#")),
-        "{accepted}"
-    );
-    assert!(again.contains("no proposal waiting"), "{again}");
-    assert_eq!(rejected, format!("{turned_down}\trejected\n"));
-    assert_eq!(json.as_array().map(Vec::len), Some(2));
 
     Ok(())
 }

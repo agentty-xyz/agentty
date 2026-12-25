@@ -40,5 +40,8 @@ mod decided_tests;
 #[path = "sqlite_permission_test.rs"]
 mod permission_tests;
 #[cfg(test)]
+#[path = "sqlite_stored_idea_test.rs"]
+mod stored_idea_tests;
+#[cfg(test)]
 #[path = "sqlite_test.rs"]
 mod tests;

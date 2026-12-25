@@ -76,19 +76,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
-    /// Lists the ideas of a project and decides on their proposals as the
-    /// project's owner.
-    Idea {
-        /// Where the ideas are kept.
-        #[command(flatten)]
-        storage: Storage,
-        /// How to print the answer.
-        #[command(flatten)]
-        output: Output,
-        /// What to do with them.
-        #[command(subcommand)]
-        command: IdeaCommand,
-    },
     /// Manages the standing decisions and the rules of a project as its owner.
     Decision {
         /// Where the decisions are kept.
@@ -220,44 +207,6 @@ pub(crate) enum ProjectMemberCommand {
         key: String,
         /// The login of the member to remove.
         login: String,
-    },
-}
-
-/// What `sync-server idea` does. An idea is named by its project's key and its
-/// own identifier, which starts with `idea_`.
-#[derive(Subcommand)]
-pub(crate) enum IdeaCommand {
-    /// Lists the latest ideas of a project, the latest submitted first.
-    List {
-        /// The project's key.
-        project: String,
-    },
-    /// Shows an idea with the proposal that waits for the owner.
-    Show {
-        /// The project's key.
-        project: String,
-        /// The idea's identifier.
-        id: String,
-    },
-    /// Accepts the proposal of a `proposed` idea, which creates its
-    /// milestone and tasks. The proposal is checked against the project as
-    /// it is now, as the service checks one, and refused with the first rule
-    /// it breaks.
-    Accept {
-        /// The project's key.
-        project: String,
-        /// The idea's identifier.
-        id: String,
-    },
-    /// Turns the proposal of a `proposed` idea down; nothing is created.
-    Reject {
-        /// The project's key.
-        project: String,
-        /// The idea's identifier.
-        id: String,
-        /// Why, one line, recorded with the idea.
-        #[arg(long, value_name = "REASON", default_value = "")]
-        reason: String,
     },
 }
 

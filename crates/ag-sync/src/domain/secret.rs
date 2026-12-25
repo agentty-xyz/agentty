@@ -19,9 +19,6 @@ pub const TOKEN_ID_PREFIX: &str = "tok_";
 /// Prefix of every invitation identifier.
 pub const INVITATION_ID_PREFIX: &str = "inv_";
 
-/// Prefix of every idea identifier.
-pub const IDEA_ID_PREFIX: &str = "idea_";
-
 /// Random bytes of an access token: 256 bits.
 const TOKEN_BYTES: usize = 32;
 
@@ -35,9 +32,6 @@ const TOKEN_ID_BYTES: usize = 12;
 /// Random bytes of an invitation identifier, which only names an
 /// invitation.
 const INVITATION_ID_BYTES: usize = 12;
-
-/// Random bytes of an idea identifier, which only names an idea.
-const IDEA_ID_BYTES: usize = 12;
 
 /// The SHA-256 hash of a secret, the only form a store keeps.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -95,15 +89,6 @@ pub fn token_id(entropy: &dyn Entropy) -> Result<String, BoxError> {
 /// Returns an error when `entropy` fails.
 pub fn invitation_id(entropy: &dyn Entropy) -> Result<String, BoxError> {
     random(entropy, INVITATION_ID_PREFIX, INVITATION_ID_BYTES)
-}
-
-/// Returns a new idea identifier, unrelated to its project and submitter.
-///
-/// # Errors
-///
-/// Returns an error when `entropy` fails.
-pub fn idea_id(entropy: &dyn Entropy) -> Result<String, BoxError> {
-    random(entropy, IDEA_ID_PREFIX, IDEA_ID_BYTES)
 }
 
 /// Returns whether `value` has the shape of an access token, so a malformed

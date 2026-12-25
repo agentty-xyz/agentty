@@ -115,8 +115,7 @@ pub enum Refusal {
     },
     /// Only the project's owner changes its invitations, its members, its
     /// ownership, its repositories, its standing decisions, its rules, and
-    /// whether agents decide in it, decides the
-    /// proposals for its ideas, and removes another account's usage report,
+    /// whether agents decide in it, and removes another account's usage report,
     /// and the asking member is not it.
     NotOwner,
     /// A standing decision was asked for a topic a person always answers;
@@ -150,17 +149,6 @@ pub enum Refusal {
     /// The owner would leave the project or be removed from it, which must
     /// keep an owner.
     OwnerCannotLeave,
-    /// The project took as many ideas as it may in one UTC day; the message
-    /// says when the day ends.
-    IdeaLimit(String),
-    /// The project has no idea with the identifier.
-    IdeaNotFound,
-    /// The idea is not `proposed`, so no proposal waits for the owner to
-    /// accept or reject.
-    IdeaNotProposed,
-    /// The project does not plan: no planner runs, or the host leaves the
-    /// project out, so it takes no idea and shows none.
-    PlanningOff,
     /// The account has no worker with the name.
     WorkerNotFound,
     /// The worker, by its name, still reports, so it is not removed: it

@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 
 use crate::config::{
-    Cli, Command, DecisionCommand, Fetch, IdeaCommand, InvalidEmbedding, InvalidStore,
-    MemberCommand, ModelCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand, RuleCommand,
-    Serve, Storage, TokenCommand,
+    Cli, Command, DecisionCommand, Fetch, InvalidEmbedding, InvalidStore, MemberCommand,
+    ModelCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand, RuleCommand, Serve, Storage,
+    TokenCommand,
 };
 use crate::serve::{EmbeddingChoice, StoreChoice};
 
@@ -58,7 +58,6 @@ fn storage(line: &[&str]) -> Storage {
         Command::Member { storage, .. }
         | Command::Token { storage, .. }
         | Command::Project { storage, .. }
-        | Command::Idea { storage, .. }
         | Command::Review { storage, .. }
         | Command::Decision { storage, .. } => Some(storage),
         _ => None,
@@ -450,6 +449,21 @@ fn every_flag_documents_its_environment_variable_in_the_help() {
 }
 
 #[test]
+fn idea_is_an_unknown_command_and_the_help_does_not_list_it() {
+    // Arrange
+    let idea = ["sync-server", "idea", "list", "acme"];
+
+    // Act
+    let refused = Cli::try_parse_from(idea).err().map(|error| error.kind());
+    let top_level_help = help(&["sync-server", "--help"]);
+
+    // Assert
+    assert_eq!(refused, Some(clap::error::ErrorKind::InvalidSubcommand));
+    assert!(top_level_help.contains("decision"), "{top_level_help}");
+    assert!(!top_level_help.contains("idea"), "{top_level_help}");
+}
+
+#[test]
 fn member_and_token_commands_parse_their_arguments() {
     // Arrange
     let lines: [&[&str]; 6] = [
@@ -657,14 +671,9 @@ fn whether_agents_decide_is_on_or_off_and_nothing_else() {
 }
 
 #[test]
-fn idea_and_decision_commands_parse_their_arguments() {
+fn decision_commands_parse_their_arguments() {
     // Arrange
-    let lines: [&[&str]; 8] = [
-        &["idea", "list", "acme"],
-        &["idea", "show", "acme", "idea_1"],
-        &["idea", "accept", "acme", "idea_1"],
-        &["idea", "reject", "acme", "idea_1", "--reason", "Later"],
-        &["idea", "reject", "acme", "idea_1"],
+    let lines: [&[&str]; 3] = [
         &["decision", "list", "acme"],
         &["decision", "set", "acme", "merge", "Merge green"],
         &["decision", "revoke", "acme", "merge"],
@@ -676,37 +685,15 @@ fn idea_and_decision_commands_parse_their_arguments() {
     // Assert
     assert!(matches!(
         &commands[0],
-        Command::Idea { command: IdeaCommand::List { project }, .. } if project == "acme"
-    ));
-    assert!(matches!(
-        &commands[1],
-        Command::Idea { command: IdeaCommand::Show { project, id }, .. }
-            if project == "acme" && id == "idea_1"
-    ));
-    assert!(matches!(
-        &commands[2],
-        Command::Idea { command: IdeaCommand::Accept { project, id }, .. }
-            if project == "acme" && id == "idea_1"
-    ));
-    assert!(matches!(
-        &commands[3],
-        Command::Idea { command: IdeaCommand::Reject { reason, .. }, .. } if reason == "Later"
-    ));
-    assert!(matches!(
-        &commands[4],
-        Command::Idea { command: IdeaCommand::Reject { reason, .. }, .. } if reason.is_empty()
-    ));
-    assert!(matches!(
-        &commands[5],
         Command::Decision { command: DecisionCommand::List { project }, .. } if project == "acme"
     ));
     assert!(matches!(
-        &commands[6],
+        &commands[1],
         Command::Decision { command: DecisionCommand::Set { project, topic, text }, .. }
             if project == "acme" && topic == "merge" && text == "Merge green"
     ));
     assert!(matches!(
-        &commands[7],
+        &commands[2],
         Command::Decision { command: DecisionCommand::Revoke { project, topic }, .. }
             if project == "acme" && topic == "merge"
     ));
@@ -875,15 +862,7 @@ fn review_commands_parse_their_arguments() {
 #[test]
 fn a_project_command_needs_exactly_one_persistent_store() {
     // Arrange
-    let both = storage(&[
-        "idea",
-        "list",
-        "acme",
-        "--sqlite",
-        "a.db",
-        "--database-url",
-        "u",
-    ]);
+    let both = storage(&["project", "list", "--sqlite", "a.db", "--database-url", "u"]);
     let neither = storage(&["decision", "list", "acme"]);
 
     // Act

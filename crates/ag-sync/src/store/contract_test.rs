@@ -48,12 +48,6 @@ pub(crate) mod follow_up_test;
 pub(crate) mod funnel_test;
 #[path = "contract_test/human_input_test.rs"]
 pub(crate) mod human_input_test;
-#[path = "contract_test/idea_decision_test.rs"]
-pub(crate) mod idea_decision_test;
-#[path = "contract_test/idea_planning_test.rs"]
-pub(crate) mod idea_planning_test;
-#[path = "contract_test/idea_test.rs"]
-pub(crate) mod idea_test;
 #[path = "contract_test/invitation_test.rs"]
 pub(crate) mod invitation_test;
 #[path = "contract_test/kind_test.rs"]
@@ -114,6 +108,8 @@ pub(crate) mod spike_test;
 pub(crate) mod stale_notice_test;
 #[path = "contract_test/status_test.rs"]
 pub(crate) mod status_test;
+#[path = "contract_test/stored_idea_test.rs"]
+pub(crate) mod stored_idea_test;
 #[path = "contract_test/support_test.rs"]
 pub(crate) mod support_test;
 #[path = "contract_test/task_test.rs"]
@@ -469,27 +465,6 @@ macro_rules! scenarios {
             decision_answer_test::editing_a_decision_re_records_the_open_tasks_it_answered,
             decision_answer_test::revoking_a_decision_withdraws_only_its_answers_on_open_tasks_and_they_gate_again,
             decision_answer_test::a_forecast_that_leaves_its_decisions_topic_loses_the_answer_and_a_persons_stays,
-            idea_test::a_member_submits_ideas_and_every_read_answers_them_and_each_is_an_event,
-            idea_test::the_twenty_first_idea_of_a_utc_day_is_refused_and_the_next_day_takes_one,
-            idea_test::another_projects_ideas_are_never_read_or_counted,
-            idea_test::ideas_with_one_submission_time_list_by_identifier_descending,
-            idea_planning_test::the_planner_takes_the_oldest_submitted_idea_of_any_project_once,
-            idea_planning_test::a_planning_idea_is_proposed_or_failed_and_each_is_an_event,
-            idea_planning_test::an_idea_that_is_not_planning_or_not_there_is_not_ended_and_nothing_is_appended,
-            idea_planning_test::simultaneous_takers_take_each_idea_once,
-            idea_planning_test::a_snapshot_reads_what_a_proposal_is_checked_against,
-            idea_planning_test::a_run_a_recovery_ended_cannot_end_the_run_that_replaced_it,
-            idea_planning_test::a_run_that_started_before_its_idea_was_submitted_ends_it,
-            idea_planning_test::an_idea_a_stopped_run_left_planning_waits_again_and_is_taken_again,
-            idea_planning_test::an_idea_whose_runs_are_spent_is_failed_by_recovery_and_not_taken_again,
-            idea_planning_test::recovery_requeues_the_ideas_of_every_project_and_leaves_the_rest_alone,
-            idea_planning_test::a_run_within_its_lease_keeps_its_idea_while_an_older_run_is_recovered,
-            idea_planning_test::simultaneous_recoverers_recover_each_idea_once,
-            idea_decision_test::an_accept_creates_the_milestone_and_the_tasks_in_one_step_and_logs_them,
-            idea_decision_test::an_edited_proposal_is_what_an_accept_applies_and_the_idea_keeps,
-            idea_decision_test::a_refused_accept_applies_nothing_and_leaves_the_idea_proposed,
-            idea_decision_test::the_owner_rejects_a_proposal_with_a_reason_and_nothing_is_created,
-            idea_decision_test::only_an_idea_that_is_proposed_is_decided_and_only_once,
         }
     };
 }
@@ -514,7 +489,6 @@ macro_rules! joinable_scenarios {
             review_schedule_test::only_the_owner_changes_the_review_schedules_and_every_member_lists_them,
             review_due_test::a_member_asks_for_a_review_and_it_is_filed_at_once_with_the_reason_in_its_event,
             review_due_test::a_second_ask_names_the_open_review_and_a_stranger_finds_no_project,
-            idea_decision_test::only_the_owner_decides_and_a_member_is_refused_before_anything_else,
         }
     };
 }

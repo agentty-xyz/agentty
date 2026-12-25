@@ -1,20 +1,18 @@
-//! The operator's commands for projects, their ideas, their standing
+//! The operator's commands for projects, their standing
 //! decisions, their rules, and their review schedules. With no web pages, the
 //! operator acts as the owner of a project: the owner is the member of the
 //! roster whose project carries the key, so a command names the project and
 //! never the owner. Each command finds the project, calls the use cases of the
-//! core, and prints the answer; what the core allows for projects, proposals,
+//! core, and prints the answer; what the core allows for projects,
 //! decisions, and schedules it decides itself.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::io::Write;
 
 use ag_sync::BoxError;
 use ag_sync::body::{
-    AcceptIdea, ApplyReviewPreset, ChangeProjectRepositories, CreateProject, IdeaAccepted,
-    InviteMember, ProjectMember, RejectIdea, RelatedReason, SetAgentsDecide, SetReviewSchedule,
-    SetRule, SetStandingDecision, TaskAction,
+    ApplyReviewPreset, ChangeProjectRepositories, CreateProject, InviteMember, ProjectMember,
+    SetAgentsDecide, SetReviewSchedule, SetRule, SetStandingDecision, TaskAction,
 };
 use ag_sync::domain::project::{Project, ProjectAccess, ProjectKey};
 use ag_sync::domain::refusal::{Refusal, SyncError};
@@ -23,23 +21,19 @@ use ag_sync::roster::Roster;
 use ag_sync::service::SyncService;
 use ag_sync_types::decision_record::DecisionRecord;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{self, Actor, MemberRole, StandingDecision};
-use ag_sync_types::proposal::ProposedMilestone;
 use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
 use serde::Serialize;
 
 use crate::admin::{Refused, reason};
 use crate::config::{
-    DecisionCommand, IdeaCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand, RuleCommand,
+    DecisionCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand, RuleCommand,
 };
 
 /// What the operator asked for about a project.
 pub(crate) enum Action {
     /// A command about decisions.
     Decision(DecisionCommand),
-    /// A command about ideas.
-    Idea(IdeaCommand),
     /// A command about projects.
     Project(ProjectCommand),
     /// A command about review schedules.
@@ -114,7 +108,6 @@ pub(crate) async fn execute(
     };
     match action {
         Action::Project(command) => operator.project(command, out).await,
-        Action::Idea(command) => operator.idea(command, out).await,
         Action::Decision(command) => operator.decision(command, out).await,
         Action::Review(command) => operator.review(command, out).await,
     }
@@ -273,79 +266,6 @@ impl Operator<'_> {
                             as BoxError,
                         other => reason(other),
                     })
-            }
-        }
-    }
-
-    /// Runs a command about the ideas of a project.
-    async fn idea(&self, command: IdeaCommand, out: &mut dyn Write) -> Result<(), BoxError> {
-        match command {
-            IdeaCommand::List { project } => {
-                let owned = self.find(&project).await?;
-                let ideas = self.service.ideas(&owned.access).await.map_err(reason)?;
-
-                self.print(out, &ideas.ideas, |out, ideas| {
-                    ideas.iter().try_for_each(|idea| {
-                        writeln!(
-                            out,
-                            "{}\t{}\t{}\t{}",
-                            idea.id,
-                            idea.state.as_str(),
-                            idea.submitter,
-                            one_line(&idea.text)
-                        )
-                    })
-                })
-            }
-            IdeaCommand::Show { project, id } => {
-                let owned = self.find(&project).await?;
-                let idea = self
-                    .service
-                    .idea(&owned.access, &id)
-                    .await
-                    .map_err(reason)?;
-
-                self.print(out, &idea, idea_lines)
-            }
-            IdeaCommand::Accept { project, id } => {
-                let owned = self.find(&project).await?;
-                let accepted = self
-                    .service
-                    .accept_idea_for(
-                        &owned.access,
-                        &id,
-                        &AcceptIdea {
-                            actor: owned.actor(),
-                            proposal: None,
-                        },
-                    )
-                    .await
-                    .map_err(reason)?;
-
-                self.print(out, &accepted, accepted_line)
-            }
-            IdeaCommand::Reject {
-                project,
-                id,
-                reason: why,
-            } => {
-                let owned = self.find(&project).await?;
-                let rejected = self
-                    .service
-                    .reject_idea_for(
-                        &owned.access,
-                        &id,
-                        &RejectIdea {
-                            actor: owned.actor(),
-                            reason: why,
-                        },
-                    )
-                    .await
-                    .map_err(reason)?;
-
-                self.print(out, &rejected, |out, idea| {
-                    writeln!(out, "{}\t{}", idea.id, idea.state.as_str())
-                })
             }
         }
     }
@@ -795,83 +715,6 @@ fn schedule_line(out: &mut dyn Write, kept: &ReviewSchedule) -> std::io::Result<
         due,
         one_line(&schedule.scope)
     )
-}
-
-/// Writes the line of an accepted idea: its identifier, the milestone the
-/// tasks were filed under, and their numbers. Then, for each new task, a
-/// `related` line for each open task that may conflict with it, with the
-/// reason and title, and an `unchecked` line with how many open tasks were
-/// compared with it by title alone, when some were.
-fn accepted_line(out: &mut dyn Write, accepted: &IdeaAccepted) -> std::io::Result<()> {
-    let tasks: Vec<String> = accepted
-        .tasks
-        .iter()
-        .map(|number| format!("#{number}"))
-        .collect();
-    let mut text = format!(
-        "{}\tM{}\t{}\n",
-        accepted.idea.id,
-        accepted.milestone,
-        tasks.join(",")
-    );
-    for listed in &accepted.related {
-        for task in &listed.related {
-            let _ = writeln!(
-                text,
-                "related\t#{}\t#{}\t{}\t{}",
-                listed.task,
-                task.number,
-                reason_text(&task.reason),
-                one_line(&task.title)
-            );
-        }
-        if listed.unchecked > 0 {
-            let _ = writeln!(text, "unchecked\t#{}\t{}", listed.task, listed.unchecked);
-        }
-    }
-
-    out.write_all(text.as_bytes())
-}
-
-/// Returns why an open task is listed as possibly conflicting, as a
-/// `related` line says it.
-fn reason_text(reason: &RelatedReason) -> String {
-    match reason {
-        RelatedReason::CloseInMeaning => "close in meaning".to_owned(),
-        RelatedReason::SharesWords(words) => {
-            format!("shares the title words {}", words.join(", "))
-        }
-    }
-}
-
-/// Writes an idea and the proposal it holds, one fact to a line.
-fn idea_lines(out: &mut dyn Write, idea: &Idea) -> std::io::Result<()> {
-    writeln!(out, "id\t{}", idea.id)?;
-    writeln!(out, "state\t{}", idea.state.as_str())?;
-    writeln!(out, "submitter\t{}", one_line(&idea.submitter))?;
-    writeln!(out, "text\t{}", one_line(&idea.text))?;
-    if let Some(failure) = &idea.failure {
-        writeln!(out, "failure\t{}", one_line(failure))?;
-    }
-    let Some(proposal) = &idea.proposal else {
-        return Ok(());
-    };
-    match &proposal.milestone {
-        ProposedMilestone::Existing(number) => {
-            writeln!(out, "milestone\tM{number}")?;
-        }
-        ProposedMilestone::New(new) => {
-            writeln!(out, "milestone\tnew\t{}", one_line(&new.title))?;
-        }
-    }
-    for question in &proposal.questions {
-        writeln!(out, "question\t{}", one_line(question))?;
-    }
-
-    proposal
-        .tasks
-        .iter()
-        .try_for_each(|task| writeln!(out, "task\t{}", one_line(&task.title)))
 }
 
 /// Returns `text` on one line: its words, one space apart.

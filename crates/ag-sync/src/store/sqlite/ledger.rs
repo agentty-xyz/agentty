@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use Kind::{Blob, Int, Text};
 use ag_sync_types::decision_record::DecisionRecord;
 use ag_sync_types::dependency::Edge;
-use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{Actor, StandingDecision, TaskLink};
 use ag_sync_types::review::{ReviewRecord, ReviewSchedule};
 use ag_sync_types::usage::{Basis, Figures, SourceUsage, UsageReport};
@@ -32,7 +31,7 @@ use crate::domain::task::{Hold, Task, TaskStatus};
 use crate::domain::token::Token;
 use crate::domain::worker::Reported;
 use crate::store::decided::KeptDecision;
-use crate::store::memory::{IdeaRun, Ledger, LiveClaim};
+use crate::store::memory::{Ledger, LiveClaim};
 
 /// The one row of a project.
 static PROJECT: Table = Table {
@@ -247,32 +246,6 @@ static REVIEW_RECORD: Table = Table {
     key: 2,
     name: "review_record",
     order: "position",
-};
-
-/// A project's ideas, in the order they were submitted.
-static IDEA: Table = Table {
-    columns: &[
-        ("project", Text),
-        ("id", Text),
-        ("position", Int),
-        ("idea", Text),
-    ],
-    key: 2,
-    name: "idea",
-    order: "position",
-};
-
-/// The runs that took a project's ideas.
-static IDEA_RUN: Table = Table {
-    columns: &[
-        ("project", Text),
-        ("idea", Text),
-        ("since_ms", Int),
-        ("taken", Int),
-    ],
-    key: 2,
-    name: "idea_run",
-    order: "idea",
 };
 
 /// A project's question notices.
@@ -563,7 +536,6 @@ pub(super) async fn load(
         dependencies: dependencies(&DEPENDENCY.select(connection, own).await?)?,
         embeddings: embeddings(&EMBEDDING.select(connection, own).await?)?,
         events: events(&EVENT.select(connection, own).await?)?,
-        ideas: ideas(&IDEA.select(connection, own).await?)?,
         invitations: invitations(&INVITATION.select(connection, own).await?)?,
         links: links(&LINK.select(connection, own).await?)?,
         members: members(&MEMBER.select(connection, own).await?)?,
@@ -573,7 +545,6 @@ pub(super) async fn load(
         records: decision_records(&DECISION_RECORD.select(connection, own).await?)?,
         review_records: review_records(&REVIEW_RECORD.select(connection, own).await?)?,
         review_schedules: review_schedules(&REVIEW_SCHEDULE.select(connection, own).await?)?,
-        runs: runs(&IDEA_RUN.select(connection, own).await?)?,
         stale_notices: stale_notices(&STALE_CLAIM_NOTICE.select(connection, own).await?)?,
         tasks: tasks(&TASK.select(connection, own).await?)?,
         usage: usage(&TASK_USAGE.select(connection, own).await?)?,
@@ -706,26 +677,6 @@ pub(super) fn dump(ledger: &Ledger, snapshot: &mut Snapshot) -> Result<(), Sqlit
     }
     dump_decided(ledger, snapshot)?;
     dump_reviews(ledger, snapshot)?;
-    for (position, idea) in (0..).zip(&ledger.ideas) {
-        snapshot.insert(
-            &IDEA,
-            Row::new()
-                .text(project)
-                .text(&idea.id)
-                .int(position)
-                .json(idea)?,
-        );
-    }
-    for (idea, run) in &ledger.runs {
-        snapshot.insert(
-            &IDEA_RUN,
-            Row::new()
-                .text(project)
-                .text(idea)
-                .int(run.since_ms)
-                .int(u64::from(run.taken)),
-        );
-    }
     for notice in ledger.notices.values() {
         snapshot.insert(&NOTICE, notice_row(project, notice));
     }
@@ -1395,35 +1346,6 @@ fn review_schedules(rows: &[Row]) -> Result<Vec<ReviewSchedule>, SqliteError> {
             cells.json()
         })
         .collect()
-}
-
-/// Reads the ideas of a project in the order they were submitted.
-fn ideas(rows: &[Row]) -> Result<Vec<Idea>, SqliteError> {
-    rows.iter()
-        .map(|row| {
-            let mut cells = after_project(row)?;
-            cells.text()?;
-            cells.int()?;
-
-            cells.json()
-        })
-        .collect()
-}
-
-/// Reads the runs that took a project's ideas by the idea's identifier.
-fn runs(rows: &[Row]) -> Result<BTreeMap<String, IdeaRun>, SqliteError> {
-    let mut runs = BTreeMap::new();
-    for row in rows {
-        let mut cells = after_project(row)?;
-        let idea = cells.text()?;
-        let since_ms = cells.int()?;
-        let taken = u32::try_from(cells.int()?)
-            .ok()
-            .ok_or(SqliteError::Malformed)?;
-        runs.insert(idea, IdeaRun { since_ms, taken });
-    }
-
-    Ok(runs)
 }
 
 /// Returns the row of `notice` of the project `project`.

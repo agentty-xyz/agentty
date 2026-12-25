@@ -3018,34 +3018,6 @@ fn changes_say_where_to_continue() {
 }
 
 #[test]
-fn the_refusals_of_ideas_say_what_happened() {
-    // Arrange
-    let cases = [
-        (Refusal::IdeaNotFound, "There is no such idea."),
-        (
-            Refusal::PlanningOff,
-            "This project does not plan ideas: no planner runs for it, so it takes none.",
-        ),
-        (
-            Refusal::IdeaNotProposed,
-            "The idea has no proposal waiting for the owner, who decides on the project's page.",
-        ),
-        (
-            Refusal::IdeaLimit("This project took 20 ideas today".to_owned()),
-            "This project took 20 ideas today.",
-        ),
-    ];
-
-    for (refused, expected) in cases {
-        // Act
-        let text = refusal(&refused, STALE_AFTER_MS);
-
-        // Assert
-        assert_eq!(text, expected);
-    }
-}
-
-#[test]
 fn a_refusal_of_a_task_that_a_merge_finished_says_that_nothing_is_left() {
     // Arrange
     let refused = Refusal::TaskClosed {

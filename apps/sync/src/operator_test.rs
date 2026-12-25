@@ -1,20 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ag_sync::body::{InviteMember, RelatedReason};
-use ag_sync::clock::{Clock, SystemClock};
-use ag_sync::domain::account::Account;
-use ag_sync::domain::idea::IdeaId;
-use ag_sync::domain::project::{ProjectAccess, ProjectId, ProjectKey};
+use ag_sync::body::InviteMember;
+use ag_sync::clock::SystemClock;
 use ag_sync::domain::roster::RosterMember;
 use ag_sync::entropy::OsEntropy;
 use ag_sync::roster::Roster;
 use ag_sync::service::SyncService;
 use ag_sync::store::Store;
 use ag_sync::store::sqlite::SqliteStore;
-use ag_sync_types::human_input::{Forecast, Level};
-use ag_sync_types::model::TaskKind;
-use ag_sync_types::proposal::{NewMilestone, Proposal, ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{Lens, ReviewSchedule, Schedule};
 use serde_json::Value;
 use sqlx::Connection;
@@ -23,8 +17,7 @@ use tokio::sync::Notify;
 
 use crate::admin::{Action, run};
 use crate::config::{
-    DecisionCommand, IdeaCommand, MemberCommand, ProjectCommand, ProjectMemberCommand,
-    ReviewCommand,
+    DecisionCommand, MemberCommand, ProjectCommand, ProjectMemberCommand, ReviewCommand,
 };
 use crate::operator::{self, Operator};
 use crate::serve::StoreChoice;
@@ -86,11 +79,6 @@ impl Fixture {
         serde_json::from_str(&out).expect("one JSON document")
     }
 
-    async fn idea(&self, command: IdeaCommand) -> Result<String, String> {
-        self.run(Action::Operator(operator::Action::Idea(command), false))
-            .await
-    }
-
     async fn decision(&self, command: DecisionCommand) -> Result<String, String> {
         self.run(Action::Operator(operator::Action::Decision(command), false))
             .await
@@ -107,89 +95,6 @@ impl Fixture {
         self.project(create("acme", "alice"))
             .await
             .expect("the project is created");
-    }
-
-    /// Files an idea for the project `key` of the member `owner` whose
-    /// planner proposed `proposal`, and returns its identifier.
-    async fn proposed(&self, key: &str, owner: u64, proposal: &Proposal) -> String {
-        let store = SqliteStore::open(&self.file).await.expect("the file opens");
-        let access = ProjectAccess {
-            member: owner,
-            project: ProjectId {
-                key: ProjectKey::parse(key).expect("a key"),
-                owner,
-            },
-        };
-        let id = IdeaId::issue(&OsEntropy).expect("an identifier");
-        let account = Account {
-            github_id: owner,
-            github_login: "alice".to_owned(),
-        };
-        let now = SystemClock.now_ms();
-        store
-            .submit_idea(&access, &id, "Add search\nto the tool", &account, now)
-            .await
-            .expect("the idea is submitted");
-        store.take_idea(now + 1).await.expect("the idea is taken");
-        let proposed = store
-            .propose_idea(&access, &id, now + 1, proposal, now + 2)
-            .await
-            .expect("the proposal is stored");
-        assert!(proposed);
-
-        id.as_str().to_owned()
-    }
-
-    /// Files an idea whose planner run failed, and returns its identifier.
-    async fn failed(&self, key: &str, owner: u64) -> String {
-        let id = self.submitted(key, owner).await;
-        let store = SqliteStore::open(&self.file).await.expect("the file opens");
-        let access = ProjectAccess {
-            member: owner,
-            project: ProjectId {
-                key: ProjectKey::parse(key).expect("a key"),
-                owner,
-            },
-        };
-        let now = SystemClock.now_ms() + 1;
-        store.take_idea(now).await.expect("the idea is taken");
-        let parsed = IdeaId::parse(&id).expect("an identifier");
-        let failed = store
-            .fail_idea(&access, &parsed, now, "The model gave up", now + 1)
-            .await
-            .expect("the run fails");
-        assert!(failed);
-
-        id
-    }
-
-    /// Files an idea that no planner has proposed for yet.
-    async fn submitted(&self, key: &str, owner: u64) -> String {
-        let store = SqliteStore::open(&self.file).await.expect("the file opens");
-        let access = ProjectAccess {
-            member: owner,
-            project: ProjectId {
-                key: ProjectKey::parse(key).expect("a key"),
-                owner,
-            },
-        };
-        let id = IdeaId::issue(&OsEntropy).expect("an identifier");
-        let account = Account {
-            github_id: owner,
-            github_login: "alice".to_owned(),
-        };
-        store
-            .submit_idea(
-                &access,
-                &id,
-                "Not planned yet",
-                &account,
-                SystemClock.now_ms(),
-            )
-            .await
-            .expect("the idea is submitted");
-
-        id.as_str().to_owned()
     }
 }
 
@@ -234,39 +139,6 @@ fn members_of(key: &str) -> ProjectCommand {
         command: ProjectMemberCommand::List {
             key: key.to_owned(),
         },
-    }
-}
-
-/// Returns a proposal that files `titles` under a new milestone.
-fn creating(titles: &[&str]) -> Proposal {
-    Proposal {
-        milestone: ProposedMilestone::New(NewMilestone {
-            acceptance_criteria: Vec::new(),
-            depends_on: Vec::new(),
-            goal: "Find work".to_owned(),
-            title: "Search".to_owned(),
-        }),
-        questions: vec!["Which index?".to_owned()],
-        tasks: titles
-            .iter()
-            .map(|title| ProposedTask {
-                acceptance_criteria: vec![format!("{title} works")],
-                brief: format!("Brief of {title}"),
-                depends_on: Vec::new(),
-                depends_on_new: Vec::new(),
-                human_input: Some(Forecast {
-                    kind: None,
-                    level: Level::None,
-                    what: None,
-                    topic: None,
-                    when: None,
-                }),
-                kind: TaskKind::Task,
-                links: Vec::new(),
-                repository: Some("acme/app".to_owned()),
-                title: (*title).to_owned(),
-            })
-            .collect(),
     }
 }
 
@@ -483,299 +355,6 @@ async fn a_member_joins_a_project_at_once_and_leaves_it_before_the_roster_remove
     assert_eq!(owner, Err("the owner cannot leave the project".to_owned()));
     assert_eq!(unknown, Err("no member has that login".to_owned()));
     assert_eq!(freed, Ok(String::new()));
-}
-
-#[tokio::test]
-async fn an_owner_decides_on_the_proposal_of_an_idea() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let accepted = fixture
-        .proposed("acme", ALICE, &creating(&["Add search", "Rank results"]))
-        .await;
-    let turned_down = fixture
-        .proposed("acme", ALICE, &creating(&["Add chat"]))
-        .await;
-    let waiting = fixture.submitted("acme", ALICE).await;
-
-    // Act
-    let listed = fixture
-        .idea(IdeaCommand::List {
-            project: "acme".to_owned(),
-        })
-        .await;
-    let shown = fixture
-        .idea(IdeaCommand::Show {
-            project: "acme".to_owned(),
-            id: accepted.clone(),
-        })
-        .await;
-    let accept = fixture
-        .idea(IdeaCommand::Accept {
-            project: "acme".to_owned(),
-            id: accepted.clone(),
-        })
-        .await;
-    let reject = fixture
-        .idea(IdeaCommand::Reject {
-            project: "acme".to_owned(),
-            id: turned_down.clone(),
-            reason: "Not now".to_owned(),
-        })
-        .await;
-    let after = fixture
-        .idea(IdeaCommand::Show {
-            project: "acme".to_owned(),
-            id: accepted.clone(),
-        })
-        .await;
-    let waiting_shown = fixture
-        .idea(IdeaCommand::Show {
-            project: "acme".to_owned(),
-            id: waiting,
-        })
-        .await;
-
-    // Assert
-    let listed = listed.expect("the ideas are listed");
-    assert_eq!(listed.lines().count(), 3, "{listed}");
-    assert!(listed.contains(&format!(
-        "{accepted}\tproposed\talice\tAdd search to the tool\n"
-    )));
-    let shown = shown.expect("the idea is shown");
-    assert!(shown.starts_with(&format!(
-        "id\t{accepted}\nstate\tproposed\nsubmitter\talice\n"
-    )));
-    assert!(shown.contains("milestone\tnew\tSearch\n"), "{shown}");
-    assert!(shown.contains("question\tWhich index?\n"), "{shown}");
-    assert!(
-        shown.ends_with("task\tAdd search\ntask\tRank results\n"),
-        "{shown}"
-    );
-    let accept = accept.expect("the idea is accepted");
-    assert!(
-        accept.starts_with(&format!("{accepted}\tM2\t#")),
-        "{accept}"
-    );
-    let accepted_tasks = accept.lines().next().unwrap_or_default();
-    assert_eq!(accepted_tasks.matches(',').count(), 1, "{accept}");
-    assert_eq!(reject, Ok(format!("{turned_down}\trejected\n")));
-    assert!(after.is_ok_and(|text| text.contains("state\taccepted\n")));
-    assert!(waiting_shown.is_ok_and(|text| !text.contains("milestone")));
-}
-
-#[tokio::test]
-async fn an_accept_prints_the_open_tasks_each_new_task_may_conflict_with() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let id = fixture
-        .proposed(
-            "acme",
-            ALICE,
-            &creating(&["Rank search results", "Cache search results"]),
-        )
-        .await;
-
-    // Act
-    let accept = fixture
-        .idea(IdeaCommand::Accept {
-            project: "acme".to_owned(),
-            id: id.clone(),
-        })
-        .await;
-
-    // Assert
-    assert_eq!(
-        accept,
-        Ok(format!(
-            "{id}\tM2\t#2,#3\nrelated\t#2\t#3\tshares the title words search, results\tCache \
-             search results\nunchecked\t#2\t2\nrelated\t#3\t#2\tshares the title words search, \
-             results\tRank search results\nunchecked\t#3\t2\n"
-        )),
-        "#1 is the project's first task, compared by title alone too"
-    );
-}
-
-#[tokio::test]
-async fn an_accept_prints_no_related_line_for_a_task_ordered_with_every_open_one() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let mut proposal = creating(&["Rank search results"]);
-    proposal.tasks[0].depends_on = vec![1];
-    let id = fixture.proposed("acme", ALICE, &proposal).await;
-
-    // Act
-    let accept = fixture
-        .idea(IdeaCommand::Accept {
-            project: "acme".to_owned(),
-            id: id.clone(),
-        })
-        .await;
-
-    // Assert
-    assert_eq!(accept, Ok(format!("{id}\tM2\t#2\n")));
-}
-
-#[test]
-fn a_related_line_names_a_task_close_in_meaning() {
-    // Arrange
-    let reason = RelatedReason::CloseInMeaning;
-
-    // Act
-    let text = operator::reason_text(&reason);
-
-    // Assert
-    assert_eq!(text, "close in meaning");
-}
-
-#[tokio::test]
-async fn an_idea_is_shown_with_its_failure_and_with_an_existing_milestone() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let mut proposal = creating(&["Add search"]);
-    proposal.milestone = ProposedMilestone::Existing(1);
-    proposal.questions.clear();
-    let proposed = fixture.proposed("acme", ALICE, &proposal).await;
-    let failed = fixture.failed("acme", ALICE).await;
-    let show = |id: String| IdeaCommand::Show {
-        project: "acme".to_owned(),
-        id,
-    };
-
-    // Act
-    let with_milestone = fixture.idea(show(proposed)).await;
-    let with_failure = fixture.idea(show(failed)).await;
-
-    // Assert
-    assert!(
-        with_milestone
-            .is_ok_and(|text| text.contains("milestone\tM1\n") && !text.contains("question"))
-    );
-    assert!(with_failure.is_ok_and(|text| text.contains(
-        "state\tfailed\nsubmitter\talice\ntext\tNot planned yet\nfailure\tThe model gave up\n"
-    )));
-}
-
-#[tokio::test]
-async fn a_proposal_is_checked_as_the_service_checks_it() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let mut absent = creating(&["Add search"]);
-    absent.milestone = ProposedMilestone::Existing(99);
-    let invalid = fixture.proposed("acme", ALICE, &absent).await;
-    let first = fixture
-        .proposed("acme", ALICE, &creating(&["Add search"]))
-        .await;
-    let same = fixture
-        .proposed("acme", ALICE, &creating(&["Add search"]))
-        .await;
-    let accept = |id: &str| IdeaCommand::Accept {
-        project: "acme".to_owned(),
-        id: id.to_owned(),
-    };
-
-    // Act
-    let refused = fixture.idea(accept(&invalid)).await;
-    fixture
-        .idea(accept(&first))
-        .await
-        .expect("the first proposal is accepted");
-    let duplicate = fixture.idea(accept(&same)).await;
-    let again = fixture.idea(accept(&first)).await;
-    let missing = fixture.idea(accept("idea_000000000000000000000000")).await;
-    let malformed = fixture.idea(accept("nonsense")).await;
-    let unplanned = fixture.submitted("acme", ALICE).await;
-    let waiting = fixture.idea(accept(&unplanned)).await;
-
-    // Assert
-    assert!(refused.is_err_and(|error| error.contains("milestone")));
-    assert_eq!(
-        duplicate,
-        Err(
-            "open tasks may describe the same work: @1 Add search resembles #2 Add search"
-                .to_owned()
-        )
-    );
-    assert_eq!(
-        again,
-        Err("the idea has no proposal waiting for the owner".to_owned())
-    );
-    let unknown = Err("the project has no idea with that identifier".to_owned());
-    assert_eq!(missing, unknown);
-    assert_eq!(malformed, unknown);
-    assert_eq!(
-        waiting,
-        Err("the idea has no proposal waiting for the owner".to_owned())
-    );
-}
-
-#[tokio::test]
-async fn a_rejected_idea_prints_json_and_a_missing_one_is_refused() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let id = fixture
-        .proposed("acme", ALICE, &creating(&["Add chat"]))
-        .await;
-
-    // Act
-    let rejected = fixture
-        .json(operator::Action::Idea(IdeaCommand::Reject {
-            project: "acme".to_owned(),
-            id,
-            reason: String::new(),
-        }))
-        .await;
-    let listed = fixture
-        .json(operator::Action::Idea(IdeaCommand::List {
-            project: "acme".to_owned(),
-        }))
-        .await;
-    let missing = fixture
-        .idea(IdeaCommand::Reject {
-            project: "acme".to_owned(),
-            id: "idea_000000000000000000000000".to_owned(),
-            reason: String::new(),
-        })
-        .await;
-
-    // Assert
-    assert_eq!(rejected["state"], "rejected");
-    assert_eq!(listed[0]["state"], "rejected");
-    assert!(missing.is_err());
-}
-
-#[tokio::test]
-async fn an_accepted_idea_prints_json() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let id = fixture
-        .proposed("acme", ALICE, &creating(&["Add search"]))
-        .await;
-
-    // Act
-    let accepted = fixture
-        .json(operator::Action::Idea(IdeaCommand::Accept {
-            project: "acme".to_owned(),
-            id,
-        }))
-        .await;
-    let shown = fixture
-        .json(operator::Action::Idea(IdeaCommand::Show {
-            project: "acme".to_owned(),
-            id: accepted["idea"]["id"].as_str().expect("an id").to_owned(),
-        }))
-        .await;
-
-    // Assert
-    assert_eq!(accepted["milestone"], 2);
-    assert_eq!(accepted["idea"]["state"], "accepted");
-    assert_eq!(shown["state"], "accepted");
 }
 
 #[tokio::test]
@@ -1101,29 +680,6 @@ async fn a_roster_that_cannot_be_read_leaves_the_member_that_joined_in_the_proje
     // Assert
     assert!(outcome.is_err_and(|error| !error.to_string().contains("left the roster")));
     assert_eq!(members.members.len(), 2);
-}
-
-#[tokio::test]
-async fn text_a_proposal_carries_never_breaks_a_row() {
-    // Arrange
-    let fixture = Fixture::new();
-    fixture.acme().await;
-    let mut proposal = creating(&["Add\tsearch\nnow"]);
-    proposal.questions = vec!["Which\nindex?".to_owned()];
-    let id = fixture.proposed("acme", ALICE, &proposal).await;
-
-    // Act
-    let shown = fixture
-        .idea(IdeaCommand::Show {
-            project: "acme".to_owned(),
-            id,
-        })
-        .await;
-
-    // Assert
-    assert!(shown.is_ok_and(|text| {
-        text.contains("question\tWhich index?\n") && text.ends_with("task\tAdd search now\n")
-    }));
 }
 
 #[path = "operator_rule_test.rs"]

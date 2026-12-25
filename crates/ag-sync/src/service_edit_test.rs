@@ -493,7 +493,7 @@ async fn a_milestone_is_closed_and_reopened_by_request_or_by_a_session() -> Test
 }
 
 #[tokio::test]
-async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() -> TestResult {
+async fn standing_decisions_are_set_listed_and_revoked_by_request() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
     let service = &harness.service;
@@ -532,8 +532,6 @@ async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() ->
             },
         )
         .await;
-    let stored = harness.store_idea(1, "Add a search page").await?;
-    let ideas = service.ideas(project).await?;
 
     // Assert
     assert_eq!(none_yet.decisions, Vec::new());
@@ -544,14 +542,6 @@ async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() ->
         unknown,
         Err(SyncError::Refused(Refusal::Invalid(_)))
     ));
-    assert_eq!(
-        ideas
-            .ideas
-            .iter()
-            .map(|idea| idea.id.clone())
-            .collect::<Vec<_>>(),
-        [stored.as_str()]
-    );
 
     Ok(())
 }

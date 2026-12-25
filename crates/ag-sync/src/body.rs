@@ -5,12 +5,10 @@
 
 use ag_sync_types::decision_record::DecisionRecord;
 use ag_sync_types::human_input::{Forecast, Topic};
-use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{
     Actor, HumanInputRecorded, MemberRole, Milestone, MilestoneStatus, Project, StandingDecision,
     TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
-use ag_sync_types::proposal::Proposal;
 use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
 use ag_sync_types::spike::Draft;
 use ag_sync_types::worker::{NoSlots, Worker};
@@ -739,96 +737,6 @@ pub struct WorkerTask {
     pub repository: String,
     /// Its title.
     pub title: String,
-}
-
-/// The owner applies the proposal for the idea.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AcceptIdea {
-    /// The owner who accepts, whom the events name.
-    pub actor: Actor,
-    /// The proposal to apply instead of the stored one, which the owner
-    /// edited; the stored one when left out. Either is checked before it is
-    /// applied.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub proposal: Option<Proposal>,
-}
-
-/// The answer to [`AcceptIdea`]: the idea, now `accepted`
-/// with the proposal that was applied, the milestone the tasks were filed
-/// under, the tasks it created, in order, and the open tasks each may
-/// conflict with.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct IdeaAccepted {
-    /// The accepted idea.
-    pub idea: Idea,
-    /// The number of the milestone, new or existing, the tasks were filed
-    /// under.
-    pub milestone: u64,
-    /// For each task it created, in the order of `tasks`, the open tasks
-    /// that may conflict with it; empty in the answer of an earlier Sync.
-    #[serde(default)]
-    pub related: Vec<PossiblyRelated>,
-    /// The numbers of the tasks it created, in the proposal's order.
-    pub tasks: Vec<u64>,
-}
-
-/// The open tasks that no task dependency orders with a created task and
-/// whose idea may conflict with its, by the rule of
-/// [`possibly_related`](crate::domain::related::possibly_related).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct PossiblyRelated {
-    /// The tasks listed, the strongest match first, at most
-    /// [`LIMIT`](crate::domain::related::LIMIT).
-    pub related: Vec<RelatedTask>,
-    /// The number of the created task.
-    pub task: u64,
-    /// How many open tasks that can run beside it were compared with it by
-    /// title alone, because the meaning of one of the two could not be
-    /// compared.
-    pub unchecked: usize,
-}
-
-/// An open task listed as possibly conflicting with a created one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct RelatedTask {
-    /// The task's number.
-    pub number: u64,
-    /// Why it is listed.
-    pub reason: RelatedReason,
-    /// The task's title.
-    pub title: String,
-}
-
-/// Why an open task is listed as possibly conflicting with a created one.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RelatedReason {
-    /// Its meaning is close to the created task's.
-    CloseInMeaning,
-    /// Its title shares these uncommon words of the created task's title.
-    SharesWords(Vec<String>),
-}
-
-/// A project's ideas, the latest submitted first and then
-/// by identifier descending, at most
-/// [`IDEAS_LISTED_MAX`](ag_sync_types::limit::IDEAS_LISTED_MAX).
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Ideas {
-    /// The ideas, each whole.
-    pub ideas: Vec<Idea>,
-}
-
-/// The owner turns the proposal for the idea down. It answers the [`Idea`],
-/// now `rejected`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct RejectIdea {
-    /// The owner who rejects, whom the event names.
-    pub actor: Actor,
-    /// Why, one line of at most
-    /// [`IDEA_REJECTION_MAX_CHARS`](ag_sync_types::limit::IDEA_REJECTION_MAX_CHARS)
-    /// characters; none when the owner gave none.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub reason: String,
 }
 
 /// Sets the standing decision of a topic, for the project's owner.

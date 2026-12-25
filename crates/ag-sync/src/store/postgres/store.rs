@@ -6,23 +6,19 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use ag_sync_types::block::Request as BlockRequest;
-use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::decision::{outdated, sort};
 use ag_sync_types::decision_change::PersonAnswer;
 use ag_sync_types::decision_record::{
     AgentDecision, DecisionRecord, Kept, RuleDraft, stays_settled,
 };
-use ag_sync_types::dependency::{Edge, Status as RuleStatus};
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::{Topic, When};
-use ag_sync_types::idea::Idea;
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
     DoneWork, EventKind, MilestoneStatus, RoadmapScope, SpikeOutcome, StandingDecision, TaskKind,
     TaskState,
 };
-use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
 use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
@@ -46,7 +42,6 @@ use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::Subject;
 use crate::domain::funnel::Window;
-use crate::domain::idea::{IdeaId, Recovery};
 use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneEdit};
@@ -73,7 +68,7 @@ use crate::domain::usage::UsageChange;
 use crate::domain::wait::{self, AccountWaits, NextWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{Reported, WorkerClaim};
-use crate::domain::{checkpoint, decision, idea, project, repository, review, roadmap, usage};
+use crate::domain::{checkpoint, decision, project, repository, review, roadmap, usage};
 use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
@@ -81,10 +76,10 @@ use crate::store::postgres::notice::count_undelivered;
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{decided, invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
-    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, Edited,
-    Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone,
-    NewTask, Noted, Overview, PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed,
-    Started, Status, StatusLimits, StatusRead, Store, TakenIdea, TaskView,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, Edited, FinishedSpike, Listed,
+    MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
+    PlannedTask, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead,
+    Store, TaskView,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -189,44 +184,6 @@ impl PostgresStore {
     /// Begins a read.
     async fn read(&self) -> Result<Transaction<'static, Postgres>, SyncError> {
         Ok(self.pool.begin_with(BEGIN_READ).await?)
-    }
-
-    /// Ends the planner's run that took the idea `id` at `run_ms` as
-    /// `change` decides, under the project's lock, and appends `kind` as the
-    /// idea's submitter with the planner's session label; returns whether it
-    /// changed. A run that another run replaced changes nothing.
-    async fn end_planning(
-        &self,
-        project: &ProjectAccess,
-        (id, run_ms): (&IdeaId, u64),
-        change: impl FnOnce(&Idea) -> Option<Idea> + Send,
-        kind: EventKind,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let changed = if ledger.runs_since(id, run_ms).await? {
-            ledger
-                .find_idea(id)
-                .await?
-                .and_then(|stored| change(&stored))
-        } else {
-            None
-        };
-        if let Some(changed) = &changed {
-            ledger.store_idea(changed, at_ms).await?;
-            ledger
-                .append_by(
-                    Subject::project(),
-                    kind,
-                    (&changed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
-                    Some(id.as_str().to_owned()),
-                    at_ms,
-                )
-                .await?;
-        }
-        ledger.commit().await?;
-
-        Ok(changed.is_some())
     }
 
     /// Files what `seed` holds in `project`, which `transaction` inserted,
@@ -1839,363 +1796,6 @@ impl Store for PostgresStore {
         ledger.commit().await?;
 
         Ok(Requested::Filed(Box::new(entry)))
-    }
-
-    async fn submit_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        text: &str,
-        submitter: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let (from_ms, to_ms) = idea::day_of(at_ms);
-        let taken = ledger.ideas_between(from_ms, to_ms).await?;
-        let stored = idea::submit((id, &project.project.key), text, taken, (submitter, at_ms))?;
-        ledger.insert_idea(&stored).await?;
-        ledger
-            .append(
-                Subject::project(),
-                EventKind::IdeaSubmitted,
-                submitter,
-                None,
-                Some(id.as_str().to_owned()),
-                at_ms,
-            )
-            .await?;
-        ledger.commit().await?;
-
-        Ok(idea::answer(stored))
-    }
-
-    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
-        loop {
-            let waiting = sqlx::query(
-                "SELECT p.key, p.owner_github_id FROM ideas i JOIN projects p ON p.id = \
-                 i.project_id WHERE i.state = 'submitted' ORDER BY i.submitted_at_ms, p.key, i.id \
-                 LIMIT 1",
-            )
-            .fetch_optional(&self.pool)
-            .await?;
-            let Some(row) = waiting else {
-                return Ok(None);
-            };
-            let key: String = record::column(&row, "key")?;
-            let owner: i64 = record::column(&row, "owner_github_id")?;
-            let project = ProjectId {
-                key: ProjectKey::parse(&key)
-                    .ok()
-                    .ok_or_else(failure::undecodable)?,
-                owner: owner.cast_unsigned(),
-            };
-            let mut ledger = Ledger::lock(
-                &self.pool,
-                &ProjectAccess {
-                    member: project.owner,
-                    project: project.clone(),
-                },
-            )
-            .await?;
-            let taken = ledger
-                .next_idea()
-                .await?
-                .and_then(|waiting| idea::begin_planning(&waiting));
-            if let Some(taken) = &taken {
-                ledger.store_idea(taken, at_ms).await?;
-                ledger.count_run(&taken.id).await?;
-            }
-            ledger.commit().await?;
-            if let Some(taken) = taken {
-                return Ok(Some(TakenIdea {
-                    idea: idea::answer(taken),
-                    project,
-                }));
-            }
-        }
-    }
-
-    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError> {
-        let due_ms = record::bound(now_ms) - record::bound(lease_ms);
-        let mut recovered = Recovered::default();
-        loop {
-            let lapsed = sqlx::query(
-                "SELECT p.key, p.owner_github_id FROM ideas i JOIN projects p ON p.id = \
-                 i.project_id WHERE i.state = 'planning' AND i.updated_at_ms <= $1 ORDER BY \
-                 i.updated_at_ms, p.key, i.id LIMIT 1",
-            )
-            .bind(due_ms)
-            .fetch_optional(&self.pool)
-            .await?;
-            let Some(row) = lapsed else {
-                break;
-            };
-            let key: String = record::column(&row, "key")?;
-            let owner: i64 = record::column(&row, "owner_github_id")?;
-            let project = ProjectId {
-                key: ProjectKey::parse(&key)
-                    .ok()
-                    .ok_or_else(failure::undecodable)?,
-                owner: owner.cast_unsigned(),
-            };
-            let mut ledger = Ledger::lock(
-                &self.pool,
-                &ProjectAccess {
-                    member: project.owner,
-                    project,
-                },
-            )
-            .await?;
-            let recovery = ledger
-                .lapsed_idea(due_ms)
-                .await?
-                .and_then(|(lapsed, runs)| idea::recover(&lapsed, runs));
-            match &recovery {
-                Some(Recovery::Requeue(requeued)) => {
-                    ledger.store_idea(requeued, now_ms).await?;
-                    recovered.requeued += 1;
-                }
-                Some(Recovery::Fail(failed)) => {
-                    ledger.store_idea(failed, now_ms).await?;
-                    ledger
-                        .append_by(
-                            Subject::project(),
-                            EventKind::IdeaFailed,
-                            (&failed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
-                            Some(failed.id.clone()),
-                            now_ms,
-                        )
-                        .await?;
-                    recovered.failed += 1;
-                }
-                None => {}
-            }
-            ledger.commit().await?;
-        }
-        let earliest: Option<i64> =
-            sqlx::query_scalar("SELECT min(updated_at_ms) FROM ideas WHERE state = 'planning'")
-                .fetch_one(&self.pool)
-                .await?;
-        recovered.next_ms = earliest.map(|since| since.cast_unsigned().saturating_add(lease_ms));
-
-        Ok(recovered)
-    }
-
-    async fn propose_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        proposal: &Proposal,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        self.end_planning(
-            project,
-            (id, run_ms),
-            |planning| idea::propose(planning, proposal),
-            EventKind::IdeaProposed,
-            at_ms,
-        )
-        .await
-    }
-
-    async fn accept_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        acceptance: Acceptance,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Accepted, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let found = ledger.find_idea(id).await?;
-        let applied = idea::accept(ledger.role(), found.as_ref(), &acceptance.proposal)?;
-        let number = match acceptance.milestone {
-            Filing::Existing(number) => number,
-            Filing::New(milestone) => ledger.insert_milestone(&milestone).await?,
-        };
-        let mut tasks = acceptance.tasks;
-        for planned in &mut tasks {
-            planned.task.draft.milestone = number;
-        }
-        let entries = ledger.insert_planned(&mut tasks).await?.value;
-        let created: Vec<u64> = entries.iter().map(|entry| entry.task.number).collect();
-        ledger
-            .append(
-                Subject::project(),
-                EventKind::IdeaAccepted,
-                actor,
-                None,
-                Some(idea::accepted_body(id, number, &created)),
-                at_ms,
-            )
-            .await?;
-        ledger.store_idea(&applied, at_ms).await?;
-        ledger.commit().await?;
-
-        Ok(Accepted {
-            idea: idea::answer(applied),
-            milestone: number,
-            tasks: entries,
-        })
-    }
-
-    async fn reject_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        reason: &str,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let found = ledger.find_idea(id).await?;
-        let (rejected, body) = idea::reject(ledger.role(), found.as_ref(), reason)?;
-        ledger.store_idea(&rejected, at_ms).await?;
-        ledger
-            .append(
-                Subject::project(),
-                EventKind::IdeaRejected,
-                actor,
-                None,
-                Some(body),
-                at_ms,
-            )
-            .await?;
-        ledger.commit().await?;
-
-        Ok(idea::answer(rejected))
-    }
-
-    async fn fail_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        reason: &str,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        self.end_planning(
-            project,
-            (id, run_ms),
-            |planning| idea::fail(planning, reason),
-            EventKind::IdeaFailed,
-            at_ms,
-        )
-        .await
-    }
-
-    async fn proposal_snapshot(&self, project: &ProjectAccess) -> Result<Snapshot, SyncError> {
-        let mut read = self.read().await?;
-        let stored = record::existing_project(&mut read, project).await?;
-        let tasks: Vec<(i64, String)> =
-            sqlx::query_as("SELECT number, status FROM tasks WHERE project_id = $1")
-                .bind(stored.id)
-                .fetch_all(&mut *read)
-                .await?;
-        let milestones: Vec<(i64, String)> =
-            sqlx::query_as("SELECT number, status FROM milestones WHERE project_id = $1")
-                .bind(stored.id)
-                .fetch_all(&mut *read)
-                .await?;
-        let edges: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT d.task_number, d.depends_on FROM task_dependencies d JOIN tasks t ON \
-             t.project_id = d.project_id AND t.number = d.task_number AND t.status = 'open' WHERE \
-             d.project_id = $1 ORDER BY d.depends_on, d.task_number",
-        )
-        .bind(stored.id)
-        .fetch_all(&mut *read)
-        .await?;
-        let (next_task, next_milestone): (i64, i64) = sqlx::query_as(
-            "SELECT next_task_number, next_milestone_number FROM projects WHERE id = $1",
-        )
-        .bind(stored.id)
-        .fetch_one(&mut *read)
-        .await?;
-        let tasks = tasks
-            .into_iter()
-            .map(|(number, status)| {
-                Ok((
-                    number.cast_unsigned(),
-                    dependency::rule_status(record::status_of(&status)?),
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, SyncError>>()?;
-
-        Ok(Snapshot {
-            graph: OpenGraph {
-                edges: edges
-                    .into_iter()
-                    .map(|(task, depends_on)| Edge {
-                        depends_on: depends_on.cast_unsigned(),
-                        task: task.cast_unsigned(),
-                    })
-                    .collect(),
-                tasks: tasks
-                    .iter()
-                    .filter(|(_, status)| **status == RuleStatus::Open)
-                    .map(|(number, _)| *number)
-                    .collect(),
-            },
-            milestones: milestones
-                .into_iter()
-                .map(|(number, status)| {
-                    Ok((
-                        number.cast_unsigned(),
-                        record::milestone_status_of(&status)?,
-                    ))
-                })
-                .collect::<Result<_, SyncError>>()?,
-            next_milestone: next_milestone.cast_unsigned(),
-            next_task: next_task.cast_unsigned(),
-            repositories: stored.project.repositories,
-            tasks,
-        })
-    }
-
-    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError> {
-        let mut read = self.read().await?;
-        let stored = record::existing_project(&mut read, project).await?;
-        let row = sqlx::query(concat!(
-            "SELECT ",
-            record::idea_columns!(),
-            " FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.project_id = $1 AND \
-             i.id = $2"
-        ))
-        .bind(stored.id)
-        .bind(id.as_str())
-        .fetch_optional(&mut *read)
-        .await?;
-
-        Ok(row
-            .as_ref()
-            .map(record::idea_of)
-            .transpose()?
-            .map(idea::answer)
-            .ok_or(Refusal::IdeaNotFound)?)
-    }
-
-    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError> {
-        let mut read = self.read().await?;
-        let stored = record::existing_project(&mut read, project).await?;
-        let rows = sqlx::query(concat!(
-            "SELECT ",
-            record::idea_columns!(),
-            " FROM ideas i JOIN projects p ON p.id = i.project_id WHERE i.project_id = $1 ORDER \
-             BY i.submitted_at_ms DESC, i.id DESC LIMIT $2"
-        ))
-        .bind(stored.id)
-        .bind(record::limit(limit))
-        .fetch_all(&mut *read)
-        .await?;
-
-        Ok(rows
-            .iter()
-            .map(record::idea_of)
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .map(idea::answer)
-            .collect())
     }
 
     async fn change_task_kind(

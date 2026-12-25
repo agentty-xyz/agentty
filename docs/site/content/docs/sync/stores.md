@@ -5,7 +5,7 @@ weight = 8
 +++
 
 <a id="sync-stores"></a> Sync keeps everything in one store behind one interface: the
-projects, members, tasks, claims, tokens, ideas,
+projects, members, tasks, claims, tokens,
 [decisions](@/docs/sync/model.md#sync-model-decisions), the event log, and the vectors
 of [search](@/docs/sync/search.md). The server runs on exactly one of three stores,
 chosen at start, and every store applies the same rules, so a project behaves the same

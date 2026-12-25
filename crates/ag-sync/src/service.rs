@@ -16,11 +16,10 @@ use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::health::BoardHealth;
 use ag_sync_types::human_input::{Forecast, Level, Topic, answers_forecast};
-use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{
-    BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, IDEAS_LISTED_MAX, NOTE_MAX_CHARS,
-    OTHER_CLAIMS_LISTED, OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES,
-    REVIEW_REASON_MAX_CHARS, RULES_MAX, SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
+    BOARD_CLOSED_TASKS, BOARD_EVENTS, CREATE_TASKS_MAX, NOTE_MAX_CHARS, OTHER_CLAIMS_LISTED,
+    OWNER_QUEUE_TASKS, PLANNING_HORIZON, PROJECT_LIST_OPEN_MILESTONES, REVIEW_REASON_MAX_CHARS,
+    RULES_MAX, SESSION_MAX_CHARS, WORKER_PROJECTS_READ_MAX,
 };
 use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
@@ -30,7 +29,6 @@ use ag_sync_types::model::{
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::person_input::Findings;
-use ag_sync_types::proposal::{ProposedMilestone, ProposedTask};
 use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
@@ -63,7 +61,6 @@ use crate::domain::dependency::{Cost, DependencyChange};
 use crate::domain::earlier_decision::{self, EarlierQuery};
 use crate::domain::empty_milestone::Why;
 use crate::domain::event::Event;
-use crate::domain::idea::IdeaId;
 use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{self, Invitation, InvitationId};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
@@ -90,9 +87,8 @@ use crate::embedding::Source;
 use crate::embedding::query::{Queries, TIME_LIMIT as QUERY_TIME_LIMIT, Unavailable};
 use crate::entropy::Entropy;
 use crate::store::{
-    Acceptance, Costed, Counts, EmptiedMilestone, Filing, MilestoneEntry, MilestoneLimits,
-    NewMilestone, NewTask, Overview, PlannedTask, Releaser, ReviewFound, Seed, StatusLimits, Store,
-    TaskView,
+    Costed, Counts, EmptiedMilestone, MilestoneEntry, MilestoneLimits, NewMilestone, NewTask,
+    Overview, PlannedTask, Releaser, ReviewFound, Seed, StatusLimits, Store, TaskView,
 };
 use crate::{body, health, review_schedule};
 
@@ -785,53 +781,6 @@ pub struct EditedDependencies {
     pub costs: Vec<Cost>,
     /// The task with what it now depends on.
     pub detail: TaskDetail,
-}
-
-/// Returns the request `create_tasks` would take for the task `task` of a
-/// proposal, filed under the milestone `milestone`.
-fn planned_request(task: &ProposedTask, milestone: u64) -> PlannedRequest {
-    PlannedRequest {
-        depends_on_new: task.depends_on_new.clone(),
-        request: TaskRequest {
-            acceptance_criteria: task.acceptance_criteria.clone(),
-            brief: task.brief.clone(),
-            claim: false,
-            depends_on: task.depends_on.clone(),
-            follows_up: None,
-            found_in: None,
-            human_input: task.human_input.clone(),
-            kind: task.kind,
-            links: task.links.clone(),
-            milestone,
-            not_duplicates: Vec::new(),
-            repository: task.repository.clone(),
-            session: None,
-            spike: SpikeDraft::default(),
-            title: task.title.clone(),
-            worker: None,
-        },
-    }
-}
-
-/// Returns `listing`, the open tasks listed for the created task `task`, as
-/// the answer of an accept carries it.
-fn possibly_related(task: u64, listing: related::Listing) -> body::PossiblyRelated {
-    body::PossiblyRelated {
-        related: listing
-            .related
-            .into_iter()
-            .map(|related| body::RelatedTask {
-                number: related.number,
-                reason: match related.reason {
-                    related::Reason::CloseInMeaning => body::RelatedReason::CloseInMeaning,
-                    related::Reason::SharesWords(words) => body::RelatedReason::SharesWords(words),
-                },
-                title: related.title,
-            })
-            .collect(),
-        task,
-        unchecked: listing.unchecked,
-    }
 }
 
 /// Returns what each of `entries`, created in one call from `planned` in
@@ -2330,151 +2279,6 @@ impl SyncService {
         })
     }
 
-    /// Returns the idea `id` of the project `project` names; an `id`
-    /// of no idea's shape names none.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
-    pub async fn idea(&self, project: &ProjectAccess, id: &str) -> Result<Idea, SyncError> {
-        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
-
-        self.store.idea(project, &id).await
-    }
-
-    /// Returns the latest ideas of the project `project` names, at most
-    /// [`IDEAS_LISTED_MAX`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SyncError`]: a refusal by the rules or the store, or an
-    /// internal failure of the store.
-    pub async fn ideas(&self, project: &ProjectAccess) -> Result<body::Ideas, SyncError> {
-        Ok(body::Ideas {
-            ideas: self.store.ideas(project, IDEAS_LISTED_MAX).await?,
-        })
-    }
-
-    /// Applies the proposal of the idea `id` of the project `project` names
-    /// for its owner, and returns the accepted idea, the milestone, and the
-    /// tasks it created. The proposal is `request`'s edited one when it carries
-    /// one, the stored one otherwise; either is checked by
-    /// [`ag_sync_types::proposal::Proposal::check`] against the project as it
-    /// is now, and then created by the same functions `create_milestone` and
-    /// `create_tasks` use, in one store transaction. Each created task is
-    /// answered with the open tasks that may conflict with it, as
-    /// `create_tasks` lists them after the transaction, which never fails the
-    /// accept.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
-    /// project's owner, [`Refusal::IdeaNotFound`],
-    /// [`Refusal::IdeaNotProposed`], [`Refusal::Invalid`] with the first rule
-    /// the proposal breaks, and every refusal of the creations, such as the
-    /// duplicate guard's.
-    pub async fn accept_idea_for(
-        &self,
-        project: &ProjectAccess,
-        id: &str,
-        request: &body::AcceptIdea,
-    ) -> Result<body::IdeaAccepted, SyncError> {
-        Self::require_owner(project)?;
-        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
-        let owner = Account::from_actor(&request.actor)?;
-        let stored = self.store.idea(project, &id).await?;
-        if stored.state != IdeaState::Proposed {
-            return Err(Refusal::IdeaNotProposed.into());
-        }
-        let proposal = request
-            .proposal
-            .clone()
-            .or(stored.proposal)
-            .ok_or(Refusal::IdeaNotProposed)?;
-        let snapshot = self.store.proposal_snapshot(project).await?;
-        proposal.check(&snapshot).map_err(Refusal::invalid)?;
-        let (filing, number) = match &proposal.milestone {
-            ProposedMilestone::Existing(number) => (Filing::Existing(*number), *number),
-            ProposedMilestone::New(new) => (
-                Filing::New(self.new_milestone(
-                    &owner,
-                    (&new.title, &new.goal, &new.acceptance_criteria),
-                    &new.depends_on,
-                    (None, None),
-                )?),
-                snapshot.next_milestone,
-            ),
-        };
-        let requests: Vec<PlannedRequest> = proposal
-            .tasks
-            .iter()
-            .map(|task| planned_request(task, number))
-            .collect();
-        let acceptance = Acceptance {
-            milestone: filing,
-            tasks: Self::plan_tasks(&owner, &requests, self.staleness())?,
-            proposal,
-        };
-        let accepted = self
-            .store
-            .accept_idea(project, &id, acceptance, &owner, self.clock.now_ms())
-            .await?;
-        self.embedding_wake.notify_one();
-        let related = self
-            .related(project, settled_call(&accepted.tasks, &requests))
-            .await;
-
-        Ok(body::IdeaAccepted {
-            idea: accepted.idea,
-            milestone: accepted.milestone,
-            related: accepted
-                .tasks
-                .iter()
-                .zip(related)
-                .map(|(entry, listing)| possibly_related(entry.task.number, listing))
-                .collect(),
-            tasks: accepted
-                .tasks
-                .iter()
-                .map(|entry| entry.task.number)
-                .collect(),
-        })
-    }
-
-    /// Turns the proposal of the idea `id` of the project `project` names
-    /// down for its owner, and returns the rejected idea.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with [`Refusal::NotOwner`] for a member that is not the
-    /// project's owner, [`Refusal::IdeaNotFound`],
-    /// [`Refusal::IdeaNotProposed`], and [`Refusal::Invalid`] naming `reason`.
-    pub async fn reject_idea_for(
-        &self,
-        project: &ProjectAccess,
-        id: &str,
-        request: &body::RejectIdea,
-    ) -> Result<Idea, SyncError> {
-        Self::require_owner(project)?;
-        let id = IdeaId::parse(id).ok_or(Refusal::IdeaNotFound)?;
-        let owner = Account::from_actor(&request.actor)?;
-
-        self.store
-            .reject_idea(project, &id, &request.reason, &owner, self.clock.now_ms())
-            .await
-    }
-
-    /// Refuses a member that is not the owner of the project `project`
-    /// names, before anything else about a decision is read.
-    fn require_owner(project: &ProjectAccess) -> Result<(), Refusal> {
-        if project.project.owner == project.member {
-            Ok(())
-        } else {
-            Err(Refusal::NotOwner)
-        }
-    }
-
     /// Blocks task `number` of `project` for `reason` on what `named` says,
     /// or unblocks it with `note` when there is no reason, as `actor`, whose
     /// session is labeled `session`, with or without a claim. It returns the
@@ -3937,8 +3741,7 @@ impl SyncService {
     }
 
     /// Returns the milestone [`SyncService::create_milestone`] creates for
-    /// the same arguments, and the owner's accept of a proposal, which
-    /// creates one the same way.
+    /// the same arguments.
     ///
     /// # Errors
     ///
@@ -4522,8 +4325,7 @@ impl SyncService {
 
     /// Returns the tasks of the call `planned` as
     /// [`SyncService::create_tasks`] creates them as `caller`, unclaimed,
-    /// each behind its own duplicate guard, and the owner's accept of a
-    /// proposal, which creates its tasks the same way.
+    /// each behind its own duplicate guard.
     ///
     /// # Errors
     ///

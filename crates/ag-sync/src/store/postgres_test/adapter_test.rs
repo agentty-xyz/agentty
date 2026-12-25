@@ -4,16 +4,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ag_sync_types::idea::IdeaState;
 use ag_sync_types::limit::ACCOUNT_INVITATIONS_MAX;
-use ag_sync_types::model::TaskKind;
-use ag_sync_types::proposal::{Proposal, ProposedMilestone, ProposedTask};
 use sqlx::{Connection, Executor, PgConnection};
 
 use super::database_test::{TestDatabase, database_test};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::dependency::DependencyChange;
-use crate::domain::idea::IdeaId;
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
@@ -757,52 +753,6 @@ async fn a_hand_over_and_the_heirs_departure_wait_for_each_other_and_keep_one_ow
             "{outcomes:?}"
         );
     }
-
-    Ok(())
-}
-}
-
-database_test! {
-async fn a_proposal_the_planner_stored_is_read_back_with_its_idea(options) -> TestResult {
-    // Arrange
-    let store = PostgresStore::connect_with(options.clone()).await?;
-    seed(&store).await?;
-    let mut connection = PgConnection::connect_with(&options).await?;
-    let proposal = Proposal {
-        milestone: ProposedMilestone::Existing(1),
-        questions: vec!["Which repository?".to_owned()],
-        tasks: vec![ProposedTask {
-            acceptance_criteria: vec!["Search works".to_owned()],
-            brief: "Add it".to_owned(),
-            depends_on: Vec::new(),
-            depends_on_new: Vec::new(),
-            human_input: None,
-            kind: TaskKind::Task,
-            links: Vec::new(),
-            repository: None,
-            title: "Add search".to_owned(),
-        }],
-    };
-    sqlx::query(
-        "INSERT INTO ideas (project_id, id, submitter, text, state, proposal, submitted_at_ms, \
-         updated_at_ms) SELECT id, 'idea_0a0b0c0d0e0f0a0b0c0d0e0f', 'octocat', 'Add search', \
-         'proposed', $1, 5, 6 FROM projects WHERE key = 'acme'",
-    )
-    .bind(sqlx::types::Json(&proposal))
-    .execute(&mut connection)
-    .await?;
-    let id = IdeaId::parse("idea_0a0b0c0d0e0f0a0b0c0d0e0f")
-        .ok_or_else(|| SyncError::Internal("not an idea identifier".into()))?;
-
-    // Act
-    let read = store.idea(&key()?, &id).await?;
-    store.close().await;
-
-    // Assert
-    assert_eq!(read.state, IdeaState::Proposed);
-    assert_eq!(read.proposal, Some(proposal));
-    assert_eq!(read.failure, None);
-    assert_eq!(read.submitted_at_ms, 5);
 
     Ok(())
 }
