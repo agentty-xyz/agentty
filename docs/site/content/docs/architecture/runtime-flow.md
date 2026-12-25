@@ -94,16 +94,15 @@ not execution ownership.
 
 <a id="architecture-runtime-flow-project-pages"></a> The host holds the session page of
 the terminal's project and, beside it, a leased viewed page for each other listed
-project (one the project switcher offers) that a session-API caller names. A request
-that names such a project, or a session on its page, loads the page in the turn that
-serves it and renews its lease. A viewed page is dropped once its lease is idle, when
-more than a fixed number are held, or when its project leaves the list; a terminal
-switch promotes the target's viewed page and keeps the previous page loaded while its
-lease is live. Lookups by session id reach every loaded page, while the terminal's list,
+project (one the project switcher offers) that a session-API caller creates a session
+in. Creation loads the page in the turn that serves it, and each request for a session
+on the page renews its lease. A viewed page is dropped once its lease is idle, when more
+than a fixed number are held, or when its project leaves the list; a terminal switch
+promotes the target's viewed page and keeps the previous page loaded while its lease is
+live. Lookups by session id reach every loaded page, while the terminal's list,
 selection, and automation that applies the active project's settings stay on the active
-page. Sessions that a viewed project's callers create, and syncs they request, start
-from that project's own checkout and stored defaults, join its page rather than the
-terminal's list, and report in that project's status.
+page. Sessions that a viewed project's callers create start from that project's own
+checkout and stored defaults and join its page rather than the terminal's list.
 
 <a id="architecture-runtime-flow-git-status"></a> The sync orchestrator polls git status
 for exactly the loaded pages. It reads the active project in its own loop and starts a
@@ -126,9 +125,8 @@ and
 describe. A recorded merge starts a reconcile of the session and a publishing run of it,
 whose restacks move the branches built on the merged one.
 
-A session diff query and a session file listing capture their source in the mailbox and
-answer the caller directly from a detached or blocking task, so they add no reducer
-event.
+A session diff query captures its source in the mailbox and answers the caller directly
+from a detached task, so it adds no reducer event.
 
 ## App Event Reducer
 

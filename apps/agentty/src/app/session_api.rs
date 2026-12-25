@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ag_contracts::{
@@ -11,39 +10,29 @@ use ag_contracts::{
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
-    DurableMessageVisibility, HostContext, HostProject, HostProjectStatus, HostProjectSync,
-    HostProjectSyncPhase, HostSessionMode, MessageImage, ProjectScope, ProjectSessions,
-    QuestionAnswer, ReviewRequest, ReviewRequestMerge, ReviewRequestState, SessionBackend,
-    SessionError as ApiSessionError, SessionFileEntry, SessionId, SessionMessage,
-    SessionMessageKind, SessionOperation, SessionService, SessionSettings, SessionSettingsChange,
-    SessionStatus, parse_persisted_session_agent_model,
+    DurableMessageVisibility, HostContext, HostSessionMode, QuestionAnswer, ReviewRequest,
+    ReviewRequestState, SessionBackend, SessionError as ApiSessionError, SessionId, SessionMessage,
+    SessionMessageKind, SessionService, SessionSettings, SessionSettingsChange, SessionStatus,
+    parse_persisted_session_agent_model,
 };
 use async_trait::async_trait;
-use tokio::sync::oneshot;
 
-use crate::app::command_gateway::CommandInitiator;
 use crate::app::graph_node_reply::QUESTIONS_NOT_PENDING;
 use crate::app::graph_question::GraphAnswerOutcome;
 use crate::app::message_admission::MessagePlan;
-use crate::app::project::ProjectContext;
 use crate::app::prompt_intent::PromptModelChange;
 use crate::app::session::{
-    SessionCreationSettings, SessionGitStatus, SessionManager, SessionPage,
-    migrate_session_off_retired_model,
+    SessionCreationSettings, SessionPage, migrate_session_off_retired_model,
 };
 use crate::app::session_creation::PreparedSessionCreation;
-use crate::app::task::TaskService;
 use crate::app::{
-    App, AppError, AppEvent, LocalQuery, ProjectQuery, ProjectSyncPhase, ProjectSyncStatus,
-    SessionError, SessionQuery, SessionRuntimeCommand, SessionRuntimeHandle, review, spawn,
+    App, AppError, AppEvent, LocalQuery, ProjectQuery, SessionError, SessionQuery,
+    SessionRuntimeCommand, SessionRuntimeHandle, review,
 };
 use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, HarnessModelStatus};
-use crate::domain::composer::PromptAttachment;
-use crate::domain::file_entry::FileEntry;
 use crate::domain::question::question_answer_message;
 use crate::domain::session::Session;
-use crate::domain::turn_prompt::{TurnPrompt, TurnPromptAttachment};
-use crate::infra::clipboard_image::persist_message_image;
+use crate::domain::turn_prompt::TurnPrompt;
 use crate::infra::db::{SessionMessageRow, SessionReviewRequestRow, SessionRow};
 use crate::presentation::graph_chat::GraphReplyBinding;
 
@@ -57,35 +46,6 @@ const GRAPH_ANSWERS_NOT_TAKEN: &str =
 
 #[async_trait]
 impl SessionBackend for SessionRuntimeHandle {
-    /// Reports the operations the host serves, to every caller. Any listed
-    /// project may be named ([`SessionOperation::Projects`]); the host
-    /// answers a project it does not list as missing.
-    fn supports(&self, operation: SessionOperation) -> bool {
-        matches!(
-            operation,
-            SessionOperation::CreateSession
-                | SessionOperation::HostContext
-                | SessionOperation::MergeSession
-                | SessionOperation::ProjectFiles
-                | SessionOperation::Projects
-                | SessionOperation::SessionDiff
-                | SessionOperation::SessionFiles
-                | SessionOperation::StopTurn
-                | SessionOperation::RebaseSession
-                | SessionOperation::SessionSettings
-                | SessionOperation::PublishSession
-                | SessionOperation::MergeReviewRequest
-                | SessionOperation::ProjectStatus
-                | SessionOperation::SyncProject
-                | SessionOperation::Graphs
-                | SessionOperation::GraphActions
-                | SessionOperation::GraphNodeActions
-                | SessionOperation::GenerateGraphProposal
-                | SessionOperation::MessageImages
-                | SessionOperation::SessionDocument
-        )
-    }
-
     async fn generate_graph_proposal(
         &self,
         request: ag_session::GenerateGraphProposalRequest,
@@ -114,20 +74,6 @@ impl SessionBackend for SessionRuntimeHandle {
         graph_id: &str,
     ) -> Result<Option<ag_session::ExecutionGraphProgress>, ApiSessionError> {
         SessionRuntimeHandle::get_execution_graph(self, graph_id).await
-    }
-
-    async fn session_graphs(
-        &self,
-        request: ag_session::SessionGraphsRequest,
-    ) -> Result<ag_session::SessionGraphs, ApiSessionError> {
-        SessionRuntimeHandle::session_graphs(self, request).await
-    }
-
-    async fn act_on_session_graph(
-        &self,
-        request: ag_session::SessionGraphActionRequest,
-    ) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::act_on_session_graph(self, request).await
     }
 
     async fn cancel_execution_graph(
@@ -240,35 +186,8 @@ impl SessionBackend for SessionRuntimeHandle {
         SessionRuntimeHandle::complete_task(self, task_id).await
     }
 
-    async fn list_projects(&self) -> Result<Vec<HostProject>, ApiSessionError> {
-        SessionRuntimeHandle::list_projects(self).await
-    }
-
     async fn host_context(&self) -> Result<HostContext, ApiSessionError> {
-        SessionRuntimeHandle::host_context_for(self, ProjectScope::Active).await
-    }
-
-    async fn host_context_for(&self, scope: ProjectScope) -> Result<HostContext, ApiSessionError> {
-        SessionRuntimeHandle::host_context_for(self, scope).await
-    }
-
-    async fn project_status(&self) -> Result<HostProjectStatus, ApiSessionError> {
-        SessionRuntimeHandle::project_status(self).await
-    }
-
-    async fn project_sessions(
-        &self,
-        scope: ProjectScope,
-    ) -> Result<ProjectSessions, ApiSessionError> {
-        SessionRuntimeHandle::project_sessions(self, scope).await
-    }
-
-    async fn sync_project(&self) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::sync_project_for(self, ProjectScope::Active).await
-    }
-
-    async fn sync_project_for(&self, scope: ProjectScope) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::sync_project_for(self, scope).await
+        SessionRuntimeHandle::host_context(self).await
     }
 
     async fn create_session(
@@ -292,45 +211,8 @@ impl SessionBackend for SessionRuntimeHandle {
         SessionRuntimeHandle::get_session_diff(self, session_id).await
     }
 
-    async fn get_session_document(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<ag_session::SessionDocument, ApiSessionError> {
-        SessionRuntimeHandle::get_session_document(self, session_id).await
-    }
-
-    async fn list_session_files(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<Vec<ag_session::SessionFileEntry>>, ApiSessionError> {
-        SessionRuntimeHandle::list_session_files(self, session_id).await
-    }
-
-    async fn list_project_files(
-        &self,
-    ) -> Result<Vec<ag_session::SessionFileEntry>, ApiSessionError> {
-        SessionRuntimeHandle::list_project_files_for(self, ProjectScope::Active).await
-    }
-
-    async fn list_project_files_for(
-        &self,
-        scope: ProjectScope,
-    ) -> Result<Vec<ag_session::SessionFileEntry>, ApiSessionError> {
-        SessionRuntimeHandle::list_project_files_for(self, scope).await
-    }
-
     async fn list_sessions(&self) -> Result<Vec<ag_session::SessionSummary>, ApiSessionError> {
         SessionRuntimeHandle::list_sessions(self).await
-    }
-
-    async fn list_session_entries(
-        &self,
-    ) -> Result<Vec<ag_session::SessionListEntry>, ApiSessionError> {
-        SessionRuntimeHandle::list_session_entries(self).await
-    }
-
-    async fn is_session_listed(&self, session_id: &SessionId) -> Result<bool, ApiSessionError> {
-        SessionRuntimeHandle::is_session_listed(self, session_id).await
     }
 
     async fn send_message(
@@ -339,15 +221,6 @@ impl SessionBackend for SessionRuntimeHandle {
         message: String,
     ) -> Result<(), ApiSessionError> {
         SessionRuntimeHandle::send_message(self, session_id, message).await
-    }
-
-    async fn send_message_with_images(
-        &self,
-        session_id: &SessionId,
-        message: String,
-        images: Vec<MessageImage>,
-    ) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::send_message_with_images(self, session_id, message, images).await
     }
 
     async fn submit_durable_message(
@@ -370,14 +243,6 @@ impl SessionBackend for SessionRuntimeHandle {
         SessionRuntimeHandle::cancel_session(self, session_id).await
     }
 
-    async fn stop_turn(&self, session_id: &SessionId) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::stop_turn(self, session_id).await
-    }
-
-    async fn rebase_session(&self, session_id: &SessionId) -> Result<(), ApiSessionError> {
-        SessionRuntimeHandle::rebase_session(self, session_id).await
-    }
-
     async fn update_session_settings(
         &self,
         session_id: &SessionId,
@@ -388,21 +253,6 @@ impl SessionBackend for SessionRuntimeHandle {
 
     async fn merge_session(&self, session_id: &SessionId) -> Result<(), ApiSessionError> {
         SessionRuntimeHandle::merge_session(self, session_id).await
-    }
-
-    async fn create_review_request(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<ReviewRequest, ApiSessionError> {
-        SessionRuntimeHandle::create_review_request(self, session_id).await
-    }
-
-    async fn merge_review_request(
-        &self,
-        session_id: &SessionId,
-        bypass: bool,
-    ) -> Result<ReviewRequestMerge, ApiSessionError> {
-        SessionRuntimeHandle::merge_review_request(self, session_id, bypass).await
     }
 }
 
@@ -458,13 +308,11 @@ impl App {
 
     /// Routes mutations to shared admission and keeps reads on the query path.
     ///
-    /// A project or session read of a session-API caller renews the lease
-    /// of the page it reads.
+    /// A session read of a session-API caller renews the lease of the page it
+    /// reads.
     pub(crate) async fn apply_session_runtime_command(&mut self, command: SessionRuntimeCommand) {
         match command {
-            SessionRuntimeCommand::Project { initiator, query } => {
-                self.answer_project_query(initiator, query).await;
-            }
+            SessionRuntimeCommand::Project(query) => self.answer_project_query(query).await,
             SessionRuntimeCommand::Session {
                 initiator,
                 query,
@@ -489,124 +337,17 @@ impl App {
         }
     }
 
-    /// Answers one project read of `initiator`.
-    async fn answer_project_query(&mut self, initiator: CommandInitiator, query: ProjectQuery) {
+    /// Answers one read of the active project.
+    async fn answer_project_query(&mut self, query: ProjectQuery) {
         match query {
-            ProjectQuery::HostContext { response_tx, scope } => {
-                let _ = response_tx.send(self.api_host_context(initiator, scope).await);
+            ProjectQuery::HostContext { response_tx } => {
+                let _ = response_tx.send(self.api_host_context().await);
             }
-            ProjectQuery::List { response_tx, scope } => {
-                let _ = response_tx.send(self.api_project_sessions(initiator, scope).await);
-            }
-            ProjectQuery::ListProjectFiles { response_tx, scope } => {
-                match self.api_project_root(initiator, scope).await {
-                    Ok((project_id, root)) => {
-                        self.start_api_project_files(project_id, root, response_tx);
-                    }
-                    Err(error) => {
-                        let _ = response_tx.send(Err(error));
-                    }
-                }
-            }
-            ProjectQuery::ListProjects { response_tx } => {
-                let _ = response_tx.send(Ok(self.api_projects()));
-            }
-            ProjectQuery::ProjectStatus { response_tx } => {
-                let _ = response_tx.send(Ok(self.api_project_status()));
-            }
-            ProjectQuery::SessionListed {
-                response_tx,
-                session_id,
-            } => {
-                let _ = response_tx.send(self.api_session_listed(initiator, &session_id).await);
+            ProjectQuery::ListSessions { response_tx } => {
+                let page = self.sessions.state().active_page();
+                let _ = response_tx.send(Ok(api_session_summaries(page)));
             }
         }
-    }
-
-    /// Lists the projects the host lists, in its switcher's
-    /// most-recently-opened order, with the active project marked. An
-    /// active project the switcher does not offer comes first, with its
-    /// count taken from its loaded page.
-    fn api_projects(&self) -> Vec<HostProject> {
-        let active_project_id = self.active_project_id();
-        let mut projects = self
-            .projects
-            .mru_project_items()
-            .into_iter()
-            .map(|project_item| HostProject {
-                active_session_count: project_item.active_session_count,
-                id: project_item.project.id,
-                is_active: project_item.project.id == active_project_id,
-                name: project_item.project.display_label(),
-            })
-            .collect::<Vec<_>>();
-        if !projects.iter().any(|project| project.is_active) {
-            let active_session_count = self
-                .sessions
-                .sessions()
-                .iter()
-                .filter(|session| {
-                    !matches!(
-                        session.status,
-                        SessionStatus::Done
-                            | SessionStatus::Canceled
-                            | SessionStatus::Queued
-                            | SessionStatus::Merging
-                    )
-                })
-                .count();
-            projects.insert(
-                0,
-                HostProject {
-                    active_session_count: u32::try_from(active_session_count).unwrap_or(u32::MAX),
-                    id: active_project_id,
-                    is_active: true,
-                    name: self.projects.project_name().to_string(),
-                },
-            );
-        }
-
-        projects
-    }
-
-    /// Lists `scope`'s sessions and reads its status in the same turn, so
-    /// both describe the project the answer names.
-    async fn api_project_sessions(
-        &mut self,
-        initiator: CommandInitiator,
-        scope: ProjectScope,
-    ) -> Result<ProjectSessions, ApiSessionError> {
-        let project_id = self.resolve_project_scope(initiator, scope).await?;
-        let context = self
-            .projects
-            .context(project_id)
-            .ok_or(ApiSessionError::NotFound)?;
-        let page = self
-            .sessions
-            .state()
-            .page_for_project(project_id)
-            .ok_or(ApiSessionError::NotFound)?;
-
-        Ok(ProjectSessions {
-            entries: api_session_entries(page),
-            project_id: Some(project_id),
-            status: Some(self.api_project_status_for(context)),
-        })
-    }
-
-    /// Reports whether the host lists `session_id`: whether it is on the
-    /// loaded page of a listed project, as
-    /// [`Self::listed_session_project`] decides, which loads that page
-    /// first when needed.
-    async fn api_session_listed(
-        &mut self,
-        initiator: CommandInitiator,
-        session_id: &SessionId,
-    ) -> Result<bool, ApiSessionError> {
-        let is_listed = self.listed_session_project(session_id).await?.is_some();
-        self.renew_session_page_lease(initiator, session_id);
-
-        Ok(is_listed)
     }
 
     /// Answers one read of `session_id`.
@@ -617,32 +358,6 @@ impl App {
             }
             SessionQuery::GetDiff { response_tx } => {
                 self.start_api_session_diff(&session_id, response_tx);
-            }
-            SessionQuery::GetDocument { response_tx } => {
-                let result = self
-                    .services
-                    .db()
-                    .session_documents()
-                    .load_session_document(&session_id)
-                    .await
-                    .map_err(SessionError::from)
-                    .map_err(api_error_from_session);
-                let _ = response_tx.send(result);
-            }
-            SessionQuery::GetGraphs {
-                graph_id,
-                node_id,
-                response_tx,
-            } => {
-                let request = ag_session::SessionGraphsRequest {
-                    graph_id,
-                    node_id,
-                    session_id,
-                };
-                let _ = response_tx.send(self.api_session_graphs(request).await);
-            }
-            SessionQuery::ListFiles { response_tx } => {
-                self.start_api_session_files(&session_id, response_tx);
             }
         }
     }
@@ -710,80 +425,6 @@ impl App {
             queued_actions: session.queued_action_labels(),
             queued_messages: session.queued_message_texts(),
         }
-    }
-
-    /// Answers one programmatic file-listing query: captures the session's
-    /// worktree folder on the foreground loop, then walks it on a blocking
-    /// worker unless the `@`-mention index already caches it. A session the
-    /// host has not loaded answers `None`; a session without a worktree on
-    /// disk lists nothing, never the project checkout.
-    fn start_api_session_files(
-        &mut self,
-        session_id: &SessionId,
-        response_tx: oneshot::Sender<Result<Option<Vec<SessionFileEntry>>, ApiSessionError>>,
-    ) {
-        let Some(session) = self.sessions.session_for_id(session_id) else {
-            let _ = response_tx.send(Ok(None));
-
-            return;
-        };
-        let folder = session.folder.clone();
-        if !self.services.fs_client().is_dir(folder.clone()) {
-            let _ = response_tx.send(Ok(Some(Vec::new())));
-
-            return;
-        }
-        if let Some(entries) = self.sessions.at_mention_index_for_root(&folder) {
-            let _ = response_tx.send(Ok(Some(api_file_entries(entries))));
-
-            return;
-        }
-        let session_id = session_id.clone();
-        spawn::spawn_detached(async move {
-            let entries = TaskService::load_at_mention_entries(folder, &session_id).await;
-            let _ = response_tx.send(Ok(Some(api_file_entries(entries))));
-        });
-    }
-
-    /// Resolves `scope` for a project file listing from `initiator` into
-    /// the project and its checkout.
-    async fn api_project_root(
-        &mut self,
-        initiator: CommandInitiator,
-        scope: ProjectScope,
-    ) -> Result<(i64, PathBuf), ApiSessionError> {
-        let project_id = self.resolve_project_scope(initiator, scope).await?;
-        let root = self
-            .projects
-            .context(project_id)
-            .ok_or(ApiSessionError::NotFound)?
-            .working_dir()
-            .to_path_buf();
-
-        Ok((project_id, root))
-    }
-
-    /// Answers one programmatic project file-listing query: lists `root`,
-    /// the checkout of `project_id` and the root a new session's draft looks
-    /// up `@` mentions in, from the `@`-mention index when it already caches
-    /// that root and otherwise on a blocking worker.
-    fn start_api_project_files(
-        &mut self,
-        project_id: i64,
-        root: PathBuf,
-        response_tx: oneshot::Sender<Result<Vec<SessionFileEntry>, ApiSessionError>>,
-    ) {
-        if let Some(entries) = self.sessions.at_mention_index_for_root(&root) {
-            let _ = response_tx.send(Ok(api_file_entries(entries)));
-
-            return;
-        }
-        // The loader names a session only in its failure log.
-        let log_id = SessionId::from(format!("project-{project_id}"));
-        spawn::spawn_detached(async move {
-            let entries = TaskService::load_at_mention_entries(root, &log_id).await;
-            let _ = response_tx.send(Ok(api_file_entries(entries)));
-        });
     }
 
     /// Projects isolated task history without exposing storage metadata.
@@ -941,20 +582,12 @@ impl App {
         })
     }
 
-    /// Describes `scope`'s project for `initiator`, with its base branch
-    /// and default model, and the creation modes
-    /// [`Self::validate_api_session_request`] accepts now, each with that
-    /// project's own default settings.
-    async fn api_host_context(
-        &mut self,
-        initiator: CommandInitiator,
-        scope: ProjectScope,
-    ) -> Result<HostContext, ApiSessionError> {
-        let project_id = self.resolve_project_scope(initiator, scope).await?;
-        let context = self
-            .projects
-            .context(project_id)
-            .ok_or(ApiSessionError::NotFound)?;
+    /// Describes the active project, with its base branch and default model,
+    /// and the creation modes [`Self::validate_api_session_request`] accepts
+    /// now, each with the project's default settings.
+    async fn api_host_context(&mut self) -> Result<HostContext, ApiSessionError> {
+        let context = self.projects.active_context();
+        let project_id = context.id();
         let base_branch = context
             .git_branch()
             .map(str::to_string)
@@ -1007,85 +640,13 @@ impl App {
         })
     }
 
-    /// Collects what [`Self::api_host_context`] reads from host memory for
-    /// every project; each project's branch and name are in its status.
+    /// Collects what [`Self::api_host_context`] reads from host memory.
     fn api_host_inputs(&self) -> HostInputs {
         HostInputs {
             harness_model: self.services.harness_availability().default_model(),
             has_agent_cli: self.services.has_agent_cli(),
             models: self.api_session_models(),
         }
-    }
-
-    /// Reports the active project's branch, its ahead and behind counts from
-    /// the latest background fetch, and the explicit sync the status bar
-    /// shows for it. A sync of another project is left out.
-    pub(super) fn api_project_status(&self) -> HostProjectStatus {
-        self.api_project_status_for(self.projects.active_context())
-    }
-
-    /// Reports the status of the project `context` describes, the active
-    /// project or one whose page is loaded: its branch, its ahead and behind
-    /// counts from the latest background fetch, and its latest explicit sync.
-    /// A viewed project reports the branch detected when its page last
-    /// loaded, and no counts until its first poll finishes.
-    fn api_project_status_for(&self, context: &ProjectContext) -> HostProjectStatus {
-        HostProjectStatus {
-            ahead_behind: context.git_status(),
-            branch: context.git_branch().map(str::to_string),
-            project_name: context.name().to_string(),
-            sync: self
-                .project_sync_statuses
-                .get(&context.id())
-                .map(api_project_sync),
-        }
-    }
-
-    /// Starts a sync of `scope`'s branch through the same workflow as the
-    /// terminal's `s`, and reports a sync that the project policy refused
-    /// to start.
-    ///
-    /// Another listed project has its page loaded first, as every request
-    /// naming it does, and syncs in its own checkout; see
-    /// [`Self::start_sync_main_for`].
-    ///
-    /// # Errors
-    /// Returns [`ApiSessionError::NotFound`] for a project the host does not
-    /// list, or an operation error when its page cannot be loaded, its
-    /// remote is not the one the user confirmed, which the user confirms on
-    /// the host, or the sync is blocked.
-    pub(super) async fn sync_api_project(
-        &mut self,
-        scope: ProjectScope,
-    ) -> Result<(), ApiSessionError> {
-        let project_id = match scope {
-            ProjectScope::Active => self.active_project_id(),
-            ProjectScope::Project(project_id) => project_id,
-        };
-        if project_id == self.active_project_id() {
-            let sync_context = self.sync_handle.context_snapshot();
-            self.require_confirmed_project_remote(&sync_context)
-                .await
-                .map_err(ApiSessionError::Operation)?;
-            self.start_sync_main();
-        } else {
-            self.ensure_project_page(project_id).await?;
-            self.start_sync_main_for(project_id).await?;
-        }
-        let blocked_message = self
-            .project_sync_statuses
-            .get(&project_id)
-            .and_then(|status| match &status.phase {
-                ProjectSyncPhase::Blocked { message } => Some(message),
-                _ => None,
-            });
-        if let Some(message) = blocked_message {
-            return Err(ApiSessionError::Operation(format!(
-                "Sync is blocked: {message}"
-            )));
-        }
-
-        Ok(())
     }
 
     /// Lists the agents and models a session can switch to now: every model
@@ -1328,20 +889,15 @@ impl App {
 
     /// Sends one validated API message through the existing session workflow.
     ///
-    /// `images` are stored in the session's prompt-image directory, as pasted
-    /// images are, and attached as `[Image #n]` in their order; they are
-    /// removed again when the session does not take the message, unless a
-    /// staged draft whose start failed still refers to them. Graph work
-    /// waiting for the session's chat receives the message first, as it does
-    /// for terminal messages. Accepting a graph reply acknowledges that it
-    /// was recorded, not that its decision finished.
+    /// Graph work waiting for the session's chat receives the message first,
+    /// as it does for terminal messages. Accepting a graph reply acknowledges
+    /// that it was recorded, not that its decision finished.
     pub(super) async fn send_api_message(
         &mut self,
         session_id: &SessionId,
         message: String,
-        images: Vec<MessageImage>,
     ) -> Result<(), ApiSessionError> {
-        if message.trim().is_empty() && images.is_empty() {
+        if message.trim().is_empty() {
             return Err(ApiSessionError::Operation(
                 "Cannot send an empty session message".to_string(),
             ));
@@ -1357,94 +913,8 @@ impl App {
             session.is_draft_session(),
             !session.queued_messages.is_empty(),
         );
-        let prompt = TurnPrompt {
-            attachments: self.persist_api_message_images(session_id, images).await?,
-            ..TurnPrompt::from_text(message)
-        };
-        let mut image_paths: Vec<PathBuf> = prompt.local_image_paths().cloned().collect();
-        let result = self
-            .deliver_api_prompt(session_id, prompt, status, plan)
-            .await;
-        if result.is_err() {
-            // A staged draft keeps its images when its start fails, so the
-            // retried start still finds them.
-            let draft_attachments = self
-                .sessions
-                .session_for_id(session_id)
-                .map_or_default(|session| session.draft_attachments.as_slice());
-            image_paths.retain(|path| {
-                !draft_attachments
-                    .iter()
-                    .any(|attachment| &attachment.local_image_path == path)
-            });
-            SessionManager::cleanup_prompt_attachment_paths(
-                self.services.fs_client(),
-                self.services.agentty_root(),
-                image_paths,
-            )
-            .await;
-        }
+        let prompt = TurnPrompt::from_text(message);
 
-        result
-    }
-
-    /// Stores the images of one API message in the session's prompt-image
-    /// directory and returns them as attachments numbered from 1, removing
-    /// the ones already stored when one fails.
-    async fn persist_api_message_images(
-        &self,
-        session_id: &SessionId,
-        images: Vec<MessageImage>,
-    ) -> Result<Vec<TurnPromptAttachment>, ApiSessionError> {
-        let fs_client = self.services.fs_client();
-        let clock = self.services.clock();
-        let mut attachments = Vec::with_capacity(images.len());
-        for (index, image) in images.into_iter().enumerate() {
-            let attachment_number = index + 1;
-            match persist_message_image(
-                self.services.agentty_root(),
-                fs_client.as_ref(),
-                clock.as_ref(),
-                session_id.as_str(),
-                attachment_number,
-                image,
-            )
-            .await
-            {
-                Ok(local_image_path) => attachments.push(TurnPromptAttachment {
-                    local_image_path,
-                    placeholder: PromptAttachment::placeholder_for(attachment_number),
-                }),
-                Err(error) => {
-                    let stored = attachments
-                        .into_iter()
-                        .map(|attachment| attachment.local_image_path)
-                        .collect();
-                    SessionManager::cleanup_prompt_attachment_paths(
-                        fs_client,
-                        self.services.agentty_root(),
-                        stored,
-                    )
-                    .await;
-
-                    return Err(ApiSessionError::Operation(format!(
-                        "Cannot store the message's images: {error}"
-                    )));
-                }
-            }
-        }
-
-        Ok(attachments)
-    }
-
-    /// Delivers one API prompt as a graph reply or through `plan`.
-    async fn deliver_api_prompt(
-        &mut self,
-        session_id: &SessionId,
-        prompt: TurnPrompt,
-        status: SessionStatus,
-        plan: MessagePlan,
-    ) -> Result<(), ApiSessionError> {
         // Like the terminal, a staged draft prompt is never a graph reply.
         // The message answers only an item the session snapshot exposes.
         // Boxed because accepting a reply can admit nested gateway commands.
@@ -1717,28 +1187,6 @@ impl App {
             .map_err(api_error_from_app)
     }
 
-    /// Stops the session's running turn through the same workflow as the
-    /// terminal's `Ctrl+C`.
-    pub(super) async fn stop_api_turn(
-        &mut self,
-        session_id: &SessionId,
-    ) -> Result<(), ApiSessionError> {
-        self.stop_session_turn(session_id)
-            .await
-            .map_err(api_error_from_app)
-    }
-
-    /// Starts or queues a session branch rebase through the same workflow as
-    /// the terminal's `r`.
-    pub(super) async fn rebase_api_session(
-        &mut self,
-        session_id: &SessionId,
-    ) -> Result<(), ApiSessionError> {
-        self.rebase_session(session_id)
-            .await
-            .map_err(api_error_from_app)
-    }
-
     /// Claims structured question answers against the current persisted
     /// question set before resuming the session with a reply turn that
     /// carries the answers' image attachments.
@@ -2005,9 +1453,8 @@ struct LiveSessionDetails {
     queued_messages: Vec<String>,
 }
 
-/// What the host context reads from host memory for every project. Its
-/// creation defaults come from stored settings, and its project's branch and
-/// name are in the project's status.
+/// What the host context reads from host memory. Its creation defaults come
+/// from stored settings, and its branch and name from the project.
 struct HostInputs {
     /// Model new Harness sessions start on, while one is available.
     harness_model: Option<AgentModel>,
@@ -2023,104 +1470,22 @@ struct InheritedCreationSettings {
     settings: SessionCreationSettings,
 }
 
-/// Summarizes the sessions on one loaded page in their display order, with
-/// the diff size, model, timer, branch, and review figures the session list
-/// and the session footer show. Branch distances and merge conflicts come
-/// from the page's latest background poll, and are absent until one
-/// finishes.
-fn api_session_entries(page: &SessionPage) -> Vec<ag_session::SessionListEntry> {
-    let git_statuses = page.session_git_statuses();
-
+/// Summarizes the sessions on one loaded page in their display order.
+fn api_session_summaries(page: &SessionPage) -> Vec<ag_session::SessionSummary> {
     page.sessions()
         .iter()
-        .map(|session| {
-            let git_status = git_statuses.get(&session.id).copied().unwrap_or_default();
-
-            ag_session::SessionListEntry {
-                stats: Some(api_session_list_stats(session, git_status)),
-                summary: ag_session::SessionSummary {
-                    id: session.id.clone(),
-                    status: session.status,
-                    title: session.title.clone(),
-                    updated_at: session.updated_at,
-                },
-            }
+        .map(|session| ag_session::SessionSummary {
+            id: session.id.clone(),
+            status: session.status,
+            title: session.title.clone(),
+            updated_at: session.updated_at,
         })
         .collect()
-}
-
-/// Collects the list figures of one loaded session, with the branch
-/// distances that the background Git poll last reported for it.
-fn api_session_list_stats(
-    session: &Session,
-    git_status: SessionGitStatus,
-) -> ag_session::SessionListStats {
-    ag_session::SessionListStats {
-        added_lines: session.stats.added_lines,
-        base_ahead_behind: git_status.base_status,
-        deleted_lines: session.stats.deleted_lines,
-        has_merge_conflict: git_status.has_merge_conflict.unwrap_or(false),
-        in_progress_started_at: session.in_progress_started_at,
-        in_progress_total_seconds: session.in_progress_total_seconds,
-        is_published: session.published_upstream_ref.is_some(),
-        model: session.agent.model(),
-        reasoning_level: session.effective_reasoning_level(),
-        review_request: session
-            .review_request
-            .as_ref()
-            .map(|review_request| review_request.summary.clone()),
-        size_label: session.size.label().to_string(),
-        upstream_ahead_behind: git_status.remote_status,
-    }
 }
 
 /// Refuses to describe or create in a project whose branch is not detected.
 fn git_branch_required() -> ApiSessionError {
     ApiSessionError::Operation("Git branch is required to create a session".to_string())
-}
-
-/// Converts the status bar's project sync into its programmatic form.
-fn api_project_sync(status: &ProjectSyncStatus) -> HostProjectSync {
-    let phase = match &status.phase {
-        ProjectSyncPhase::Running => HostProjectSyncPhase::Running,
-        ProjectSyncPhase::ResolvingConflicts {
-            conflicted_file_count,
-        } => HostProjectSyncPhase::ResolvingConflicts {
-            conflicted_file_count: *conflicted_file_count,
-        },
-        ProjectSyncPhase::Complete {
-            pulled_commits,
-            pushed_commits,
-            resolved_conflict_count,
-        } => HostProjectSyncPhase::Complete {
-            pulled_commits: *pulled_commits,
-            pushed_commits: *pushed_commits,
-            resolved_conflict_count: *resolved_conflict_count,
-        },
-        ProjectSyncPhase::Blocked { message } => HostProjectSyncPhase::Blocked {
-            message: message.clone(),
-        },
-        ProjectSyncPhase::Failed { message } => HostProjectSyncPhase::Failed {
-            message: message.clone(),
-        },
-    };
-
-    HostProjectSync {
-        branch: status.context.default_branch.clone(),
-        phase,
-    }
-}
-
-/// Converts indexed worktree entries into the session API's file entries,
-/// keeping their order.
-fn api_file_entries(entries: Vec<FileEntry>) -> Vec<SessionFileEntry> {
-    entries
-        .into_iter()
-        .map(|entry| SessionFileEntry {
-            is_dir: entry.is_dir,
-            path: entry.path,
-        })
-        .collect()
 }
 
 /// Combines a rejected question answer with a subsequent persistence failure.

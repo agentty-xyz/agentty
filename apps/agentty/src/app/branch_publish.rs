@@ -160,18 +160,16 @@ pub(crate) enum BranchPublishTaskSuccess {
 pub(crate) type BranchPublishTaskResult =
     Result<BranchPublishTaskSuccess, BranchPublishTaskFailure>;
 
-/// Extracts the review request created by a completed publish action.
+/// Checks that a completed publish action left a review request.
 ///
 /// # Errors
 /// Returns the user-facing publish failure, or an invariant error when a
 /// plain branch-push result is supplied for review-request creation.
-pub(crate) fn review_request_from_publish_result(
+pub(crate) fn review_request_publish_outcome(
     result: &BranchPublishTaskResult,
-) -> Result<ReviewRequest, String> {
+) -> Result<(), String> {
     match result {
-        Ok(BranchPublishTaskSuccess::PullRequestPublished { review_request, .. }) => {
-            Ok(review_request.clone())
-        }
+        Ok(BranchPublishTaskSuccess::PullRequestPublished { .. }) => Ok(()),
         Ok(BranchPublishTaskSuccess::Pushed { .. }) => {
             Err("Review-request publishing completed without a review request".to_string())
         }

@@ -13,9 +13,7 @@ use std::path::Path;
 
 use ag_git::{GitClient, GitError, RemoteAddresses};
 
-use crate::app::remote_confirmation::{
-    CONFIRM_ON_THE_HOST, RemoteQuestion, changed_while_open, stored_addresses,
-};
+use crate::app::remote_confirmation::{RemoteQuestion, changed_while_open, stored_addresses};
 use crate::app::sync::SyncContext;
 use crate::app::{App, SessionError};
 use crate::infra::db::AppRepositories;
@@ -222,23 +220,6 @@ impl App {
                 let session_model = self.sessions.default_session_model();
                 self.block_sync_main(sync_context, session_model, message);
             }
-        }
-    }
-
-    /// Returns why a caller that cannot ask the user may not sync the project
-    /// `sync_context` describes: its remote is not the confirmed one, which
-    /// the user confirms in Agentty on the host.
-    ///
-    /// # Errors
-    /// Returns the refusal when the sync may not start.
-    pub(crate) async fn require_confirmed_project_remote(
-        &self,
-        sync_context: &SyncContext,
-    ) -> Result<(), String> {
-        match self.project_sync_gate_of(sync_context).await {
-            ProjectSyncGate::Proceed => Ok(()),
-            ProjectSyncGate::Ask(_) => Err(CONFIRM_ON_THE_HOST.to_string()),
-            ProjectSyncGate::Refuse(message) => Err(message),
         }
     }
 

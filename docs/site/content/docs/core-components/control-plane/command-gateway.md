@@ -27,8 +27,8 @@ flowchart LR
 The gateway admits every session mutation; `CommandDelivery` and `SessionMutation` in
 `apps/agentty/src/app/command_gateway/command.rs` are the list. They cover session
 creation, lifecycle, messages, and settings; review publication and review-request
-merge; project sync; [task](@/docs/core-components/durable-components/task.md) creation,
-attempts, plan acceptance, and completion; and
+merge; [task](@/docs/core-components/durable-components/task.md) creation, attempts,
+plan acceptance, and completion; and
 [execution graph](@/docs/core-components/durable-components/execution-graph.md)
 proposals, node and graph controls, budget and pool extensions, task worktree discard,
 and the orchestrator switch. Session, task, and graph reads remain separate queries.
@@ -41,8 +41,8 @@ result acceptance, and resume; the gateway refuses it every other mutation and d
 Durable messages, task attempts, and review publication also carry an operation
 correlation. The command ID identifies one admission attempt; the durable operation ID
 identifies the operation for deduplication. For terminal and session API requests, the
-initiator records provenance. Reads that name a project or session carry the initiator
-too: a session API read
+initiator records provenance. Reads that name a session carry the initiator too: a
+session API read
 [keeps the page it reads loaded](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-project-pages).
 
 ## Delivery and Acknowledgement
@@ -53,16 +53,16 @@ mailbox; actions using the mailbox keep their order behind previously accepted r
 while keeping terminal provenance.
 
 Command payloads contain application inputs, separate from response channels. The
-delivery envelope pairs each payload with its acknowledgement contract: admission,
-prepared creation, publication completion, or review-request merge completion. Terminal
-composer modes become explicit stage, start, or follow-up intent before admission;
-cancellation-only composer details do not enter the message planner.
+delivery envelope pairs each payload with its acknowledgement contract: admission or
+prepared creation. Terminal composer modes become explicit stage, start, or follow-up
+intent before admission; cancellation-only composer details do not enter the message
+planner.
 
 Acknowledgement follows the workflow. Ordinary message submissions return after
 acceptance, while API creation of a materialized session waits for workspace
-preparation. Terminal review publication returns after admission; API publication waits
-for the worker's result. An accepted command does not necessarily mean its work has
-completed.
+preparation. Review publication and review-request merges return after admission and
+report their outcome in the session. An accepted command does not necessarily mean its
+work has completed.
 
 Terminal prompts keep their draft-staging intent and attachments. API messages keep
 their automatic start behavior. Busy ordinary chat uses an in-memory queue, while

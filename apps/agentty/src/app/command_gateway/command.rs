@@ -1,8 +1,7 @@
 //! Typed mutation requests and transport-independent admission metadata.
 
 use ag_session::{
-    AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, MessageImage,
-    ProjectScope, ReviewRequest, ReviewRequestMerge, SessionError, SessionId,
+    AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, SessionError, SessionId,
 };
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -47,7 +46,7 @@ impl SessionCommand {
                 request: SessionMutation::SubmitAgentTask { request, .. },
                 ..
             } => Some(format!("task-attempt:{}", request.attempt_id)),
-            CommandDelivery::Review { request, .. } => Some(request.operation_id.clone()),
+            CommandDelivery::Review { request } => Some(request.operation_id.clone()),
             _ => None,
         };
 
@@ -60,9 +59,8 @@ impl SessionCommand {
     }
 }
 
-/// Transport-owned replies, grouped by their result type and lifetime.
-/// Payloads contain only application inputs. Provenance does not select the
-/// reply's kind.
+/// A payload of application inputs with the transport-owned reply its
+/// acknowledgement needs. Provenance does not select the reply's kind.
 pub(crate) enum CommandDelivery {
     /// Creation may retain its reply until workspace preparation completes.
     Create {
@@ -75,17 +73,14 @@ pub(crate) enum CommandDelivery {
         request: SessionMutation,
         response_tx: Option<oneshot::Sender<Result<(), SessionError>>>,
     },
-    /// Publication transfers its optional completion reply to the worker.
-    Review {
-        request: ReviewRequestCommand,
-        response_tx: Option<oneshot::Sender<Result<ReviewRequest, SessionError>>>,
-    },
-    /// A pull-request merge transfers its optional completion reply to the
-    /// background merge, which answers once the forge did.
+    /// Publication returns its admission; the worker reports the outcome in
+    /// the session.
+    Review { request: ReviewRequestCommand },
+    /// A pull-request merge returns its admission; the background merge
+    /// reports the forge's answer in the session.
     ReviewRequestMerge {
         /// Whether the caller asked to bypass branch protections.
         bypass: bool,
-        response_tx: Option<oneshot::Sender<Result<ReviewRequestMerge, SessionError>>>,
         session_id: SessionId,
     },
 }
@@ -96,7 +91,7 @@ impl CommandDelivery {
         match self {
             Self::Create { .. } => ("create", None),
             Self::Admission { request, .. } => request.target(),
-            Self::Review { request, .. } => ("create_review_request", Some(&request.session_id)),
+            Self::Review { request } => ("create_review_request", Some(&request.session_id)),
             Self::ReviewRequestMerge { session_id, .. } => {
                 ("merge_review_request", Some(session_id))
             }
@@ -109,10 +104,7 @@ impl CommandDelivery {
         match self {
             Self::Create { response_tx, .. } => Self::reply_with_refusal(response_tx, refusal),
             Self::Admission { response_tx, .. } => Self::reply_with_refusal(response_tx, refusal),
-            Self::Review { response_tx, .. } => Self::reply_with_refusal(response_tx, refusal),
-            Self::ReviewRequestMerge { response_tx, .. } => {
-                Self::reply_with_refusal(response_tx, refusal)
-            }
+            Self::Review { .. } | Self::ReviewRequestMerge { .. } => Err(refusal),
         }
     }
 
@@ -219,11 +211,6 @@ pub(crate) enum SessionMutation {
     AcceptExecutionGraphResult {
         reference: Box<ag_session::GraphResultRef>,
     },
-    /// Applies one snapshot-bound inspector action from the session API
-    /// through the mutation the terminal inspector admits for it.
-    ActOnSessionGraph {
-        request: Box<ag_session::SessionGraphActionRequest>,
-    },
     /// Admits one role-bound attempt with an isolated conversation.
     SubmitAgentTask {
         request: Box<ag_session::SubmitAgentTaskRequest>,
@@ -245,9 +232,8 @@ pub(crate) enum SessionMutation {
     StartStaged {
         session_id: SessionId,
     },
-    /// Sends one user message with its images.
+    /// Sends one user message.
     SendMessage {
-        images: Vec<MessageImage>,
         message: String,
         session_id: SessionId,
     },
@@ -279,14 +265,6 @@ pub(crate) enum SessionMutation {
     Cancel {
         session_id: SessionId,
     },
-    /// Stops the running turn and returns the session to review.
-    StopTurn {
-        session_id: SessionId,
-    },
-    /// Rebases the session branch onto its base branch.
-    Rebase {
-        session_id: SessionId,
-    },
     /// Changes the session's model, reasoning, style, or speed.
     UpdateSettings {
         change: ag_session::SessionSettingsChange,
@@ -295,10 +273,6 @@ pub(crate) enum SessionMutation {
     /// Enqueues one session for merge.
     Merge {
         session_id: SessionId,
-    },
-    /// Syncs the branch of the project `scope` names with its upstream.
-    SyncProject {
-        scope: ProjectScope,
     },
 }
 
@@ -325,9 +299,6 @@ impl SessionMutation {
             Self::SetOrchestration(switch) => ("set_orchestration", Some(&switch.session_id)),
             Self::ContinueExecutionGraphNode { .. } => ("continue_execution_graph_node", None),
             Self::AcceptExecutionGraphResult { .. } => ("accept_execution_graph_result", None),
-            Self::ActOnSessionGraph { request } => {
-                ("act_on_session_graph", Some(&request.session_id))
-            }
             Self::SubmitAgentTask { session_id, .. } => ("submit_agent_task", Some(session_id)),
             Self::AcceptAgentPlan { session_id, .. } => ("accept_agent_plan", Some(session_id)),
             Self::Prompt { session_id, .. } => ("prompt", Some(session_id)),
@@ -341,11 +312,8 @@ impl SessionMutation {
             Self::CompleteTask { .. } => ("complete_task", None),
             Self::AnswerQuestions { session_id, .. } => ("answer_questions", Some(session_id)),
             Self::Cancel { session_id, .. } => ("cancel", Some(session_id)),
-            Self::StopTurn { session_id } => ("stop_turn", Some(session_id)),
-            Self::Rebase { session_id } => ("rebase", Some(session_id)),
             Self::UpdateSettings { session_id, .. } => ("update_settings", Some(session_id)),
             Self::Merge { session_id, .. } => ("merge", Some(session_id)),
-            Self::SyncProject { .. } => ("sync_project", None),
         }
     }
 
@@ -363,14 +331,10 @@ impl SessionMutation {
             | Self::AcceptExecutionGraphResult { .. }
             | Self::ResumeExecutionGraph { .. } => true,
             Self::GraphProposal { .. }
-            | Self::ActOnSessionGraph { .. }
             | Self::SendMessage { .. }
             | Self::Cancel { .. }
-            | Self::StopTurn { .. }
-            | Self::Rebase { .. }
             | Self::UpdateSettings { .. }
             | Self::Merge { .. }
-            | Self::SyncProject { .. }
             | Self::AnswerQuestions { .. }
             | Self::CancelExecutionGraph { .. }
             | Self::CancelExecutionGraphNode { .. }

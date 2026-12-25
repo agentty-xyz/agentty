@@ -17,7 +17,7 @@ use super::{
     existing_review_request_display_id, git_push_authentication_message,
     is_git_push_authentication_error, load_review_request_create_input, publish_pull_request,
     push_session_branch, push_session_branch_to_remote, review_request_created_notice,
-    review_request_queued_label, review_request_remote,
+    review_request_publish_outcome, review_request_queued_label, review_request_remote,
 };
 use crate::app::review_request::ReviewRequestGenerator;
 use crate::domain::session::{PublishBranchAction, ReviewRequest, Status};
@@ -25,6 +25,41 @@ use crate::domain::session_message::SessionTranscript;
 use crate::infra::db::AppRepositories;
 use crate::test_support::telemetry::{assert_span_attributes, capture_spans, finished_span};
 use crate::test_support::{FixedClock, record_test_origin};
+
+#[test]
+fn a_plain_branch_push_completes_no_review_request() {
+    // Arrange
+    let pushed = Ok(BranchPublishTaskSuccess::Pushed {
+        branch_name: "wt/session-1".to_string(),
+        review_request_creation: None,
+        upstream_reference: "origin/wt/session-1".to_string(),
+    });
+
+    // Act
+    let outcome = review_request_publish_outcome(&pushed);
+
+    // Assert
+    assert_eq!(
+        outcome,
+        Err("Review-request publishing completed without a review request".to_string())
+    );
+}
+
+#[test]
+fn a_published_review_request_completes_its_publish_action() {
+    // Arrange
+    let published = Ok(BranchPublishTaskSuccess::PullRequestPublished {
+        branch_name: "wt/session-1".to_string(),
+        review_request: published_review_request(),
+        upstream_reference: "origin/wt/session-1".to_string(),
+    });
+
+    // Act
+    let outcome = review_request_publish_outcome(&published);
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+}
 
 #[tokio::test]
 async fn manual_review_request_refresh_reconciles_both_forges_and_propagates_failures() {

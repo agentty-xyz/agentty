@@ -6,14 +6,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ag_clipboard::{Clipboard, ClipboardBackend, ClipboardImage, RgbaImageData};
-use ag_session::MessageImage;
 
 use super::{
     ClipboardError, ClipboardImageClient, ClipboardOpener, ClipboardPayload,
     RealClipboardImageClient, build_clipboard_image_path, canonicalize_persisted_image_path,
     clipboard_image_directory, encode_clipboard_image_to_png, is_png_path,
-    normalize_clipboard_image_error, persist_clipboard_payload, persist_message_image,
-    read_clipboard_payload,
+    normalize_clipboard_image_error, persist_clipboard_payload, read_clipboard_payload,
 };
 use crate::infra::clock::Clock;
 use crate::infra::fs;
@@ -111,9 +109,8 @@ fn test_build_clipboard_image_path_uses_png_extension_in_images_directory() {
     };
 
     // Act
-    let image_path =
-        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, "png", &clock)
-            .expect("image path should resolve");
+    let image_path = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, &clock)
+        .expect("image path should resolve");
 
     // Assert
     assert_eq!(
@@ -136,12 +133,10 @@ fn test_build_clipboard_image_path_stays_unique_within_one_clock_millisecond() {
     };
 
     // Act
-    let first_path =
-        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, "png", &clock)
-            .expect("image path should resolve");
-    let second_path =
-        build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, "png", &clock)
-            .expect("image path should resolve");
+    let first_path = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, &clock)
+        .expect("image path should resolve");
+    let second_path = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 1, &clock)
+        .expect("image path should resolve");
 
     // Assert
     assert_ne!(first_path, second_path);
@@ -156,7 +151,7 @@ fn test_build_clipboard_image_path_rejects_pre_epoch_clock_values() {
     };
 
     // Act
-    let result = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, "png", &clock);
+    let result = build_clipboard_image_path(Path::new(AGENTTY_ROOT), session_id, 2, &clock);
 
     // Assert
     assert!(matches!(result, Err(ClipboardError::SystemClock(_))));
@@ -270,126 +265,6 @@ async fn test_persist_clipboard_payload_writes_png_bytes_with_fs_client() {
 
     // Assert
     assert!(result.is_ok());
-}
-
-/// Verifies a session-API message's JPEG lands in the session image directory
-/// under a `.jpg` name, written byte for byte, at the resolved path.
-#[tokio::test]
-async fn test_persist_message_image_writes_message_image_under_its_extension() {
-    // Arrange
-    let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2];
-    let image = MessageImage::new(jpeg.clone()).expect("JPEG image");
-    let expected_directory =
-        clipboard_image_directory(Path::new(AGENTTY_ROOT), "session-123").expect("image directory");
-    let clock = FixedClock {
-        system_time: std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(42),
-    };
-    let mut fs_client = fs::MockFsClient::new();
-    let created_directory = expected_directory.clone();
-    fs_client
-        .expect_create_dir_all()
-        .once()
-        .returning(move |path| {
-            assert_eq!(path, created_directory);
-
-            Box::pin(async { Ok(()) })
-        });
-    fs_client
-        .expect_write_file()
-        .once()
-        .returning(move |path, contents| {
-            assert!(path.to_string_lossy().ends_with(".jpg"));
-            assert!(
-                path.file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with("image-003-42-"))
-            );
-            assert_eq!(contents, jpeg);
-
-            Box::pin(async { Ok(()) })
-        });
-    fs_client
-        .expect_canonicalize()
-        .once()
-        .returning(|path| Box::pin(async move { Ok(path) }));
-
-    // Act
-    let persisted = persist_message_image(
-        Path::new(AGENTTY_ROOT),
-        &fs_client,
-        &clock,
-        "session-123",
-        3,
-        image,
-    )
-    .await;
-
-    // Assert
-    let persisted = persisted.expect("image should persist");
-    assert_eq!(persisted.parent(), Some(expected_directory.as_path()));
-}
-
-/// Verifies a message image whose write fails partway, or whose path does
-/// not resolve, leaves no file behind, and the original error is returned.
-#[tokio::test]
-async fn test_persist_message_image_removes_its_file_when_persisting_fails() {
-    for is_write_failing in [true, false] {
-        // Arrange
-        let image = MessageImage::new(PNG_SIGNATURE.to_vec()).expect("PNG image");
-        let clock = FixedClock {
-            system_time: std::time::SystemTime::UNIX_EPOCH,
-        };
-        let written_path = Arc::new(std::sync::Mutex::new(None));
-        let removed_path = Arc::new(std::sync::Mutex::new(None));
-        let mut fs_client = fs::MockFsClient::new();
-        fs_client
-            .expect_create_dir_all()
-            .returning(|_| Box::pin(async { Ok(()) }));
-        let written = Arc::clone(&written_path);
-        fs_client.expect_write_file().returning(move |path, _| {
-            *written.lock().expect("written path") = Some(path);
-
-            Box::pin(async move {
-                if is_write_failing {
-                    return Err(fs::FsError::Io(std::io::Error::other("disk full")));
-                }
-
-                Ok(())
-            })
-        });
-        fs_client.expect_canonicalize().returning(|_| {
-            Box::pin(async { Err(fs::FsError::Io(std::io::Error::other("resolve failed"))) })
-        });
-        let removed = Arc::clone(&removed_path);
-        fs_client
-            .expect_remove_file()
-            .once()
-            .returning(move |path| {
-                *removed.lock().expect("removed path") = Some(path);
-
-                Box::pin(async { Err(fs::FsError::Io(std::io::Error::other("gone"))) })
-            });
-
-        // Act
-        let persisted = persist_message_image(
-            Path::new(AGENTTY_ROOT),
-            &fs_client,
-            &clock,
-            "session-123",
-            1,
-            image,
-        )
-        .await;
-
-        // Assert
-        if is_write_failing {
-            assert!(matches!(persisted, Err(ClipboardError::Persist { .. })));
-        } else {
-            assert!(matches!(persisted, Err(ClipboardError::PathResolve(_))));
-        }
-        let written = written_path.lock().expect("written path").clone();
-        assert!(written.is_some());
-        assert_eq!(*removed_path.lock().expect("removed path"), written);
-    }
 }
 
 /// Verifies clipboard payload persistence rejects missing PNG source paths

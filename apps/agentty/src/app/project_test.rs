@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 use super::{ProjectContext, ProjectManager};
 use crate::domain::project::{Project, ProjectListItem};
 
+impl ProjectContext {
+    /// Returns the latest ahead/behind counts of the branch that the
+    /// background fetch reported for the project.
+    pub(crate) fn git_status(&self) -> Option<(u32, u32)> {
+        self.git_status
+    }
+}
+
 #[test]
 fn test_next_project_wraps_to_first_row() {
     // Arrange

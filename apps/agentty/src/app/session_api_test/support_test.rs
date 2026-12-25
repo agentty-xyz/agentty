@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ag_contracts::{AgentRequestKind, ReasoningLevel, SpeedMode};
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, HostContext,
-    HostProjectStatus, MessageImage, QuestionAnswer, ReviewRequest,
-    SessionError as ApiSessionError, SessionId, SessionMessageKind, test_support as model_fixture,
+    QuestionAnswer, SessionError as ApiSessionError, SessionId, SessionMessageKind,
+    test_support as model_fixture,
 };
 use ag_worker::test_support::{AppServerTurnResponse, MockAppServerClient};
 
@@ -31,22 +31,6 @@ pub(super) async fn request_host_context(app: &mut App) -> Result<HostContext, A
         .await
 }
 
-pub(super) async fn request_project_status(
-    app: &mut App,
-) -> Result<HostProjectStatus, ApiSessionError> {
-    let service = app.session_service();
-
-    app.drive_session_request(async move { service.project_status().await })
-        .await
-}
-
-pub(super) async fn request_project_sync(app: &mut App) -> Result<(), ApiSessionError> {
-    let service = app.session_service();
-
-    app.drive_session_request(async move { service.sync_project().await })
-        .await
-}
-
 pub(super) async fn request_session(
     app: &mut App,
     session_id: SessionId,
@@ -67,23 +51,6 @@ pub(super) async fn request_message(
 
     app.drive_session_request(async move { service.send_message(&session_id, message).await })
         .await
-}
-
-pub(super) async fn request_message_with_images(
-    app: &mut App,
-    session_id: SessionId,
-    message: &str,
-    images: Vec<MessageImage>,
-) -> Result<(), ApiSessionError> {
-    let service = app.session_service();
-    let message = message.to_string();
-
-    app.drive_session_request(async move {
-        service
-            .send_message_with_images(&session_id, message, images)
-            .await
-    })
-    .await
 }
 
 pub(super) async fn request_durable_message(
@@ -120,26 +87,6 @@ pub(super) async fn request_cancellation(
         .await
 }
 
-pub(super) async fn request_turn_stop(
-    app: &mut App,
-    session_id: SessionId,
-) -> Result<(), ApiSessionError> {
-    let service = app.session_service();
-
-    app.drive_session_request(async move { service.stop_turn(&session_id).await })
-        .await
-}
-
-pub(super) async fn request_sync(
-    app: &mut App,
-    session_id: SessionId,
-) -> Result<(), ApiSessionError> {
-    let service = app.session_service();
-
-    app.drive_session_request(async move { service.rebase_session(&session_id).await })
-        .await
-}
-
 pub(super) async fn request_settings(
     app: &mut App,
     session_id: SessionId,
@@ -161,24 +108,6 @@ pub(super) async fn request_merge(
 
     app.drive_session_request(async move { service.merge_session(&session_id).await })
         .await
-}
-
-pub(super) async fn request_review_request(
-    app: &mut App,
-    session_id: SessionId,
-) -> Result<ReviewRequest, ApiSessionError> {
-    let service = app.session_service();
-
-    app.drive_session_request(async move { service.create_review_request(&session_id).await })
-        .await
-}
-
-/// Returns the ids of `entries` in order.
-pub(super) fn entry_ids(entries: &[ag_session::SessionListEntry]) -> Vec<&str> {
-    entries
-        .iter()
-        .map(|entry| entry.summary.id.as_str())
-        .collect()
 }
 
 /// Returns the ids of the sessions on the viewed page of `project_id`.

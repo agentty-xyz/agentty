@@ -37,9 +37,4 @@ pub use result::{
     GraphExecutionRef, GraphOutputReplyOutcome, GraphResolvedInput, GraphResult, GraphResultRef,
     GraphResultState,
 };
-pub use session_graph::{
-    SessionGraph, SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest,
-    SessionGraphApproval, SessionGraphCalls, SessionGraphEntry, SessionGraphNode,
-    SessionGraphOutput, SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement,
-    SessionGraphResources, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
-};
+pub use session_graph::{SessionGraphApproval, SessionGraphProposalPhase, SessionGraphSummary};

@@ -1362,7 +1362,6 @@ pub(super) fn queued_review_request_command(folder: PathBuf) -> SessionCommand {
         },
         operation_id: "op-review-request".to_string(),
         remote_branch_name: None,
-        response: None,
     }
 }
 

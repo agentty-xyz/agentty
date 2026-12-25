@@ -89,10 +89,6 @@ async fn fake_backend_requires_explicit_results() {
         .merge_session(&session_id)
         .await
         .expect_err("merge should require a result");
-    let review_error = service
-        .create_review_request(&session_id)
-        .await
-        .expect_err("review should require a result");
     let errors = [
         create_error,
         get_error,
@@ -101,7 +97,6 @@ async fn fake_backend_requires_explicit_results() {
         answer_error,
         cancel_error,
         merge_error,
-        review_error,
     ];
 
     // Assert

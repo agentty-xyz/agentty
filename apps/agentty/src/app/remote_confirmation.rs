@@ -21,11 +21,6 @@ use crate::presentation::remote_confirmation::{
     RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
 };
 
-/// The refusal for a caller that cannot ask the user, such as
-/// `agentty run`.
-pub(crate) const CONFIRM_ON_THE_HOST: &str =
-    "Confirm this project's remote in Agentty on the host first";
-
 /// What a prompt that opens again says first: the remote changed while the
 /// earlier prompt was open, and nothing was confirmed.
 const CHANGED_NOTICE: &str = "The remote changed while the question was open; nothing was \
@@ -186,18 +181,6 @@ impl App {
         };
 
         false
-    }
-
-    /// Returns whether a caller that cannot ask the user must be refused
-    /// publishing for `session_id` until the user confirms its remote on the
-    /// host.
-    pub(crate) async fn remote_needs_confirmation(&self, session_id: &str) -> bool {
-        let confirmed_at = self.remote_confirmation_time();
-
-        matches!(
-            remote_question(self.services.db(), session_id, confirmed_at).await,
-            Ok(Some(_))
-        )
     }
 
     /// Applies the decision a key made in the open remote prompt: a choice

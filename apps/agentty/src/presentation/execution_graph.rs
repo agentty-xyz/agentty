@@ -467,8 +467,7 @@ impl GraphView {
 }
 
 /// The graph, node, and output an inspector action applies to, with the
-/// rules for which actions apply. The terminal inspector and the session
-/// API share these rules, so both offer the same actions.
+/// rules for which actions apply.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GraphActionTarget<'a> {
     /// The selected graph, or `None` while a proposal is selected.
@@ -501,19 +500,6 @@ impl<'a> GraphActionTarget<'a> {
                     .iter()
                     .find_map(Self::node_exhausted_budget)
             })
-    }
-
-    /// This target with the first node that waits for the spent
-    /// `budget_id` selected, so [`Self::exhausted_budget`] names exactly
-    /// that budget, or `None` when no node waits for it.
-    pub(crate) fn with_exhausted_budget(self, budget_id: &str) -> Option<Self> {
-        let node = self
-            .progress?
-            .nodes
-            .iter()
-            .position(|node| Self::node_exhausted_budget(node) == Some(budget_id))?;
-
-        Some(Self { node, ..self })
     }
 
     /// Whether the user can add provider calls: a pending node waits for a
@@ -936,12 +922,6 @@ pub(crate) struct WithdrawalPreview {
 }
 
 impl WithdrawalPreview {
-    /// Every other node the withdrawal takes: the children, then the nodes
-    /// that could no longer run.
-    pub(crate) fn taken(&self) -> Vec<String> {
-        self.children.iter().chain(&self.others).cloned().collect()
-    }
-
     /// Whether the withdrawal asks first: it takes more than the node, or
     /// leaves the graph nothing to run.
     pub(crate) fn needs_confirmation(&self) -> bool {

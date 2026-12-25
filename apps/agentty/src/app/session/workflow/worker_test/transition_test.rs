@@ -1754,7 +1754,6 @@ fn test_session_command_kind_values() {
         },
         operation_id: "op-review-request".to_string(),
         remote_branch_name: None,
-        response: None,
     };
 
     // Act

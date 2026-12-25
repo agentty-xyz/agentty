@@ -1,9 +1,8 @@
-//! Review publication admission and worker acknowledgement.
+//! Review publication admission.
 
 use std::sync::Arc;
 
-use ag_session::{ReviewRequest, SessionError, SessionId};
-use tokio::sync::oneshot;
+use ag_session::{SessionError, SessionId};
 use uuid::Uuid;
 
 use crate::app::App;
@@ -38,27 +37,26 @@ impl ReviewRequestCommand {
 }
 
 impl App {
-    /// Admits publication through the same lookup, branch reservation,
-    /// persistence, and worker queue for both entry points.
+    /// Admits publication: looks the session up, reserves its branch, and
+    /// queues the persisted operation on its worker.
     ///
     /// A request without a branch name republishes a session pushed before
-    /// under its existing branch, so neither entry point opens a second branch
-    /// and review request for it.
+    /// under its existing branch, so it opens no second branch and review
+    /// request for it.
     ///
-    /// The terminal calls directly on the foreground task; API commands arrive
-    /// through the bounded mailbox. Neither path waits for a busy branch here.
+    /// The terminal calls directly on the foreground task, which never waits
+    /// for a busy branch here.
     /// Status eligibility remains worker-owned and is checked at execution,
     /// after any earlier turn and its post-processing have completed.
     ///
     /// # Errors
     /// Returns `NotFound` when the session or its handles are unavailable,
     /// allowing the terminal to restore its existing missing-session popup.
-    /// Queue failures return an operation error and retain the inline notice
-    /// and API worker response.
+    /// Queue failures return an operation error and retain the inline
+    /// notice.
     pub(super) async fn execute_review_request(
         &mut self,
         command: ReviewRequestCommand,
-        response_tx: Option<oneshot::Sender<Result<ReviewRequest, SessionError>>>,
     ) -> Result<(), SessionError> {
         let ReviewRequestCommand {
             operation_id,
@@ -66,10 +64,6 @@ impl App {
             remote_branch_name,
         } = command;
         let Some(context) = self.branch_publish_task_context(&session_id) else {
-            if let Some(response_tx) = response_tx {
-                let _ = response_tx.send(Err(SessionError::NotFound));
-            }
-
             return Err(SessionError::NotFound);
         };
         let remote_branch_name = review_branch_name(
@@ -87,7 +81,6 @@ impl App {
                 context.session,
                 operation_id,
                 remote_branch_name,
-                response_tx,
             )
             .await;
         match enqueue_result {

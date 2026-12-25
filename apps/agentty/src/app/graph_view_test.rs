@@ -667,6 +667,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         "reply",
         "retry",
         "retry-uncommitted",
+        "retry-succeeded",
         "stale",
         "unavailable",
         "missing",
@@ -722,7 +723,7 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
                 attachments: Vec::new(),
                 message: "Rework output".into(),
             }),
-            "retry" | "retry-uncommitted" => {
+            "retry" | "retry-uncommitted" | "retry-succeeded" => {
                 GraphViewAction::Continue(GraphNodeContinuation::Retry)
             }
             "unavailable" => GraphViewAction::Resume,
@@ -744,6 +745,8 @@ async fn inspector_routes_cancellation_continuation_and_rejects_stale_actions() 
         );
         if scenario == "progress-error" {
             assert!(result.expect_err("failed read").contains("Read failed"));
+        } else if scenario == "retry-succeeded" {
+            assert_eq!(result, Err(super::ACTION_UNAVAILABLE.to_string()));
         }
     }
 }

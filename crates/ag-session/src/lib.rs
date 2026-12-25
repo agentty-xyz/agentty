@@ -69,12 +69,8 @@ pub use execution_graph::{
     GraphProposalChoice, GraphProposalLimits, GraphProposalReplyOutcome, GraphProposalResolution,
     GraphProposalState, GraphProposalVersion, GraphProposalVersionOutcome, GraphQuestionAnswer,
     GraphResolvedInput, GraphResult, GraphResultRef, GraphResultState, GraphWithdrawalLink,
-    GraphWithdrawalStep, GraphWorkspaceAccess, ResumeExecutionGraphRequest, SessionGraph,
-    SessionGraphAction, SessionGraphActionKind, SessionGraphActionRequest, SessionGraphApproval,
-    SessionGraphCalls, SessionGraphEntry, SessionGraphNode, SessionGraphOutput,
-    SessionGraphProposal, SessionGraphProposalPhase, SessionGraphRequirement,
-    SessionGraphResources, SessionGraphSummary, SessionGraphs, SessionGraphsRequest,
-    WithdrawGraphNodeRequest,
+    GraphWithdrawalStep, GraphWorkspaceAccess, ResumeExecutionGraphRequest, SessionGraphApproval,
+    SessionGraphProposalPhase, SessionGraphSummary, WithdrawGraphNodeRequest,
 };
 pub use forge_text::{
     FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_commit_message,
@@ -89,10 +85,9 @@ pub use message::{
     normalized_message_content, stored_message_content,
 };
 pub use model::{
-    ForgeKind, PermissionMode, ResponseStyle, ReviewRequest, ReviewRequestMerge,
-    ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary, Session,
-    SessionFocusedReview, SessionId, SessionListEntry, SessionListStats, SessionSettings,
-    SessionStatus, SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
+    ForgeKind, PermissionMode, ResponseStyle, ReviewRequest, ReviewRequestState,
+    ReviewRequestSummary, Session, SessionFocusedReview, SessionId, SessionSettings, SessionStatus,
+    SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
 };
 pub use node_publish::{
     NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice,
@@ -141,10 +136,8 @@ pub use review::{
 };
 pub use service::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
-    DurableMessageVisibility, HostContext, HostProject, HostProjectStatus, HostProjectSync,
-    HostProjectSyncPhase, HostSessionMode, MessageImage, MessageImageFormat, ProjectScope,
-    ProjectSessions, QuestionAnswer, SessionBackend, SessionDiffFile, SessionDiffFileStatus,
-    SessionFileEntry, SessionOperation, SessionService, SessionSettingsChange,
+    DurableMessageVisibility, HostContext, HostSessionMode, QuestionAnswer, SessionBackend,
+    SessionDiffFile, SessionDiffFileStatus, SessionService, SessionSettingsChange,
     StartExecutionGraphRequest,
 };
 pub use session_document::{

@@ -379,12 +379,6 @@ impl ProjectContext {
         self.git_branch.as_deref()
     }
 
-    /// Returns the latest ahead/behind counts of the branch that the
-    /// background fetch reported for the project.
-    pub(crate) fn git_status(&self) -> Option<(u32, u32)> {
-        self.git_status
-    }
-
     /// Returns the persisted project identifier.
     pub(crate) fn id(&self) -> i64 {
         self.id

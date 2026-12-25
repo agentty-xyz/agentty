@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use ag_clipboard::{Clipboard, ClipboardImage};
-use ag_session::MessageImage;
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 
@@ -188,7 +187,7 @@ async fn persist_clipboard_image(
     open_clipboard: ClipboardOpener,
 ) -> Result<PersistedClipboardImage, ClipboardError> {
     let image_output_path =
-        build_clipboard_image_path(agentty_root, session_id, attachment_number, "png", clock)?;
+        build_clipboard_image_path(agentty_root, session_id, attachment_number, clock)?;
     let clipboard_payload = read_clipboard_payload(open_clipboard).await?;
 
     persist_clipboard_payload(fs_client, &image_output_path, clipboard_payload).await?;
@@ -196,48 +195,6 @@ async fn persist_clipboard_image(
     Ok(PersistedClipboardImage {
         local_image_path: canonicalize_persisted_image_path(fs_client, &image_output_path).await?,
     })
-}
-
-/// Persists one image a session-API caller sent with a message under the
-/// session temp image directory inside `agentty_root`, where pasted images
-/// live, and returns its absolute path.
-///
-/// # Errors
-/// Returns a [`ClipboardError`] when the image cannot be written or its path
-/// resolved through the filesystem boundary. The output file is removed
-/// first, since no caller learns its path to remove it.
-pub(crate) async fn persist_message_image(
-    agentty_root: &Path,
-    fs_client: &dyn FsClient,
-    clock: &dyn Clock,
-    session_id: &str,
-    attachment_number: usize,
-    image: MessageImage,
-) -> Result<PathBuf, ClipboardError> {
-    let image_output_path = build_clipboard_image_path(
-        agentty_root,
-        session_id,
-        attachment_number,
-        image.format().extension(),
-        clock,
-    )?;
-    let persisted = match persist_clipboard_payload(
-        fs_client,
-        &image_output_path,
-        ClipboardPayload::Encoded(image.into_data()),
-    )
-    .await
-    {
-        Ok(()) => canonicalize_persisted_image_path(fs_client, &image_output_path).await,
-        Err(error) => Err(error),
-    };
-    if persisted.is_err() {
-        // A write that failed partway leaves a file too, and the original
-        // error is the one worth reporting.
-        let _ = fs_client.remove_file(image_output_path).await;
-    }
-
-    persisted
 }
 
 /// Normalizes one [`ClipboardError`] into short prompt-mode status text.
@@ -278,8 +235,7 @@ pub(crate) fn clipboard_image_directory(
     Ok(agentty_root.join("tmp").join(session_id).join("images"))
 }
 
-/// Builds a stable unique path, ending in `extension`, for one pasted or
-/// received image.
+/// Builds a stable unique PNG path for one pasted image.
 ///
 /// # Errors
 /// Returns an error when the session id cannot be used as a temp directory
@@ -288,7 +244,6 @@ fn build_clipboard_image_path(
     agentty_root: &Path,
     session_id: &str,
     attachment_number: usize,
-    extension: &str,
     clock: &dyn Clock,
 ) -> Result<PathBuf, ClipboardError> {
     let timestamp_millis = clock
@@ -297,8 +252,7 @@ fn build_clipboard_image_path(
         .map_err(ClipboardError::SystemClock)?
         .as_millis();
     let sequence = NEXT_CLIPBOARD_IMAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let file_name =
-        format!("image-{attachment_number:03}-{timestamp_millis}-{sequence}.{extension}");
+    let file_name = format!("image-{attachment_number:03}-{timestamp_millis}-{sequence}.png");
 
     Ok(clipboard_image_directory(agentty_root, session_id)?.join(file_name))
 }
@@ -411,11 +365,10 @@ async fn canonicalize_persisted_image_path(
         .map_err(ClipboardError::PathResolve)
 }
 
-/// Image payload to persist: one extracted on the blocking clipboard
-/// thread, or one sent with a session-API message.
+/// Image payload extracted on the blocking clipboard thread.
 enum ClipboardPayload {
-    /// Encoded image bytes: a PNG copied from the clipboard or re-encoded
-    /// from decoded pixels, or a PNG or JPEG of a session-API message.
+    /// PNG bytes copied from the clipboard or re-encoded from decoded
+    /// pixels.
     Encoded(Vec<u8>),
     /// Existing PNG file path referenced by clipboard text.
     ExistingPngPath(PathBuf),

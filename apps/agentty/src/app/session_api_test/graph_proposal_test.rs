@@ -6,7 +6,6 @@ use std::sync::Arc;
 use ag_contracts::OneShotError;
 use ag_session::{
     GenerateGraphProposalRequest, GraphProposalLimits, SessionError as ApiSessionError, SessionId,
-    SessionOperation,
 };
 use ag_worker::MockRunClient;
 
@@ -63,13 +62,9 @@ async fn prepared_idle_sessions_take_graph_proposals_and_say_so_in_chat() {
         let (mut app, _directory) = proposal_app(status, false).await;
 
         // Act
-        let supported = app
-            .session_service()
-            .supports(SessionOperation::GenerateGraphProposal);
         let result = generate(&mut app, "Split the parser".to_string()).await;
 
         // Assert
-        assert!(supported);
         assert_eq!(result, Ok(()), "{status}");
         let messages = messages(&app).await;
         let position = |kind: &str, content: &str| {

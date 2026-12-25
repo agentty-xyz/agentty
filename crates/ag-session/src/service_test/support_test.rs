@@ -1,15 +1,14 @@
-//! Scripted fake session backend and session and review request fixtures
-//! for session service tests.
+//! Scripted fake session backend and session fixture for session service
+//! tests.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use ag_forge::{ForgeKind, ReviewRequestState, ReviewRequestSummary};
 use async_trait::async_trait;
 
 use crate::error::SessionError;
 use crate::message::{SessionMessage, SessionMessageKind};
-use crate::model::{ReviewRequest, Session, SessionId, SessionSettings, SessionStatus};
+use crate::model::{Session, SessionId, SessionSettings, SessionStatus};
 use crate::service::{
     AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, SessionBackend,
 };
@@ -142,22 +141,6 @@ impl SessionBackend for FakeBackend {
             .pop_front()
             .unwrap_or_else(|| Err(SessionError::Operation("missing result".to_string())))
     }
-
-    async fn create_review_request(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<ReviewRequest, SessionError> {
-        let mut state = self
-            .state
-            .lock()
-            .expect("fake backend state should remain available");
-        state.calls.push(format!("review:{session_id}"));
-
-        state
-            .review_result
-            .clone()
-            .unwrap_or_else(|| Err(SessionError::Operation("missing result".to_string())))
-    }
 }
 
 #[derive(Default)]
@@ -165,7 +148,6 @@ pub(super) struct FakeBackendState {
     pub(super) calls: Vec<String>,
     pub(super) create_results: VecDeque<Result<SessionId, SessionError>>,
     pub(super) get_result: Option<Result<Option<Session>, SessionError>>,
-    pub(super) review_result: Option<Result<ReviewRequest, SessionError>>,
     pub(super) unit_results: VecDeque<Result<(), SessionError>>,
 }
 
@@ -200,21 +182,5 @@ pub(super) fn session_fixture() -> Session {
         status: SessionStatus::Review,
         title: Some("Build it".to_string()),
         updated_at: 20,
-    }
-}
-
-pub(super) fn review_request_fixture() -> ReviewRequest {
-    ReviewRequest {
-        last_refreshed_at: 30,
-        summary: ReviewRequestSummary {
-            display_id: "#42".to_string(),
-            forge_kind: ForgeKind::GitHub,
-            source_branch: "wt/session-1".to_string(),
-            state: ReviewRequestState::Open,
-            status_summary: None,
-            target_branch: "main".to_string(),
-            title: "Build it".to_string(),
-            web_url: "https://example.test/pull/42".to_string(),
-        },
     }
 }

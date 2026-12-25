@@ -87,10 +87,9 @@ instead of `Failed`:
 
 - Its graph stays `Blocked` or `Paused`, so it stays resumable, instead of failing.
 - Its dependents wait, as they do for a failed prerequisite.
-- A retry (`t` in the inspector, or `Retry` in the session API) runs only those steps on
-  the saved response: no turn, no provider call for it, and no second charge of its
-  usage. The attempt commits on top of the work in the node's worktree and settles the
-  node with the saved response.
+- A retry (`t` in the inspector) runs only those steps on the saved response: no turn,
+  no provider call for it, and no second charge of its usage. The attempt commits on top
+  of the work in the node's worktree and settles the node with the saved response.
 - A retry that fails again leaves the node `Uncommitted`, so it can be retried again.
   Revision guidance on the node still runs its turn again.
 - The turn's notes were not saved with its response, so a retry that only commits adds

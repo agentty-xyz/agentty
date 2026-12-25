@@ -23,7 +23,7 @@ use app::review::{
     review_loading_message, review_view_text, start_review_assist as spawn_review_assist,
 };
 use app::service::{AppServices, RealSessionRunFactory, SessionRunFactory};
-use app::session::{SessionManager, SessionPage};
+use app::session::SessionManager;
 use app::session_runtime::SessionRuntime;
 use app::setting::SettingsManager;
 use app::sync::{
@@ -1599,7 +1599,7 @@ impl App {
     /// Stops the running turn of an `InProgress` session and returns the
     /// session to `Review`, keeping its worktree and changes.
     ///
-    /// The terminal's `Ctrl+C` and the session API both use this workflow.
+    /// The terminal's `Ctrl+C` uses this workflow.
     /// Cancels queued operations in the database, then fires the per-turn
     /// cancellation token so the worker's `select!` branch triggers graceful
     /// channel shutdown. The worker owns process termination: CLI channels
@@ -1900,7 +1900,7 @@ impl App {
         }
         let command = ReviewRequestCommand::new(session_id.into(), remote_branch_name);
         let operation_id = command.operation_id().to_string();
-        let admission = self.admit_review_request(command, None).await;
+        let admission = self.admit_review_request(command).await;
         if matches!(admission, Err(ag_session::SessionError::NotFound)) {
             self.mode = Self::view_info_popup_mode(
                 "Branch push failed".to_string(),
@@ -2013,31 +2013,17 @@ impl App {
     /// Starts the active project's branch sync without changing the active
     /// mode, resolving conflicts with the active project's default model.
     ///
-    /// Duplicate requests are coalesced while the same project's sync is
-    /// running; syncs of other projects run independently. The immutable sync
-    /// context prevents later navigation or a project switch from redirecting
-    /// the Git and review work. The sync pulls from and pushes to the remote
-    /// the user confirmed for the project and refuses to run without one; the
-    /// callers that can ask the user to confirm it do so first, see
-    /// [`Self::request_sync_main`].
+    /// The merge queue is global, so queued merge work in any project blocks
+    /// the sync. Duplicate requests are coalesced while the same project's
+    /// sync is running; syncs of other projects run independently. The
+    /// immutable sync context prevents later navigation or a project switch
+    /// from redirecting the Git and review work. The sync pulls from and pushes
+    /// to the remote the user confirmed for the project and refuses to run
+    /// without one; the callers that can ask the user to confirm it do so
+    /// first, see [`Self::request_sync_main`].
     pub(crate) fn start_sync_main(&mut self) {
         let sync_context = self.sync_handle.context_snapshot();
         let session_model = self.sessions.default_session_model();
-
-        self.start_sync_main_with(sync_context, session_model);
-    }
-
-    /// Starts the sync `sync_context` describes, resolving conflicts with
-    /// `session_model`, the default model of the project it syncs, unless
-    /// that project's sync is already running or a merge blocks it.
-    ///
-    /// The merge queue is global, so queued merge work in any project
-    /// blocks the sync of every project.
-    pub(in crate::app) fn start_sync_main_with(
-        &mut self,
-        sync_context: sync::SyncContext,
-        session_model: AgentModel,
-    ) {
         if self
             .project_sync_statuses
             .get(&sync_context.project_id)
@@ -2539,15 +2525,10 @@ impl App {
     pub(crate) fn review_request_sync_targets(
         sessions: &SessionManager,
     ) -> Vec<sync::ReviewRequestSyncTarget> {
-        Self::page_review_request_sync_targets(sessions.state().active_page())
-    }
-
-    /// Builds review-request refresh targets for the active session
-    /// branches on `page`, the loaded page of one project.
-    pub(in crate::app) fn page_review_request_sync_targets(
-        page: &SessionPage,
-    ) -> Vec<sync::ReviewRequestSyncTarget> {
-        page.sessions()
+        sessions
+            .state()
+            .active_page()
+            .sessions()
             .iter()
             .filter(|session| session.can_sync_review_request())
             .map(|session| sync::ReviewRequestSyncTarget {

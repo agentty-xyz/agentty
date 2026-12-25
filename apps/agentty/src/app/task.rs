@@ -457,7 +457,7 @@ impl TaskService {
 
     /// Lists the files and directories under `lookup_root` on a blocking
     /// worker, so the filesystem walk never blocks the async runtime.
-    pub(super) async fn load_at_mention_entries(
+    async fn load_at_mention_entries(
         lookup_root: PathBuf,
         session_id: &SessionId,
     ) -> Vec<FileEntry> {

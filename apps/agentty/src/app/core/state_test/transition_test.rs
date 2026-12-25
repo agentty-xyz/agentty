@@ -1,5 +1,5 @@
 //! `App` unit tests for branch push guidance, turn telemetry, `tmux` worktree
-//! launch, and backend startup selection.
+//! launch, stopped turns, and backend startup selection.
 
 use std::fs;
 use std::path::PathBuf;
@@ -750,4 +750,74 @@ async fn turn_end_telemetry_preserves_each_outcome_and_queued_selection() {
             Some(6)
         );
     }
+}
+
+#[tokio::test]
+async fn stopping_a_running_turn_returns_the_session_to_review() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let session_id = app.create_session().await.expect("session");
+    crate::test_support::set_session_status_for_test(&mut app, &session_id, Status::InProgress);
+    let cancel_token = app
+        .sessions
+        .session_handles()
+        .get(session_id.as_str())
+        .map(|handles| Arc::clone(&handles.cancel_token))
+        .expect("session handles should exist");
+
+    // Act
+    let stopped = app.stop_session_turn(&session_id).await;
+    let idle = app.stop_session_turn(&session_id).await;
+    let missing = app.stop_session_turn("missing").await;
+
+    // Assert
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert_eq!(
+        app.sessions
+            .session_for_id(&session_id)
+            .map(|session| session.status),
+        Some(Status::Review)
+    );
+    assert!(
+        cancel_token
+            .lock()
+            .expect("cancel token lock")
+            .is_cancelled()
+    );
+    assert!(matches!(
+        app.review_cache.get(session_id.as_str()),
+        Some(app::ReviewCacheEntry::Suppressed)
+    ));
+    assert!(matches!(
+        idle,
+        Err(AppError::Workflow(message))
+            if message.contains("has no running turn in status `Review`")
+    ));
+    assert!(matches!(
+        missing,
+        Err(AppError::Session(session::SessionError::NotFound))
+    ));
+}
+
+#[tokio::test]
+async fn a_running_session_without_runtime_handles_stops() {
+    // Arrange
+    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
+    let session_id = app.create_session().await.expect("session");
+    crate::test_support::set_session_status_for_test(&mut app, &session_id, Status::InProgress);
+    app.sessions
+        .session_handles_mut()
+        .remove(session_id.as_str());
+
+    // Act
+    let stopped = app.stop_session_turn(&session_id).await;
+
+    // Assert
+    assert!(stopped.is_ok(), "{stopped:?}");
+    assert_eq!(
+        app.sessions
+            .session_for_id(&session_id)
+            .map(|session| session.status),
+        Some(Status::Review)
+    );
 }

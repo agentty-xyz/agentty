@@ -10,10 +10,9 @@ use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, CreateSessionMode, CreateSessionRequest,
     CreateTaskRequest, DurableMessageRequest, DurableMessageVisibility, ExtendGraphBudgetRequest,
     GenerateGraphProposalRequest, GraphControlRequest, GraphNodeContinuation, GraphProposalAction,
-    GraphResultRef, ProjectScope, ResumeExecutionGraphRequest, SessionError, SessionGraphAction,
-    SessionGraphActionRequest, SessionId, SessionSettingsChange, StartExecutionGraphRequest,
-    SubmitAgentTaskRequest, SubmitTaskRequest, TaskAgentAssignment, TaskAgentInput, TaskAgentRole,
-    WithdrawGraphNodeRequest,
+    GraphResultRef, ResumeExecutionGraphRequest, SessionError, SessionId, SessionSettingsChange,
+    StartExecutionGraphRequest, SubmitAgentTaskRequest, SubmitTaskRequest, TaskAgentAssignment,
+    TaskAgentInput, TaskAgentRole, WithdrawGraphNodeRequest,
 };
 use tokio::sync::oneshot;
 
@@ -71,7 +70,10 @@ async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery(
             create_delivery(),
             CommandDelivery::Review {
                 request: ReviewRequestCommand::new("sess".into(), None),
-                response_tx: None,
+            },
+            CommandDelivery::ReviewRequestMerge {
+                bypass: false,
+                session_id: "sess".into(),
             },
         ])
         .collect::<Vec<_>>();
@@ -90,7 +92,7 @@ async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery(
     }
 
     // Assert
-    assert_eq!(count, MUTATION_VARIANTS - 4 + 2);
+    assert_eq!(count, MUTATION_VARIANTS - 4 + 3);
     assert!(results.iter().all(|result| {
         matches!(result, Err(SessionError::Operation(message)) if message.contains("orchestrator"))
     }));
@@ -100,17 +102,11 @@ async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery(
 fn every_mutation() -> Vec<SessionMutation> {
     vec![
         generate_graph_proposal(),
-        act_on_session_graph(),
         send_message(),
         answer_questions(),
         cancel(),
-        stop_turn(),
-        rebase(),
         update_settings(),
         merge(),
-        SessionMutation::SyncProject {
-            scope: ProjectScope::Active,
-        },
         act_on_graph_proposal(),
         cancel_execution_graph(),
         withdraw_execution_graph_node(),
@@ -135,7 +131,7 @@ fn every_mutation() -> Vec<SessionMutation> {
 }
 
 /// Number of [`SessionMutation`] shapes [`variant_number`] tells apart.
-const MUTATION_VARIANTS: usize = 30;
+const MUTATION_VARIANTS: usize = 26;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
@@ -155,7 +151,6 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::ContinueExecutionGraphNode { .. } => 5,
         SessionMutation::StartExecutionGraph { .. } => 6,
         SessionMutation::AcceptExecutionGraphResult { .. } => 7,
-        SessionMutation::ActOnSessionGraph { .. } => 8,
         SessionMutation::SubmitAgentTask { .. } => 9,
         SessionMutation::AcceptAgentPlan { .. } => 10,
         SessionMutation::Prompt { .. } => 11,
@@ -167,16 +162,13 @@ fn variant_number(mutation: &SessionMutation) -> usize {
         SessionMutation::CompleteTask { .. } => 17,
         SessionMutation::AnswerQuestions { .. } => 18,
         SessionMutation::Cancel { .. } => 19,
-        SessionMutation::StopTurn { .. } => 20,
-        SessionMutation::Rebase { .. } => 21,
         SessionMutation::UpdateSettings { .. } => 22,
         SessionMutation::Merge { .. } => 23,
-        SessionMutation::SyncProject { .. } => 24,
         SessionMutation::WithdrawExecutionGraphNode { .. } => 25,
-        SessionMutation::CancelExecutionGraphNode { .. } => 26,
-        SessionMutation::DiscardTaskWorktree { .. } => 27,
-        SessionMutation::ExtendSessionCallPool(_) => 28,
-        SessionMutation::SetOrchestration(_) => 29,
+        SessionMutation::CancelExecutionGraphNode { .. } => 24,
+        SessionMutation::DiscardTaskWorktree { .. } => 21,
+        SessionMutation::ExtendSessionCallPool(_) => 20,
+        SessionMutation::SetOrchestration(_) => 8,
     }
 }
 
@@ -185,7 +177,6 @@ async fn refused_deliveries_answer_their_reply_or_return_the_refusal() {
     // Arrange
     let (create_tx, create_rx) = oneshot::channel();
     let (admission_tx, admission_rx) = oneshot::channel();
-    let (review_tx, review_rx) = oneshot::channel();
     let deliveries = [
         CommandDelivery::Create {
             request: create_request(),
@@ -195,22 +186,27 @@ async fn refused_deliveries_answer_their_reply_or_return_the_refusal() {
             request: cancel(),
             response_tx: Some(admission_tx),
         },
+    ];
+    let unanswered = [
+        CommandDelivery::Admission {
+            request: cancel(),
+            response_tx: None,
+        },
         CommandDelivery::Review {
             request: ReviewRequestCommand::new("sess".into(), None),
-            response_tx: Some(review_tx),
+        },
+        CommandDelivery::ReviewRequestMerge {
+            bypass: true,
+            session_id: "sess".into(),
         },
     ];
-    let unanswered = CommandDelivery::Admission {
-        request: cancel(),
-        response_tx: None,
-    };
 
     // Act
     let answered = deliveries.map(|delivery| delivery.refuse(SessionError::NotFound));
-    let returned = unanswered.refuse(SessionError::NotFound);
+    let returned = unanswered.map(|delivery| delivery.refuse(SessionError::NotFound));
 
     // Assert
-    assert_eq!(answered, [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(answered, [Ok(()), Ok(())]);
     assert_eq!(
         create_rx.await.expect("creation reply"),
         Err(SessionError::NotFound)
@@ -220,42 +216,38 @@ async fn refused_deliveries_answer_their_reply_or_return_the_refusal() {
         Err(SessionError::NotFound)
     );
     assert_eq!(
-        review_rx.await.expect("review reply"),
-        Err(SessionError::NotFound)
+        returned,
+        [
+            Err(SessionError::NotFound),
+            Err(SessionError::NotFound),
+            Err(SessionError::NotFound)
+        ]
     );
-    assert_eq!(returned, Err(SessionError::NotFound));
 }
 
-#[tokio::test]
-async fn pull_request_merges_reach_their_session_and_answer_a_refusal_on_their_reply() {
+#[test]
+fn publications_and_pull_request_merges_route_to_their_session() {
     // Arrange
     let session_id = SessionId::from("sess");
-    let (merge_tx, merge_rx) = oneshot::channel();
-    let answered = CommandDelivery::ReviewRequestMerge {
-        bypass: true,
-        response_tx: Some(merge_tx),
-        session_id: session_id.clone(),
+    let publication = CommandDelivery::Review {
+        request: ReviewRequestCommand::new(session_id.clone(), None),
     };
-    let unanswered = CommandDelivery::ReviewRequestMerge {
-        bypass: false,
-        response_tx: None,
+    let merge = CommandDelivery::ReviewRequestMerge {
+        bypass: true,
         session_id: session_id.clone(),
     };
 
     // Act
-    let target = answered.target();
-    let routing = (target.0, target.1.cloned());
-    let answered = answered.refuse(SessionError::NotFound);
-    let returned = unanswered.refuse(SessionError::NotFound);
+    let targets = [publication.target(), merge.target()];
 
     // Assert
-    assert_eq!(routing, ("merge_review_request", Some(session_id.clone())));
-    assert_eq!(answered, Ok(()));
     assert_eq!(
-        merge_rx.await.expect("merge reply"),
-        Err(SessionError::NotFound)
+        targets,
+        [
+            ("create_review_request", Some(&session_id)),
+            ("merge_review_request", Some(&session_id)),
+        ]
     );
-    assert_eq!(returned, Err(SessionError::NotFound));
 }
 
 fn create_delivery() -> CommandDelivery {
@@ -283,20 +275,8 @@ fn generate_graph_proposal() -> SessionMutation {
     }
 }
 
-fn act_on_session_graph() -> SessionMutation {
-    SessionMutation::ActOnSessionGraph {
-        request: Box::new(SessionGraphActionRequest {
-            action: SessionGraphAction::Cancel,
-            graph_id: "graph".into(),
-            session_id: "sess".into(),
-            snapshot: "snapshot".into(),
-        }),
-    }
-}
-
 fn send_message() -> SessionMutation {
     SessionMutation::SendMessage {
-        images: Vec::new(),
         message: "Hello".into(),
         session_id: "sess".into(),
     }
@@ -315,18 +295,6 @@ fn answer_questions() -> SessionMutation {
 
 fn cancel() -> SessionMutation {
     SessionMutation::Cancel {
-        session_id: "sess".into(),
-    }
-}
-
-fn stop_turn() -> SessionMutation {
-    SessionMutation::StopTurn {
-        session_id: "sess".into(),
-    }
-}
-
-fn rebase() -> SessionMutation {
-    SessionMutation::Rebase {
         session_id: "sess".into(),
     }
 }
