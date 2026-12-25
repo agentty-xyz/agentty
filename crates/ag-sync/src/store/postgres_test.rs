@@ -14,6 +14,8 @@ mod contract_test;
 mod database_test;
 #[path = "postgres_test/decided_test.rs"]
 mod decided_test;
+#[path = "postgres_test/dropped_idea_test.rs"]
+mod dropped_idea_test;
 #[path = "postgres_test/failure_test.rs"]
 mod failure_test;
 #[path = "postgres_test/notice_test.rs"]
@@ -28,7 +30,5 @@ mod review_task_test;
 mod schema_test;
 #[path = "postgres_test/spike_test.rs"]
 mod spike_test;
-#[path = "postgres_test/stored_idea_test.rs"]
-mod stored_idea_test;
 #[path = "postgres_test/usage_test.rs"]
 mod usage_test;

@@ -255,24 +255,6 @@ pub enum EventKind {
     /// The owner revoked a rule; the body is its question. The event names
     /// neither a task nor a milestone.
     RuleRevoked,
-    /// A person submitted an idea; the body is its identifier. The event
-    /// names neither a task nor a milestone.
-    IdeaSubmitted,
-    /// The planner proposed a plan for the idea; the body is its
-    /// identifier. The event names neither a task nor a milestone.
-    IdeaProposed,
-    /// The planner run ended without a valid proposal; the body is the
-    /// idea's identifier. The event names neither a task nor a milestone.
-    IdeaFailed,
-    /// The owner accepted the proposal for the idea; the body is its
-    /// identifier, then `: milestone 7, tasks #31, #32` with the milestone
-    /// the tasks were filed under and the tasks it created, in order. The
-    /// event names neither a task nor a milestone.
-    IdeaAccepted,
-    /// The owner rejected the proposal for the idea; the body is its
-    /// identifier, then `: ` and the owner's reason when it gave one. The
-    /// event names neither a task nor a milestone.
-    IdeaRejected,
     /// A held task's time box passed before it finished; the body is the
     /// time box, as `8 hours`.
     TimeBoxPassed,
@@ -332,11 +314,6 @@ impl EventKind {
             Self::AgentsDecideSet => "agents_decide_set",
             Self::RuleSet => "rule_set",
             Self::RuleRevoked => "rule_revoked",
-            Self::IdeaSubmitted => "idea_submitted",
-            Self::IdeaProposed => "idea_proposed",
-            Self::IdeaFailed => "idea_failed",
-            Self::IdeaAccepted => "idea_accepted",
-            Self::IdeaRejected => "idea_rejected",
             Self::TimeBoxPassed => "time_box_passed",
             Self::ReviewScheduleSet => "review_schedule_set",
             Self::ReviewScheduleRemoved => "review_schedule_removed",
@@ -666,7 +643,8 @@ pub struct Event {
     /// filed under, or the one a task left.
     #[serde(default)]
     pub milestone: Option<u64>,
-    /// Counts from 1 inside the project without gaps.
+    /// Counts from 1 inside the project and only grows along its log. An
+    /// upgrade that deletes events leaves gaps, so it does not count them.
     pub seq: u64,
     /// The acting session's label, if it has one.
     pub session: Option<String>,
@@ -797,7 +775,9 @@ pub struct Board {
     pub events: Vec<Event>,
     /// Held tasks, stale ones included, by number.
     pub in_progress: Vec<TaskSummary>,
-    /// The `seq` of the project's latest event, or 0 before the first.
+    /// The `seq` of the project's latest event, or 0 before the first. After
+    /// an upgrade deleted the latest events, it may still name a deleted one
+    /// until the next event.
     pub latest_seq: u64,
     /// Every milestone of the project, by number, with its counts.
     pub milestones: Vec<MilestoneSummary>,

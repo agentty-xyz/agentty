@@ -37,7 +37,8 @@ is visible to it at once.
 
 `--sqlite sync.db` keeps the record in one file. The file and its directory are created
 when they are missing, and the schema is created or migrated when the file opens, so
-opening an existing file keeps what it holds.
+opening an existing file keeps what it holds, except for what
+[Upgrades](#sync-stores-upgrades) names.
 
 - Several processes can open one file, such as the server and an operator command. Their
   writes take turns, and a writer waits up to 30 seconds for the write lock.
@@ -90,6 +91,13 @@ gets one `person` decision for each task whose recorded answer is no older than 
 forecast. The migration copies no other answer: not one that a standing decision gave,
 and not one from before the forecast last changed. Every answer, event, and standing
 decision stays as it was.
+
+Opening a store that holds ideas, the requests an earlier build planned work from,
+deletes every one of them and its events for good, whatever its state: only a backup
+made before the upgrade holds them. The milestones and tasks an accepted idea created
+stay. The other events keep their `seq`, so the log then has gaps, and in a SQLite file
+new events can take the numbers of deleted ones at its end: a session that remembers a
+`seq` from before the upgrade starts again from the latest one.
 
 ## Memory
 

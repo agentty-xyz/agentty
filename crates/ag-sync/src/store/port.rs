@@ -207,7 +207,7 @@ pub struct Overview {
     pub closed: Vec<TaskEntry>,
     /// The latest events, oldest first.
     pub events: Vec<Event>,
-    /// The `seq` of the latest event, or 0 before the first.
+    /// The latest `seq` of the project, as [`Changes::latest_seq`].
     pub latest_seq: u64,
     /// Every milestone, by number.
     pub milestones: Vec<MilestoneEntry>,
@@ -763,7 +763,9 @@ pub struct Started {
 pub struct Changes {
     /// Oldest first.
     pub events: Vec<Event>,
-    /// The `seq` of the project's latest event, or 0 before the first.
+    /// The `seq` of the project's latest event, or 0 before the first. A
+    /// store that never uses a `seq` twice still answers that of a deleted
+    /// event when a migration deleted the latest ones, until the next event.
     pub latest_seq: u64,
 }
 

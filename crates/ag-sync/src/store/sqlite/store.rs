@@ -96,7 +96,8 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// Opens the store in the file at `path`, creating the file and its
     /// directory when they are missing and migrating its tables. An existing
-    /// file keeps what it holds and its permissions. Several stores, in this
+    /// file keeps its permissions and what it holds, except for what a
+    /// migration deletes. Several stores, in this
     /// process or others, may open one file: their writes take turns. A path of
     /// `:memory:` is a store that lives with this one.
     ///
