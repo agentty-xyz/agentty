@@ -60,7 +60,7 @@ async fn rows(claim_release: ClaimRelease, stale_ms: u64) -> TestResult<Vec<Stri
 #[tokio::test]
 async fn each_stale_claim_names_the_date_before_which_it_is_not_released() -> TestResult {
     // Arrange: the claims were taken at 2026-11-24T10:00:00Z.
-    let on_time = "(released not before 2026-11-27)";
+    let on_time = "(released not before 2026-11-29)";
     let late = "(released not before 2026-12-06)";
 
     // Act

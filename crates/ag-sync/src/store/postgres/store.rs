@@ -33,6 +33,7 @@ use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, NextRelease, Note, OtherClaims, QuietClaim, ReleaseStep,
+    Told,
 };
 use crate::domain::decision_record::{
     self, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
@@ -72,7 +73,7 @@ use crate::domain::{checkpoint, decision, project, repository, review, roadmap, 
 use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::postgres::failure::{self, DatabaseFailure};
 use crate::store::postgres::ledger::Ledger;
-use crate::store::postgres::notice::count_undelivered;
+use crate::store::postgres::notice::{self as postgres_notice, count_undelivered};
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{decided, invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
@@ -2909,44 +2910,30 @@ impl Store for PostgresStore {
             .collect()
     }
 
-    async fn finish_stale_notice(
+    async fn change_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
-        ending: NoticeEnding,
+        keys: &[(ProjectId, StaleKey)],
+        change: NoticeChange,
         now_ms: u64,
-    ) -> Result<bool, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let changed = ledger
-            .find_stale_notice(key)
-            .await?
-            .and_then(|notice| notice.ended(ending, now_ms));
-        if let Some(changed) = &changed {
-            ledger.store_stale_notice(changed).await?;
-        }
-        ledger.commit().await?;
-
-        Ok(changed.is_some())
+    ) -> Result<u64, SyncError> {
+        postgres_notice::change_stale(&self.pool, keys, change, now_ms).await
     }
 
-    async fn reschedule_stale_notice(
+    async fn start_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
+        read: &[DueNotice<StaleKey>],
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError> {
-        let mut ledger = Ledger::lock(&self.pool, project).await?;
-        let changed = ledger
-            .find_stale_notice(key)
-            .await?
-            .and_then(|notice| notice.rescheduled(due_at_ms, now_ms));
-        if let Some(changed) = &changed {
-            ledger.store_stale_notice(changed).await?;
-        }
-        ledger.commit().await?;
+        postgres_notice::start_stale(&self.pool, read, due_at_ms, now_ms).await
+    }
 
-        Ok(changed.is_some())
+    async fn stale_notice_sent_ms(
+        &self,
+        login: &str,
+        after_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        postgres_notice::stale_sent_ms(&self.pool, login, after_ms).await
     }
 
     async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError> {
@@ -3060,10 +3047,11 @@ impl Store for PostgresStore {
         stale_after_ms: u64,
         limit: usize,
     ) -> Result<Vec<NextRelease>, SyncError> {
+        let mut read = self.read().await?;
         let rows = sqlx::query(concat!(
-            "SELECT p.key, p.owner_github_id, t.number, (SELECT max(e.at_ms) FROM events e WHERE \
-             e.project_id = c.project_id AND e.task_number = c.task_number AND e.kind = \
-             'note_added' AND e.session = $1) AS warned_at_ms, ",
+            "SELECT c.project_id, p.key, p.owner_github_id, t.number, (SELECT max(e.at_ms) FROM \
+             events e WHERE e.project_id = c.project_id AND e.task_number = c.task_number AND \
+             e.kind = 'note_added' AND e.session = $1) AS warned_at_ms, ",
             record::blocked!(),
             ", ",
             record::holder!(),
@@ -3071,26 +3059,33 @@ impl Store for PostgresStore {
              c.task_number JOIN projects p ON p.id = c.project_id WHERE c.ended_at_ms IS NULL"
         ))
         .bind(claim::RELEASE_SESSION)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *read)
         .await?;
+        let notices = postgres_notice::latest_quiet(&mut read, None, None).await?;
         let mut releases = Vec::with_capacity(rows.len());
         for row in &rows {
             let blocked = record::blocked_of(row)?;
             let project = record::project_id_of(row)?;
+            let project_id: i64 = record::column(row, "project_id")?;
             let task: i64 = record::column(row, "number")?;
+            let task = task.cast_unsigned();
             let warned_at_ms: Option<i64> = record::column(row, "warned_at_ms")?;
+            let told = Told {
+                notice: notices.get(&(project_id, task)).copied(),
+                warned_at_ms: warned_at_ms.map(i64::cast_unsigned),
+            };
             releases.extend(record::hold_of(row)?.map(|hold| {
                 let quiet = QuietClaim {
                     blocked: blocked.as_ref(),
                     hold: &hold,
                     stale_after_ms,
-                    warned_at_ms: warned_at_ms.map(i64::cast_unsigned),
+                    told,
                 };
 
                 NextRelease {
                     at_ms: quiet.next().0,
                     project,
-                    task: task.cast_unsigned(),
+                    task,
                 }
             }));
         }
@@ -3106,8 +3101,8 @@ impl Store for PostgresStore {
     ) -> Result<Option<ReleaseStep>, SyncError> {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let entry = ledger.entry(number).await?;
-        let warned_at_ms = ledger.claim_warning(number).await?;
-        let Some(event) = QuietClaim::of(&entry, warned_at_ms, staleness.stale_after_ms)
+        let told = ledger.told(number).await?;
+        let Some(event) = QuietClaim::of(&entry, told, staleness.stale_after_ms)
             .and_then(|quiet| quiet.due(staleness.now_ms))
         else {
             return Ok(None);
@@ -3129,10 +3124,7 @@ impl Store for PostgresStore {
         Ok(Some(event.step))
     }
 
-    async fn claim_warnings(
-        &self,
-        project: &ProjectAccess,
-    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+    async fn told_claims(&self, project: &ProjectAccess) -> Result<BTreeMap<u64, Told>, SyncError> {
         let mut read = self.read().await?;
         let stored = record::existing_project(&mut read, project).await?;
         let warnings: Vec<(i64, i64)> = sqlx::query_as(
@@ -3146,10 +3138,18 @@ impl Store for PostgresStore {
         .fetch_all(&mut *read)
         .await?;
 
-        Ok(warnings
-            .into_iter()
-            .map(|(task, at_ms)| (task.cast_unsigned(), at_ms.cast_unsigned()))
-            .collect())
+        let mut told: BTreeMap<u64, Told> = BTreeMap::new();
+        for (task, at_ms) in warnings {
+            told.entry(task.cast_unsigned()).or_default().warned_at_ms =
+                Some(at_ms.cast_unsigned());
+        }
+        for ((_, task), notice) in
+            postgres_notice::latest_quiet(&mut read, Some(stored.id), None).await?
+        {
+            told.entry(task).or_default().notice = Some(notice);
+        }
+
+        Ok(told)
     }
 
     async fn empty_milestones(

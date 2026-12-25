@@ -20,7 +20,7 @@ use crate::store::{Releaser, Store};
 const WARNED_MS: u64 = STALE_AFTER_MS + 1 + CLAIM_WARNING_MS;
 
 /// How long after [`TEST_NOW_MS`] a claim taken then is released.
-const RELEASED_MS: u64 = STALE_AFTER_MS + 1 + CLAIM_RELEASE_MS;
+const RELEASED_MS: u64 = CLAIM_RELEASE_MS;
 
 /// Gives task `number` to `account` with `claim_id`, `offset_ms` after
 /// [`TEST_NOW_MS`].

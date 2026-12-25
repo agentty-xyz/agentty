@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ag_sync_types::block::Request as BlockRequest;
 use ag_sync_types::human_input::Topic as ForecastTopic;
-use ag_sync_types::limit::{CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS};
+use ag_sync_types::limit::{CLAIM_RELEASE_MS, CLAIM_WARNING_MS};
 use ag_sync_types::model::Wait;
 use ag_sync_types::review::{Lens, Schedule, ScheduleEdit};
 use rmcp::model::JsonObject;
@@ -57,6 +57,9 @@ use crate::mcp::{McpCaller, SyncMcp};
 use crate::service::test_support::{Harness, OWNER, STALE_AFTER_MS, actor, hubot, octocat};
 use crate::store::{Seed as StoreSeed, Store};
 use crate::wait_notices::Worker as WaitWorker;
+
+/// How long after it was taken a claim is warned of.
+const WARNED_MS: u64 = STALE_AFTER_MS + 1 + CLAIM_WARNING_MS;
 
 /// The GitHub id of the account that is a member of no project.
 const OUTSIDER_ID: u64 = 9_999;
@@ -682,14 +685,14 @@ impl World {
     /// Lets every claim stay quiet until Sync warns of its release, and has the
     /// wait worker leave that warning on each task.
     pub(super) async fn abandon_claims(&self) {
-        self.stay_quiet(STALE_AFTER_MS + 1 + CLAIM_WARNING_MS).await;
+        self.stay_quiet(WARNED_MS).await;
     }
 
     /// Lets every claim stay quiet until Sync has warned of its release and
     /// released it.
     pub(super) async fn release_claims(&self) {
         self.abandon_claims().await;
-        self.stay_quiet(CLAIM_WARNING_NOTICE_MS).await;
+        self.stay_quiet(CLAIM_RELEASE_MS - WARNED_MS).await;
     }
 
     /// Lets `quiet_ms` pass, and has the wait worker take the step that is due

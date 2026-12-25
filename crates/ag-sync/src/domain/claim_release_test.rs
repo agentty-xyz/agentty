@@ -1,16 +1,19 @@
 use ag_sync_types::limit::{
     CLAIM_RELEASE_BLOCK_MS, CLAIM_RELEASE_MS, CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS,
+    QUIET_CLAIM_NOTICE_MS,
 };
 use ag_sync_types::model::{Blocked, EventKind, Wait};
 
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::claim::{
-    ClaimRelease, NextRelease, QuietClaim, ReleaseEvent, ReleaseStep, earliest_releases,
+    ClaimRelease, NextRelease, QuietClaim, ReleaseEvent, ReleaseStep, Told, earliest_releases,
 };
+use crate::domain::notice::{Notice, NoticeEnding, StaleKey};
 use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::Refusal;
 use crate::domain::task::test_support::{held, open_task, unheld};
 use crate::domain::task::{Hold, TaskEntry};
+use crate::notice::NoticeOutcome;
 use crate::service::test_support::{STALE_AFTER_MS, octocat};
 
 /// When the claim of the suite, taken at [`TEST_NOW_MS`], turns stale.
@@ -34,7 +37,10 @@ fn quiet(hold: &Hold, warned_at_ms: Option<u64>) -> QuietClaim<'_> {
         blocked: None,
         hold,
         stale_after_ms: STALE_AFTER_MS,
-        warned_at_ms,
+        told: Told {
+            notice: None,
+            warned_at_ms,
+        },
     }
 }
 
@@ -59,7 +65,7 @@ fn a_program_releases_no_claim_until_it_turns_the_release_on() {
 }
 
 #[test]
-fn a_claim_is_warned_of_a_day_after_it_turned_stale_and_released_two_days_later() {
+fn a_claim_is_warned_of_a_day_after_it_turned_stale_and_released_after_five_quiet_days() {
     // Arrange
     let hold = hold();
     let warned_at_ms = STALE_AT_MS + CLAIM_WARNING_MS;
@@ -76,14 +82,14 @@ fn a_claim_is_warned_of_a_day_after_it_turned_stale_and_released_two_days_later(
         Some(ReleaseEvent {
             actor: "octocat".to_owned(),
             body: "Automatically noted: this claim has been quiet since 2026-11-24T10:00:00Z. \
-                   Sync releases it, not before 2026-11-27, unless its holder adds a note, with \
+                   Sync releases it, not before 2026-11-29, unless its holder adds a note, with \
                    held_until when the work waits on purpose."
                 .to_owned(),
             kind: EventKind::NoteAdded,
             step: ReleaseStep::Warn,
         })
     );
-    let released_at_ms = STALE_AT_MS + CLAIM_RELEASE_MS;
+    let released_at_ms = TEST_NOW_MS + CLAIM_RELEASE_MS;
     assert_eq!(warned.next(), (released_at_ms, ReleaseStep::Release));
     assert_eq!(warned.due(released_at_ms - 1), None);
     assert_eq!(
@@ -125,7 +131,7 @@ fn a_late_warning_leaves_its_holder_two_days() {
 fn the_date_shown_is_one_the_release_never_comes_before() {
     // Arrange
     let hold = hold();
-    let on_time_ms = STALE_AT_MS + CLAIM_RELEASE_MS;
+    let on_time_ms = TEST_NOW_MS + CLAIM_RELEASE_MS;
     let late_ms = STALE_AT_MS + 7 * CLAIM_WARNING_MS;
 
     // Act
@@ -223,17 +229,18 @@ fn only_a_held_task_has_a_claim_to_release() {
     let free = unheld(open_task(4, "Free"));
 
     // Act
-    let claim = QuietClaim::of(&entry, Some(7), STALE_AFTER_MS);
-    let none = QuietClaim::of(&free, Some(7), STALE_AFTER_MS);
+    let told = Told {
+        notice: None,
+        warned_at_ms: Some(7),
+    };
+    let claim = QuietClaim::of(&entry, told, STALE_AFTER_MS);
+    let none = QuietClaim::of(&free, told, STALE_AFTER_MS);
 
     // Assert
     let claim = claim.expect("the task is held");
     assert_eq!(claim.blocked, Some(&blocked));
     assert_eq!(Some(claim.hold), entry.hold.as_ref());
-    assert_eq!(
-        (claim.stale_after_ms, claim.warned_at_ms),
-        (STALE_AFTER_MS, Some(7))
-    );
+    assert_eq!((claim.stale_after_ms, claim.told), (STALE_AFTER_MS, told));
     assert!(none.is_none());
 }
 
@@ -271,4 +278,121 @@ fn releases_come_earliest_first_then_by_project_and_task() -> Result<(), Refusal
     );
 
     Ok(())
+}
+
+/// Returns the notice of the quiet that began at `quiet_since_ms`, due at
+/// `due_at_ms`.
+fn notice(quiet_since_ms: u64, due_at_ms: u64) -> Notice<StaleKey> {
+    let key = StaleKey {
+        quiet_since_ms,
+        reminder: false,
+        task: 1,
+    };
+
+    Notice::new(key, due_at_ms, due_at_ms)
+}
+
+#[test]
+fn the_release_waits_two_days_for_a_notice_that_was_put_off_or_sent_late() {
+    // Arrange: the notice is due a day late, and sent an hour after that.
+    let hold = hold();
+    let warned_at_ms = STALE_AT_MS + CLAIM_WARNING_MS;
+    let late_ms = TEST_NOW_MS + QUIET_CLAIM_NOTICE_MS + CLAIM_WARNING_MS;
+    let sent_ms = late_ms + 3_600_000;
+    let pending = notice(TEST_NOW_MS, late_ms);
+    let sent = pending
+        .ended(NoticeEnding::Answered(NoticeOutcome::Sent), sent_ms)
+        .expect("a pending notice");
+    let skipped = pending
+        .ended(NoticeEnding::Answered(NoticeOutcome::OptedOut), sent_ms)
+        .expect("a pending notice");
+    let of_another_quiet = notice(TEST_NOW_MS - 1, late_ms);
+    let released_at = |notice| {
+        QuietClaim {
+            told: Told {
+                notice: Some(notice),
+                warned_at_ms: Some(warned_at_ms),
+            },
+            ..quiet(&hold, None)
+        }
+        .next()
+    };
+
+    // Act
+    let steps = [pending, sent, skipped, of_another_quiet].map(released_at);
+
+    // Assert
+    assert_eq!(
+        steps,
+        [
+            late_ms + CLAIM_WARNING_NOTICE_MS,
+            sent_ms + CLAIM_WARNING_NOTICE_MS,
+            late_ms + CLAIM_WARNING_NOTICE_MS,
+            TEST_NOW_MS + CLAIM_RELEASE_MS,
+        ]
+        .map(|at_ms| (at_ms, ReleaseStep::Release))
+    );
+}
+
+#[test]
+fn an_overdue_notice_keeps_no_claim_after_an_outage_that_followed_the_warning() {
+    // Arrange: nothing ran from before the notice was due until two days after.
+    let hold = hold();
+    let due_ms = TEST_NOW_MS + QUIET_CLAIM_NOTICE_MS;
+    let restart_ms = due_ms + CLAIM_WARNING_NOTICE_MS;
+    let step_at = |notice, now_ms| {
+        let claim = QuietClaim {
+            told: Told {
+                notice,
+                warned_at_ms: Some(STALE_AT_MS + CLAIM_WARNING_MS),
+            },
+            ..quiet(&hold, None)
+        };
+
+        claim.due(now_ms).map(|event| event.step)
+    };
+
+    // Act
+    let steps = [None, Some(notice(TEST_NOW_MS, due_ms))]
+        .map(|notice| [restart_ms - 1, restart_ms].map(|now_ms| step_at(notice, now_ms)));
+
+    // Assert
+    assert_eq!(steps, [[None, Some(ReleaseStep::Release)]; 2]);
+}
+
+#[test]
+fn a_claim_that_turns_stale_after_days_is_released_two_days_after_its_notice() {
+    // Arrange: stale after six days, later than the release of other claims.
+    let hold = hold();
+    let stale_after_ms = 6 * CLAIM_WARNING_MS;
+    let stale_at_ms = TEST_NOW_MS + stale_after_ms + 1;
+    let claim = QuietClaim {
+        stale_after_ms,
+        ..quiet(&hold, None)
+    };
+
+    // Act
+    let next = claim.next();
+    let not_before_ms = claim.not_before_ms(TEST_NOW_MS);
+
+    // Assert
+    assert_eq!(next, (stale_at_ms + CLAIM_WARNING_MS, ReleaseStep::Warn));
+    assert_eq!(not_before_ms, stale_at_ms + CLAIM_WARNING_NOTICE_MS);
+}
+
+#[test]
+fn a_notice_names_a_date_at_least_two_days_after_it_goes_out() {
+    // Arrange
+    let hold = hold();
+    let claim = quiet(&hold, Some(STALE_AT_MS + CLAIM_WARNING_MS));
+    let on_time_ms = TEST_NOW_MS + QUIET_CLAIM_NOTICE_MS;
+    let late_ms = on_time_ms + CLAIM_WARNING_MS;
+
+    // Act
+    let on_time = claim.noticed_not_before_ms(on_time_ms);
+    let late = claim.noticed_not_before_ms(late_ms);
+
+    // Assert
+    assert_eq!(on_time, TEST_NOW_MS + CLAIM_RELEASE_MS);
+    assert_eq!(late, late_ms + CLAIM_WARNING_NOTICE_MS);
 }

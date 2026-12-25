@@ -3345,7 +3345,7 @@ impl SyncService {
         if self.claim_release == ClaimRelease::Off {
             return Ok(BTreeMap::new());
         }
-        let warnings = self.store.claim_warnings(project).await?;
+        let told = self.store.told_claims(project).await?;
 
         Ok(overview
             .open
@@ -3353,8 +3353,8 @@ impl SyncService {
             .filter(|entry| entry.state(staleness) == TaskState::Stale)
             .filter_map(|entry| {
                 let number = entry.task.number;
-                let warned_at_ms = warnings.get(&number).copied();
-                let quiet = QuietClaim::of(entry, warned_at_ms, staleness.stale_after_ms)?;
+                let said = told.get(&number).copied().unwrap_or_default();
+                let quiet = QuietClaim::of(entry, said, staleness.stale_after_ms)?;
 
                 Some((number, quiet.not_before_ms(staleness.now_ms)))
             })

@@ -29,7 +29,7 @@ use crate::body::FiledFollowUp;
 use crate::domain::account::Account;
 use crate::domain::automatic_release::CLAIM_EVENTS_READ;
 use crate::domain::block_wait::{self, Standing};
-use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange};
+use crate::domain::claim::{self, ClaimDecision, ClaimRequest, HeldChange, Told};
 use crate::domain::decision_change::{DecisionChange, Filed};
 use crate::domain::decision_record::DecisionQuery;
 use crate::domain::dependency::Cost;
@@ -45,6 +45,7 @@ use crate::domain::{
     checkpoint, closing_check, decision_change, decision_record, dependency, guard, pull_request,
     repair, repository,
 };
+use crate::store::postgres::notice::latest_quiet;
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
 use crate::store::postgres::{decided, invitation};
 use crate::store::{AnswerRecorded, Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
@@ -406,54 +407,6 @@ impl Ledger {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Returns the stale-claim notice `key`, locking its row `FOR UPDATE`, if
-    /// the project has it.
-    pub(crate) async fn find_stale_notice(
-        &mut self,
-        key: StaleKey,
-    ) -> Result<Option<Notice<StaleKey>>, SyncError> {
-        let row = sqlx::query(concat!(
-            "SELECT ",
-            record::stale_columns!(),
-            " FROM stale_claim_notices n WHERE n.project_id = $1 AND n.task_number = $2 AND \
-             n.quiet_since_ms = $3 AND n.reminder = $4 FOR UPDATE"
-        ))
-        .bind(self.project)
-        .bind(bound(key.task))
-        .bind(bound(key.quiet_since_ms))
-        .bind(key.reminder)
-        .fetch_optional(&mut *self.transaction)
-        .await?;
-
-        row.as_ref().map(record::stale_of).transpose()
-    }
-
-    /// Stores what `notice` changed: its status, outcome, attempts, due
-    /// time, and update time.
-    pub(crate) async fn store_stale_notice(
-        &mut self,
-        notice: &Notice<StaleKey>,
-    ) -> Result<(), SyncError> {
-        sqlx::query(
-            "UPDATE stale_claim_notices SET status = $5, outcome = $6, attempts = $7, due_at_ms = \
-             $8, updated_at_ms = $9 WHERE project_id = $1 AND task_number = $2 AND quiet_since_ms \
-             = $3 AND reminder = $4",
-        )
-        .bind(self.project)
-        .bind(notice.key.task.cast_signed())
-        .bind(notice.key.quiet_since_ms.cast_signed())
-        .bind(notice.key.reminder)
-        .bind(notice.status.as_str())
-        .bind(notice.outcome.map(notice::outcome_name))
-        .bind(notice.attempts.cast_signed())
-        .bind(notice.due_at_ms.cast_signed())
-        .bind(notice.updated_at_ms.cast_signed())
-        .execute(&mut *self.transaction)
-        .await?;
-
-        Ok(())
-    }
-
     /// Inserts the pending wait notice `notice` unless its task and date have
     /// a row, and returns whether it did.
     pub(crate) async fn insert_wait_notice(
@@ -537,9 +490,8 @@ impl Ledger {
         .await?)
     }
 
-    /// Returns when Sync last warned on task `number` that it releases a claim,
-    /// if it ever did.
-    pub(crate) async fn claim_warning(&mut self, number: u64) -> Result<Option<u64>, SyncError> {
+    /// Returns what Sync said of the claims of task `number` so far.
+    pub(crate) async fn told(&mut self, number: u64) -> Result<Told, SyncError> {
         let warned_at_ms: Option<i64> = sqlx::query_scalar(
             "SELECT max(at_ms) FROM events WHERE project_id = $1 AND task_number = $2 AND kind = \
              'note_added' AND session = $3",
@@ -549,8 +501,12 @@ impl Ledger {
         .bind(claim::RELEASE_SESSION)
         .fetch_one(&mut *self.transaction)
         .await?;
+        let notices = latest_quiet(&mut self.transaction, Some(self.project), Some(number)).await?;
 
-        Ok(warned_at_ms.map(i64::cast_unsigned))
+        Ok(Told {
+            notice: notices.into_values().next(),
+            warned_at_ms: warned_at_ms.map(i64::cast_unsigned),
+        })
     }
 
     /// Returns the latest [`CLAIM_EVENTS_READ`] events of task `number`'s

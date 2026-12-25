@@ -24,7 +24,7 @@ use crate::domain::account::Account;
 use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{AutomaticRelease, ReleasedTask};
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep, Told};
 use crate::domain::decision_record::{
     DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
 };
@@ -41,7 +41,7 @@ use crate::domain::notice::{
     ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
     StaleKey, WaitKey,
 };
-use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Filed, Finished};
@@ -2241,10 +2241,10 @@ pub trait Store: Send + Sync {
 
     /// Records the stale-claim notice `key` of the project as pending and due
     /// at `due_at_ms`, inserted at `now_ms`, unless the project already has
-    /// one for the task, quiet, and kind, and returns whether it
-    /// did. A second insert of one key changes nothing, whatever the notice
-    /// has become since, so a claim is told of at most once and reminded of
-    /// at most once. Runs under the project's lock and appends no event.
+    /// one for the task and quiet, and returns whether it did. A second insert
+    /// of one key changes nothing, whatever the notice has become since, so
+    /// each quiet of a claim is told of at most once. Runs under the project's
+    /// lock and appends no event.
     ///
     /// # Errors
     ///
@@ -2260,9 +2260,9 @@ pub trait Store: Send + Sync {
 
     /// Returns at most `limit` pending stale-claim notices of every project
     /// that are due at `now_ms`, the earliest `due_at_ms` first, then by
-    /// project key, task number, start of the quiet, and the first notice
-    /// before the reminder, each with its project. Like [`Store::due_notices`],
-    /// it is the notifier's read.
+    /// project key, task number, and start of the quiet, a reminder last, each
+    /// with its project. Like [`Store::due_notices`], it is the notifier's
+    /// read.
     ///
     /// # Errors
     ///
@@ -2273,35 +2273,58 @@ pub trait Store: Send + Sync {
         limit: usize,
     ) -> Result<Vec<DueNotice<StaleKey>>, SyncError>;
 
-    /// Ends the pending stale-claim notice `key` of the project at `now_ms`
-    /// as `ending` decides, as [`Store::finish_notice`] does a question
-    /// notice.
+    /// Ends, retries, or puts off the pending ones of the stale-claim notices
+    /// `keys`, each of the project beside it, at `now_ms`, as
+    /// [`crate::domain::notice::Notice::changed`] decides for `change`, and
+    /// returns how many it changed: a key that has no notice, or one that is
+    /// not pending, changes nothing. One notice to an account lists claims of
+    /// several projects, so all of them change in one step, or none does. It
+    /// finds a project by its key, whoever owns it by now, appends no event,
+    /// and is the notifier's write.
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`.
-    async fn finish_stale_notice(
+    /// Fails only as [`SyncError::Internal`].
+    async fn change_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
-        ending: NoticeEnding,
+        keys: &[(ProjectId, StaleKey)],
+        change: NoticeChange,
         now_ms: u64,
-    ) -> Result<bool, SyncError>;
+    ) -> Result<u64, SyncError>;
 
-    /// Keeps the pending stale-claim notice `key` of the project pending
-    /// after a failed attempt at `now_ms`, due again at `due_at_ms`, as
-    /// [`Store::reschedule_notice`] does a question notice.
+    /// Records that a call for the stale-claim notices `read`, which one notice
+    /// to an account lists, starts at `now_ms`, as
+    /// [`crate::domain::notice::Notice::started`] decides for each, and
+    /// returns whether it did. All of them change in one step; when one changed
+    /// since it was read, or is gone, none does, so of several processes that
+    /// read the same notices one makes the call. It appends no event and is the
+    /// notifier's write.
     ///
     /// # Errors
     ///
-    /// Refuses with `ProjectNotFound`.
-    async fn reschedule_stale_notice(
+    /// Fails only as [`SyncError::Internal`].
+    async fn start_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
+        read: &[DueNotice<StaleKey>],
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError>;
+
+    /// Returns when the account with the login `login`, in any letter case, was
+    /// last sent a stale-claim notice of any project after `after_ms`, if it
+    /// was: the latest `updated_at_ms` of the sent notices whose claim was the
+    /// account's, as [`crate::domain::quiet_notice::holder_login`] reads it
+    /// from the log. The log names an account by its login alone, so an account
+    /// renamed since is not found. It is the notifier's read.
+    ///
+    /// # Errors
+    ///
+    /// Fails only as [`SyncError::Internal`].
+    async fn stale_notice_sent_ms(
+        &self,
+        login: &str,
+        after_ms: u64,
+    ) -> Result<Option<u64>, SyncError>;
 
     /// Returns how many notices of the project never arrived, as
     /// [`crate::domain::notice::undelivered`] counts them over its notices of
@@ -2409,18 +2432,16 @@ pub trait Store: Send + Sync {
         staleness: Staleness,
     ) -> Result<Option<ReleaseStep>, SyncError>;
 
-    /// Returns when Sync last warned that it releases a claim of each held
-    /// task of the project, by task number, for the tasks it ever warned on.
-    /// The warning may be of an earlier claim or quiet, which
+    /// Returns what Sync said of the claims of each held task of the project
+    /// so far, by task number, for the tasks it said anything of: when it last
+    /// warned of a release, and the notice of the latest quiet that has one.
+    /// Either may be of an earlier claim or quiet, which
     /// [`crate::domain::claim::QuietClaim`] tells apart.
     ///
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`.
-    async fn claim_warnings(
-        &self,
-        project: &ProjectAccess,
-    ) -> Result<BTreeMap<u64, u64>, SyncError>;
+    async fn told_claims(&self, project: &ProjectAccess) -> Result<BTreeMap<u64, Told>, SyncError>;
 
     /// Returns the open milestones of the project that have no open task,
     /// without the homes of enabled review schedules, as [`EmptyMilestone`]

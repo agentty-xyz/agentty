@@ -72,7 +72,7 @@ async fn a_claim_is_warned_of_then_released_each_in_the_round_it_is_due() -> Tes
     let worker = releasing(&harness);
     let claimed_at_ms = harness.clock.now_ms();
     let warned_at_ms = claimed_at_ms + STALE_MS + CLAIM_WARNING_MS;
-    let released_at_ms = claimed_at_ms + STALE_MS + CLAIM_RELEASE_MS;
+    let released_at_ms = claimed_at_ms + CLAIM_RELEASE_MS;
 
     // Act
     let fresh = worker.round().await;
@@ -226,7 +226,9 @@ async fn a_released_claim_wakes_the_question_notifier_and_a_warning_does_not() -
     harness.clock.advance(STALE_MS + CLAIM_WARNING_MS);
     worker.round().await;
     let after_a_warning = woken().await;
-    harness.clock.advance(2 * CLAIM_WARNING_MS);
+    harness
+        .clock
+        .advance(CLAIM_RELEASE_MS - STALE_MS - CLAIM_WARNING_MS);
     worker.round().await;
     let after_a_release = woken().await;
 

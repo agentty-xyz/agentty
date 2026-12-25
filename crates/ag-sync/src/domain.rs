@@ -26,6 +26,7 @@ pub mod notice;
 pub mod onboarding;
 pub mod project;
 pub mod pull_request;
+pub mod quiet_notice;
 pub mod refusal;
 pub mod related;
 pub mod repair;

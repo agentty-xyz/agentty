@@ -1,6 +1,6 @@
 use crate::domain::notice::{
-    ClosureKey, DigestKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey,
-    WaitKey, outcome_name, parse_outcome, undelivered,
+    ClosureKey, DigestKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, WaitKey,
+    outcome_name, parse_outcome, undelivered,
 };
 use crate::domain::project::ProjectKey;
 use crate::notice::NoticeOutcome;
@@ -234,46 +234,6 @@ fn a_closure_identifier_differs_by_project_milestone_and_close_time_and_from_a_q
 }
 
 #[test]
-fn a_stale_claim_notice_is_named_by_task_quiet_and_whether_it_is_the_reminder() {
-    // Arrange
-    let project = ProjectKey::parse("acme").expect("a key");
-    let other = ProjectKey::parse("oven").expect("a key");
-    let key = StaleKey {
-        task: 3,
-        quiet_since_ms: 40,
-        reminder: false,
-    };
-
-    // Act
-    let mut ids = vec![
-        key.id(&project),
-        key.id(&other),
-        StaleKey { task: 4, ..key }.id(&project),
-        StaleKey {
-            quiet_since_ms: 41,
-            ..key
-        }
-        .id(&project),
-        StaleKey {
-            reminder: true,
-            ..key
-        }
-        .id(&project),
-        KEY.id(&project),
-    ];
-
-    // Assert
-    assert_eq!(key.id(&project), key.id(&project));
-    assert!(
-        ids.iter()
-            .all(|id| id.len() == 64 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    );
-    ids.sort();
-    ids.dedup();
-    assert_eq!(ids.len(), 6);
-}
-
-#[test]
 fn a_change_defers_retries_or_ends_a_pending_notice_and_no_other() {
     // Arrange
     let defer = NoticeChange::Defer { due_at_ms: 900 };
@@ -304,6 +264,40 @@ fn a_change_defers_retries_or_ends_a_pending_notice_and_no_other() {
         "putting a notice off counts no attempt"
     );
     assert_eq!(ended, [None; 3]);
+}
+
+#[test]
+fn a_started_call_is_counted_once_and_only_for_the_notice_as_it_was_read() {
+    // Arrange
+    let read = pending();
+
+    // Act
+    let started = read.started(&read, 900, 710).expect("a pending notice");
+    let again = started.started(&read, 950, 720);
+    let settle = NoticeChange::End(NoticeEnding::Failed).of_started();
+    let settled = started.changed(settle, 730).expect("a pending notice");
+    let after_the_end = settled.started(&settled, 990, 740);
+    let settled_again = settled.changed(settle, 750);
+
+    // Assert
+    assert_eq!(
+        [started, settled].map(|notice| (
+            notice.status,
+            notice.attempts,
+            notice.due_at_ms,
+            notice.updated_at_ms
+        )),
+        [
+            (NoticeStatus::Pending, 1, 900, 710),
+            (NoticeStatus::Failed, 1, 730, 730),
+        ]
+    );
+    assert_eq!([again, after_the_end, settled_again], [None; 3]);
+    let retry = NoticeChange::Retry { due_at_ms: 800 };
+    let defer = NoticeChange::Defer { due_at_ms: 800 };
+    assert_eq!(retry.of_started(), defer);
+    assert_eq!(defer.of_started(), defer);
+    assert_eq!(settle.of_started(), settle);
 }
 
 #[test]

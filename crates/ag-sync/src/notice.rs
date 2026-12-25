@@ -2,10 +2,10 @@
 //! question notice tells who must answer that an unanswered forecast is about
 //! to stop the work, a milestone-closed notice tells a project's owner
 //! that Sync closed a milestone because its last open task closed, a
-//! stale-claim notice tells an account that a claim it holds went stale, a
+//! quiet-claims notice tells an account which of its claims it left alone, a
 //! wait notice tells a member that the date of a block that waits on them came,
 //! and a decision digest tells a project's owner what agents decided.
-//! Each carries the project, what it is about, and an identifier that a
+//! Each carries what it is about, with its project, and an identifier that a
 //! delivery can send under once.
 
 use ag_sync_types::human_input::{Kind, Level, When};
@@ -21,7 +21,7 @@ pub struct NoticeProject {
 }
 
 /// The task a notice is about: the one whose forecast is the question, whose
-/// claim went stale, or whose block waits on a member.
+/// claim stayed quiet, or whose block waits on a member.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NoticeTask {
     /// The task's number.
@@ -104,42 +104,46 @@ pub struct MilestoneClosedNotice {
     pub project: NoticeProject,
 }
 
-/// A claim that went stale: who holds it, which task it is, and how long it
-/// has been quiet. It is sent to the holder alone, once when the claim turns
-/// stale and once more as a reminder if it is still held and stale after a
-/// longer interval. A claim that has activity and goes stale again is sent
-/// its own notices.
+/// A claim that a quiet-claims notice lists.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StaleClaimNotice {
+pub struct NoticeClaim {
     /// When the claim was taken, in Unix epoch milliseconds.
     pub claimed_at_ms: u64,
-    /// The GitHub identifier of the account that holds the claim, who is
-    /// told.
-    pub holder_github_id: u64,
-    /// When the claim was last active, in Unix epoch milliseconds: the moment
-    /// its quiet began.
-    pub last_activity_at_ms: u64,
     /// The address of the pull request the task links, when Sync noted on
     /// the task that it merged, so the task may only need finishing. The note
     /// says why the merge did not finish it: it may have gone into another
     /// branch than the default one, or the task may be blocked.
     pub merged_pull_request: Option<String>,
-    /// The notice's identifier, unique per task, quiet of its claim, and
-    /// notice; a delivery that sends under it sends nothing twice.
-    pub notice_id: String,
-    /// The project.
+    /// The project of the task.
     pub project: NoticeProject,
+    /// Since when the claim is quiet, in Unix epoch milliseconds: its last
+    /// activity, or the later date its holder marked it held until.
+    pub quiet_since_ms: u64,
     /// The moment before which Sync does not release the claim, in Unix epoch
-    /// milliseconds, as it stood when the notice was sent; `None` for a host
+    /// milliseconds, at least two days after this notice; `None` for a host
     /// that releases no claim. Word it as "not before": the release may come
     /// later.
     pub release_not_before_ms: Option<u64>,
-    /// Whether this is the reminder that follows the first notice.
-    pub reminder: bool,
-    /// How long a claim may be quiet before it is stale, in milliseconds.
-    pub stale_after_ms: u64,
-    /// The task whose claim is stale.
+    /// The task the claim holds.
     pub task: NoticeTask,
+}
+
+/// The claims an account left alone for days: who holds them, and which they
+/// are, over every project of the host. It is sent to the holder alone, at most
+/// once a day, and lists each quiet of a claim once. A claim that has activity
+/// and stays quiet again is listed again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct QuietClaimsNotice {
+    /// The claims, the longest quiet first, at least one. A retry leaves out
+    /// those that ended or had activity since, and adds none.
+    pub claims: Vec<NoticeClaim>,
+    /// The GitHub identifier of the account that holds the claims, who is
+    /// told.
+    pub holder_github_id: u64,
+    /// The notice's identifier, unique per notice; a delivery that sends
+    /// under it sends nothing twice. A retry keeps it while the first claim of
+    /// the list stays quiet.
+    pub notice_id: String,
 }
 
 /// A block that waits on a member and whose date came: who is told, which task

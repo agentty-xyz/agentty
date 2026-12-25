@@ -25,7 +25,7 @@ use super::{
 use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
 use crate::domain::block_wait::KnownLogin;
-use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep};
+use crate::domain::claim::{ClaimRequest, NextRelease, Note, OtherClaims, ReleaseStep, Told};
 use crate::domain::decision_record::{
     DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
 };
@@ -40,7 +40,7 @@ use crate::domain::notice::{
     ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
     StaleKey, WaitKey,
 };
-use crate::domain::project::{Project, ProjectAccess, ProjectKey};
+use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Finished};
@@ -906,23 +906,29 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
-    async fn finish_stale_notice(
+    async fn change_stale_notices(
         &self,
-        _project: &ProjectAccess,
-        _key: StaleKey,
-        _ending: NoticeEnding,
+        _keys: &[(ProjectId, StaleKey)],
+        _change: NoticeChange,
+        _now_ms: u64,
+    ) -> Result<u64, SyncError> {
+        Err(unavailable())
+    }
+
+    async fn start_stale_notices(
+        &self,
+        _read: &[DueNotice<StaleKey>],
+        _due_at_ms: u64,
         _now_ms: u64,
     ) -> Result<bool, SyncError> {
         Err(unavailable())
     }
 
-    async fn reschedule_stale_notice(
+    async fn stale_notice_sent_ms(
         &self,
-        _project: &ProjectAccess,
-        _key: StaleKey,
-        _due_at_ms: u64,
-        _now_ms: u64,
-    ) -> Result<bool, SyncError> {
+        _login: &str,
+        _after_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
         Err(unavailable())
     }
 
@@ -979,10 +985,10 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
-    async fn claim_warnings(
+    async fn told_claims(
         &self,
         _project: &ProjectAccess,
-    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+    ) -> Result<BTreeMap<u64, Told>, SyncError> {
         Err(unavailable())
     }
 
