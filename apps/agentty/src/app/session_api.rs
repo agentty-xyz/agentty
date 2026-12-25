@@ -784,7 +784,7 @@ impl App {
     }
 
     /// Loads one complete session aggregate from persistence plus live queue
-    /// state, and the summary of its latest graph proposal.
+    /// state.
     async fn get_api_session(
         &self,
         session_id: &SessionId,
@@ -825,7 +825,6 @@ impl App {
             queued_actions,
             queued_messages,
         } = live_session.map_or_default(|session| self.live_session_details(session));
-        let graph = self.api_graph_summary(session_id).await;
 
         let live_status = live_session.map(|session| session.status);
         let session = build_api_session(row, message_rows, queued_messages)?;
@@ -857,7 +856,6 @@ impl App {
 
         Ok(Some(ag_session::Session {
             focused_review,
-            graph,
             graph_question_target,
             progress,
             questions,
@@ -896,7 +894,7 @@ impl App {
         let prompt = TurnPrompt::from_text(message);
 
         // Like the terminal, a staged draft prompt is never a graph reply.
-        // The message answers only an item the session snapshot exposes.
+        // The message answers only an item in the session API's reach.
         // Boxed because accepting a reply can admit nested gateway commands.
         if plan != MessagePlan::StageAndStart
             && let Some(outcome) =
@@ -1535,7 +1533,6 @@ fn build_api_session(
         created_at: row.created_at,
         draft_prompt,
         focused_review: None,
-        graph: None,
         graph_question_target: None,
         id: SessionId::from(row.id),
         messages,

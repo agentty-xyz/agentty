@@ -471,8 +471,8 @@ async fn remote_replies_answer_the_questions_the_snapshot_shows_whatever_the_ter
 #[tokio::test]
 async fn remote_replies_reach_the_pending_proposal_before_an_older_output() {
     // Arrange: an output of graph `graph` waits for acceptance since second
-    // 5, and a newer proposal is pending. The snapshot summarizes the
-    // proposal, so a remote reply answers it, as before several graphs.
+    // 5, and a newer proposal is pending. A remote reply answers the
+    // proposal, as before several graphs.
     let (mut app, _directory) = crate::app::graph_proposal_reply::tests::pending_app(
         crate::app::graph_proposal_reply::tests::clarification_state(),
         "cancel",
@@ -500,9 +500,9 @@ async fn remote_replies_reach_the_pending_proposal_before_an_older_output() {
 }
 
 #[tokio::test]
-async fn remote_replies_never_reach_outputs_of_graphs_the_snapshot_does_not_summarize() {
+async fn remote_replies_never_reach_outputs_of_graphs_the_latest_proposal_did_not_launch() {
     // Arrange: only an output of graph `graph` waits; the session has no
-    // proposal, so the snapshot summarizes no graph.
+    // proposal that launched it.
     let (mut app, _directory) = app_with(awaiting_output_repository()).await;
 
     // Act
@@ -691,45 +691,22 @@ async fn a_failed_progress_read_fails_the_graph_snapshot() {
 }
 
 #[tokio::test]
-async fn summary_reads_that_fail_after_the_latest_proposal_are_handled_quietly() {
-    // Arrange: the latest proposal launched `graph`, whose output awaits
-    // acceptance, but the graph list cannot be read; a canceled latest
-    // proposal whose earlier proposals cannot be listed comes next.
-    let launched_graph = acceptance_gated_view().graphs[0].clone();
-    let progress = acceptance_gated_view().progress.expect("progress");
-    let mut repository = MockGraphRepository::new();
-    repository
-        .expect_progress()
-        .returning(move |_| Ok(Some(progress.clone())));
-    repository.expect_list_graphs().returning(|_| {
-        Err(DbError::InvalidData {
-            entity: "graph",
-            reason: "offline".into(),
-        })
-    });
-    let (mut app, _directory) = app_with(repository).await;
-    let mut launched = test_support::graph_proposal_state("launched", "sess");
-    launched.version.approval = Some(ag_session::GraphProposalApproval {
-        graph_id: launched_graph.id,
-        limits: launched.limits.clone(),
-        version: 1,
-    });
-    let mut proposals = MockGraphProposalRepository::new();
-    proposals
-        .expect_latest()
-        .returning(move |_| Ok(Some(launched.clone())));
-    app.services
-        .set_graph_proposal_repository(Arc::new(proposals));
-
-    // Act
-    let summary = app.api_graph_summary("sess").await.expect("summary");
+async fn remote_replies_fail_while_the_proposals_before_a_canceled_one_cannot_be_read() {
+    // Arrange: an output waits, and the latest proposal was canceled, so
+    // only the earlier proposals tell whether the output is in reach. The
+    // proposals list once, to name the graphs, and then no more.
+    let (mut app, _directory) = app_with(awaiting_output_repository()).await;
     let mut canceled = test_support::graph_proposal_state("later", "sess");
     canceled.version.is_cancelled = true;
     let mut proposals = MockGraphProposalRepository::new();
     proposals
         .expect_latest()
         .returning(move |_| Ok(Some(canceled.clone())));
-    proposals.expect_list().returning(|_| {
+    proposals
+        .expect_list()
+        .times(1)
+        .returning(|_| Ok(Vec::new()));
+    proposals.expect_list().times(1).returning(|_| {
         Err(DbError::InvalidData {
             entity: "proposal",
             reason: "offline".into(),
@@ -737,18 +714,18 @@ async fn summary_reads_that_fail_after_the_latest_proposal_are_handled_quietly()
     });
     app.services
         .set_graph_proposal_repository(Arc::new(proposals));
-    let unlisted = app.summarized_proposal("sess").await;
 
-    // Assert: without the graph list, the output still counts as awaiting
-    // approval, as before several graphs existed.
-    assert_eq!(summary.awaiting_approval.len(), 1);
-    assert!(unlisted.is_err_and(|error| error.contains("offline")));
+    // Act
+    let reply = app.api_graph_reply(&SessionId::from("sess")).await;
+
+    // Assert
+    assert!(reply.is_err_and(|error| error.contains("offline")));
 }
 
 #[tokio::test]
-async fn a_failed_summary_read_refuses_remote_replies_and_reports_it() {
+async fn a_failed_proposal_read_refuses_remote_replies_and_reports_it() {
     // Arrange: the latest proposal reads once for the waiting items, then
-    // fails when the summarized graph is read.
+    // fails when the graph in reach is read.
     let (repository, counts, _) = two_questions();
     let (mut app, _directory) = app_with(repository).await;
     let reads = Arc::new(AtomicUsize::new(0));

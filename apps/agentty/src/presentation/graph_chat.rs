@@ -8,11 +8,8 @@ use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphBlockedReason,
     GraphCompletionGate, GraphContext, GraphDependency, GraphExecutionRef, GraphNode,
     GraphNodeStatus, GraphProposalChoice, GraphProposalState, GraphProposalVersionOutcome,
-    QuestionItem, SessionGraphApproval, SessionGraphProposalPhase, SessionGraphSummary, SessionId,
-    push_numbered_questions,
+    QuestionItem, SessionId, push_numbered_questions,
 };
-
-use super::execution_graph::{outputs_awaiting_acceptance, takes_revision_guidance};
 
 /// Short chat report for a settled proposal version. Clarification questions
 /// are listed as the record of what was asked and answered in the session
@@ -419,97 +416,51 @@ impl ChildrenProgress {
     }
 }
 
-/// Where `state`'s current version stands, with the summary row the
-/// sidebar shows for it before its graph's progress is read.
-pub(crate) fn proposal_standing(state: &GraphProposalState) -> (SessionGraphProposalPhase, String) {
-    let version = &state.version;
-    if version.is_cancelled {
-        return (SessionGraphProposalPhase::Cancelled, CANCELLED_LABEL.into());
-    }
-    if version.approval.is_some() {
-        return (SessionGraphProposalPhase::Approved, STARTING_LABEL.into());
-    }
-
-    match &version.outcome {
-        GraphProposalVersionOutcome::Generating => (
-            SessionGraphProposalPhase::Generating,
-            GENERATING_LABEL.into(),
-        ),
-        GraphProposalVersionOutcome::Failed(error) => (
-            SessionGraphProposalPhase::Failed,
-            generation_failed_label(error),
-        ),
-        GraphProposalVersionOutcome::Generated { launch, response } => match &response.outcome {
-            GraphProposalOutcome::Clarification { .. } => (
-                SessionGraphProposalPhase::NeedsInput,
-                NEEDS_INPUT_LABEL.into(),
-            ),
-            GraphProposalOutcome::Proposal { .. } if launch.is_some() => (
-                SessionGraphProposalPhase::AwaitingApproval,
-                AWAITING_APPROVAL_LABEL.into(),
-            ),
-            GraphProposalOutcome::Proposal { .. } => (
-                SessionGraphProposalPhase::Unresolved,
-                UNRESOLVED_LABEL.into(),
-            ),
-        },
-    }
+/// Where a pending graph proposal version stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PendingProposalPhase {
+    /// The version resolved to a graph that waits for the user's approval.
+    AwaitingApproval,
+    /// Generation failed; a reply can revise or cancel it.
+    Failed,
+    /// The model is still generating this version.
+    Generating,
+    /// The model asked clarification questions first.
+    NeedsInput,
+    /// The model proposed a graph the host could not resolve.
+    Unresolved,
 }
 
-/// What the chat summarizes about the latest `proposal` and, once
-/// approved, the live `progress` of the graph it launched, with the
-/// sidebar's wording. A cancelled proposal reports no progress, and outputs
-/// await approval only while `outputs_reachable`, as
-/// [`outputs_take_replies`](super::execution_graph::outputs_take_replies)
-/// decides.
-pub(crate) fn graph_summary(
-    proposal: &GraphProposalState,
-    progress: Option<&ExecutionGraphProgress>,
-    outputs_reachable: bool,
-) -> SessionGraphSummary {
-    let (phase, label) = proposal_standing(proposal);
-    let nodes = launched_graph_nodes(proposal);
-    let mut summary = SessionGraphSummary {
-        awaiting_approval: Vec::new(),
-        done: 0,
-        label,
-        open_node_pull_requests: 0,
-        phase,
-        status: None,
-        total: nodes.len(),
-        version: proposal.version.number,
-    };
-    let Some(progress) = progress.filter(|_| phase != SessionGraphProposalPhase::Cancelled) else {
-        return summary;
-    };
-    let is_paused = progress.status == ExecutionGraphStatus::Paused;
-    // An output no reply reaches until the graph resumes awaits no approval
-    // a reply could give.
-    summary.awaiting_approval = outputs_awaiting_acceptance(progress)
-        .into_iter()
-        .filter(|_| outputs_reachable)
-        .map(|(producer, _)| {
-            let takes_revision = takes_revision_guidance(nodes, progress, &producer.node_id);
+/// Where `state`'s current version stands while it is pending, with the row
+/// the sidebar shows for it; `None` once it was approved or cancelled.
+pub(crate) fn pending_proposal_standing(
+    state: &GraphProposalState,
+) -> Option<(PendingProposalPhase, String)> {
+    let version = &state.version;
+    if version.is_cancelled || version.approval.is_some() {
+        return None;
+    }
 
-            SessionGraphApproval {
-                node_id: producer.node_id.clone(),
-                takes_revision,
-                text: approval_request(&producer.node_id, takes_revision, is_paused),
+    Some(match &version.outcome {
+        GraphProposalVersionOutcome::Generating => {
+            (PendingProposalPhase::Generating, GENERATING_LABEL.into())
+        }
+        GraphProposalVersionOutcome::Failed(error) => {
+            (PendingProposalPhase::Failed, generation_failed_label(error))
+        }
+        GraphProposalVersionOutcome::Generated { launch, response } => match &response.outcome {
+            GraphProposalOutcome::Clarification { .. } => {
+                (PendingProposalPhase::NeedsInput, NEEDS_INPUT_LABEL.into())
             }
-        })
-        .collect();
-    summary.done = progress
-        .nodes
-        .iter()
-        .filter(|state| state.status == GraphNodeStatus::Succeeded)
-        .count();
-    summary.total = summary
-        .total
-        .saturating_sub(withdrawn_count(Some(progress)));
-    summary.label = graph_status_label(progress.status).to_string();
-    summary.status = Some(progress.status);
-
-    summary
+            GraphProposalOutcome::Proposal { .. } if launch.is_some() => (
+                PendingProposalPhase::AwaitingApproval,
+                AWAITING_APPROVAL_LABEL.into(),
+            ),
+            GraphProposalOutcome::Proposal { .. } => {
+                (PendingProposalPhase::Unresolved, UNRESOLVED_LABEL.into())
+            }
+        },
+    })
 }
 
 /// Nodes `progress` reports withdrawn, which progress counters leave out:
@@ -797,8 +748,8 @@ pub(crate) struct OrchestratorConfirmation {
 /// Which waiting item a chat message may answer.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum GraphReplyBinding {
-    /// The session API: the message answers only an item the session
-    /// snapshot exposes, chosen without the terminal's `n` choice.
+    /// The session API: the message answers only an item in its reach,
+    /// chosen without the terminal's `n` choice.
     Api,
     /// A composer that has not loaded the session's waiting items yet: the
     /// message answers the item the composer names now.

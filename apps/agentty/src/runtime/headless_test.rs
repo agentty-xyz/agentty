@@ -46,7 +46,6 @@ fn session(status: SessionStatus, messages: &[SessionMessageKind]) -> Session {
         created_at: 0,
         draft_prompt: None,
         focused_review: None,
-        graph: None,
         graph_question_target: None,
         id: SessionId::from("session-1"),
         messages: messages

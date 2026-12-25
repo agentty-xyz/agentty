@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use ag_protocol::GraphProposalOutcome;
 use ag_session::{
     ExecutionGraphProgress, ExecutionGraphStatus, GraphNode, GraphNodePlacement, GraphNodeProgress,
-    GraphNodeStatus, GraphProposalVersionOutcome, SessionGraphProposalPhase,
+    GraphNodeStatus, GraphProposalVersionOutcome,
 };
 use ag_tui_text::text_util::{
     inline_text, truncate_spans_with_ellipsis, truncate_with_ellipsis,
@@ -27,10 +27,10 @@ use crate::presentation::execution_graph::{
 };
 use crate::presentation::graph_chat::{
     AWAITING_APPROVAL_LABEL, CANCELLED_LABEL, CHILD_INDENT, ChildrenProgress, GENERATING_LABEL,
-    GraphChatGraph, GraphChatSnapshot, NEEDS_INPUT_LABEL, NodeStatus, STARTING_LABEL,
-    approval_request, edge_label, generation_failed_label, graph_status_label,
-    is_dependency_satisfied, launched_graph_nodes, proposal_standing, proposed_nodes_summary,
-    withdrawn_count,
+    GraphChatGraph, GraphChatSnapshot, NEEDS_INPUT_LABEL, NodeStatus, PendingProposalPhase,
+    STARTING_LABEL, approval_request, edge_label, generation_failed_label, graph_status_label,
+    is_dependency_satisfied, launched_graph_nodes, pending_proposal_standing,
+    proposed_nodes_summary, withdrawn_count,
 };
 use crate::ui::help_format;
 use crate::ui::style::palette;
@@ -363,24 +363,24 @@ fn pending_proposal_rows(
     spinner_frame: usize,
 ) -> Vec<(String, Style)> {
     let state = &snapshot.proposal;
-    let version = &state.version;
-    if version.is_cancelled || version.approval.is_some() {
+    let Some((phase, label)) = pending_proposal_standing(state) else {
         return Vec::new();
-    }
+    };
     let nodes = launched_graph_nodes(state);
-    let mut title = format!("Proposal v{}", version.number);
+    let mut title = format!("Proposal v{}", state.version.number);
     if !nodes.is_empty() {
         let _ = write!(title, " · {}", proposed_nodes_summary(state, nodes));
     }
-    let (phase, label) = proposal_standing(state);
     let standing = match phase {
-        SessionGraphProposalPhase::Generating => (
+        PendingProposalPhase::Generating => (
             format!("{} {label}", active_glyph(spinner_frame)),
             muted_style(),
         ),
-        SessionGraphProposalPhase::NeedsInput => (label, color_style(palette::question())),
-        SessionGraphProposalPhase::AwaitingApproval => (label, color_style(palette::warning())),
-        _ => (label, color_style(palette::danger())),
+        PendingProposalPhase::NeedsInput => (label, color_style(palette::question())),
+        PendingProposalPhase::AwaitingApproval => (label, color_style(palette::warning())),
+        PendingProposalPhase::Failed | PendingProposalPhase::Unresolved => {
+            (label, color_style(palette::danger()))
+        }
     };
 
     vec![

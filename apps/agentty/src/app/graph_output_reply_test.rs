@@ -142,9 +142,9 @@ async fn revise_reply_sends_guidance_to_the_producer() {
 
 #[tokio::test]
 async fn api_message_replies_to_the_awaited_output_instead_of_starting_a_turn() {
-    // Arrange: a proposal launched the gated graph, so the session snapshot
-    // summarizes it and an API message may answer its output; a later
-    // proposal that was canceled leaves that graph summarized.
+    // Arrange: a proposal launched the gated graph, so an API message may
+    // answer its output; a later proposal that was canceled leaves that
+    // graph in reach.
     let mut launched = ag_session::test_support::graph_proposal_state("launched", "sess");
     launched.version.approval = Some(ag_session::GraphProposalApproval {
         graph_id: "graph".into(),
@@ -186,20 +186,13 @@ async fn api_message_replies_to_the_awaited_output_instead_of_starting_a_turn() 
         let service = app.session_service();
 
         // Act
-        let summary = app.api_graph_summary("sess").await;
         let result = app
             .drive_session_request(service.send_message(&SessionId::from("sess"), "Also add tests"))
             .await;
         apply_next_command(&mut app).await;
         let notice = wait_for_message(&app, "Revision guidance").await;
 
-        // Assert: the summary shows the launched graph either way.
-        let summary = summary.expect("summary");
-        assert_eq!(
-            summary.phase,
-            ag_session::SessionGraphProposalPhase::Approved
-        );
-        assert_eq!(summary.awaiting_approval.len(), 1);
+        // Assert: the message answers the launched graph either way.
         assert_eq!(result, Ok(()));
         assert_eq!(notice, "Revision guidance sent to `first` · continuing");
     }
