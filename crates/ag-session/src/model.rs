@@ -8,16 +8,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 pub use ag_contracts::{PermissionMode, ResponseStyle, SpeedMode};
-pub use ag_forge::{
-    ForgeKind, ReviewRequestMergeOutcome, ReviewRequestState, ReviewRequestSummary,
-};
+pub use ag_forge::{ForgeKind, ReviewRequestState, ReviewRequestSummary};
 use ag_protocol::QuestionItem;
 use serde::de::{self, Deserializer};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use crate::message::SessionMessage;
-use crate::{AgentModel, AgentSelection, EnvId, ReasoningLevel};
+use crate::{AgentSelection, EnvId, ReasoningLevel};
 
 /// Returns the default worktree branch name for a session.
 pub fn session_branch(session_id: &str) -> String {
@@ -372,16 +370,6 @@ pub struct ReviewRequest {
     pub summary: ReviewRequestSummary,
 }
 
-/// Result of merging a session's review request on its forge.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ReviewRequestMerge {
-    /// What the forge did: merged, queued, or refused with a reason.
-    pub outcome: ReviewRequestMergeOutcome,
-    /// The session's review request as the forge reported it after the
-    /// attempt, or `None` when that refresh failed.
-    pub review_request: Option<ReviewRequestSummary>,
-}
-
 /// Complete persisted session aggregate returned by the programmatic API.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Session {
@@ -476,60 +464,6 @@ pub struct SessionSummary {
     pub title: Option<String>,
     /// Last update timestamp in Unix seconds.
     pub updated_at: i64,
-}
-
-/// Listing entry for one session, with the figures a dense session list
-/// shows when the host provides them.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SessionListEntry {
-    /// Diff size, model, timer, and review state, or `None` when the host
-    /// lists only summaries.
-    pub stats: Option<SessionListStats>,
-    /// Identity, status, title, and update time.
-    pub summary: SessionSummary,
-}
-
-impl From<SessionSummary> for SessionListEntry {
-    fn from(summary: SessionSummary) -> Self {
-        Self {
-            stats: None,
-            summary,
-        }
-    }
-}
-
-/// Figures a dense session list shows beside one session.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SessionListStats {
-    /// Lines the session's diff adds.
-    pub added_lines: u64,
-    /// Commits the session branch is ahead of and behind its base branch,
-    /// in that order, as of the host's latest check; `None` before one.
-    pub base_ahead_behind: Option<(u32, u32)>,
-    /// Lines the session's diff removes.
-    pub deleted_lines: u64,
-    /// Whether merging the session branch into its base would conflict, as
-    /// of the host's latest check.
-    pub has_merge_conflict: bool,
-    /// Start of the current active-work interval in Unix seconds, while the
-    /// session accumulates `InProgress` time.
-    pub in_progress_started_at: Option<i64>,
-    /// Active-work seconds completed before the current interval.
-    pub in_progress_total_seconds: i64,
-    /// Whether the session branch was published to an upstream branch.
-    pub is_published: bool,
-    /// Model the session runs on.
-    pub model: AgentModel,
-    /// Reasoning level of the session's next turn.
-    pub reasoning_level: ReasoningLevel,
-    /// Linked review request as of the latest forge refresh.
-    pub review_request: Option<ReviewRequestSummary>,
-    /// Host size bucket of the diff, such as `XS` or `XXL`.
-    pub size_label: String,
-    /// Commits the session branch is ahead of and behind the upstream
-    /// branch it tracks, in that order, as of the host's latest fetch;
-    /// `None` when it tracks none or before the host compared them.
-    pub upstream_ahead_behind: Option<(u32, u32)>,
 }
 
 /// Converts Unix timestamp seconds to a day key after applying a UTC offset.

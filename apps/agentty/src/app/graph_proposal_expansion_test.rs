@@ -680,9 +680,8 @@ async fn graphs_keep_one_name_everywhere_after_an_earlier_graph_is_canceled() {
         .load_graph_snapshot(
             "sess",
             crate::app::graph_view::GraphSelection {
-                follows_approval: false,
+                follows_proposal: false,
                 graph_id: Some("b"),
-                keeps_proposal: false,
                 node: crate::app::graph_view::GraphNodeChoice::Index(0),
             },
         )

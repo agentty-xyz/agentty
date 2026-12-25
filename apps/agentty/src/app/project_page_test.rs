@@ -7,12 +7,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
-use ag_session::{
-    ProjectScope, SessionError as ApiSessionError, SessionId, test_support as model_fixture,
-};
+use ag_session::{SessionError as ApiSessionError, SessionId, test_support as model_fixture};
 use tempfile::TempDir;
 
-use crate::app::command_gateway::CommandInitiator;
 use crate::app::project::ProjectContext;
 use crate::app::session::{SessionGitStatus, session_folder};
 use crate::app::sync::{SyncHandle, SyncOrchestrator};
@@ -74,7 +71,7 @@ pub(crate) async fn insert_loadable_session(
 /// Use it with an app whose active project has no git branch, which the
 /// orchestrator started with the app never polls.
 #[must_use = "the handle publishes only while the orchestrator lives"]
-pub(crate) fn hold_background_polls(app: &mut App) -> SyncOrchestrator {
+fn hold_background_polls(app: &mut App) -> SyncOrchestrator {
     let context = App::sync_context_for(&app.projects, &app.services, &app.sessions);
     let (sync_handle, orchestrator) = SyncHandle::unstarted(
         app.services.event_sender(),
@@ -86,31 +83,9 @@ pub(crate) fn hold_background_polls(app: &mut App) -> SyncOrchestrator {
     orchestrator
 }
 
-/// Applies `app`'s background events one at a time until the Git status
-/// that the sync orchestrator reports once at startup has been applied, so
-/// no later batch of events applies it over a status the test sets.
-///
-/// Use it with an app whose active project has a git branch, which the
-/// orchestrator polls at once and then only on its periodic cadence or
-/// when asked to refresh.
-pub(crate) async fn apply_startup_git_status(app: &mut App) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let event = app.next_app_event().await.expect("startup event");
-            let is_git_status = matches!(event, AppEvent::GitStatusUpdated { .. });
-            app.apply_single_app_event(event).await;
-            if is_git_status {
-                break;
-            }
-        }
-    })
-    .await
-    .expect("startup Git status should arrive");
-}
-
 /// Builds the git-status event of `project_id` at `generation`, reporting
 /// `status` for the project branch and `session_status` for `session_id`.
-pub(crate) fn git_status_updated(
+fn git_status_updated(
     project_id: i64,
     generation: u64,
     status: Option<(u32, u32)>,
@@ -147,7 +122,7 @@ fn page_git_status_ids(app: &App, project_id: i64) -> Option<Vec<String>> {
 }
 
 /// Hides `project_id` in the project catalog and reloads the list.
-pub(crate) async fn hide_project(app: &mut App, project_id: i64) {
+async fn hide_project(app: &mut App, project_id: i64) {
     app.services
         .db()
         .settings()
@@ -214,32 +189,6 @@ async fn unlisted_and_hidden_projects_are_not_found() {
     // Assert
     assert_eq!(hidden, Err(ApiSessionError::NotFound));
     assert_eq!(unknown, Err(ApiSessionError::NotFound));
-    assert_eq!(app.sessions.state().viewed_project_ids(), Vec::<i64>::new());
-}
-
-/// Verifies the terminal reaches only a page that is already loaded, and
-/// that its request loads none.
-#[tokio::test]
-async fn the_terminal_resolves_only_a_loaded_page() {
-    // Arrange
-    let (mut app, directory) = new_test_app().await;
-    let active_project_id = app.active_project_id();
-    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
-
-    // Act
-    let active = app
-        .resolve_project_scope(CommandInitiator::SessionView, ProjectScope::Active)
-        .await;
-    let other = app
-        .resolve_project_scope(
-            CommandInitiator::SessionView,
-            ProjectScope::Project(other_project_id),
-        )
-        .await;
-
-    // Assert
-    assert_eq!(active, Ok(active_project_id));
-    assert_eq!(other, Err(ApiSessionError::NotFound));
     assert_eq!(app.sessions.state().viewed_project_ids(), Vec::<i64>::new());
 }
 
@@ -427,6 +376,15 @@ async fn a_viewed_pages_git_status_is_polled_while_loaded_and_kept_across_reload
         other_project_id,
         loaded_generation.expect("a loaded page is polled"),
         Some((2, 3)),
+        "viewed1",
+        conflict,
+    ))
+    .await;
+    // A result from inputs the poll does not use is dropped.
+    app.apply_single_app_event(git_status_updated(
+        other_project_id,
+        loaded_generation.expect("a loaded page is polled") + 1,
+        Some((9, 9)),
         "viewed1",
         conflict,
     ))

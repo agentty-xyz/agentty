@@ -17,8 +17,8 @@ use ag_forge::{
     MergeReviewRequestInput, ReviewRequestClient, ReviewRequestMergeMode, ReviewRequestMergeOutcome,
 };
 use ag_git::GitClient;
-use ag_session::{ReviewRequestMerge, SessionError};
-use tokio::sync::{OwnedMutexGuard, mpsc, oneshot};
+use ag_session::SessionError;
+use tokio::sync::{OwnedMutexGuard, mpsc};
 
 use crate::app::core::{ReviewRequestStatusUpdate, SyncReviewRequestTaskResult};
 use crate::app::session::{SessionTaskService, StatusTransition};
@@ -39,9 +39,6 @@ const BYPASS_REQUIRED: &str = "The session's pull request merges only by bypassi
 /// Refusal while another branch operation of the session holds its lock.
 const BRANCH_OPERATION_RUNNING: &str =
     "Another branch operation of the session is running; merge its pull request once it finishes";
-
-/// Reply channel of a merge whose caller waits for the forge's answer.
-type MergeReply = oneshot::Sender<Result<ReviewRequestMerge, SessionError>>;
 
 /// Finished merge of one session's pull request, applied by the reducer.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -103,19 +100,6 @@ impl ReviewRequestMergeCompletion {
             ),
         }
     }
-
-    /// Returns the answer for a caller that waits for the merge.
-    fn reply(&self) -> Result<ReviewRequestMerge, SessionError> {
-        let outcome = self.outcome.clone().map_err(SessionError::Operation)?;
-
-        Ok(ReviewRequestMerge {
-            outcome,
-            review_request: self
-                .refreshed
-                .as_ref()
-                .and_then(|refreshed| refreshed.summary.clone()),
-        })
-    }
 }
 
 impl App {
@@ -124,30 +108,20 @@ impl App {
     ///
     /// The merge must match the readiness the latest refresh reported, and
     /// waits for nothing: a session with other work, a publish, or a merge
-    /// of its own running or queued is refused. A refusal answers on
-    /// `response_tx` when the caller waits for one, and is returned
-    /// otherwise; an admitted merge answers there once the forge did.
+    /// of its own running or queued is refused.
     ///
     /// The session waits in `Queued` while the merge runs, so no reply,
     /// sync, publish, or review-watch follow-up starts on a branch that is
     /// about to merge.
+    ///
+    /// # Errors
+    /// Returns why the merge is refused.
     pub(crate) async fn start_review_request_merge(
         &mut self,
         session_id: SessionId,
         bypass: bool,
-        response_tx: Option<MergeReply>,
     ) -> Result<(), SessionError> {
-        let (task, queued_transition) = match self.review_request_merge_task(&session_id, bypass) {
-            Ok(admitted) => admitted,
-            Err(refusal) => {
-                let Some(response_tx) = response_tx else {
-                    return Err(refusal);
-                };
-                let _ = response_tx.send(Err(refusal));
-
-                return Ok(());
-            }
-        };
+        let (task, queued_transition) = self.review_request_merge_task(&session_id, bypass)?;
 
         // Recorded app-wide, not on the session's page, so no reload or
         // project switch releases the session while the merge runs.
@@ -158,7 +132,7 @@ impl App {
         self.sessions
             .start_review_request_merge(&session_id, task.loading_label());
         self.mark_dirty();
-        spawn::spawn_detached(task.run(session_id, response_tx));
+        spawn::spawn_detached(task.run(session_id));
 
         Ok(())
     }
@@ -335,10 +309,9 @@ impl ReviewRequestMergeTask {
     }
 
     /// Merges and refreshes the pull request, then reports the completion
-    /// to the reducer and to a caller that waits on `response_tx`.
-    pub(crate) async fn run(self, session_id: SessionId, response_tx: Option<MergeReply>) {
+    /// to the reducer.
+    pub(crate) async fn run(self, session_id: SessionId) {
         let completion = self.merge().await;
-        let reply = completion.reply();
         // Fire-and-forget: the receiver may be dropped during shutdown.
         let _ = self
             .app_event_tx
@@ -347,9 +320,6 @@ impl ReviewRequestMergeTask {
                 session_id,
             });
         drop(self.branch_operation_guard);
-        if let Some(response_tx) = response_tx {
-            let _ = response_tx.send(reply);
-        }
     }
 
     /// Asks the forge to merge the pull request at the session branch's

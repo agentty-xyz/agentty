@@ -14,18 +14,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 
 use ag_session::{
-    AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, HostContext, HostProject,
-    HostProjectStatus, MessageImage, ProjectScope, ProjectSessions, ReviewRequest,
-    ReviewRequestMerge, Session, SessionDiffFile, SessionError, SessionFileEntry, SessionId,
-    SessionListEntry, SessionSummary,
+    AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, HostContext, Session,
+    SessionDiffFile, SessionError, SessionId, SessionSummary,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::app::SessionManager;
 use crate::app::command_gateway::{
-    CommandDelivery, CommandInitiator, GraphProposalCommand, ReviewRequestCommand, SessionCommand,
-    SessionMutation,
+    CommandDelivery, CommandInitiator, GraphProposalCommand, SessionCommand, SessionMutation,
 };
 
 /// Maximum number of accepted API commands waiting for foreground execution.
@@ -36,16 +33,13 @@ const SESSION_RUNTIME_UNAVAILABLE: &str = "Session runtime is unavailable";
 /// A read query or an enveloped mutation awaiting foreground admission.
 ///
 /// Each read sits in the query type of what it reads: [`ProjectQuery`]
-/// reads a listed project, or the list, [`SessionQuery`] reads the session
+/// reads the active project, [`SessionQuery`] reads the session
 /// [`Self::Session`] names, and [`LocalQuery`] reads a graph, proposal, or
-/// task. The first two carry their initiator, whose reads renew the lease of
-/// the page they need.
+/// task. A session read carries its initiator, which renews the lease of the
+/// page it needs.
 pub(crate) enum SessionRuntimeCommand {
-    /// A read of a listed project, or of the projects the host lists.
-    Project {
-        initiator: CommandInitiator,
-        query: ProjectQuery,
-    },
+    /// A read of the active project.
+    Project(ProjectQuery),
     /// A read of one session.
     Session {
         initiator: CommandInitiator,
@@ -66,35 +60,15 @@ pub(crate) enum SessionRuntimeCommand {
     Mutation(SessionCommand),
 }
 
-/// A read of the project a [`ProjectScope`] names, or of the projects the
-/// host lists.
+/// A read of the active project.
 pub(crate) enum ProjectQuery {
+    /// Describes the project new sessions are created in.
     HostContext {
         response_tx: oneshot::Sender<Result<HostContext, SessionError>>,
-        scope: ProjectScope,
     },
-    /// Lists the project's loaded sessions, the ones the host lists for it,
-    /// with its status read in the same turn.
-    List {
-        response_tx: oneshot::Sender<Result<ProjectSessions, SessionError>>,
-        scope: ProjectScope,
-    },
-    ListProjectFiles {
-        response_tx: oneshot::Sender<Result<Vec<SessionFileEntry>, SessionError>>,
-        scope: ProjectScope,
-    },
-    /// Lists the projects the host lists, in its switcher's order.
-    ListProjects {
-        response_tx: oneshot::Sender<Result<Vec<HostProject>, SessionError>>,
-    },
-    /// Reports the active project's status.
-    ProjectStatus {
-        response_tx: oneshot::Sender<Result<HostProjectStatus, SessionError>>,
-    },
-    /// Reports whether the host lists the session.
-    SessionListed {
-        response_tx: oneshot::Sender<Result<bool, SessionError>>,
-        session_id: SessionId,
+    /// Lists the loaded sessions.
+    ListSessions {
+        response_tx: oneshot::Sender<Result<Vec<SessionSummary>, SessionError>>,
     },
 }
 
@@ -105,19 +79,6 @@ pub(crate) enum SessionQuery {
     },
     GetDiff {
         response_tx: oneshot::Sender<Result<Option<Vec<SessionDiffFile>>, SessionError>>,
-    },
-    /// Reads the session's shared notes document.
-    GetDocument {
-        response_tx: oneshot::Sender<Result<ag_session::SessionDocument, SessionError>>,
-    },
-    /// Reads the session's graphs as the terminal inspector loads them.
-    GetGraphs {
-        graph_id: Option<String>,
-        node_id: Option<String>,
-        response_tx: oneshot::Sender<Result<ag_session::SessionGraphs, SessionError>>,
-    },
-    ListFiles {
-        response_tx: oneshot::Sender<Result<Option<Vec<SessionFileEntry>>, SessionError>>,
     },
 }
 
@@ -213,37 +174,6 @@ impl SessionRuntimeHandle {
         self.request_local(|response_tx| LocalQuery::GetExecutionGraph {
             graph_id: graph_id.into(),
             response_tx,
-        })
-        .await
-    }
-
-    /// Reads a session's graphs as the terminal inspector loads them.
-    pub(crate) async fn session_graphs(
-        &self,
-        request: ag_session::SessionGraphsRequest,
-    ) -> Result<ag_session::SessionGraphs, SessionError> {
-        let ag_session::SessionGraphsRequest {
-            graph_id,
-            node_id,
-            session_id,
-        } = request;
-
-        self.request_session(session_id, |response_tx| SessionQuery::GetGraphs {
-            graph_id,
-            node_id,
-            response_tx,
-        })
-        .await
-    }
-
-    /// Admits one snapshot-bound inspector action, which the foreground
-    /// owner checks against the graph's current snapshot.
-    pub(crate) async fn act_on_session_graph(
-        &self,
-        request: ag_session::SessionGraphActionRequest,
-    ) -> Result<(), SessionError> {
-        self.request_admission(SessionMutation::ActOnSessionGraph {
-            request: Box::new(request),
         })
         .await
     }
@@ -494,107 +424,18 @@ impl SessionRuntimeHandle {
         .await
     }
 
-    /// Reads one session's shared notes document through the runtime actor.
-    pub(crate) async fn get_session_document(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<ag_session::SessionDocument, SessionError> {
-        self.request_session(session_id.clone(), |response_tx| {
-            SessionQuery::GetDocument { response_tx }
-        })
-        .await
-    }
-
-    /// Lists the files and directories in one session's worktree through
-    /// the runtime actor, which walks the worktree off the foreground loop.
-    pub(crate) async fn list_session_files(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<Option<Vec<SessionFileEntry>>, SessionError> {
-        self.request_session(session_id.clone(), |response_tx| SessionQuery::ListFiles {
-            response_tx,
-        })
-        .await
-    }
-
-    /// Lists the files and directories in `scope`'s checkout through the
-    /// runtime actor, which walks the checkout off the foreground loop.
-    pub(crate) async fn list_project_files_for(
-        &self,
-        scope: ProjectScope,
-    ) -> Result<Vec<SessionFileEntry>, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::ListProjectFiles { response_tx, scope })
+    /// Describes the active project, which new sessions are created in,
+    /// through the runtime actor.
+    pub(crate) async fn host_context(&self) -> Result<HostContext, SessionError> {
+        self.request_project(|response_tx| ProjectQuery::HostContext { response_tx })
             .await
     }
 
-    /// Describes `scope`'s project, which new sessions requested for it are
-    /// created in, through the runtime actor.
-    pub(crate) async fn host_context_for(
-        &self,
-        scope: ProjectScope,
-    ) -> Result<HostContext, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::HostContext { response_tx, scope })
-            .await
-    }
-
-    /// Reports the active project's branch, its distance from upstream, and
-    /// its latest explicit sync through the runtime actor.
-    pub(crate) async fn project_status(&self) -> Result<HostProjectStatus, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::ProjectStatus { response_tx })
-            .await
-    }
-
-    /// Lists the projects the host lists, in its switcher's order, through
+    /// Lists the active project's loaded sessions in display order through
     /// the runtime actor.
-    pub(crate) async fn list_projects(&self) -> Result<Vec<HostProject>, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::ListProjects { response_tx })
-            .await
-    }
-
-    /// Lists `scope`'s sessions with the project's status, both read in one
-    /// foreground turn, through the runtime actor.
-    pub(crate) async fn project_sessions(
-        &self,
-        scope: ProjectScope,
-    ) -> Result<ProjectSessions, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::List { response_tx, scope })
-            .await
-    }
-
-    /// Reports whether the host lists `session_id` through the runtime
-    /// actor, which loads the page of the session's listed project when
-    /// needed.
-    pub(crate) async fn is_session_listed(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<bool, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::SessionListed {
-            response_tx,
-            session_id: session_id.clone(),
-        })
-        .await
-    }
-
-    /// Starts or queues a sync of `scope`'s branch through the runtime
-    /// actor.
-    pub(crate) async fn sync_project_for(&self, scope: ProjectScope) -> Result<(), SessionError> {
-        self.request_admission(SessionMutation::SyncProject { scope })
-            .await
-    }
-
-    /// Lists the loaded sessions in display order through the runtime actor.
     pub(crate) async fn list_sessions(&self) -> Result<Vec<SessionSummary>, SessionError> {
-        let entries = self.list_session_entries().await?;
-
-        Ok(entries.into_iter().map(|entry| entry.summary).collect())
-    }
-
-    /// Lists the active project's loaded sessions in display order, with
-    /// their list stats, through the runtime actor.
-    pub(crate) async fn list_session_entries(&self) -> Result<Vec<SessionListEntry>, SessionError> {
-        let project_sessions = self.project_sessions(ProjectScope::Active).await?;
-
-        Ok(project_sessions.entries)
+        self.request_project(|response_tx| ProjectQuery::ListSessions { response_tx })
+            .await
     }
 
     /// Sends one message through the runtime actor.
@@ -606,24 +447,6 @@ impl SessionRuntimeHandle {
         let session_id = session_id.clone();
 
         self.request_admission(SessionMutation::SendMessage {
-            images: Vec::new(),
-            message,
-            session_id,
-        })
-        .await
-    }
-
-    /// Sends one message with images through the runtime actor.
-    pub(crate) async fn send_message_with_images(
-        &self,
-        session_id: &SessionId,
-        message: String,
-        images: Vec<MessageImage>,
-    ) -> Result<(), SessionError> {
-        let session_id = session_id.clone();
-
-        self.request_admission(SessionMutation::SendMessage {
-            images,
             message,
             session_id,
         })
@@ -669,22 +492,6 @@ impl SessionRuntimeHandle {
             .await
     }
 
-    /// Stops one session's running turn through the runtime actor.
-    pub(crate) async fn stop_turn(&self, session_id: &SessionId) -> Result<(), SessionError> {
-        let session_id = session_id.clone();
-
-        self.request_admission(SessionMutation::StopTurn { session_id })
-            .await
-    }
-
-    /// Starts or queues one session branch rebase through the runtime actor.
-    pub(crate) async fn rebase_session(&self, session_id: &SessionId) -> Result<(), SessionError> {
-        let session_id = session_id.clone();
-
-        self.request_admission(SessionMutation::Rebase { session_id })
-            .await
-    }
-
     /// Changes one session's settings through the runtime actor.
     pub(crate) async fn update_session_settings(
         &self,
@@ -705,49 +512,13 @@ impl SessionRuntimeHandle {
             .await
     }
 
-    /// Queues creation or refresh of one review request through the runtime
-    /// actor.
-    pub(crate) async fn create_review_request(
-        &self,
-        session_id: &SessionId,
-    ) -> Result<ReviewRequest, SessionError> {
-        let session_id = session_id.clone();
-
-        self.request_mutation(|response_tx| CommandDelivery::Review {
-            request: ReviewRequestCommand::new(session_id, None),
-            response_tx: Some(response_tx),
-        })
-        .await
-    }
-
-    /// Merges one session's pull request on its forge through the runtime
-    /// actor, bypassing branch protections only when `bypass`, and waits for
-    /// the forge's answer.
-    pub(crate) async fn merge_review_request(
-        &self,
-        session_id: &SessionId,
-        bypass: bool,
-    ) -> Result<ReviewRequestMerge, SessionError> {
-        let session_id = session_id.clone();
-
-        self.request_mutation(|response_tx| CommandDelivery::ReviewRequestMerge {
-            bypass,
-            response_tx: Some(response_tx),
-            session_id,
-        })
-        .await
-    }
-
-    /// Asks for one project read under this handle's initiator.
+    /// Asks for one read of the active project.
     async fn request_project<ResultValue>(
         &self,
         query: impl FnOnce(oneshot::Sender<Result<ResultValue, SessionError>>) -> ProjectQuery,
     ) -> Result<ResultValue, SessionError> {
-        self.request(|response_tx| SessionRuntimeCommand::Project {
-            initiator: self.initiator,
-            query: query(response_tx),
-        })
-        .await
+        self.request(|response_tx| SessionRuntimeCommand::Project(query(response_tx)))
+            .await
     }
 
     /// Asks for one graph, proposal, or task read.

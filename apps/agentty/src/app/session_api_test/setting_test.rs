@@ -5,8 +5,8 @@ use ag_contracts::{ReasoningLevel, ResponseStyle, SpeedMode};
 use ag_forge::ForgeKind;
 use ag_session::{
     AgentKind, AgentModel, AgentSelection, CreateSessionMode, CreateSessionRequest,
-    SessionError as ApiSessionError, SessionId, SessionOperation, SessionSettingsChange,
-    SessionStatus, test_support as model_fixture,
+    SessionError as ApiSessionError, SessionId, SessionSettingsChange, SessionStatus,
+    test_support as model_fixture,
 };
 
 use super::super::build_api_session;
@@ -57,9 +57,6 @@ async fn settings_change_applies_every_setting_to_an_idle_session() {
     let target = other_model(&mut app, current).await;
 
     // Act
-    let supported = app
-        .session_service()
-        .supports(SessionOperation::SessionSettings);
     let changed = request_settings(
         &mut app,
         session_id.clone(),
@@ -75,7 +72,6 @@ async fn settings_change_applies_every_setting_to_an_idle_session() {
 
     // Assert
     let session = app.sessions.session_for_id(&session_id).expect("session");
-    assert!(supported);
     assert_eq!(changed, Ok(()));
     assert_eq!(session.agent, target);
     assert_eq!(session.effective_reasoning_level(), ReasoningLevel::Low);

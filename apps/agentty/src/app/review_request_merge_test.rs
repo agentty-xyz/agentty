@@ -9,7 +9,7 @@ use ag_forge::{
     ForgeRemote, MergeReviewRequestInput, MockReviewRequestClient, ReviewRequestError,
     ReviewRequestMergeMode, ReviewRequestMergeOutcome,
 };
-use ag_session::{ReviewRequestMerge, SessionError};
+use ag_session::SessionError;
 use tokio::sync::oneshot;
 
 use super::{
@@ -214,11 +214,10 @@ async fn ready_merge_merges_at_the_session_head_and_marks_the_session_merged() {
         Ok(pull_request(ReviewRequestState::Merged, "Approved")),
         &inputs,
     )));
-    let (reply_tx, reply_rx) = oneshot::channel();
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, Some(reply_tx))
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let loading_label = merge_loading_label(&app, &session_id);
     let status_while_merging = handle_status(&app, &session_id);
@@ -250,15 +249,6 @@ async fn ready_merge_merges_at_the_session_head_and_marks_the_session_merged() {
             mode: ReviewRequestMergeMode::Ready,
         }]
     );
-    assert_eq!(
-        reply_rx.await.expect("reply"),
-        Ok(ReviewRequestMerge {
-            outcome: ReviewRequestMergeOutcome::Merged {
-                merge_commit: Some(MERGE_COMMIT.to_string()),
-            },
-            review_request: Some(pull_request(ReviewRequestState::Merged, "Approved")),
-        })
-    );
     let transcript = transcript(&app, &session_id);
     assert!(
         transcript.contains("[Review Request] Merged PR #42 into `main` as `fedcba9`"),
@@ -284,7 +274,7 @@ async fn queued_merge_moves_the_session_to_queued() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, None)
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 
@@ -334,7 +324,7 @@ async fn session_stays_queued_through_event_batches_until_the_merge_settles() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, None)
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     for _ in 0..5 {
         app.process_pending_app_events().await;
@@ -366,7 +356,7 @@ async fn bypass_merge_asks_the_forge_to_bypass_and_says_so_while_it_runs() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), true, None)
+        .start_review_request_merge(session_id.clone(), true)
         .await;
     let loading_label = merge_loading_label(&app, &session_id);
     let finished = wait_for_merge(&mut app, &session_id).await;
@@ -406,24 +396,16 @@ async fn forge_refusal_lands_in_the_transcript_and_keeps_the_session_in_review()
         )),
         &inputs,
     )));
-    let (reply_tx, reply_rx) = oneshot::channel();
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, Some(reply_tx))
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 
     // Assert
     assert_eq!(admission, Ok(()));
     assert!(finished);
-    assert!(matches!(
-        reply_rx.await.expect("reply"),
-        Ok(ReviewRequestMerge {
-            outcome: ReviewRequestMergeOutcome::Refused { .. },
-            review_request: Some(_),
-        })
-    ));
     let transcript = transcript(&app, &session_id);
     assert!(
         transcript.contains(&format!("[Merge Error] Did not merge PR #42: {reason}")),
@@ -440,7 +422,7 @@ async fn forge_refusal_lands_in_the_transcript_and_keeps_the_session_in_review()
 }
 
 #[tokio::test]
-async fn forge_failure_answers_the_caller_and_keeps_the_last_status_without_a_refresh() {
+async fn forge_failure_lands_in_the_transcript_and_keeps_the_last_status_without_a_refresh() {
     // Arrange
     let (mut app, _base_dir) = new_git_test_app().await;
     let session_id = seed_session(&mut app, BYPASS_READY).await;
@@ -452,28 +434,23 @@ async fn forge_failure_answers_the_caller_and_keeps_the_last_status_without_a_re
             .to_string(),
     };
     app.services.set_review_request_client(Arc::new(forge(
-        Err(failure.clone()),
+        Err(failure),
         Err(ReviewRequestError::OperationFailed {
             forge_kind: ForgeKind::GitHub,
             message: "refresh pull request: HTTP 502".to_string(),
         }),
         &inputs,
     )));
-    let (reply_tx, reply_rx) = oneshot::channel();
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), true, Some(reply_tx))
+        .start_review_request_merge(session_id.clone(), true)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 
     // Assert
     assert_eq!(admission, Ok(()));
     assert!(finished);
-    assert_eq!(
-        reply_rx.await.expect("reply"),
-        Err(SessionError::Operation(failure.detail_message()))
-    );
     let transcript = transcript(&app, &session_id);
     assert!(
         transcript.contains("[Merge Error] Could not merge PR #42: GitHub review-request"),
@@ -501,7 +478,7 @@ async fn unresolvable_remote_fails_before_asking_the_forge_to_merge() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, None)
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 
@@ -541,7 +518,7 @@ async fn unreadable_session_head_fails_without_merging_but_still_refreshes() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, None)
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 
@@ -569,10 +546,10 @@ async fn merge_is_refused_unless_the_bypass_choice_matches_the_readiness() {
 
     // Act
     let bypass_not_needed = app
-        .start_review_request_merge(ready_session_id.clone(), true, None)
+        .start_review_request_merge(ready_session_id.clone(), true)
         .await;
     let bypass_required = app
-        .start_review_request_merge(bypass_session_id.clone(), false, None)
+        .start_review_request_merge(bypass_session_id.clone(), false)
         .await;
 
     // Assert
@@ -625,10 +602,7 @@ async fn merge_is_refused_while_the_session_cannot_merge_now() {
         locally_queued_session_id,
         locked_session_id,
     ] {
-        refusals.push(
-            app.start_review_request_merge(session_id, false, None)
-                .await,
-        );
+        refusals.push(app.start_review_request_merge(session_id, false).await);
     }
 
     // Assert
@@ -657,22 +631,6 @@ async fn merge_is_refused_while_the_session_cannot_merge_now() {
 }
 
 #[tokio::test]
-async fn refusal_answers_a_waiting_caller_on_its_reply() {
-    // Arrange
-    let (mut app, _base_dir) = new_git_test_app().await;
-    let (reply_tx, reply_rx) = oneshot::channel();
-
-    // Act
-    let admission = app
-        .start_review_request_merge(SessionId::from("missing-session"), false, Some(reply_tx))
-        .await;
-
-    // Assert
-    assert_eq!(admission, Ok(()));
-    assert_eq!(reply_rx.await.expect("reply"), Err(SessionError::NotFound));
-}
-
-#[tokio::test]
 async fn terminal_admission_reports_a_refusal_to_its_caller() {
     // Arrange
     let (mut app, _base_dir) = new_git_test_app().await;
@@ -691,36 +649,6 @@ async fn terminal_admission_reports_a_refusal_to_its_caller() {
 }
 
 #[tokio::test]
-async fn session_service_merges_and_answers_with_the_forge_outcome() {
-    // Arrange
-    let (mut app, _base_dir) = new_git_test_app().await;
-    let session_id = seed_session(&mut app, READY).await;
-    let inputs = Arc::new(Mutex::new(Vec::new()));
-    app.services.set_review_request_client(Arc::new(forge(
-        Ok(ReviewRequestMergeOutcome::Queued),
-        Ok(pull_request(ReviewRequestState::Open, "In merge queue")),
-        &inputs,
-    )));
-    let service = app.session_service();
-    let supports = service.supports(ag_session::SessionOperation::MergeReviewRequest);
-
-    // Act
-    let merged = app
-        .drive_session_request(service.merge_review_request(&session_id, false))
-        .await;
-
-    // Assert
-    assert!(supports);
-    assert_eq!(
-        merged,
-        Ok(ReviewRequestMerge {
-            outcome: ReviewRequestMergeOutcome::Queued,
-            review_request: Some(pull_request(ReviewRequestState::Open, "In merge queue")),
-        })
-    );
-}
-
-#[tokio::test]
 async fn refused_merge_releases_a_session_whose_page_is_not_shown() {
     // Arrange
     let (mut app, _base_dir) = new_git_test_app().await;
@@ -733,26 +661,24 @@ async fn refused_merge_releases_a_session_whose_page_is_not_shown() {
         Ok(pull_request(ReviewRequestState::Open, READY)),
         &inputs,
     )));
-    let (reply_tx, reply_rx) = oneshot::channel();
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, Some(reply_tx))
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     // The terminal shows another project's page while the merge runs.
     app.sessions.state_mut().replace_sessions(Vec::new());
-    let reply = reply_rx.await.expect("reply");
-    app.process_pending_app_events().await;
+    for _ in 0..500 {
+        app.process_pending_app_events().await;
+        if app.review_request_merges.is_empty() {
+            break;
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     // Assert
     assert_eq!(admission, Ok(()));
-    assert!(matches!(
-        reply,
-        Ok(ReviewRequestMerge {
-            outcome: ReviewRequestMergeOutcome::Refused { .. },
-            ..
-        })
-    ));
     assert_eq!(handle_status(&app, &session_id), Status::Review);
     assert!(app.review_request_merges.is_empty());
 }
@@ -778,7 +704,7 @@ async fn refused_merge_of_a_watched_session_returns_it_to_watching() {
 
     // Act
     let admission = app
-        .start_review_request_merge(session_id.clone(), false, None)
+        .start_review_request_merge(session_id.clone(), false)
         .await;
     let finished = wait_for_merge(&mut app, &session_id).await;
 

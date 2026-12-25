@@ -129,10 +129,9 @@ async fn admission_logs_identity_and_provenance_without_prompt_content() {
 }
 
 #[tokio::test]
-async fn missing_session_preserves_api_error_and_terminal_popup() {
+async fn publishing_a_missing_session_opens_the_terminal_popup() {
     // Arrange
     let (mut app, _directory) = new_test_app().await;
-    let service = app.session_service();
     let session_id = SessionId::from("missing");
     let restore_view = ConfirmationViewMode {
         scroll_offset: Some(5),
@@ -140,9 +139,6 @@ async fn missing_session_preserves_api_error_and_terminal_popup() {
     };
 
     // Act
-    let api_result = app
-        .drive_session_request(service.create_review_request(&session_id))
-        .await;
     app.start_publish_branch_action(
         restore_view,
         &session_id,
@@ -152,7 +148,6 @@ async fn missing_session_preserves_api_error_and_terminal_popup() {
     .await;
 
     // Assert
-    assert_eq!(api_result, Err(SessionError::NotFound));
     assert!(matches!(app.mode, AppMode::ViewInfoPopup { .. }));
     assert!(
         app.services
@@ -171,18 +166,13 @@ async fn missing_handles_rejects_publication_before_persistence() {
     let (mut app, _directory) = new_git_test_app().await;
     let session_id = SessionId::from(app.create_session().await.expect("session should exist"));
     app.sessions.session_handles_mut().remove(&session_id);
-    let (response_tx, response_rx) = oneshot::channel();
     let command = ReviewRequestCommand::new(session_id, None);
 
     // Act
-    let result = app.admit_review_request(command, Some(response_tx)).await;
+    let result = app.admit_review_request(command).await;
 
     // Assert
     assert_eq!(result, Err(SessionError::NotFound));
-    assert_eq!(
-        response_rx.await.expect("response"),
-        Err(SessionError::NotFound)
-    );
 }
 
 #[tokio::test]
@@ -252,7 +242,7 @@ async fn stale_active_session_keeps_inline_failure_without_creating_work_or_chat
 }
 
 #[tokio::test]
-async fn command_identity_correlates_mailbox_admission_with_persisted_operation() {
+async fn command_identity_correlates_admission_with_persisted_operation() {
     // Arrange
     let (mut app, _directory) = new_git_test_app().await;
     let session_id = SessionId::from(app.create_session().await.expect("session should exist"));
@@ -264,41 +254,16 @@ async fn command_identity_correlates_mailbox_admission_with_persisted_operation(
             .branch_operation_lock,
     );
     let guard = branch_operation_lock.lock_owned().await;
-    let handle = app
-        .sessions
-        .handle()
-        .with_initiator(CommandInitiator::SessionView);
-    let _consumer = app.sessions.foreground_consumer();
-    let request_session_id = session_id.clone();
-    let response =
-        tokio::spawn(async move { handle.create_review_request(&request_session_id).await });
-    let command = app.sessions.next_command().await;
-    let operation_id = match &command {
-        SessionRuntimeCommand::Mutation(SessionCommand {
-            id,
-            correlation_id,
-            initiator,
-            delivery:
-                CommandDelivery::Review {
-                    request: publication,
-                    ..
-                },
-            ..
-        }) => {
-            assert_eq!(*initiator, CommandInitiator::SessionView);
-            assert_ne!(id, &publication.operation_id);
-            assert_eq!(
-                correlation_id.as_deref(),
-                Some(publication.operation_id.as_str())
-            );
-            Some(publication.operation_id.clone())
-        }
-        _ => None,
-    }
-    .expect("expected publication command");
+    let request = ReviewRequestCommand::new(session_id.clone(), None);
+    let operation_id = request.operation_id().to_string();
+    let command = SessionCommand::new(
+        CommandInitiator::SessionView,
+        CommandDelivery::Review { request },
+    );
+    let (command_id, correlation_id) = (command.id.clone(), command.correlation_id.clone());
 
     // Act
-    app.apply_session_runtime_command(command).await;
+    let admission = app.admit_session_command(command).await;
     let operations = app
         .services
         .db()
@@ -306,26 +271,20 @@ async fn command_identity_correlates_mailbox_admission_with_persisted_operation(
         .load_unfinished_session_operations()
         .await
         .expect("operations should load");
-    let response_is_pending = !response.is_finished();
     drop(guard);
-    let result = response.await.expect("request task should complete");
 
     // Assert
+    assert_eq!(admission, Ok(()));
+    assert_ne!(command_id, operation_id);
+    assert_eq!(correlation_id.as_deref(), Some(operation_id.as_str()));
     assert_eq!(operations.len(), 1);
     assert_eq!(operations[0].id, operation_id);
     assert_eq!(operations[0].session_id, session_id.as_str());
     assert_eq!(operations[0].kind, "create_review_request");
-    assert!(response_is_pending);
-    assert_eq!(
-        result,
-        Err(SessionError::Operation(
-            "Session must be in review to publish the review request.".to_string(),
-        ))
-    );
 }
 
 #[tokio::test]
-async fn terminal_and_api_admissions_share_worker_order_without_waiting_for_completion() {
+async fn publications_share_worker_order_without_waiting_for_completion() {
     // Arrange
     let (mut app, _directory) = new_git_test_app().await;
     let session_id = SessionId::from(app.create_session().await.expect("session should exist"));
@@ -337,13 +296,9 @@ async fn terminal_and_api_admissions_share_worker_order_without_waiting_for_comp
             .branch_operation_lock,
     );
     let guard = branch_operation_lock.lock_owned().await;
-    let (response_tx, mut response_rx) = oneshot::channel();
-    app.admit_review_request(
-        ReviewRequestCommand::new(session_id.clone(), None),
-        Some(response_tx),
-    )
-    .await
-    .expect("first command should be admitted");
+    app.admit_review_request(ReviewRequestCommand::new(session_id.clone(), None))
+        .await
+        .expect("first command should be admitted");
     set_session_status_for_test(&mut app, &session_id, SessionStatus::InProgress);
     let restore_view = ConfirmationViewMode {
         scroll_offset: Some(5),
@@ -380,10 +335,6 @@ async fn terminal_and_api_admissions_share_worker_order_without_waiting_for_comp
         matches!(queued_body, Some(TransientMessageBody::Queued(action))
         if action.order == 0 && action.text == "review request — publish after this turn")
     );
-    assert!(matches!(
-        response_rx.try_recv(),
-        Err(oneshot::error::TryRecvError::Empty)
-    ));
     assert!(matches!(
         app.mode,
         AppMode::View {
@@ -573,7 +524,6 @@ async fn message_plans_preserve_busy_queue_order_and_terminal_attachments() {
                 CommandInitiator::SessionApi,
                 CommandDelivery::Admission {
                     request: SessionMutation::SendMessage {
-                        images: Vec::new(),
                         message: "accepted even without a listener".to_string(),
                         session_id: session_id.clone(),
                     },

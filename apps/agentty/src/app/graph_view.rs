@@ -1,7 +1,6 @@
 //! Graph inspector reads and snapshot-bound mutations through shared admission.
 
 use std::collections::{BTreeMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use ag_session::{
     CancelGraphNodeRequest, ContinueGraphNodeRequest, EnvId, ExecutionGraph,
@@ -67,9 +66,8 @@ impl App {
             .load_graph_snapshot(
                 &view.restore.session_id,
                 GraphSelection {
-                    follows_approval: view.is_proposal_selected,
+                    follows_proposal: view.is_proposal_selected,
                     graph_id: graph_id.as_deref(),
-                    keeps_proposal: view.is_proposal_selected,
                     node: if view.selects_first_node {
                         GraphNodeChoice::First
                     } else {
@@ -343,7 +341,7 @@ impl App {
     /// when it is off or its state cannot be read, since the count is
     /// informational; and whether it is on, or `None` when the session never
     /// orchestrated, so `O` has nothing to switch.
-    pub(super) async fn orchestrator_state(
+    async fn orchestrator_state(
         db: &AppRepositories,
         session_id: &str,
     ) -> (Option<(u64, u64)>, Option<bool>) {
@@ -420,8 +418,7 @@ impl App {
 
     /// Reads a session's graphs, its latest proposal, and the selected
     /// graph's live progress and selected-node outputs in one pass, which
-    /// fails as a whole. The terminal inspector and the session API share
-    /// it, so both show the same snapshot.
+    /// fails as a whole.
     pub(crate) async fn load_graph_snapshot(
         &self,
         session_id: &str,
@@ -436,11 +433,11 @@ impl App {
             .latest(session_id)
             .await
             .map_err(|error| error.to_string())?;
-        let is_proposal_selected = selection.keeps_proposal
+        let is_proposal_selected = selection.follows_proposal
             && proposal
                 .as_ref()
                 .is_some_and(|state| state.version.approval.is_none());
-        if selection.follows_approval
+        if selection.follows_proposal
             && let Some(approval) = proposal
                 .as_ref()
                 .and_then(|state| state.version.approval.as_ref())
@@ -716,9 +713,6 @@ pub(crate) enum GraphViewAction {
     /// Adds this many provider calls to the session's pool.
     ExtendPool(usize),
     Resume,
-    /// Switches the session's orchestrator on or off, which the session API
-    /// asks for; the terminal switches it with its own key.
-    SetOrchestrator(bool),
     /// Withdraws the selected node, which never started, with its unstarted
     /// dependents.
     Withdraw,
@@ -774,8 +768,7 @@ impl GraphViewAction {
     }
 
     /// Builds the mutation that applies this action to `target`, refusing
-    /// an action `target` does not take. Every frontend admits the same
-    /// mutation for the same action.
+    /// an action `target` does not take.
     pub(crate) fn mutation(self, target: GraphActionTarget<'_>) -> Result<SessionMutation, String> {
         let graph = target.graph.ok_or("No graph selected")?;
         let control = GraphControlRequest {
@@ -854,12 +847,6 @@ impl GraphViewAction {
                     session_id: graph.session_id.clone(),
                 })
             }
-            Self::SetOrchestrator(is_enabled) => {
-                SessionMutation::SetOrchestration(OrchestrationSwitch {
-                    is_enabled,
-                    session_id: graph.session_id.clone(),
-                })
-            }
             Self::Continue(kind) => Self::continue_mutation(kind, target, graph)?,
             _ => return Err(ACTION_UNAVAILABLE.into()),
         })
@@ -907,33 +894,28 @@ impl GraphViewAction {
 
 /// Which graph and node [`App::load_graph_snapshot`] selects.
 pub(crate) struct GraphSelection<'a> {
-    /// Selects the latest proposal's approved graph instead of `graph_id`
-    /// once that proposal is approved.
-    pub(crate) follows_approval: bool,
+    /// Selects the latest proposal while it is unapproved, without reading
+    /// graph progress, and its approved graph instead of `graph_id` once it
+    /// is approved.
+    pub(crate) follows_proposal: bool,
     /// Graph to select; a graph the session does not have, or `None`,
     /// selects its first graph.
     pub(crate) graph_id: Option<&'a str>,
-    /// Keeps the latest proposal selected while it is unapproved, without
-    /// reading graph progress.
-    pub(crate) keeps_proposal: bool,
     /// Node of the selected graph to select.
-    pub(crate) node: GraphNodeChoice<'a>,
+    pub(crate) node: GraphNodeChoice,
 }
 
-/// A node chosen by declaration position, by identity, or as the first row
-/// of the inspector's list.
-pub(crate) enum GraphNodeChoice<'a> {
+/// A node chosen by declaration position or as the first row of the
+/// inspector's list.
+pub(crate) enum GraphNodeChoice {
     /// The node the inspector lists first: the first top-level node, even
     /// when a child is declared before it.
     First,
     /// The node at this position, or the last one when the graph has fewer.
     Index(usize),
-    /// The node with this identity, or the first one when the graph has
-    /// none.
-    Id(&'a str),
 }
 
-impl GraphNodeChoice<'_> {
+impl GraphNodeChoice {
     /// Returns the position of the chosen node of `graph` in `progress`, or
     /// zero when there is no progress.
     fn index(
@@ -948,10 +930,6 @@ impl GraphNodeChoice<'_> {
                 .map_or(0, |placement| placement.index)
                 .min(nodes.len().saturating_sub(1)),
             Self::Index(index) => (*index).min(nodes.len().saturating_sub(1)),
-            Self::Id(node_id) => nodes
-                .iter()
-                .position(|node| node.node_id == *node_id)
-                .unwrap_or(0),
         }
     }
 }
@@ -977,32 +955,6 @@ pub(crate) struct GraphSnapshot {
     pub(crate) selected_graph: usize,
     /// Position of the selected node in `progress`.
     pub(crate) selected_node: usize,
-}
-
-/// Opaque token of what an action on `graph` is checked against, as
-/// [`App::apply_graph_view_action`] compares it: the graph's identity,
-/// session, and revision, and its live status and node progress, and the
-/// call pool limit and orchestrator switch of its session, so that an
-/// extension or a switch applied from a snapshot cannot be applied again from
-/// it. It is stable within one process.
-pub(crate) fn graph_snapshot_token(
-    graph: &ExecutionGraph,
-    progress: Option<&ExecutionGraphProgress>,
-    (pool_limit, is_orchestrating): (Option<u64>, Option<bool>),
-) -> String {
-    let mut hasher = DefaultHasher::new();
-    pool_limit.hash(&mut hasher);
-    is_orchestrating.hash(&mut hasher);
-    graph.id.hash(&mut hasher);
-    graph.session_id.as_str().hash(&mut hasher);
-    graph.revision.hash(&mut hasher);
-    format!(
-        "{:?}",
-        progress.map(|progress| (progress.status, &progress.nodes))
-    )
-    .hash(&mut hasher);
-
-    format!("{:016x}", hasher.finish())
 }
 
 #[cfg(test)]

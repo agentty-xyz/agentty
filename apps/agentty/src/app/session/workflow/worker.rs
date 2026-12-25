@@ -35,7 +35,7 @@ use super::{SessionTaskService, graph_turn, isolation, session_folder, task_turn
 use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::automatic_turn::release_automatic_turn;
 use crate::app::branch_publish::{
-    BranchPublishTaskContext, BranchPublishTaskSession, review_request_from_publish_result,
+    BranchPublishTaskContext, BranchPublishTaskSession, review_request_publish_outcome,
     run_branch_publish_action,
 };
 use crate::app::cargo_cache::CargoCacheWarmer;
@@ -48,8 +48,7 @@ use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
 use crate::app::{AppEvent, AppServices, SessionManager, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection};
 use crate::domain::session::{
-    PublishBranchAction, QueuedMessage, QueuedMessageSaveState, ReviewRequest, SessionHandles,
-    SessionId, Status,
+    PublishBranchAction, QueuedMessage, QueuedMessageSaveState, SessionHandles, SessionId, Status,
 };
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
@@ -82,16 +81,6 @@ const CREATE_REVIEW_REQUEST_OPERATION_KIND: &str = "create_review_request";
 const REBASE_OPERATION_KIND: &str = "rebase";
 /// Persisted status of an operation accepted by the worker but not started.
 const QUEUED_OPERATION_STATUS: &str = "queued";
-const SKIPPED_CREATE_REVIEW_REQUEST_REASON: &str =
-    "Review-request creation was canceled or already finished before execution";
-
-/// Shared completion slot used by programmatic review-request callers.
-///
-/// The runtime retains a clone while handing the command to the worker so an
-/// enqueue failure can still answer the caller instead of dropping the
-/// response channel with an ambiguous runtime-unavailable error.
-pub(super) type ReviewRequestResponse =
-    Arc<Mutex<Option<oneshot::Sender<Result<ReviewRequest, ag_session::SessionError>>>>>;
 
 /// Per-turn data captured at enqueue time that travels alongside the channel
 /// turn but is consumed only after turn completion.
@@ -207,9 +196,6 @@ pub(super) enum SessionCommand {
         operation_id: String,
         /// Optional user-selected remote branch name.
         remote_branch_name: Option<String>,
-        /// Optional programmatic caller waiting for the resulting review
-        /// request.
-        response: Option<ReviewRequestResponse>,
     },
     /// Runs the session branch rebase workflow through this worker so
     /// conflict-resolution prompts reuse the active provider conversation.
@@ -2473,18 +2459,6 @@ impl SessionWorkerService {
                     session_id: context.session_id.clone(),
                 });
         }
-
-        if let SessionCommand::CreateReviewRequest {
-            response: Some(response),
-            ..
-        } = command
-            && let Ok(mut response) = response.lock()
-            && let Some(response_tx) = response.take()
-        {
-            let _ = response_tx.send(Err(ag_session::SessionError::Operation(
-                SKIPPED_CREATE_REVIEW_REQUEST_REASON.to_string(),
-            )));
-        }
     }
 
     /// Dispatches one queued chat message as a follow-up `SessionResume` turn.
@@ -2707,7 +2681,6 @@ impl SessionWorkerService {
                 branch_publish_session,
                 operation_id,
                 remote_branch_name,
-                response,
             } => {
                 Self::run_create_review_request_command(
                     context,
@@ -2715,7 +2688,6 @@ impl SessionWorkerService {
                     branch_publish_session,
                     operation_id,
                     remote_branch_name,
-                    response,
                 )
                 .await
             }
@@ -2800,7 +2772,6 @@ impl SessionWorkerService {
         mut branch_publish_session: BranchPublishTaskSession,
         operation_id: String,
         remote_branch_name: Option<String>,
-        response: Option<ReviewRequestResponse>,
     ) -> Result<(), SessionError> {
         branch_publish_session.status = context.current_status();
         let _ = context
@@ -2826,11 +2797,8 @@ impl SessionWorkerService {
             remote_branch_name,
         )
         .await;
-        let response_result = review_request_from_publish_result(&result)
-            .map_err(ag_session::SessionError::Operation);
-        let command_result = review_request_from_publish_result(&result)
-            .map(|_| ())
-            .map_err(SessionError::Workflow);
+        let command_result =
+            review_request_publish_outcome(&result).map_err(SessionError::Workflow);
         let _ = context
             .app_event_tx
             .send(AppEvent::BranchPublishActionCompleted {
@@ -2838,12 +2806,6 @@ impl SessionWorkerService {
                 result: Box::new(result),
                 session_id: context.session_id.clone(),
             });
-        if let Some(response) = response
-            && let Ok(mut response) = response.lock()
-            && let Some(response_tx) = response.take()
-        {
-            let _ = response_tx.send(response_result);
-        }
 
         command_result
     }
@@ -3342,18 +3304,15 @@ impl SessionManager {
         branch_publish_session: BranchPublishTaskSession,
         operation_id: String,
         remote_branch_name: Option<String>,
-        response_tx: Option<oneshot::Sender<Result<ReviewRequest, ag_session::SessionError>>>,
     ) -> Result<Option<u64>, SessionError> {
         let session_id = branch_publish_session.id.clone();
         let status = branch_publish_session.status;
-        let response = response_tx.map(|response_tx| Arc::new(Mutex::new(Some(response_tx))));
         let command = SessionCommand::CreateReviewRequest {
             branch_publish_session,
             operation_id,
             remote_branch_name,
-            response: response.clone(),
         };
-        let result = if matches!(status, Status::InProgress | Status::Rebasing) {
+        if matches!(status, Status::InProgress | Status::Rebasing) {
             self.worker_service_mut()
                 .enqueue_existing_session_command(services, &session_id, command)
                 .await
@@ -3362,16 +3321,7 @@ impl SessionManager {
             self.enqueue_session_command(services, &session_id, command)
                 .await
                 .map(|()| None)
-        };
-        if let Err(error) = &result
-            && let Some(response) = response
-            && let Ok(mut response) = response.lock()
-            && let Some(response_tx) = response.take()
-        {
-            let _ = response_tx.send(Err(ag_session::SessionError::Operation(error.to_string())));
         }
-
-        result
     }
 
     /// Drops the in-memory worker sender for a session.

@@ -1,102 +1,24 @@
-//! Session pages of listed projects that session-API callers view while the
-//! terminal shows another project.
+//! Session pages of listed projects that session-API callers create sessions
+//! in while the terminal shows another project.
 //!
-//! A request that names a listed project, or a session of one, loads that
-//! project's page in the turn that serves it, beside the active page, and
-//! renews its lease. Each page refreshes by its own fingerprint, its
-//! project's git status is polled while it is loaded, and it is dropped
-//! once its lease goes idle, when more pages are held than the bound
-//! allows, or when its project leaves the list; the next request that names
-//! it loads it again. Automation
-//! stays with the terminal's project: workflows that apply the active
-//! project's settings check the active page, and sessions on a viewed page
-//! take the paths that serve projects the terminal does not show. A caller
-//! may also create sessions in, and sync, a viewed project, each from that
-//! project's own checkout and settings.
+//! Creating a session in such a project loads its page in the turn that
+//! serves the request, beside the active page, and each request for a session
+//! on the page renews its lease. Each page refreshes by its own fingerprint,
+//! its project's git status is polled while it is loaded, and it is dropped
+//! once its lease goes idle, when more pages are held than the bound allows,
+//! or when its project leaves the list. Automation stays with the terminal's
+//! project: workflows that apply the active project's settings check the
+//! active page, and sessions on a viewed page take the paths that serve
+//! projects the terminal does not show. A session created in a viewed project
+//! starts from that project's own checkout and settings.
 
-use ag_session::{ProjectScope, SessionError as ApiSessionError};
+use ag_session::SessionError as ApiSessionError;
 
 use crate::app::command_gateway::CommandInitiator;
 use crate::app::project::ProjectContext;
-use crate::app::{App, SessionManager, review, sync};
-use crate::domain::agent::AgentKind;
+use crate::app::{App, review, sync};
 
 impl App {
-    /// Resolves the project `scope` names for a request from `initiator`,
-    /// whose page the request then reads.
-    ///
-    /// [`ProjectScope::Active`] means the terminal's active project when
-    /// this turn serves the request. A request of a session-API caller makes
-    /// the page available, as [`Self::ensure_project_page`] does; the
-    /// terminal reaches only a loaded page and renews no lease.
-    ///
-    /// # Errors
-    /// Returns [`ApiSessionError::NotFound`] for a project the host does not
-    /// list or, for the terminal, whose page is not loaded, or an operation
-    /// error when its page cannot be loaded.
-    pub(crate) async fn resolve_project_scope(
-        &mut self,
-        initiator: CommandInitiator,
-        scope: ProjectScope,
-    ) -> Result<i64, ApiSessionError> {
-        let project_id = match scope {
-            ProjectScope::Active => self.active_project_id(),
-            ProjectScope::Project(project_id) => project_id,
-        };
-        if Self::leases_pages(initiator) {
-            self.ensure_project_page(project_id).await?;
-        } else if self.sessions.state().page_for_project(project_id).is_none() {
-            return Err(ApiSessionError::NotFound);
-        }
-
-        Ok(project_id)
-    }
-
-    /// Returns the listed project whose loaded page lists `session_id`, or
-    /// `None` for a session the host does not list.
-    ///
-    /// A session of a listed project whose page is not loaded has that page
-    /// loaded first, in this turn; it is listed only when the loaded page
-    /// holds it, among the project's active sessions and its archive
-    /// window. A session of a project the host does not list, or of the
-    /// active project but off its page, is not listed.
-    ///
-    /// # Errors
-    /// Returns an operation error when the session's project cannot be read
-    /// or its page cannot be loaded.
-    pub(crate) async fn listed_session_project(
-        &mut self,
-        session_id: &str,
-    ) -> Result<Option<i64>, ApiSessionError> {
-        if self
-            .sessions
-            .state()
-            .session_project_id(session_id)
-            .is_none()
-        {
-            let project_id = self
-                .services
-                .db()
-                .sessions()
-                .load_session_project_id(session_id)
-                .await
-                .map_err(|error| ApiSessionError::Operation(error.to_string()))?;
-            let Some(project_id) = project_id.filter(|project_id| {
-                *project_id != self.active_project_id() && self.projects.is_listed(*project_id)
-            }) else {
-                return Ok(None);
-            };
-            self.ensure_project_page(project_id).await?;
-        }
-        let projects = &self.projects;
-
-        Ok(self
-            .sessions
-            .state()
-            .session_project_id(session_id)
-            .filter(|project_id| projects.is_listed(*project_id)))
-    }
-
     /// Makes the session page of the listed project `project_id` available
     /// to a request of a session-API caller and renews its lease.
     ///
@@ -201,40 +123,6 @@ impl App {
             .state_mut()
             .retain_viewed_pages(|project_id| projects.is_listed(project_id));
         self.follow_viewed_pages();
-    }
-
-    /// Starts a sync of the viewed project `project_id`, whose page the
-    /// request loaded, in that project's own checkout.
-    ///
-    /// The sync runs on the branch checked out there now and refreshes the
-    /// review requests of that page's sessions, and its conflicts are
-    /// resolved with that project's default model, as
-    /// [`Self::start_sync_main`] does for the active project.
-    ///
-    /// # Errors
-    /// Returns [`ApiSessionError::NotFound`] when no viewed page of the
-    /// project is loaded, or an operation error when its remote is not the
-    /// one the user confirmed, which the user confirms on the host.
-    pub(crate) async fn start_sync_main_for(
-        &mut self,
-        project_id: i64,
-    ) -> Result<(), ApiSessionError> {
-        let sync_context = self
-            .viewed_project_sync_context(project_id)
-            .await
-            .ok_or(ApiSessionError::NotFound)?;
-        self.require_confirmed_project_remote(&sync_context)
-            .await
-            .map_err(ApiSessionError::Operation)?;
-        let session_model = SessionManager::load_default_session_model(
-            &self.services,
-            Some(project_id),
-            AgentKind::Antigravity.default_model(),
-        )
-        .await;
-        self.start_sync_main_with(sync_context, session_model);
-
-        Ok(())
     }
 
     /// Detects the branch checked out now in the viewed project
@@ -344,21 +232,6 @@ impl App {
         ));
 
         Ok(())
-    }
-
-    /// Builds the context of one sync of the viewed project `project_id`:
-    /// its polling context with the branch checked out there now instead of
-    /// the branch detected when its page loaded, and its sessions' review
-    /// requests, which the background poll leaves to the active project.
-    async fn viewed_project_sync_context(&self, project_id: i64) -> Option<sync::SyncContext> {
-        let project_branch_name = self.detect_viewed_project_branch(project_id).await;
-        let page = self.sessions.state().viewed_page(project_id)?;
-
-        Some(sync::SyncContext {
-            project_branch_name,
-            review_request_sync_targets: Self::page_review_request_sync_targets(page),
-            ..self.viewed_polling_context(project_id)?
-        })
     }
 
     /// Keeps the viewed project contexts, and the background poll of viewed

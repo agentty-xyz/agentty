@@ -13,7 +13,7 @@ use super::{
     NO_CONFIRMED_REMOTE, ProjectRemoteCheck, ProjectSyncGate, UNCONFIRMED_ORIGIN,
     check_project_remote, confirm_project_remote, project_sync_gate, project_sync_remote,
 };
-use crate::app::remote_confirmation::{CONFIRM_ON_THE_HOST, RemoteQuestion, stored_addresses};
+use crate::app::remote_confirmation::{RemoteQuestion, stored_addresses};
 use crate::app::test_support::MockSyncMainRunner;
 use crate::app::{App, ProjectSyncPhase};
 use crate::db::Database;
@@ -492,35 +492,6 @@ async fn a_sync_the_user_starts_says_why_it_cannot_start() {
         app.active_project_sync_status().map(|status| &status.phase),
         Some(ProjectSyncPhase::Blocked { message }) if message.contains("no `origin` remote")
     ));
-}
-
-#[tokio::test]
-async fn a_caller_that_cannot_ask_is_refused_an_unconfirmed_origin() {
-    // Arrange
-    let (confirmed, _confirmed_directory) = app_with_origin(PROJECT_URL, Some(PROJECT_URL)).await;
-    let (planted, _planted_directory) = app_with_origin(PLANTED_URL, Some(PROJECT_URL)).await;
-    let (bare, _bare_directory) = new_git_test_app().await;
-
-    // Act
-    let answers = [
-        confirmed
-            .require_confirmed_project_remote(&confirmed.sync_handle.context_snapshot())
-            .await,
-        planted
-            .require_confirmed_project_remote(&planted.sync_handle.context_snapshot())
-            .await,
-        bare.require_confirmed_project_remote(&bare.sync_handle.context_snapshot())
-            .await,
-    ];
-
-    // Assert
-    assert_eq!(answers[0], Ok(()));
-    assert_eq!(answers[1], Err(CONFIRM_ON_THE_HOST.to_string()));
-    assert!(
-        answers[2]
-            .as_ref()
-            .is_err_and(|message| message.contains("no `origin` remote"))
-    );
 }
 
 /// The prompt of the active project over `shown` and `project`.

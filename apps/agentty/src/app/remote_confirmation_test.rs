@@ -6,10 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use ag_git::{GitClient, RealGitClient, RemoteAddresses, SessionPushExpectation};
-use ag_session::SessionError;
 
-use super::{CONFIRM_ON_THE_HOST, RemoteQuestion, confirm_remote, remote_question};
-use crate::app::command_gateway::{CommandDelivery, CommandInitiator, ReviewRequestCommand};
+use super::{RemoteQuestion, confirm_remote, remote_question};
 use crate::app::node_pull_request::{SessionRemoteRecord, session_remote, session_remote_record};
 use crate::domain::session::{PublishBranchAction, SessionId};
 use crate::infra::db::{AppRepositories, SessionRemote};
@@ -895,104 +893,6 @@ async fn a_sync_asks_first_only_when_it_fetches_the_base_from_the_remote() {
     // Assert
     assert!(!unpublished);
     assert!(published);
-}
-
-/// Publishes `delivery` for `session_id` as `initiator` and returns what the
-/// host answered.
-async fn admitted_as(
-    app: &mut crate::app::App,
-    initiator: CommandInitiator,
-    delivery: CommandDelivery,
-) -> Result<(), SessionError> {
-    app.admit_session_command(crate::app::command_gateway::SessionCommand::new(
-        initiator, delivery,
-    ))
-    .await
-}
-
-#[tokio::test]
-async fn callers_that_cannot_ask_the_user_are_refused_until_the_host_confirmed() {
-    // Arrange
-    let (mut app, _directory) = new_git_test_app().await;
-    let session_id = unconfirmed_session(&mut app).await;
-    let session = SessionId::from(session_id.as_str());
-    let mut results = Vec::new();
-
-    // Act
-    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-    let publish = CommandDelivery::Review {
-        request: ReviewRequestCommand::new(session.clone(), None),
-        response_tx: Some(response_tx),
-    };
-    results.push(
-        admitted_as(&mut app, CommandInitiator::SessionApi, publish)
-            .await
-            .err(),
-    );
-    results.push(response_rx.await.expect("answered").err());
-    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-    let merge = CommandDelivery::ReviewRequestMerge {
-        bypass: false,
-        response_tx: Some(response_tx),
-        session_id: session.clone(),
-    };
-    results.push(
-        admitted_as(&mut app, CommandInitiator::SessionApi, merge)
-            .await
-            .err(),
-    );
-    results.push(response_rx.await.expect("answered").err());
-
-    // Assert
-    let refused = Some(SessionError::Operation(CONFIRM_ON_THE_HOST.to_string()));
-    assert_eq!(results[1], refused);
-    assert_eq!(results[3], refused);
-    assert!(app.remote_needs_confirmation(&session_id).await);
-}
-
-#[tokio::test]
-async fn the_terminal_is_not_refused_by_the_admission_check_and_confirmed_sessions_are_not_either()
-{
-    // Arrange
-    let (mut app, _directory) = new_git_test_app().await;
-    let unconfirmed = unconfirmed_session(&mut app).await;
-    let confirmed = app.create_session().await.expect("session");
-    app.services
-        .db()
-        .sessions()
-        .record_session_remote(&confirmed, &stored(HOSTILE_URL), Some(NOW))
-        .await
-        .expect("confirmed record");
-    let refused = Err(SessionError::Operation(CONFIRM_ON_THE_HOST.to_string()));
-    let mut answers = Vec::new();
-
-    // Act
-    for (initiator, session_id) in [
-        (CommandInitiator::SessionView, &unconfirmed),
-        (CommandInitiator::SessionApi, &confirmed),
-    ] {
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        let delivered = admitted_as(
-            &mut app,
-            initiator,
-            CommandDelivery::Review {
-                request: ReviewRequestCommand::new(SessionId::from(session_id.as_str()), None),
-                response_tx: Some(response_tx),
-            },
-        )
-        .await;
-        answers.push(delivered);
-        answers.push(
-            response_rx
-                .await
-                .map_or(Ok(()), |answer| answer.map(|_| ())),
-        );
-    }
-
-    // Assert
-    for answer in answers {
-        assert_ne!(answer, refused);
-    }
 }
 
 /// Runs `git` in `directory` as the tests' author, ignoring every global and

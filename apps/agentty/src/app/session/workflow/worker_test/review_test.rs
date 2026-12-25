@@ -18,8 +18,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::super::post_turn::status_update_after_turn_result;
 use super::super::{
-    CREATE_REVIEW_REQUEST_OPERATION_KIND, SKIPPED_CREATE_REVIEW_REQUEST_REASON, SessionCommand,
-    SessionWorkerContext, SessionWorkerService, TurnMetadata, has_queued_session_operation,
+    CREATE_REVIEW_REQUEST_OPERATION_KIND, SessionCommand, SessionWorkerContext,
+    SessionWorkerService, TurnMetadata, has_queued_session_operation,
     has_unfinished_branch_operation,
 };
 use super::support::{
@@ -808,7 +808,7 @@ fn test_queued_session_operation_ignores_running_and_canceled_work() {
 }
 
 #[tokio::test]
-async fn test_skipped_review_request_command_answers_programmatic_caller() {
+async fn test_skipped_review_request_command_resolves_its_queued_row() {
     // Arrange
     let (mut context, db, _queue, _base_dir) =
         queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Review).await;
@@ -824,7 +824,6 @@ async fn test_skipped_review_request_command_answers_programmatic_caller() {
         .request_cancel_for_session_operations(&context.session_id)
         .await
         .expect("review-request operation should be canceled");
-    let (response_tx, response_rx) = oneshot::channel();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     context.app_event_tx = app_event_tx;
     let command = SessionCommand::CreateReviewRequest {
@@ -838,16 +837,12 @@ async fn test_skipped_review_request_command_answers_programmatic_caller() {
         },
         operation_id: "op-review-request".to_string(),
         remote_branch_name: None,
-        response: Some(Arc::new(Mutex::new(Some(response_tx)))),
     };
 
     // Act
     let command_result =
         SessionWorkerService::process_session_command(&context, &auto_commit_run_client(), command)
             .await;
-    let response = response_rx
-        .await
-        .expect("skipped review-request response should be delivered");
     let app_event = app_event_rx
         .recv()
         .await
@@ -855,12 +850,6 @@ async fn test_skipped_review_request_command_answers_programmatic_caller() {
 
     // Assert
     assert!(command_result.is_none());
-    assert_eq!(
-        response,
-        Err(ag_session::SessionError::Operation(
-            SKIPPED_CREATE_REVIEW_REQUEST_REASON.to_string()
-        ))
-    );
     assert!(matches!(
         app_event,
         AppEvent::BranchPublishActionResolved { operation_id, session_id }
@@ -1108,7 +1097,6 @@ async fn test_create_review_request_command_waits_for_live_review_status() {
         queue_test_context(MockAgentChannel::new(), VecDeque::new(), Status::Done).await;
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     context.app_event_tx = app_event_tx;
-    let (response_tx, response_rx) = oneshot::channel();
     let command = SessionCommand::CreateReviewRequest {
         branch_publish_session: BranchPublishTaskSession {
             base_branch: "main".to_string(),
@@ -1120,7 +1108,6 @@ async fn test_create_review_request_command_waits_for_live_review_status() {
         },
         operation_id: "op-review-request".to_string(),
         remote_branch_name: None,
-        response: Some(Arc::new(Mutex::new(Some(response_tx)))),
     };
 
     // Act
@@ -1130,9 +1117,6 @@ async fn test_create_review_request_command_waits_for_live_review_status() {
         command,
     ))
     .await;
-    let response = response_rx
-        .await
-        .expect("review-request response should be delivered");
     let started_event = app_event_rx
         .recv()
         .await
@@ -1148,12 +1132,6 @@ async fn test_create_review_request_command_waits_for_live_review_status() {
         Err(SessionError::Workflow(message))
             if message == "Session must be in review to publish the review request."
     ));
-    assert_eq!(
-        response,
-        Err(ag_session::SessionError::Operation(
-            "Session must be in review to publish the review request.".to_string()
-        ))
-    );
     assert!(matches!(
         started_event,
         AppEvent::BranchPublishActionStarted { session_id } if session_id == "sess1"

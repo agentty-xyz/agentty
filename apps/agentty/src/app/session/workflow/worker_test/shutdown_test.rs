@@ -9,7 +9,7 @@ use ag_telemetry::{KeyValue, QueuedTrace};
 use ag_worker::WorkerHost as _;
 use opentelemetry::global;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc};
 
 use super::super::{
     ScheduledSessionCommand, SessionCommand, SessionWorkerHandle, SessionWorkerHost,
@@ -271,7 +271,7 @@ async fn worker_tracked_after_work_stopped_shuts_down_at_once() {
 }
 
 #[tokio::test]
-async fn closed_worker_settles_paused_operations_and_notifies_callers() {
+async fn closed_worker_settles_paused_operations_and_resolves_queued_rows() {
     for tracking_failure in [false, true] {
         // Arrange
         let mut channel = MockAgentChannel::new();
@@ -308,11 +308,7 @@ async fn closed_worker_settles_paused_operations_and_notifies_callers() {
             .await
             .expect("inject tracking failure");
         }
-        let (response_tx, response_rx) = oneshot::channel();
-        let mut review = queued_review_request_command(context.folder.clone());
-        if let SessionCommand::CreateReviewRequest { response, .. } = &mut review {
-            *response = Some(Arc::new(Mutex::new(Some(response_tx))));
-        }
+        let review = queued_review_request_command(context.folder.clone());
         let (event_tx, mut event_rx) = mpsc::unbounded_channel();
         context.app_event_tx = event_tx;
         let host = SessionWorkerHost {
@@ -346,7 +342,6 @@ async fn closed_worker_settles_paused_operations_and_notifies_callers() {
 
         // Act
         ag_worker::run(host, Arc::new(Notify::new()), receiver).await;
-        let response = response_rx.await.expect("caller notified");
         let operations = db
             .operations()
             .load_unfinished_session_operations()
@@ -355,7 +350,6 @@ async fn closed_worker_settles_paused_operations_and_notifies_callers() {
         let events: Vec<_> = std::iter::from_fn(|| event_rx.try_recv().ok()).collect();
 
         // Assert
-        assert!(response.is_err());
         assert_eq!(operations.len(), if tracking_failure { 2 } else { 0 });
         assert!(queue.lock().expect("queue").is_empty());
         assert!(matches!(

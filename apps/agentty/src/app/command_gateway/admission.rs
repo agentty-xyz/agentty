@@ -1,6 +1,6 @@
 //! Foreground dispatch preserving each workflow's admission and reply policy.
 
-use ag_session::{CreateSessionRequest, ReviewRequest, SessionError, SessionId};
+use ag_session::{CreateSessionRequest, SessionError, SessionId};
 use tokio::sync::oneshot;
 
 use super::{
@@ -34,8 +34,7 @@ const ORCHESTRATOR_OFF_NOTICE: &str =
 
 impl App {
     /// Admits a typed mutation on the foreground owner. Response senders retain
-    /// their existing lifetime: immediate admission, prepared creation, or
-    /// worker-owned publication completion.
+    /// their existing lifetime: immediate admission or prepared creation.
     ///
     /// The session's orchestrator is refused anything but the mutations its
     /// directives apply; see [`SessionMutation::is_orchestrator_mutation`].
@@ -60,21 +59,6 @@ impl App {
             initiator = ?initiator,
             "admitting session command"
         );
-        // Only the terminal can ask the user where the project publishes:
-        // `agentty run` publishes once the user confirmed that there.
-        let publishes = matches!(
-            delivery,
-            CommandDelivery::Review { .. } | CommandDelivery::ReviewRequestMerge { .. }
-        );
-        if initiator != CommandInitiator::SessionView
-            && publishes
-            && let Some(session_id) = session_id
-            && self.remote_needs_confirmation(session_id).await
-        {
-            return delivery.refuse(SessionError::Operation(
-                crate::app::remote_confirmation::CONFIRM_ON_THE_HOST.to_string(),
-            ));
-        }
         // The orchestrator admits only the mutations its directives apply.
         if initiator == CommandInitiator::Orchestrator
             && !matches!(
@@ -107,20 +91,11 @@ impl App {
                     return result;
                 }
             }
-            CommandDelivery::Review {
-                request,
-                response_tx,
-            } => {
-                return self.execute_review_request(request, response_tx).await;
+            CommandDelivery::Review { request } => {
+                return self.execute_review_request(request).await;
             }
-            CommandDelivery::ReviewRequestMerge {
-                bypass,
-                response_tx,
-                session_id,
-            } => {
-                return self
-                    .start_review_request_merge(session_id, bypass, response_tx)
-                    .await;
+            CommandDelivery::ReviewRequestMerge { bypass, session_id } => {
+                return self.start_review_request_merge(session_id, bypass).await;
             }
         }
 
@@ -148,23 +123,14 @@ impl App {
         let _ = self.admit_session_command(command).await;
     }
 
-    /// Admits publication with its original terminal or worker-owned reply.
+    /// Admits the terminal's publication of a session's branch.
     pub(crate) async fn admit_review_request(
         &mut self,
         request: ReviewRequestCommand,
-        response_tx: Option<oneshot::Sender<Result<ReviewRequest, SessionError>>>,
     ) -> Result<(), SessionError> {
-        let initiator = if response_tx.is_some() {
-            CommandInitiator::SessionApi
-        } else {
-            CommandInitiator::SessionView
-        };
         let command = SessionCommand::new(
-            initiator,
-            CommandDelivery::Review {
-                request,
-                response_tx,
-            },
+            CommandInitiator::SessionView,
+            CommandDelivery::Review { request },
         );
 
         self.admit_session_command(command).await
@@ -179,11 +145,7 @@ impl App {
     ) -> Result<(), SessionError> {
         let command = SessionCommand::new(
             CommandInitiator::SessionView,
-            CommandDelivery::ReviewRequestMerge {
-                bypass,
-                response_tx: None,
-                session_id,
-            },
+            CommandDelivery::ReviewRequestMerge { bypass, session_id },
         );
 
         self.admit_session_command(command).await
@@ -328,14 +290,6 @@ impl App {
                 self.accept_api_execution_graph_result(*reference, initiator)
                     .await
             }
-            SessionMutation::ActOnSessionGraph { request } => {
-                match self.api_graph_action_mutation(*request).await {
-                    Ok(mutation) => {
-                        Box::pin(self.execute_session_mutation(mutation, initiator)).await
-                    }
-                    Err(error) => Err(SessionError::Operation(error)),
-                }
-            }
             SessionMutation::SubmitAgentTask {
                 request,
                 session_id,
@@ -357,10 +311,9 @@ impl App {
                 .await
                 .map_err(api_error_from_app),
             SessionMutation::SendMessage {
-                images,
                 message,
                 session_id,
-            } => self.send_api_message(&session_id, message, images).await,
+            } => self.send_api_message(&session_id, message).await,
             SessionMutation::SubmitDurableMessage {
                 request,
                 session_id,
@@ -379,13 +332,10 @@ impl App {
                 session_id,
             } => self.answer_api_questions(&session_id, request).await,
             SessionMutation::Cancel { session_id } => self.cancel_api_session(&session_id).await,
-            SessionMutation::StopTurn { session_id } => self.stop_api_turn(&session_id).await,
-            SessionMutation::Rebase { session_id } => self.rebase_api_session(&session_id).await,
             SessionMutation::UpdateSettings { change, session_id } => {
                 self.update_api_session_settings(&session_id, change).await
             }
             SessionMutation::Merge { session_id } => self.merge_api_session(&session_id).await,
-            SessionMutation::SyncProject { scope } => self.sync_api_project(scope).await,
         }
     }
 

@@ -128,28 +128,3 @@ fn codex_fixture_uses_an_explicit_supported_selection() {
     assert_eq!(selection.model().as_str(), expected_id);
     assert!(selection.supports_fast_mode());
 }
-
-#[test]
-fn only_the_withdrawal_the_pool_and_the_orchestrator_are_node_actions() {
-    // Arrange
-    let kinds = [
-        (crate::SessionGraphActionKind::Accept, false),
-        (crate::SessionGraphActionKind::Cancel, false),
-        (crate::SessionGraphActionKind::ExtendBudget, false),
-        (crate::SessionGraphActionKind::ExtendPool, true),
-        (crate::SessionGraphActionKind::Reply, false),
-        (crate::SessionGraphActionKind::Resume, false),
-        (crate::SessionGraphActionKind::Retry, false),
-        (crate::SessionGraphActionKind::SetOrchestrator, true),
-        (crate::SessionGraphActionKind::Withdraw, true),
-    ];
-
-    // Act
-    let node_actions = kinds.map(|(kind, _)| kind.is_node_action());
-
-    // Assert
-    assert_eq!(
-        node_actions,
-        kinds.map(|(_, is_node_action)| is_node_action)
-    );
-}

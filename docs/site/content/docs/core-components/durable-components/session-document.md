@@ -80,7 +80,6 @@ flowchart LR
   warning instead of failing the node. A crash between the saved response and
   publication loses that turn's notes.
 - Fresh utility nodes neither read the document nor add to it.
-  `SessionService::get_session_document` reads it for hosts.
 
 See [Execution Graphs](@/docs/architecture/execution-graphs.md#session-document) for why
 nodes read entries rather than the body.
