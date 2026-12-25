@@ -157,28 +157,18 @@ impl App {
             return BTreeMap::new();
         };
         let records = self
-            .session_node_pull_requests(&view.restore.session_id)
-            .await;
+            .services
+            .db()
+            .node_pull_requests()
+            .list_node_pull_requests(&view.restore.session_id)
+            .await
+            .unwrap_or_default();
 
         self.node_pull_request_lines(graph, &records)
             .await
             .into_iter()
             .map(|(record, line)| (record.node_id.clone(), line))
             .collect()
-    }
-
-    /// Every node pull request record of `session_id`; unreadable records
-    /// read as none, since what shows them is informational.
-    pub(crate) async fn session_node_pull_requests(
-        &self,
-        session_id: &str,
-    ) -> Vec<NodePullRequest> {
-        self.services
-            .db()
-            .node_pull_requests()
-            .list_node_pull_requests(session_id)
-            .await
-            .unwrap_or_default()
     }
 
     /// The records of `graph`'s nodes among `records`, in the order `graph`

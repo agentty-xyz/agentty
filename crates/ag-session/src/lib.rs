@@ -69,8 +69,8 @@ pub use execution_graph::{
     GraphProposalChoice, GraphProposalLimits, GraphProposalReplyOutcome, GraphProposalResolution,
     GraphProposalState, GraphProposalVersion, GraphProposalVersionOutcome, GraphQuestionAnswer,
     GraphResolvedInput, GraphResult, GraphResultRef, GraphResultState, GraphWithdrawalLink,
-    GraphWithdrawalStep, GraphWorkspaceAccess, ResumeExecutionGraphRequest, SessionGraphApproval,
-    SessionGraphProposalPhase, SessionGraphSummary, WithdrawGraphNodeRequest,
+    GraphWithdrawalStep, GraphWorkspaceAccess, ResumeExecutionGraphRequest,
+    WithdrawGraphNodeRequest,
 };
 pub use forge_text::{
     FORGE_MARKDOWN_MAX_CHARS, FORGE_TITLE_MAX_CHARS, clean_forge_commit_message,

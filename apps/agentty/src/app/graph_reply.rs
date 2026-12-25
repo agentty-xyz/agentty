@@ -10,11 +10,11 @@
 //! not name yet, the reply is rejected and its draft kept.
 //!
 //! Terminal composer messages and session API messages share this routing. A
-//! session API message answers only an item the session snapshot exposes,
-//! chosen as replies were before a session held several graphs and never by
-//! the terminal's `n` choice; when only items the snapshot does not expose
-//! wait, it is rejected with their name. A message that no graph work waits
-//! for continues through ordinary message admission.
+//! session API message never follows the terminal's `n` choice. It answers
+//! only the pending proposal, a node question, or an output of the graph the
+//! latest proposal launched, in that order; when only outputs of other
+//! graphs wait, it is rejected with the first one's name. A message that no
+//! graph work waits for continues through ordinary message admission.
 
 use std::cmp::Reverse;
 
@@ -195,15 +195,15 @@ impl App {
         let position = match binding {
             GraphReplyBinding::Api => {
                 let title = replies.first()?.title.clone();
-                let summarized = match self.summarized_graph_id(session_id).await {
-                    Ok(summarized) => summarized,
+                let output_graph = match self.api_output_graph_id(session_id).await {
+                    Ok(output_graph) => output_graph,
                     Err(error) => {
                         let message = format!("Graph reply: {error}");
 
                         return Some(self.reject_graph_reply(session_id, &message).await);
                     }
                 };
-                let Some(position) = api_reply_position(&replies, summarized.as_deref()) else {
+                let Some(position) = api_reply_position(&replies, output_graph.as_deref()) else {
                     let message = format!(
                         "{} waits for a reply that this view does not show. Reply to it in the \
                          terminal, or accept its output from the graph view.",
@@ -401,8 +401,8 @@ impl App {
     }
 
     /// Returns the item a session API message in `session_id` answers, as
-    /// [`api_reply_position`] chooses it, or `None` when no item the session
-    /// snapshot exposes waits.
+    /// [`api_reply_position`] chooses it, or `None` when no item it may
+    /// answer waits.
     ///
     /// # Errors
     /// Returns a displayable error when a proposal or graph lookup fails.
@@ -414,21 +414,41 @@ impl App {
         if replies.is_empty() {
             return Ok(None);
         }
-        let summarized = self.summarized_graph_id(session_id).await?;
+        let output_graph = self.api_output_graph_id(session_id).await?;
 
-        Ok(api_reply_position(&replies, summarized.as_deref())
+        Ok(api_reply_position(&replies, output_graph.as_deref())
             .map(|position| replies.swap_remove(position)))
     }
 
-    /// The graph the session snapshot's graph summary shows: the one the
-    /// proposal [`App::summarized_proposal`] selects launched or extended,
-    /// once it is approved.
-    async fn summarized_graph_id(&self, session_id: &SessionId) -> Result<Option<String>, String> {
-        Ok(self
-            .summarized_proposal(session_id)
-            .await?
-            .and_then(|state| state.version.approval)
-            .map(|approval| approval.graph_id))
+    /// The graph whose outputs a session API message may answer: the one the
+    /// latest proposal launched or extended, once it is approved. A canceled
+    /// latest proposal never hides the graph that still waits: the newest
+    /// approved proposal then names it.
+    ///
+    /// # Errors
+    /// Returns a displayable error when a proposal read fails.
+    async fn api_output_graph_id(&self, session_id: &SessionId) -> Result<Option<String>, String> {
+        let proposals = self.services.db().graph_proposals();
+        let latest = proposals
+            .latest(session_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let Some(latest) = latest else {
+            return Ok(None);
+        };
+        let approval = if latest.version.is_cancelled && latest.version.approval.is_none() {
+            proposals
+                .list(session_id)
+                .await
+                .map_err(|error| error.to_string())?
+                .into_iter()
+                .rev()
+                .find_map(|state| state.version.approval)
+        } else {
+            latest.version.approval
+        };
+
+        Ok(approval.map(|approval| approval.graph_id))
     }
 
     /// Where the item the next reply in `session_id` answers sits in
@@ -450,12 +470,11 @@ impl App {
     }
 }
 
-/// Where the item a session API message answers sits in `replies`, among
-/// the items the session snapshot exposes: the pending proposal it
-/// summarizes first, then the node question asked last, whose questions it
-/// reports, then the first output awaiting acceptance in the `summarized`
-/// graph. `None` when none of them waits.
-fn api_reply_position(replies: &[PendingGraphReply], summarized: Option<&str>) -> Option<usize> {
+/// Where the item a session API message answers sits in `replies`: the
+/// pending proposal first, then the node question asked last, whose
+/// questions the session snapshot reports, then the first output awaiting
+/// acceptance in `output_graph`. `None` when none of them waits.
+fn api_reply_position(replies: &[PendingGraphReply], output_graph: Option<&str>) -> Option<usize> {
     replies
         .iter()
         .enumerate()
@@ -464,7 +483,7 @@ fn api_reply_position(replies: &[PendingGraphReply], summarized: Option<&str>) -
                 PendingGraphReplyKind::Proposal(_) => (2, 0),
                 PendingGraphReplyKind::Question(_) => (1, reply.arose_at),
                 PendingGraphReplyKind::Output(output)
-                    if Some(output.reference.graph_id.as_str()) == summarized =>
+                    if Some(output.reference.graph_id.as_str()) == output_graph =>
                 {
                     (0, -reply.arose_at)
                 }

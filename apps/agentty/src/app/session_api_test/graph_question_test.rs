@@ -2,13 +2,14 @@
 //! session's graph work in its snapshot, and complete answer sets routed to
 //! the graph work that asked them.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ag_session::{
     AnswerQuestionsRequest, ExecutionGraphStatus, GraphNodeContinuation, QuestionAnswer,
     QuestionItem, SessionError as ApiSessionError, SessionId,
 };
-use ag_store::MockGraphRepository;
+use ag_store::{MockGraphProposalRepository, MockGraphRepository};
 use tempfile::TempDir;
 
 use super::support::{request_question_answers, request_session};
@@ -193,6 +194,35 @@ async fn snapshots_report_node_questions_except_where_the_terminal_shows_none() 
     );
     assert_eq!(excluded, vec![(Vec::new(), None); 3]);
     assert_eq!(after_failed_lookup, (Vec::new(), None));
+}
+
+#[tokio::test]
+async fn snapshots_that_show_no_graph_questions_read_no_graph_data() {
+    // Arrange: repositories without expectations panic on any read.
+    let (mut app, _directory) = node_app(0).await;
+    app.services
+        .set_graph_repository(Arc::new(MockGraphRepository::new()));
+    app.services
+        .set_graph_proposal_repository(Arc::new(MockGraphProposalRepository::new()));
+    let turn_question = vec![QuestionItem::new("ordinary question")];
+    let stored_question =
+        serde_json::to_string(&turn_question).expect("questions should serialize");
+
+    // Act
+    store_status(&app, "Done").await;
+    let finished = snapshot_questions(&mut app).await;
+    store_status(&app, "Review").await;
+    app.services
+        .db()
+        .sessions()
+        .update_session_questions("sess", &stored_question)
+        .await
+        .expect("questions should store");
+    let while_the_turn_asks = snapshot_questions(&mut app).await;
+
+    // Assert
+    assert_eq!(finished, (Vec::new(), None));
+    assert_eq!(while_the_turn_asks, (turn_question, None));
 }
 
 #[tokio::test]

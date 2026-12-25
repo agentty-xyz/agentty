@@ -6,9 +6,6 @@ pub(crate) mod support;
 #[path = "session_api_test/focused_review_test.rs"]
 mod focused_review;
 
-#[path = "session_api_test/graph_test.rs"]
-mod graph;
-
 #[path = "session_api_test/graph_proposal_test.rs"]
 mod graph_proposal;
 

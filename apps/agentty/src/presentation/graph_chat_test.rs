@@ -9,15 +9,14 @@ use ag_session::{
     ExecutionGraph, ExecutionGraphProgress, ExecutionGraphStatus, GraphCompletionGate,
     GraphDependency, GraphNode, GraphNodeProgress, GraphNodeStatus, GraphProposalApproval,
     GraphProposalCandidate, GraphProposalResolution, GraphProposalState,
-    GraphProposalVersionOutcome, SessionGraphApproval, SessionGraphProposalPhase,
-    SessionGraphSummary, SessionId, StartExecutionGraphRequest, test_support,
+    GraphProposalVersionOutcome, SessionId, StartExecutionGraphRequest, test_support,
 };
 
 use super::{
     ChildrenProgress, GraphChatCache, GraphChatGraph, GraphChatRead, GraphChatSnapshot,
-    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, OrchestratorConfirmation, edge_label,
-    graph_summary, output_approval_notice, proposal_chat_notice, proposal_preview,
-    proposal_standing, withdrawn_approval_notice, withdrawn_count,
+    GraphReplyBinding, GraphReplyItem, GraphReplyTarget, OrchestratorConfirmation,
+    PendingProposalPhase, edge_label, output_approval_notice, pending_proposal_standing,
+    proposal_chat_notice, proposal_preview, withdrawn_approval_notice, withdrawn_count,
 };
 
 #[test]
@@ -671,19 +670,19 @@ fn resolved_outcome(graph: Option<ExecutionGraph>) -> GraphProposalVersionOutcom
 }
 
 #[test]
-fn proposal_standing_names_each_phase_with_the_sidebar_row() {
+fn pending_proposal_standing_names_each_phase_with_the_sidebar_row() {
     // Arrange
     let mut state = test_support::graph_proposal_state("proposal", "session");
     let graph = crate::presentation::execution_graph::tests::graph_view().graphs[0].clone();
     let cases = [
         (
             GraphProposalVersionOutcome::Generating,
-            SessionGraphProposalPhase::Generating,
+            PendingProposalPhase::Generating,
             "Generating preview...",
         ),
         (
             GraphProposalVersionOutcome::Failed("invalid graph".into()),
-            SessionGraphProposalPhase::Failed,
+            PendingProposalPhase::Failed,
             "Generation failed: invalid graph",
         ),
         (
@@ -695,17 +694,17 @@ fn proposal_standing_names_each_phase_with_the_sidebar_row() {
                     },
                 },
             },
-            SessionGraphProposalPhase::NeedsInput,
+            PendingProposalPhase::NeedsInput,
             "Needs your input",
         ),
         (
             resolved_outcome(None),
-            SessionGraphProposalPhase::Unresolved,
+            PendingProposalPhase::Unresolved,
             "Unresolved. Reply to revise or cancel it.",
         ),
         (
             resolved_outcome(Some(graph)),
-            SessionGraphProposalPhase::AwaitingApproval,
+            PendingProposalPhase::AwaitingApproval,
             "Awaiting your approval",
         ),
     ];
@@ -713,109 +712,20 @@ fn proposal_standing_names_each_phase_with_the_sidebar_row() {
     // Act / Assert
     for (outcome, phase, label) in cases {
         state.version.outcome = outcome;
-        assert_eq!(proposal_standing(&state), (phase, label.to_string()));
+        assert_eq!(
+            pending_proposal_standing(&state),
+            Some((phase, label.to_string()))
+        );
     }
+    let mut cancelled = state.clone();
+    cancelled.version.is_cancelled = true;
+    assert_eq!(pending_proposal_standing(&cancelled), None);
     state.version.approval = Some(GraphProposalApproval {
         graph_id: "graph".into(),
         limits: state.limits.clone(),
         version: 1,
     });
-    assert_eq!(
-        proposal_standing(&state),
-        (
-            SessionGraphProposalPhase::Approved,
-            "Approved; loading execution status".to_string()
-        )
-    );
-    state.version.is_cancelled = true;
-    assert_eq!(
-        proposal_standing(&state),
-        (
-            SessionGraphProposalPhase::Cancelled,
-            "Cancelled. No graph was launched.".to_string()
-        )
-    );
-}
-
-#[test]
-fn graph_summary_counts_nodes_and_names_outputs_awaiting_approval() {
-    // Arrange
-    let view = crate::presentation::execution_graph::tests::acceptance_gated_view();
-    let graph = view.graphs[0].clone();
-    let mut progress = view.progress.expect("progress");
-    let mut state = test_support::graph_proposal_state("proposal", "session");
-    state.version.outcome = resolved_outcome(Some(graph));
-    state.version.approval = Some(GraphProposalApproval {
-        graph_id: "graph".into(),
-        limits: state.limits.clone(),
-        version: 1,
-    });
-
-    // Act
-    let starting = graph_summary(&state, None, true);
-    let blocked = graph_summary(&state, Some(&progress), true);
-    progress.status = ExecutionGraphStatus::Paused;
-    let paused = graph_summary(&state, Some(&progress), true);
-    let needs_resume = graph_summary(&state, Some(&progress), false);
-    let mut withdrawn = progress.clone();
-    withdrawn.nodes[1].status = GraphNodeStatus::Withdrawn;
-    withdrawn.status = ExecutionGraphStatus::Completed;
-    let completed = graph_summary(&state, Some(&withdrawn), true);
-    state.version.is_cancelled = true;
-    let cancelled = graph_summary(&state, Some(&progress), true);
-
-    // Assert: a withdrawn node leaves the total, and an output no reply
-    // reaches until a resume awaits no approval.
-    assert_eq!((completed.done, completed.total), (1, 1));
-    assert_eq!(needs_resume.awaiting_approval, Vec::new());
-    assert_eq!(
-        starting,
-        SessionGraphSummary {
-            awaiting_approval: Vec::new(),
-            done: 0,
-            label: "Approved; loading execution status".into(),
-            open_node_pull_requests: 0,
-            phase: SessionGraphProposalPhase::Approved,
-            status: None,
-            total: 2,
-            version: 1,
-        }
-    );
-    assert_eq!(
-        blocked,
-        SessionGraphSummary {
-            awaiting_approval: vec![SessionGraphApproval {
-                node_id: "first".into(),
-                takes_revision: true,
-                text: "first awaits your approval; reply in chat to accept or revise it".into(),
-            }],
-            done: 1,
-            label: "Blocked".into(),
-            open_node_pull_requests: 0,
-            phase: SessionGraphProposalPhase::Approved,
-            status: Some(ExecutionGraphStatus::Blocked),
-            total: 2,
-            version: 1,
-        }
-    );
-    assert_eq!(
-        paused.awaiting_approval[0].text,
-        "first awaits your approval; reply in chat to accept or revise it and resume the graph"
-    );
-    assert_eq!(paused.label, "Paused");
-    assert_eq!(
-        cancelled,
-        SessionGraphSummary {
-            awaiting_approval: Vec::new(),
-            done: 0,
-            label: "Cancelled. No graph was launched.".into(),
-            open_node_pull_requests: 0,
-            phase: SessionGraphProposalPhase::Cancelled,
-            status: None,
-            total: 0,
-            version: 1,
-        }
-    );
+    assert_eq!(pending_proposal_standing(&state), None);
 }
 
 #[test]

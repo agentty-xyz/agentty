@@ -67,12 +67,10 @@ in graph creation and declaration order.
   an item waits that the composer did not name. The session view's `n` moves the next
   reply to the following item; in an orchestrated session the message reaches the
   orchestrator until `n` moves it to an item.
-- Session API messages never read `n` and answer only what the session snapshot exposes:
-  the pending proposal its graph summary shows, then the node question asked last, then
-  an output awaiting acceptance in the graph the summary shows. The summary shows the
-  latest proposal while it is pending or approved, and after a cancel the newest
-  approved one. When only other items wait, the message is refused with the first one's
-  name.
+- Session API messages never read `n` and answer only the pending proposal, then the
+  node question asked last, then an output awaiting acceptance in the graph the latest
+  proposal launched or extended, or after a cancel the newest approved one. When only
+  outputs of other graphs wait, the message is refused with the first one's name.
 - An output of a paused graph other than the session's newest working graph waits for a
   resume: no reply reaches it, and waiting counts show it as needing a resume rather
   than waiting for a reply.

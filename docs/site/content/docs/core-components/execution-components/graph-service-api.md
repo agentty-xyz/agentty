@@ -45,8 +45,8 @@ A host that does not serve a graph method answers it with `SessionError::Operati
 `send_message` is how an API caller replies to waiting graph work: a message answers a
 waiting item first, in the order of
 [reply order](@/docs/core-components/execution-components/graph-proposals.md#reply-order).
-`get_session` returns the session's graph summary and `graph_question_target`, which
-`answer_questions` echoes to answer a node's questions.
+`get_session` returns `graph_question_target`, which `answer_questions` echoes to answer
+a node's questions.
 
 `GraphNodeContinuation` is `Retry`, `RetryCommit`, `Answer {answers}`,
 `Reply {attachments, message}`, or `OrchestratorReply {message}`; the host's own routes

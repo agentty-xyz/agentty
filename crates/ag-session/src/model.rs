@@ -381,10 +381,6 @@ pub struct Session {
     /// it. `None` when there is none to show, including while a review runs:
     /// `progress` then describes it.
     pub focused_review: Option<SessionFocusedReview>,
-    /// The session's latest graph proposal and, once approved, its graph's
-    /// progress, as the host summarizes them beside the chat. `None` when
-    /// the session has no proposal.
-    pub graph: Option<crate::SessionGraphSummary>,
     /// Opaque key of the graph work that asked `questions`, its pending
     /// graph proposal version or one of its graph node executions, or `None`
     /// when the session's own turn asked them. Other graph work asking the
