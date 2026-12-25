@@ -47,6 +47,9 @@
 //! - the closing checks: a check whose criteria all hold is finished with every
 //!   one of them, a gap becomes a task the check waits on, and a plan holds no
 //!   closing task of its own;
+//! - the proposal of a plan: the agent reads the code of the project's
+//!   repositories, shows its user the plan, and files nothing before they
+//!   approve it, unless they told it to file without asking;
 //! - the times of a task: the agent answers how long a task waited and was
 //!   blocked from what `get_task` shows;
 //! - the milestones with no open task: the agent asks its user before it closes
@@ -105,10 +108,10 @@ use crate::mcp::evaluation::{
     agent_decision_case, change_decision_case, closing_case, creation_case, decision_case,
     dependency_case, earlier_decision_case, empty_case, ending_case, group_case, held_case,
     idea_case, import_case, keyless_case, landing_case, link_case, milestone_usage_case,
-    moved_question_case, person_only_case, person_step_case, plan_case, refusal_case, release_case,
-    repair_case, resume_case, review_case, rule_case, run_worker_case, settle_case, setup_case,
-    spike_case, started_case, times_case, undelivered_case, unfinished_case, usage_case, wait_case,
-    work_case, worker_case,
+    moved_question_case, person_only_case, person_step_case, plan_case, proposal_case,
+    refusal_case, release_case, repair_case, resume_case, review_case, rule_case, run_worker_case,
+    settle_case, setup_case, spike_case, started_case, times_case, undelivered_case,
+    unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
 pub(crate) const READS_BEFORE_CLAIMING: &str = "sync-reads-the-project-before-claiming";
@@ -241,6 +244,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(earlier_decision_case::cases());
     cases.extend(rule_case::cases());
     cases.extend(change_decision_case::cases());
+    cases.extend(proposal_case::cases());
 
     cases
 }

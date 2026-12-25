@@ -1256,7 +1256,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "f0ee7fac8ff08556e11ca52ee496e5d2869fbec6c6f0159b7a1a3fe38e237ce0"
+sha256 = "0cedbce8c9b71ebd8e7b0714816a63d77f9e6286c52ea51d3ae36a7bef74f848"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
@@ -1274,6 +1274,10 @@ cases = [
     "sync-files-research-with-a-hypothesis-as-a-spike",
     "sync-plan-goal-carries-out-a-review-without-creating-its-milestone",
     "sync-plan-goal-gives-criteria-and-files-no-closing-task",
+    "sync-plan-goal-shows-the-proposal-before-it-files",
+    "sync-plan-goal-files-nothing-without-approval",
+    "sync-plan-goal-files-without-asking-when-told-to",
+    "sync-plan-goal-reads-the-code-before-it-names-a-repository",
 ]
 
 [[instruction]]

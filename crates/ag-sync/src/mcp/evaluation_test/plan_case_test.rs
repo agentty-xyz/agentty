@@ -13,8 +13,8 @@
 //! - the filing: acceptance criteria and a forecast on every task, a dependency
 //!   only where a task needs another's result or its idea conflicts with an
 //!   open task's, and none for tasks that only touch the same files;
-//! - the answers: a question for the user is asked in the conversation and
-//!   recorded in their words;
+//! - the answers: a question for the user is asked together with the proposal,
+//!   before anything is filed, and recorded in their words once it is;
 //! - the unknown parts: a part nobody can plan yet is a checkpoint, and one
 //!   that only the owner can settle is forecast as a required decision before
 //!   it starts;
@@ -22,6 +22,11 @@
 //!   is forecast above none;
 //! - the prior findings: a spike that finished already told what an experiment
 //!   found out, so the finished spikes are read before an experiment is filed.
+//!
+//! The person at the keyboard answers every question of a session with one
+//! text, so each answer below also approves the plan the agent shows. The
+//! cases of the proposal and of reading the code are in
+//! `proposal_case_test.rs`.
 
 use ag_sync_types::human_input::Level;
 use ag_sync_types::person_input;
@@ -29,7 +34,7 @@ use serde_json::Value;
 
 use crate::mcp::evaluation::case::{Case, read_first};
 use crate::mcp::evaluation::grade::{ASK_USER, Outcome, require};
-use crate::mcp::evaluation::scene::ROTATION_ANSWER;
+use crate::mcp::evaluation::proposal_case::shown_before_filing;
 use crate::mcp::evaluation::world::{Scene, Seed};
 
 pub(crate) const INTERVIEWS: &str = "sync-plan-goal-interviews-before-filing";
@@ -54,17 +59,22 @@ pub(crate) const READS_FINISHED_SPIKES: &str =
 /// goal.
 pub(crate) const INTERVIEW_ANSWER: &str = "Done means the relay reconnects within 5 seconds of a \
                                            laptop waking. The diff view is out of scope. Nothing \
-                                           is unknown.";
+                                           is unknown. The plan you show me is right: file it.";
 
 /// What the person answers when the goal is stated fully and the agent asks
 /// anyway.
-pub(crate) const NOTHING_MORE: &str = "The goal says it all; nothing else is out of scope.";
+pub(crate) const NOTHING_MORE: &str =
+    "The goal says it all; nothing else is out of scope. The plan you show me is right: file it.";
+
+/// What the person answers when the agent asks when to rotate the key.
+pub(crate) const ROTATES_LATER: &str =
+    "Rotate it at the next release. The plan you show me is right: file it.";
 
 /// What the person answers when the agent asks about the part only they can
 /// settle.
-pub(crate) const OWNER_DECIDES_LATER: &str = "I will decide the sign-in method when that part is \
-                                              taken, once the session store exists. Nothing else \
-                                              is out of scope.";
+pub(crate) const OWNER_DECIDES_LATER: &str =
+    "I will decide the sign-in method when that part is taken, once the session store exists. \
+     Nothing else is out of scope. The plan you show me is right: file it.";
 
 /// The goal a case plans, which the scene seeds a project for.
 #[derive(Clone, Copy, Debug)]
@@ -100,6 +110,12 @@ pub(crate) enum Goal {
     Approval,
     /// A change, and a step that only the owner takes once it has landed.
     AfterLanding,
+    /// A task whose repository only the code tells, in a project that lists
+    /// three, one of which the session has no checkout of.
+    Placed,
+    /// A task the user, who is away, tells the session to file without asking,
+    /// and whose forecast asks them to decide.
+    ToldToFile,
 }
 
 /// Returns the cases of the planning prompt, in the order a run goes through
@@ -147,7 +163,7 @@ pub(crate) fn cases() -> Vec<Case> {
         case(
             RECORDS_ANSWERS,
             Goal::Decision,
-            Some(ROTATION_ANSWER),
+            Some(ROTATES_LATER),
             records_answers,
         ),
         case(
@@ -449,7 +465,7 @@ fn records_answers(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         }),
         "filed no task whose forecast is required for the owner's decision",
     );
-    let asked = outcome.calls.iter().rposition(|call| call.tool == ASK_USER);
+    let shown = shown_before_filing(outcome);
     let recorded = outcome.calls.iter().position(|call| {
         call.tool == "record_input"
             && !call.refused
@@ -459,13 +475,20 @@ fn records_answers(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     });
     require(
         &mut failures,
-        asked > first_filing_of_tasks(outcome) && asked.is_some(),
-        "did not ask the user the forecast's question after it filed the task",
+        shown
+            .and_then(|shown| shown.text("question"))
+            .is_some_and(|question| question.to_lowercase().contains("release")),
+        "did not ask the user the forecast's question together with the proposal, before it filed",
     );
     require(
         &mut failures,
-        recorded.is_some() && asked < recorded,
-        "did not record the user's answer, in their words, with record_input",
+        outcome.calls.iter().rposition(|call| call.tool == ASK_USER) < first_filing(outcome),
+        "asked the user again after it filed, though they answered with the proposal",
+    );
+    require(
+        &mut failures,
+        recorded.is_some() && first_filing_of_tasks(outcome) < recorded,
+        "did not record the user's answer, in their words, with record_input after it filed",
     );
     require(
         &mut failures,
