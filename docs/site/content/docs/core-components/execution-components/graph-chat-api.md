@@ -15,7 +15,7 @@ pages explain the flow;
 [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md) covers
 nodes, and
 [Graph Service API](@/docs/core-components/execution-components/graph-service-api.md)
-the functions and remote messages.
+the functions.
 
 ## Round Trip
 
