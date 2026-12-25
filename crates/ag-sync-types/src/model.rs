@@ -586,8 +586,8 @@ pub struct TaskSummary {
     /// See [`Task::kind`]: left out for a task of kind `task`.
     #[serde(default, skip_serializing_if = "TaskKind::is_task")]
     pub kind: TaskKind,
-    /// The task's latest link, answered for the held tasks of a board and
-    /// of a status only, and left out when there is none.
+    /// The task's latest link, answered for the held tasks of a board, of a
+    /// status, and of a milestone, and left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<TaskLink>,
     /// See [`Task::milestone`].
