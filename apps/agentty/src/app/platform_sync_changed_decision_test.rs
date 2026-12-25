@@ -3,7 +3,7 @@
 //! sends the confirmation, for the answers shown and no others.
 
 use super::*;
-use crate::app::platform_sync::TaskSettlement;
+use crate::app::platform_sync::{TaskSettlement, changed_decision_notice};
 use crate::infra::platform::ChangedAnswer;
 
 /// A finish without the confirmation, as the scripted platform records it.
@@ -210,5 +210,23 @@ async fn a_confirmation_while_sync_is_off_says_that_it_was_not_sent() {
     assert_eq!(
         app.platform.task_choice(&session_id),
         Some(PlatformTaskChoice::ChangedDecision)
+    );
+}
+
+#[test]
+fn a_changed_decision_of_a_task_without_a_page_names_no_page() {
+    // Arrange
+    let answers = [ChangedAnswer {
+        answer: "Remove it.".to_string(),
+        question: "Keep the alias?".to_string(),
+    }];
+
+    // Act
+    let notice = changed_decision_notice(12, &answers, None);
+
+    // Assert
+    assert!(
+        notice.contains("New answer: Remove it.\nIf this session's work"),
+        "{notice}"
     );
 }
