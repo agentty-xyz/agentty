@@ -37,7 +37,6 @@ fn platform(sync: bool, lists: Vec<Result<SyncProjects, SyncError>>) -> MockPlat
     client.expect_account().returning(move |_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync,
         })
     });

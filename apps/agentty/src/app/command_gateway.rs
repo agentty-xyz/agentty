@@ -10,7 +10,7 @@ mod review;
 
 pub(crate) use command::{
     CommandDelivery, CommandInitiator, DiscardTaskWorktreeRequest, GraphProposalCommand,
-    OrchestrationSwitch, RemoteScope, SessionCallPoolExtension, SessionCommand, SessionMutation,
+    OrchestrationSwitch, SessionCallPoolExtension, SessionCommand, SessionMutation,
 };
 pub(crate) use review::ReviewRequestCommand;
 

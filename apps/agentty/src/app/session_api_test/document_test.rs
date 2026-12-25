@@ -54,8 +54,7 @@ async fn runtime_backend_reads_the_session_document_with_its_attributed_entries(
         document.body,
         "## Note 1 from node `plan` of graph `graph`\n\nParser lives in src/parse.rs."
     );
-    // The terminal and in-process callers reach every session; a paired
-    // device's scope check is covered with the other session reads.
+    // Callers reach every session, one without a document included.
     assert_eq!(unwritten, Ok(SessionDocument::default()));
 }
 

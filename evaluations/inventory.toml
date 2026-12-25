@@ -653,7 +653,7 @@ id = "guide-crates-ag-noise"
 kind = "guide"
 source = "crates/ag-noise/AGENTS.md"
 owner = "ag-noise"
-sha256 = "88fab5608b1fd01f97d6cdef7ebfaa4d94671a3f59fde36de834bc53cee4f2bf"
+sha256 = "5709b72f862fd02367a9992d506ce061901bcffd8d88805f01fb93ef3d585b85"
 cases = ["guide-crates-ag-noise-the-cipher-suite-stays-within-webcrypto"]
 
 [[instruction]]
@@ -829,7 +829,7 @@ id = "guide-crates-ag-relay"
 kind = "guide"
 source = "crates/ag-relay/AGENTS.md"
 owner = "ag-relay"
-sha256 = "08568496c1918ead5b92b7c442e66bdbcf5904981f1d40866791da45a76b9ba4"
+sha256 = "4619f5e481ea656f3eb3dc7f1f97355c9058876e8d56b22cd9a1bc694dc63427"
 cases = ["guide-crates-ag-relay-admission-is-the-embedders-policy-not-relay-state"]
 
 [[instruction]]
@@ -837,7 +837,7 @@ id = "guide-crates-ag-remote"
 kind = "guide"
 source = "crates/ag-remote/AGENTS.md"
 owner = "ag-remote"
-sha256 = "d26ac601673b4f38b0831bb98df1a4a6405abcda1789972d528bdbc3a30afc5b"
+sha256 = "16e7d2f94467a6a01b440b177a26dfbd6f327da8aaa465b85717d25f6b82750a"
 cases = [
     "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
     "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",

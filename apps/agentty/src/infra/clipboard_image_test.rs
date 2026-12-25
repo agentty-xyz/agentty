@@ -272,10 +272,10 @@ async fn test_persist_clipboard_payload_writes_png_bytes_with_fs_client() {
     assert!(result.is_ok());
 }
 
-/// Verifies a device's JPEG lands in the session image directory under a
-/// `.jpg` name, written byte for byte, at the resolved path.
+/// Verifies a session-API message's JPEG lands in the session image directory
+/// under a `.jpg` name, written byte for byte, at the resolved path.
 #[tokio::test]
-async fn test_persist_message_image_writes_device_image_under_its_extension() {
+async fn test_persist_message_image_writes_message_image_under_its_extension() {
     // Arrange
     let jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2];
     let image = MessageImage::new(jpeg.clone()).expect("JPEG image");
@@ -328,7 +328,7 @@ async fn test_persist_message_image_writes_device_image_under_its_extension() {
     assert_eq!(persisted.parent(), Some(expected_directory.as_path()));
 }
 
-/// Verifies a device image whose write fails partway, or whose path does
+/// Verifies a message image whose write fails partway, or whose path does
 /// not resolve, leaves no file behind, and the original error is returned.
 #[tokio::test]
 async fn test_persist_message_image_removes_its_file_when_persisting_fails() {

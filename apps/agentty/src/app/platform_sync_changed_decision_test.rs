@@ -114,7 +114,7 @@ async fn asking_again_by_itself_never_sends_the_confirmation() {
     let choice_after_failure = app.platform.task_choice(&session_id);
 
     // Act
-    app.activate_platform().await;
+    app.activate_platform();
     drive_until_calls(&mut app, &platform, "", 4).await;
     wait_for_answer(&mut app, &session_id).await;
 

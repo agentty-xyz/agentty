@@ -57,7 +57,6 @@ mod project_remote;
 pub(crate) mod prompt_intent;
 mod reducer;
 mod remote_confirmation;
-pub(crate) mod remote_control;
 pub(crate) mod restart;
 mod review;
 mod review_diff;

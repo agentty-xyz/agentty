@@ -19,9 +19,3 @@ Noise handshakes and encrypted sessions for remote control, built on `snow`.
 
 - Consult `crates/ag-noise/src/lib.rs` for the handshake order of each pattern and the
   session framing contract.
-
-## Documentation
-
-Keep `docs/site/content/docs/usage/remote-control.md` aligned when key handling or the
-encryption guarantees change, and record changes to patterns, the cipher suite, or the
-trust model in `docs/site/content/docs/architecture/remote-control-design.md`.

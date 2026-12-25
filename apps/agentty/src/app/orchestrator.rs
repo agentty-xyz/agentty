@@ -1240,7 +1240,6 @@ impl App {
             Ok(PoolGrant::Settled) => return self.settled_directive(key, &state).await,
             Err(error) => return Applied::refused(error.to_string()),
         }
-        self.publish_session_change();
         let launched = if is_expansion {
             self.continue_expanded_graph(&launch.graph).await
         } else {
@@ -1548,7 +1547,7 @@ impl App {
     /// mutation, because the pool, the extension, and the directive's state
     /// change in one store transaction, but it makes the same checks: a
     /// completed graph takes no calls. A grant hands the calls to the
-    /// graph's live driver and tells paired devices to refetch.
+    /// graph's live driver.
     async fn extend_graph_budget_from_pool(
         &mut self,
         session_id: &SessionId,
@@ -1582,7 +1581,6 @@ impl App {
                     &request.budget_id,
                     request.additional_calls,
                 );
-                self.publish_session_change();
 
                 Applied {
                     detail: format!("{detail} {left} calls are left in the pool."),

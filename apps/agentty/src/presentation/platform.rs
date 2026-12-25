@@ -1,7 +1,5 @@
 //! Platform sign-in and account state projected for the Platform tab.
 
-use crate::presentation::remote_control::RemoteControlView;
-
 /// Sign-in state of this Agentty on one platform.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlatformView {
@@ -37,12 +35,6 @@ impl PlatformView {
             account.sync = sync;
         }
     }
-
-    /// Returns whether remote control runs through the platform's relay.
-    pub fn is_registered(&self) -> bool {
-        self.account()
-            .is_some_and(|account| matches!(account.access, PlatformAccess::Registered { .. }))
-    }
 }
 
 /// Where sign-in stands.
@@ -53,8 +45,8 @@ pub enum PlatformState {
         /// Outcome of the last sign-in or sign-out, when there is one.
         notice: Option<String>,
     },
-    /// Signed out here, waiting for the platform to remove the registration
-    /// and revoke the token; a new sign-in waits for it.
+    /// Signed out here, waiting for the platform to revoke the token; a new
+    /// sign-in waits for it.
     SigningOut {
         /// Warning about the sign-out so far, when there is one.
         notice: Option<String>,
@@ -83,11 +75,6 @@ pub struct PlatformSignInView {
 pub struct PlatformAccountView {
     /// What this Agentty may use of the platform.
     pub access: PlatformAccess,
-    /// Whether remote control through the platform's relay starts whenever
-    /// Agentty starts.
-    pub keep_on: bool,
-    /// Warning that the last keep-on change could not be saved.
-    pub keep_on_notice: Option<String>,
     /// Account login, once the platform named it.
     pub login: Option<String>,
     /// Whether the latest account answer enables the platform's Sync, so
@@ -96,37 +83,24 @@ pub struct PlatformAccountView {
 }
 
 impl PlatformAccountView {
-    /// Starts checking the account of `login`, with keep on and Sync off.
+    /// Starts checking the account of `login`, with Sync off.
     pub fn checking(login: Option<String>) -> Self {
         Self {
             access: PlatformAccess::Checking,
-            keep_on: false,
-            keep_on_notice: None,
             login,
             sync: false,
         }
-    }
-
-    /// Returns whether the keep-on toggle is offered: once the account
-    /// check has answered.
-    pub fn offers_keep_on(&self) -> bool {
-        self.access != PlatformAccess::Checking
     }
 }
 
 /// What a signed-in Agentty may use of the platform.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlatformAccess {
-    /// Reading the account and registering this Agentty.
+    /// The platform admits the account.
+    Admitted,
+    /// Reading the account.
     Checking,
-    /// The platform offers this account no relay.
-    NoRelay,
-    /// Registered, so remote control runs through the platform's relay.
-    Registered {
-        /// Name the platform shows for this Agentty.
-        name: String,
-    },
-    /// The account or the registration could not be read.
+    /// The account could not be read.
     Unavailable {
         /// What went wrong, in plain words.
         message: String,
@@ -148,14 +122,11 @@ pub struct SyncProjectRow<'a> {
     pub project_name: &'a str,
 }
 
-/// State the Platform tab renders: the sign-in and, once registered, the
-/// remote control that runs through the platform's relay.
+/// State the Platform tab renders: the sign-in, the account, and Sync.
 #[derive(Clone, Copy, Debug)]
 pub struct PlatformTabView<'a> {
     /// Sign-in and account state.
     pub platform: &'a PlatformView,
-    /// Relay link, pairing, and paired-device state.
-    pub remote_control: &'a RemoteControlView,
     /// Sync project the active project names.
     pub sync_project: SyncProjectRow<'a>,
 }

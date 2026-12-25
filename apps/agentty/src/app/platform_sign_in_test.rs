@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use super::{
-    SignOutAnswer, forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
-    sign_in_with_device_code, sign_out_on_platform, sign_out_text, wait_for_sign_in,
+    forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
+    sign_in_with_device_code, sign_out_text, wait_for_sign_in,
 };
 use crate::app::platform_sign_in::test_support::{
     PLATFORM_URL, TOKEN, authorization, polling_client, signed_in, token,
@@ -194,7 +194,7 @@ async fn a_saved_sign_in_is_read_back_only_for_the_platform_that_issued_it() {
     // Arrange
     let repositories = AppRepositories::from(Database::open_in_memory().await.expect("database"));
     let settings = repositories.settings();
-    save_sign_in(settings, PLATFORM_URL, &token(), true)
+    save_sign_in(settings, PLATFORM_URL, &token())
         .await
         .expect("sign-in should save");
 
@@ -205,7 +205,6 @@ async fn a_saved_sign_in_is_read_back_only_for_the_platform_that_issued_it() {
     // Assert
     let saved = this_platform.expect("the issuing platform's sign-in");
     assert_eq!(saved.access_token, TOKEN);
-    assert!(saved.keep_on);
     assert!(other_platform.is_none());
 }
 
@@ -233,7 +232,7 @@ async fn a_cleared_empty_or_unreadable_sign_in_reads_as_none() {
         assert!(loaded.is_none(), "{value}");
     }
 
-    save_sign_in(settings, PLATFORM_URL, &token(), false)
+    save_sign_in(settings, PLATFORM_URL, &token())
         .await
         .expect("sign-in should save");
     forget_sign_in(settings, repositories.platform_tasks(), PLATFORM_URL)
@@ -259,64 +258,6 @@ async fn forgetting_a_sign_in_that_cannot_be_written_reports_it() {
 
     // Assert
     assert!(forgotten.is_err());
-}
-
-#[tokio::test]
-async fn signing_out_removes_the_registration_then_revokes_the_token() {
-    // Arrange
-    let mut client = MockPlatformClient::new();
-    let mut order = mockall::Sequence::new();
-    client
-        .expect_remove_instance()
-        .withf(|token, instance_id| token.expose() == TOKEN && instance_id == "fingerprint")
-        .times(1)
-        .in_sequence(&mut order)
-        .returning(|_, _| Ok(()));
-    client
-        .expect_revoke_token()
-        .withf(|token| token.expose() == TOKEN)
-        .times(1)
-        .in_sequence(&mut order)
-        .returning(|_| Ok(()));
-
-    // Act
-    let answer = sign_out_on_platform(&client, &token(), Some("fingerprint")).await;
-
-    // Assert
-    assert_eq!(
-        answer,
-        SignOutAnswer {
-            removed: Ok(()),
-            revoked: Ok(()),
-        }
-    );
-    assert_eq!(answer.into_result(), Ok(()));
-}
-
-#[tokio::test]
-async fn signing_out_without_a_registration_only_revokes_and_revokes_despite_a_failed_removal() {
-    // Arrange
-    let mut unregistered = MockPlatformClient::new();
-    unregistered
-        .expect_revoke_token()
-        .times(1)
-        .returning(|_| Err(PlatformError::InvalidToken));
-    let mut refused = MockPlatformClient::new();
-    refused
-        .expect_remove_instance()
-        .times(1)
-        .returning(|_, _| Err(PlatformError::Unreachable));
-    refused.expect_revoke_token().times(1).returning(|_| Ok(()));
-
-    // Act
-    let without = sign_out_on_platform(&unregistered, &token(), None).await;
-    let failed = sign_out_on_platform(&refused, &token(), Some("fingerprint")).await;
-
-    // Assert
-    assert_eq!(without.removed, Ok(()));
-    assert_eq!(without.into_result(), Err(PlatformError::InvalidToken));
-    assert_eq!(failed.revoked, Ok(()));
-    assert_eq!(failed.into_result(), Err(PlatformError::Unreachable));
 }
 
 #[test]

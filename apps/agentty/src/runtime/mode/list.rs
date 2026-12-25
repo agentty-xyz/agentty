@@ -95,13 +95,13 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
             Tab::Projects => app.next_project(),
             Tab::Sessions => app.next(),
             Tab::Settings => apply_settings_action(app, SettingsAction::Next).await,
-            Tab::Platform => app.remote_control.select_next_device(),
+            Tab::Platform => {}
         },
         KeyCode::Char('k') | KeyCode::Up => match app.tabs.current() {
             Tab::Projects => app.previous_project(),
             Tab::Sessions => app.previous(),
             Tab::Settings => apply_settings_action(app, SettingsAction::Previous).await,
-            Tab::Platform => app.remote_control.select_previous_device(),
+            Tab::Platform => {}
         },
         KeyCode::Enter => return handle_enter_key(app).await,
         KeyCode::Char('c') if app.tabs.current() == Tab::Sessions => {
@@ -311,7 +311,7 @@ async fn handle_enter_key(app: &mut App) -> io::Result<EventResult> {
         Tab::Settings => {
             apply_settings_action(app, SettingsAction::Activate).await;
         }
-        Tab::Platform => app.activate_platform().await,
+        Tab::Platform => app.activate_platform(),
     }
 
     Ok(EventResult::Continue)
@@ -373,7 +373,6 @@ fn tab_keybindings(app: &App) -> Vec<HelpAction> {
     if app.tabs.current() == Tab::Platform {
         return platform_actions(PlatformTabView {
             platform: app.platform.view(),
-            remote_control: app.remote_control.view(),
             sync_project: app.sync_project_row(),
         });
     }

@@ -138,7 +138,6 @@ async fn open_queue_requires_sync_and_chosen_project() {
     off_client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: false,
         })
     });
@@ -147,7 +146,6 @@ async fn open_queue_requires_sync_and_chosen_project() {
     on_client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: true,
         })
     });
@@ -206,7 +204,6 @@ fn multi_select_client(works: Arc<Mutex<Vec<SyncWork>>>) -> MockPlatformClient {
     client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: true,
         })
     });
@@ -305,7 +302,6 @@ async fn queue_load_failure_disables_sync_or_displays_error() {
     client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: true,
         })
     });
@@ -338,7 +334,6 @@ fn account_client(sync: bool, queue: Result<SyncQueue, SyncError>) -> MockPlatfo
     client.expect_account().returning(move |_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync,
         })
     });

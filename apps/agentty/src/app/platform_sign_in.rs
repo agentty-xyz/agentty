@@ -24,16 +24,11 @@ use crate::infra::platform::{
 const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
 
 /// Stored form of a sign-in: the token together with the platform that
-/// issued it, so a token is never sent to another platform, and whether
-/// keep on starts remote control at launch. A fresh sign-in starts with
-/// keep on off, and a sign-out clears it with the token.
+/// issued it, so a token is never sent to another platform. Any other field
+/// a stored sign-in carries is ignored.
 #[derive(Deserialize)]
 pub(crate) struct StoredSignIn {
     pub(crate) access_token: String,
-    /// Missing in a sign-in saved before keep on existed, which reads as
-    /// off.
-    #[serde(default)]
-    pub(crate) keep_on: bool,
     platform_url: String,
 }
 
@@ -120,8 +115,8 @@ async fn poll_until_decided(
     }
 }
 
-/// Saves `token` as the sign-in for the platform at `platform_url`, with
-/// `keep_on`, replacing any sign-in saved before.
+/// Saves `token` as the sign-in for the platform at `platform_url`,
+/// replacing any sign-in saved before.
 ///
 /// # Errors
 /// Returns an error when the database cannot be written.
@@ -129,11 +124,9 @@ pub(crate) async fn save_sign_in(
     settings: &dyn SettingRepository,
     platform_url: &str,
     token: &AccessToken,
-    keep_on: bool,
 ) -> Result<(), DbError> {
     let stored = serde_json::json!({
         "access_token": token.expose(),
-        "keep_on": keep_on,
         "platform_url": platform_url,
     });
 
@@ -143,7 +136,7 @@ pub(crate) async fn save_sign_in(
 }
 
 /// Loads the sign-in saved for the platform at `platform_url`, ignoring one
-/// another platform issued together with its keep on.
+/// another platform issued.
 pub(crate) async fn load_sign_in(
     settings: &dyn SettingRepository,
     platform_url: &str,
@@ -159,8 +152,8 @@ pub(crate) async fn load_sign_in(
     (is_this_platform && !stored.access_token.is_empty()).then_some(stored)
 }
 
-/// Forgets the saved sign-in, with its keep on, and every Sync claim the
-/// platform at `platform_url` issued here.
+/// Forgets the saved sign-in and every Sync claim the platform at
+/// `platform_url` issued here.
 ///
 /// The claims are forgotten without a request, since the token they would
 /// be sent with is gone; the platform then reads their tasks as stale.
@@ -177,67 +170,16 @@ pub(crate) async fn forget_sign_in(
         .forget_platform_task_claims(platform_url)
         .await;
 
-    // An empty value leaves no token, and no keep on, behind.
+    // An empty value leaves no token behind.
     settings
         .upsert_setting(SettingName::PlatformSignIn, "")
         .await
 }
 
-/// What the platform answered to a sign-out.
-#[derive(Debug, Eq, PartialEq)]
-pub(crate) struct SignOutAnswer {
-    /// Whether this Agentty's registration was removed, which needs no
-    /// request when none was saved.
-    pub(crate) removed: Result<(), PlatformError>,
-    /// Whether the token was revoked.
-    pub(crate) revoked: Result<(), PlatformError>,
-}
-
-impl SignOutAnswer {
-    /// Returns the first answer that did not confirm the sign-out.
-    pub(crate) fn into_result(self) -> Result<(), PlatformError> {
-        self.removed.and(self.revoked)
-    }
-
-    /// Returns whether the token no longer works on the platform.
-    pub(crate) fn is_revoked(&self) -> bool {
-        is_token_revoked(&self.revoked)
-    }
-
-    /// Returns why the registration was not removed, unless it needed no
-    /// removal: an account on the waitlist has none, and a token the
-    /// platform no longer accepts cannot remove one.
-    pub(crate) fn registration_error(&self) -> Option<&PlatformError> {
-        self.removed.as_ref().err().filter(|error| {
-            !matches!(
-                error,
-                PlatformError::InvalidToken | PlatformError::Waitlisted
-            )
-        })
-    }
-}
-
 /// Returns whether `revoked` leaves no token that works. A token the
 /// platform no longer accepts counts as revoked.
-fn is_token_revoked(revoked: &Result<(), PlatformError>) -> bool {
+pub(crate) fn is_token_revoked(revoked: &Result<(), PlatformError>) -> bool {
     matches!(revoked, Ok(()) | Err(PlatformError::InvalidToken))
-}
-
-/// Asks the platform to remove the registration `instance_id` names, when
-/// there is one, and to revoke `token`. The token is revoked even when the
-/// registration could not be removed.
-pub(crate) async fn sign_out_on_platform(
-    client: &dyn PlatformClient,
-    token: &AccessToken,
-    instance_id: Option<&str>,
-) -> SignOutAnswer {
-    let removed = match instance_id {
-        Some(instance_id) => client.remove_instance(token, instance_id).await,
-        None => Ok(()),
-    };
-    let revoked = client.revoke_token(token).await;
-
-    SignOutAnswer { removed, revoked }
 }
 
 /// Says in plain words what a sign-out did. A token the platform no longer

@@ -72,7 +72,6 @@ ag-clipboard.workspace = true
 ag-forge.workspace = true
 ag-git.workspace = true
 ag-protocol.workspace = true
-ag-remote.workspace = true
 ag-contracts.workspace = true
 ag-session.workspace = true
 ag-store.workspace = true
@@ -89,7 +88,6 @@ getrandom.workspace = true
 hex.workspace = true
 ignore.workspace = true
 image.workspace = true
-qrcode.workspace = true
 ratatui.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
@@ -119,15 +117,8 @@ ag-worker = { workspace = true, features = ["test-utils"] }
 ag-forge = { workspace = true, features = ["test-utils"] }
 ag-git = { workspace = true, features = ["test-utils"] }
 ag-store = { workspace = true, features = ["test-utils"] }
-# The workspace unifies features (`.cargo/config.toml`), so this also builds
-# the doubles that `ag-remote`'s own server tests start the server with.
-ag-remote = { workspace = true, features = ["test-utils"] }
 ag-evaluation.workspace = true
-# Devices in the tests reach the server through an in-process relay.
-ag-noise.workspace = true
-ag-relay.workspace = true
 assert_cmd.workspace = true
-futures-util.workspace = true
 testty.workspace = true
 mockall.workspace = true
 opentelemetry-proto = { workspace = true, features = ["logs"] }
@@ -135,7 +126,6 @@ prost.workspace = true
 wiremock.workspace = true
 sqlx = { workspace = true, features = ["sqlx-toml"] }
 tokio = { workspace = true, features = ["test-util"] }
-tokio-tungstenite.workspace = true
 tracing-subscriber.workspace = true
 
 # The sandbox escape scenario asks the kernel for Landlock the way the

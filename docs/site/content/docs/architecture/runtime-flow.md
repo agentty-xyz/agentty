@@ -88,24 +88,22 @@ sign-in either one saved is the other's.
 | Session runtime mailbox | Programmatic lifecycle requests and replies  |
 | `TurnEvent` stream      | Transient progress, output, process identity |
 | Shared session handles  | Live transcript, status, and queued work     |
-| Session-change revision | Coalesced refetch signal for remote clients  |
 
 Workers and handles survive project switches; project reloads replace display snapshots,
 not execution ownership.
 
 <a id="architecture-runtime-flow-project-pages"></a> The host holds the session page of
 the terminal's project and, beside it, a leased viewed page for each other listed
-project (one the project switcher offers) that a session-API caller or a paired device
-names. A request that names such a project, or a session on its page, loads the page in
-the turn that serves it and renews its lease. A viewed page is dropped once its lease is
-idle, when more than a fixed number are held, when its project leaves the list, or when
-the last paired device disconnects; a terminal switch promotes the target's viewed page
-and keeps the previous page loaded while its lease is live. Lookups by session id reach
-every loaded page, while the terminal's list, selection, and automation that applies the
-active project's settings stay on the active page. Sessions that a viewed project's
-callers create, and syncs they request, start from that project's own checkout and
-stored defaults, join its page rather than the terminal's list, and report in that
-project's status.
+project (one the project switcher offers) that a session-API caller names. A request
+that names such a project, or a session on its page, loads the page in the turn that
+serves it and renews its lease. A viewed page is dropped once its lease is idle, when
+more than a fixed number are held, or when its project leaves the list; a terminal
+switch promotes the target's viewed page and keeps the previous page loaded while its
+lease is live. Lookups by session id reach every loaded page, while the terminal's list,
+selection, and automation that applies the active project's settings stay on the active
+page. Sessions that a viewed project's callers create, and syncs they request, start
+from that project's own checkout and stored defaults, join its page rather than the
+terminal's list, and report in that project's status.
 
 <a id="architecture-runtime-flow-git-status"></a> The sync orchestrator polls git status
 for exactly the loaded pages. It reads the active project in its own loop and starts a
@@ -128,27 +126,9 @@ and
 describe. A recorded merge starts a reconcile of the session and a publishing run of it,
 whose restacks move the branches built on the merged one.
 
-<a id="architecture-runtime-flow-remote-control"></a> The
-[remote-control](@/docs/usage/remote-control.md) server, which serves devices over the
-relay link, runs on the foreground runtime's Tokio executor but owns no application
-state. It calls the session API through the mailbox like any programmatic caller, under
-the remote initiator: the foreground turn that serves each of its requests answers a
-project the host does not list, or a session that no listed project's page holds, as
-missing, and refuses any operation remote control does not serve. A device's request
-loads and leases the page of the listed project it names, or of a listed session's
-project, as a session-API caller's does.
-
-While a device is connected, the session-change revision follows a fingerprint of what
-the session API reports from memory. Each foreground cycle, and each step of a
-foreground request that drives the mailbox itself, compares it once and advances the
-revision when it differs, however the change was made; the fingerprint reads no clock
-and no database, so it stays unchanged while nothing a device reads changes. Explicit
-publishes remain only for state the database alone holds: session updates, which carry
-transcripts, reloads, mailbox mutations, and admitted graph mutations. Connected clients
-then fetch the list and the open session again, so remote views converge on durable
-state instead of replaying events. A session diff query and a session file listing
-capture their source in the mailbox and answer the caller directly from a detached or
-blocking task, so they add no reducer event.
+A session diff query and a session file listing capture their source in the mailbox and
+answer the caller directly from a detached or blocking task, so they add no reducer
+event.
 
 ## App Event Reducer
 

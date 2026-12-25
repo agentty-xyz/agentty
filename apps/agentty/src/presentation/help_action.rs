@@ -7,7 +7,6 @@ use crate::domain::session::{
 };
 use crate::domain::session_order::ArchiveAction;
 use crate::presentation::platform::{PlatformAccess, PlatformState, PlatformTabView};
-use crate::presentation::remote_control::RemoteControlView;
 
 /// Footer shortcut label for prompt image paste.
 ///
@@ -349,32 +348,6 @@ pub(crate) fn settings_actions() -> Vec<HelpAction> {
     actions
 }
 
-/// Returns the remote-control actions of a registered Platform tab in the
-/// state `view` shows: pairing approval while a device waits, code and link
-/// actions while remote control runs, and device actions once a device is
-/// paired.
-fn remote_control_actions(view: &RemoteControlView) -> Vec<HelpAction> {
-    let mut actions = Vec::new();
-    if !view.pairing_requests.is_empty() {
-        actions.push(HelpAction::new("approve", "y", "Approve pairing request"));
-        actions.push(HelpAction::new("deny", "x", "Deny pairing request"));
-    }
-    if view.relay.is_some() {
-        actions.push(HelpAction::new("new code", "n", "New pairing code"));
-        actions.push(HelpAction::new("open link", "o", "Open pairing link"));
-        actions.push(HelpAction::new("copy link", "c", "Copy pairing link"));
-        actions.push(HelpAction::new("stop", "Enter", "Stop remote control"));
-    } else {
-        actions.push(HelpAction::new("start", "Enter", "Start remote control"));
-    }
-    if !view.devices.is_empty() {
-        actions.push(HelpAction::new("move", "j/k", "Navigate paired devices"));
-        actions.push(HelpAction::new("remove", "d", "Remove paired device"));
-    }
-
-    actions
-}
-
 /// Returns help actions for the Platform tab in the state `view` shows.
 /// These entries are used by the help overlay and include all available
 /// actions.
@@ -389,16 +362,15 @@ pub(crate) fn platform_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
 
 /// Returns the Platform tab's own actions in the state `view` shows:
 /// sign-in actions while signed out or signing in, and, once signed in,
-/// sign-out and either the remote-control actions of a registered Agentty
-/// or another account check, with the keep-on toggle once the check
-/// answered and the Sync project choice while Sync is on.
+/// sign-out, another account check once the last one answered, and the Sync
+/// project choice while Sync is on.
 pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
     match &view.platform.state {
         PlatformState::SignedOut { .. } => {
             vec![HelpAction::new(
-                "sign in and connect",
+                "sign in",
                 "Enter",
-                "Sign in and start remote control through the platform's relay",
+                "Sign in to the platform",
             )]
         }
         PlatformState::SigningOut { .. } => Vec::new(),
@@ -411,8 +383,7 @@ pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction>
         PlatformState::SignedIn(account) => {
             let mut actions = match account.access {
                 PlatformAccess::Checking => Vec::new(),
-                PlatformAccess::Registered { .. } => remote_control_actions(view.remote_control),
-                PlatformAccess::NoRelay
+                PlatformAccess::Admitted
                 | PlatformAccess::Unavailable { .. }
                 | PlatformAccess::Waitlisted => {
                     vec![HelpAction::new(
@@ -422,13 +393,6 @@ pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction>
                     )]
                 }
             };
-            if account.offers_keep_on() {
-                actions.push(HelpAction::new(
-                    "keep on",
-                    "a",
-                    "Toggle starting remote control whenever Agentty starts",
-                ));
-            }
             if account.sync {
                 actions.push(HelpAction::new(
                     "sync project",

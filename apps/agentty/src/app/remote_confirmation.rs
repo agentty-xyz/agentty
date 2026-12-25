@@ -21,8 +21,8 @@ use crate::presentation::remote_confirmation::{
     RemoteChoice, RemoteConfirmation, RemoteConfirmationDecision, RemoteConfirmedAction,
 };
 
-/// The refusal for a caller that cannot ask the user, such as a paired
-/// device or `agentty run`.
+/// The refusal for a caller that cannot ask the user, such as
+/// `agentty run`.
 pub(crate) const CONFIRM_ON_THE_HOST: &str =
     "Confirm this project's remote in Agentty on the host first";
 

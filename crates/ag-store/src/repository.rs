@@ -5,9 +5,7 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 
 use crate::timestamp::TimestampSource;
-use crate::{
-    activity, operation, platform_task, project, remote_device, review, session, setting, usage,
-};
+use crate::{activity, operation, platform_task, project, review, session, setting, usage};
 
 /// App-layer repository bundle used for selective mock injection.
 #[derive(Clone)]
@@ -61,11 +59,6 @@ impl AppRepositories {
     /// Returns the project repository.
     pub fn projects(&self) -> &dyn project::ProjectRepository {
         self.repositories.project.as_ref()
-    }
-
-    /// Returns the paired remote-control device repository.
-    pub fn remote_devices(&self) -> Arc<dyn remote_device::RemoteDeviceRepository> {
-        Arc::clone(&self.repositories.remote_device)
     }
 
     /// Returns the session review-request repository.
@@ -162,10 +155,6 @@ impl AppRepositories {
                     pool.clone(),
                     Arc::clone(&timestamp_source),
                 )),
-                remote_device: Arc::new(remote_device::SqliteRemoteDeviceRepository::new(
-                    pool.clone(),
-                    Arc::clone(&timestamp_source),
-                )),
                 review: Arc::new(review::SqliteReviewRepository::new(pool.clone())),
                 run: Arc::new(crate::run::SqliteRunRepository::new(
                     pool.clone(),
@@ -218,7 +207,6 @@ struct RepositorySet {
     pending_input: Arc<dyn crate::PendingInputRepository>,
     platform_task: Arc<dyn platform_task::PlatformTaskRepository>,
     project: Arc<dyn project::ProjectRepository>,
-    remote_device: Arc<dyn remote_device::RemoteDeviceRepository>,
     review: Arc<dyn review::ReviewRepository>,
     run: Arc<dyn ag_worker::RunRepository>,
     sandbox_escape: Arc<dyn crate::SandboxEscapeRepository>,

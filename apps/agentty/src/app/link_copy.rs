@@ -1,4 +1,4 @@
-//! Copies a link the terminal shows, such as a pairing or sign-in link,
+//! Copies a link the terminal shows, such as a sign-in link,
 //! through the terminal clipboard.
 //!
 //! `tmux` copies in the background, because it waits for a `tmux` command,

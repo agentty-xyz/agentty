@@ -9,7 +9,6 @@ mod operation;
 mod pending_input;
 mod platform_task;
 mod project;
-mod remote_device;
 mod repository;
 mod review;
 mod run;
@@ -60,9 +59,6 @@ pub use platform_task::{
     PlatformTaskState, SettledPlatformTask,
 };
 pub use project::{ProjectListRow, ProjectRemote, ProjectRepository, ProjectRow};
-#[cfg(any(test, feature = "test-utils"))]
-pub use remote_device::MockRemoteDeviceRepository;
-pub use remote_device::{RemoteDeviceRepository, RemoteDeviceRow};
 pub use repository::AppRepositories;
 pub use review::{
     NewSessionReviewCommentResolution, ReviewRepository, SessionReviewCommentResolutionRow,

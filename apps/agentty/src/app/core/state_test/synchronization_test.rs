@@ -807,58 +807,6 @@ async fn project_sync_is_blocked_while_merge_work_is_pending() {
 }
 
 #[tokio::test]
-async fn terminal_project_sync_steps_advance_the_remote_revision() {
-    // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_git_test_app().await;
-    let mut sync_main_runner = crate::app::test_support::MockSyncMainRunner::new();
-    sync_main_runner
-        .expect_start_sync_main()
-        .times(2)
-        .returning(|_, _, _, _| {});
-    app.sync_main_runner = Arc::new(sync_main_runner);
-    let mut revisions = crate::app::test_support::start_fake_remote_control(&mut app).await;
-    // Each step ends with the check the foreground cycle makes.
-    let mut revision = move |app: &mut App| {
-        app.publish_reported_state_changes();
-
-        *revisions.borrow_and_update()
-    };
-    let initial_revision = revision(&mut app);
-    let first_project_context = app.sync_handle.context_snapshot();
-    let second_project_id = app.active_project_id() + 1;
-
-    // Act: a started sync, a duplicate, and a sync of another project that
-    // devices do not see.
-    app.start_sync_main();
-    let after_start = revision(&mut app);
-    app.start_sync_main();
-    let after_duplicate = revision(&mut app);
-    let mut second_project_context = first_project_context.clone();
-    second_project_context.project_id = second_project_id;
-    second_project_context.project_name = "second-project".to_string();
-    app.sync_handle.publish_context(second_project_context);
-    app.start_sync_main();
-    let after_other_start = revision(&mut app);
-    // A merge now blocks a new sync of the second project, which devices do
-    // not see, and then one of the active project, which they do.
-    app.project_sync_statuses.remove(&second_project_id);
-    app.merge_queue.enqueue("pending-merge".into());
-    app.start_sync_main();
-    let after_other_blocked = revision(&mut app);
-    app.sync_handle.publish_context(first_project_context);
-    app.project_sync_statuses.clear();
-    app.start_sync_main();
-    let after_active_blocked = revision(&mut app);
-
-    // Assert
-    assert_eq!(after_start, initial_revision + 1);
-    assert_eq!(after_duplicate, after_start);
-    assert_eq!(after_other_start, after_start);
-    assert_eq!(after_other_blocked, after_start);
-    assert_eq!(after_active_blocked, after_start + 1);
-}
-
-#[tokio::test]
 async fn programmatic_project_sync_is_refused_while_merge_work_is_pending() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_git_test_app_with_confirmed_origin().await;
@@ -868,8 +816,6 @@ async fn programmatic_project_sync_is_refused_while_merge_work_is_pending() {
     app.merge_queue.enqueue("pending-merge".into());
     let blocked_message = "a merge is active or queued; try again after it finishes";
     let service = app.session_service();
-    let mut revisions = app.remote_control.subscribe_revisions();
-    let initial_revision = *revisions.borrow_and_update();
 
     // Act
     let synced = app
@@ -896,7 +842,6 @@ async fn programmatic_project_sync_is_refused_while_merge_work_is_pending() {
             message: blocked_message.to_string(),
         }))
     );
-    assert!(*revisions.borrow_and_update() > initial_revision);
 }
 
 #[tokio::test]

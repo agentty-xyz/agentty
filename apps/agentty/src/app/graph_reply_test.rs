@@ -33,8 +33,8 @@ fn question_graph(id: &str) -> (ExecutionGraph, ExecutionGraphProgress, GraphExe
     (graph, progress, execution)
 }
 
-/// Sends `text` to `sess` through the session API, as a remote device does.
-async fn send_remote(app: &mut App, text: &str) -> Result<(), ag_session::SessionError> {
+/// Sends `text` to `sess` through the session API.
+async fn send_api_message(app: &mut App, text: &str) -> Result<(), ag_session::SessionError> {
     let service = app.session_service();
     let text = text.to_string();
 
@@ -256,7 +256,7 @@ async fn a_waiting_restart_refuses_graph_replies_from_the_terminal_and_the_api()
 
     // Act
     let terminal = reply(&mut app, GraphReplyBinding::Next).await;
-    let remote = send_remote(&mut app, "Docs only").await;
+    let remote = send_api_message(&mut app, "Docs only").await;
 
     // Assert: nothing reaches a graph, and the reply stays to send later.
     assert_eq!(
@@ -454,7 +454,7 @@ async fn remote_replies_answer_the_questions_the_snapshot_shows_whatever_the_ter
     let moved = app.graph_chat.choose_next_reply("sess");
 
     // Act
-    let sent = send_remote(&mut app, "Docs only").await;
+    let sent = send_api_message(&mut app, "Docs only").await;
     let shown_after = remote_question_target(&mut app).await;
 
     // Assert
@@ -484,7 +484,7 @@ async fn remote_replies_reach_the_pending_proposal_before_an_older_output() {
     ));
 
     // Act
-    let sent = send_remote(&mut app, "approve").await;
+    let sent = send_api_message(&mut app, "approve").await;
     crate::app::graph_proposal_reply::tests::apply_next_command(&mut app).await;
     crate::app::graph_proposal_reply::tests::wait_for_message(&app, "Graph proposal v1 cancelled.")
         .await;
@@ -506,7 +506,7 @@ async fn remote_replies_never_reach_outputs_of_graphs_the_snapshot_does_not_summ
     let (mut app, _directory) = app_with(awaiting_output_repository()).await;
 
     // Act
-    let sent = send_remote(&mut app, "Looks good").await;
+    let sent = send_api_message(&mut app, "Looks good").await;
 
     // Assert
     assert!(

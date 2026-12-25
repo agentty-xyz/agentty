@@ -76,7 +76,7 @@ async fn chat_reply_answers_the_awaiting_node_of_a_paused_graph() {
 }
 
 #[tokio::test]
-async fn remote_message_answers_the_awaiting_node_instead_of_starting_a_turn() {
+async fn api_message_answers_the_awaiting_node_instead_of_starting_a_turn() {
     // Arrange
     let (graph, progress) = awaiting_graph("graph", ExecutionGraphStatus::Running);
     let expected_execution = progress.nodes[0].executions[0].clone();
@@ -101,11 +101,11 @@ async fn remote_message_answers_the_awaiting_node_instead_of_starting_a_turn() {
         })
         .returning(|_| Ok(true));
     let (mut app, _directory) = app_with(repository).await;
-    let remote = app.remote_session_service();
+    let service = app.session_service();
 
     // Act
     let result = app
-        .drive_session_request(remote.send_message(&SessionId::from("sess"), "Docs only"))
+        .drive_session_request(service.send_message(&SessionId::from("sess"), "Docs only"))
         .await;
 
     // Assert

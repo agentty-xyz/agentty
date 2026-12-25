@@ -151,18 +151,9 @@ pub(crate) enum AppEvent {
     VersionAvailabilityUpdated {
         latest_available_version: Option<String>,
     },
-    /// Reports the authenticated connections of the remote-control server
-    /// identified by `generation`.
-    RemoteControlStatusUpdated {
-        generation: u64,
-        status: ag_remote::RemoteServerStatus,
-    },
-    /// Reports whether `tmux` copied the remote pairing link identified by
-    /// `request_id` in the background. When it did not, the foreground asks
-    /// the terminal to copy the link.
-    RemoteLinkCopied { is_copied: bool, request_id: u64 },
     /// Reports whether `tmux` copied the platform sign-in page identified
-    /// by `request_id` in the background.
+    /// by `request_id` in the background. When it did not, the foreground
+    /// asks the terminal to copy the link.
     PlatformLinkCopied { is_copied: bool, request_id: u64 },
     /// Reports progress of a background platform request: a sign-in code,
     /// a finished sign-in, a checked account, or a sign-out. Updates for a
@@ -529,10 +520,6 @@ pub(super) struct AppEventBatch {
     /// in the order they were recorded.
     pub(super) orchestrator_directive_batches: Vec<DirectiveBatch>,
     pub(super) latest_available_version_update: Option<LatestAvailableVersionUpdate>,
-    /// Latest remote-control connections with their server generation.
-    pub(super) remote_control_status: Option<(u64, ag_remote::RemoteServerStatus)>,
-    /// Latest remote pairing link copy result with its request.
-    pub(super) remote_link_copy: Option<(u64, bool)>,
     /// Latest platform sign-in page copy result with its request.
     pub(super) platform_link_copy: Option<(u64, bool)>,
     /// Retains platform progress in arrival order, so a sign-in code
@@ -655,8 +642,6 @@ impl AppEventBatch {
             || !self.chatgpt_sign_in_updates.is_empty()
             || !self.git_status_updates.is_empty()
             || self.latest_available_version_update.is_some()
-            || self.remote_control_status.is_some()
-            || self.remote_link_copy.is_some()
             || self.platform_link_copy.is_some()
             || !self.platform_updates.is_empty()
             || !self.platform_task_updates.is_empty()
@@ -770,13 +755,6 @@ impl AppEventBatch {
             AppEvent::VersionAvailabilityUpdated {
                 latest_available_version,
             } => self.collect_version_availability_updated(latest_available_version),
-            AppEvent::RemoteControlStatusUpdated { generation, status } => {
-                self.remote_control_status = Some((generation, status));
-            }
-            AppEvent::RemoteLinkCopied {
-                is_copied,
-                request_id,
-            } => self.collect_remote_link_copied(request_id, is_copied),
             AppEvent::PlatformLinkCopied {
                 is_copied,
                 request_id,
@@ -911,8 +889,6 @@ impl AppEventBatch {
             | AppEvent::SessionCreationCompleted { .. }
             | AppEvent::GitStatusUpdated { .. }
             | AppEvent::VersionAvailabilityUpdated { .. }
-            | AppEvent::RemoteControlStatusUpdated { .. }
-            | AppEvent::RemoteLinkCopied { .. }
             | AppEvent::PlatformLinkCopied { .. }
             | AppEvent::PlatformUpdated { .. }
             | AppEvent::PlatformTaskUpdated { .. }
@@ -1226,17 +1202,16 @@ impl AppEventBatch {
         });
     }
 
-    /// Stores the remote pairing link copy result of the newest request in
-    /// this reducer batch. Each copy runs on its own thread, so an older
-    /// result can arrive after a newer one.
-    fn collect_remote_link_copied(&mut self, request_id: u64, is_copied: bool) {
-        keep_newest_link_copy(&mut self.remote_link_copy, request_id, is_copied);
-    }
-
     /// Stores the platform sign-in page copy result of the newest request
-    /// in this reducer batch.
+    /// in this reducer batch. Each copy runs on its own thread, so an older
+    /// result can arrive after a newer one.
     fn collect_platform_link_copied(&mut self, request_id: u64, is_copied: bool) {
-        keep_newest_link_copy(&mut self.platform_link_copy, request_id, is_copied);
+        if self
+            .platform_link_copy
+            .is_none_or(|(batched_request_id, _)| request_id >= batched_request_id)
+        {
+            self.platform_link_copy = Some((request_id, is_copied));
+        }
     }
 
     /// Stores one completed linked review-comment snapshot load.
@@ -1577,17 +1552,6 @@ impl App {
 
         self.sync_touched_sessions(&event_batch.session_ids);
         self.refresh_panels(&event_batch.session_ids).await;
-        // A session event may change only its stored transcript, which the
-        // foreground fingerprint does not hold.
-        if !event_batch.session_ids.is_empty() {
-            self.publish_session_change();
-        }
-        if let Some((generation, status)) = event_batch.remote_control_status.take() {
-            self.apply_remote_control_status(generation, status).await;
-        }
-        if let Some((request_id, is_copied)) = event_batch.remote_link_copy.take() {
-            self.apply_remote_link_copied(request_id, is_copied);
-        }
         for text in std::mem::take(&mut event_batch.screen_copies_declined) {
             self.copy_screen_text_through_terminal(&text);
         }
@@ -3360,14 +3324,6 @@ impl App {
             detected_forge_kind_from_git_push_error(&detail_message),
             "run sync again",
         )
-    }
-}
-
-/// Keeps the link copy result of the newest request in `slot`. Each copy
-/// runs on its own thread, so an older result can arrive after a newer one.
-fn keep_newest_link_copy(slot: &mut Option<(u64, bool)>, request_id: u64, is_copied: bool) {
-    if slot.is_none_or(|(batched_request_id, _)| request_id >= batched_request_id) {
-        *slot = Some((request_id, is_copied));
     }
 }
 

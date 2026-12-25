@@ -40,8 +40,8 @@ flowchart TD
   turn an orchestrated session's turn back into a writing one. Sessions without a row
   keep plain chat turns, and the user can [switch the orchestrator off](#switching-off).
 - Each turn that answers a chat message the user wrote while the orchestrator is on is
-  read-only: a new or queued message, answers to questions, or a shown message from a
-  device. The worker decides when the turn starts, records it as an `orchestrator_turn`
+  read-only: a new or queued message, answers to questions, or a shown durable message.
+  The worker decides when the turn starts, records it as an `orchestrator_turn`
   operation, and runs it with `PermissionMode::ReadOnly` on a shared lease of the
   session worktree that overlaps graph readers but waits for a graph writer there,
   naming it in a `[Graph]` notice. The turn carries an `OrchestratorBrief`; never edits,
@@ -54,8 +54,7 @@ flowchart TD
 - Besides such a message, only unclaimed settlement events start an orchestrator turn,
   as an [automatic turn](#automatic-turns).
 - While the orchestrator is on, a terminal message reaches it unless `n` moved the
-  message to a waiting item; the session API keeps answering waiting items first, and no
-  orchestrator mutation is served to remote devices.
+  message to a waiting item; the session API keeps answering waiting items first.
 
 ## Brief and Scope
 
@@ -87,7 +86,6 @@ its target is still the one the turn saw.
 - A written answer reaches the node framed as the orchestrator's, never the user's; its
   notice quotes a bounded line and says when it shortened it, while the node's
   conversation keeps the whole answer.
-- A budget grant tells paired devices to refetch.
 
 Each outcome is a `[Graph]` or `[Graph Refused]` notice in chat, and the next brief
 reports it; the

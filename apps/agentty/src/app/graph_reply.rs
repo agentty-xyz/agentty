@@ -9,13 +9,12 @@
 //! composer named no longer waits, or an item arose that the composer did
 //! not name yet, the reply is rejected and its draft kept.
 //!
-//! Terminal composer messages and session API messages, including those from
-//! remote control, share this routing. A session API message answers only an
-//! item the session snapshot exposes, chosen as replies were before a session
-//! held several graphs and never by the terminal's `n` choice; when only items
-//! the snapshot does not expose wait, it is rejected with their name. A
-//! message that no graph work waits for continues through ordinary message
-//! admission.
+//! Terminal composer messages and session API messages share this routing. A
+//! session API message answers only an item the session snapshot exposes,
+//! chosen as replies were before a session held several graphs and never by
+//! the terminal's `n` choice; when only items the snapshot does not expose
+//! wait, it is rejected with their name. A message that no graph work waits
+//! for continues through ordinary message admission.
 
 use std::cmp::Reverse;
 

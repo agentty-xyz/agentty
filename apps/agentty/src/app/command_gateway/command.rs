@@ -16,8 +16,6 @@ use crate::domain::turn_prompt::TurnPrompt;
 pub(crate) enum CommandInitiator {
     SessionView,
     SessionApi,
-    /// A paired device connected through remote control.
-    Remote,
     /// The session's orchestrator, applying a graph directive its chat
     /// turn sent.
     Orchestrator,
@@ -64,8 +62,7 @@ impl SessionCommand {
 
 /// Transport-owned replies, grouped by their result type and lifetime.
 /// Payloads contain only application inputs. Provenance does not select the
-/// reply's kind, but a paired device's command can be answered with a
-/// refusal instead of being admitted; see [`Self::remote_scope`].
+/// reply's kind.
 pub(crate) enum CommandDelivery {
     /// Creation may retain its reply until workspace preparation completes.
     Create {
@@ -103,26 +100,6 @@ impl CommandDelivery {
             Self::ReviewRequestMerge { session_id, .. } => {
                 ("merge_review_request", Some(session_id))
             }
-        }
-    }
-
-    /// Classifies the delivery for a paired device: creation reaches the
-    /// project it names, or the session it inherits from, whose project
-    /// creation then requires it to name; publication reaches its session
-    /// under the branch name the host chooses, and a device may not name
-    /// one; a pull-request merge reaches its session.
-    pub(super) fn remote_scope(&self) -> RemoteScope<'_> {
-        match self {
-            Self::Create { request, .. } => request.inherit_from_session_id.as_ref().map_or(
-                RemoteScope::Project(ProjectScope::Project(request.project_id)),
-                RemoteScope::Session,
-            ),
-            Self::Admission { request, .. } => request.remote_scope(),
-            Self::Review { request, .. } if request.remote_branch_name.is_some() => {
-                RemoteScope::NotServed
-            }
-            Self::Review { request, .. } => RemoteScope::Session(&request.session_id),
-            Self::ReviewRequestMerge { session_id, .. } => RemoteScope::Session(session_id),
         }
     }
 
@@ -268,7 +245,7 @@ pub(crate) enum SessionMutation {
     StartStaged {
         session_id: SessionId,
     },
-    /// Sends one user message, with the images a remote device sent.
+    /// Sends one user message with its images.
     SendMessage {
         images: Vec<MessageImage>,
         message: String,
@@ -372,60 +349,6 @@ impl SessionMutation {
         }
     }
 
-    /// Classifies the mutation for a paired device: the operations the
-    /// project owner approved for remote control, each with the session or
-    /// project it must name. A new mutation is not served until it is
-    /// listed here.
-    ///
-    /// Payloads count too: a device sends no attachments, which name files
-    /// on this computer, so a question answer or graph proposal request that
-    /// carries any is not served. A message's images are bytes this host
-    /// stores itself, so they name no file.
-    pub(super) fn remote_scope(&self) -> RemoteScope<'_> {
-        match self {
-            Self::GraphProposal {
-                command: GraphProposalCommand::Generate(request),
-            } if request.request.attachments.is_empty() => {
-                RemoteScope::Session(&request.session_id)
-            }
-            Self::AnswerQuestions {
-                request,
-                session_id,
-            } if request.attachments.is_empty() => RemoteScope::Session(session_id),
-            Self::ActOnSessionGraph { request } => RemoteScope::Session(&request.session_id),
-            Self::SendMessage { session_id, .. }
-            | Self::Cancel { session_id }
-            | Self::StopTurn { session_id }
-            | Self::Rebase { session_id }
-            | Self::UpdateSettings { session_id, .. }
-            | Self::Merge { session_id } => RemoteScope::Session(session_id),
-            Self::SyncProject { scope } => RemoteScope::Project(*scope),
-            Self::GraphProposal {
-                command: GraphProposalCommand::Generate(_) | GraphProposalCommand::Act { .. },
-            }
-            | Self::AnswerQuestions { .. }
-            | Self::CancelExecutionGraph { .. }
-            | Self::WithdrawExecutionGraphNode { .. }
-            | Self::CancelExecutionGraphNode { .. }
-            | Self::DiscardTaskWorktree { .. }
-            | Self::ResumeExecutionGraph { .. }
-            | Self::ExtendExecutionGraphBudget { .. }
-            | Self::ExtendSessionCallPool(_)
-            | Self::SetOrchestration(_)
-            | Self::ContinueExecutionGraphNode { .. }
-            | Self::StartExecutionGraph { .. }
-            | Self::AcceptExecutionGraphResult { .. }
-            | Self::SubmitAgentTask { .. }
-            | Self::AcceptAgentPlan { .. }
-            | Self::Prompt { .. }
-            | Self::StartStaged { .. }
-            | Self::SubmitDurableMessage { .. }
-            | Self::CreateTask { .. }
-            | Self::SubmitTask { .. }
-            | Self::CompleteTask { .. } => RemoteScope::NotServed,
-        }
-    }
-
     /// Whether the session's orchestrator may admit this mutation: exactly
     /// the graph directives the host applies through the gateway, which are
     /// withdrawing a node, answering one, accepting an output, and resuming
@@ -466,41 +389,6 @@ impl SessionMutation {
             | Self::CompleteTask { .. } => false,
         }
     }
-
-    /// Whether the mutation changes a stored graph proposal or execution
-    /// graph, which no session event announces when it is written.
-    pub(super) fn changes_graph(&self) -> bool {
-        matches!(
-            self,
-            Self::GraphProposal { .. }
-                | Self::CancelExecutionGraph { .. }
-                | Self::WithdrawExecutionGraphNode { .. }
-                | Self::CancelExecutionGraphNode { .. }
-                | Self::DiscardTaskWorktree { .. }
-                | Self::ResumeExecutionGraph { .. }
-                | Self::ExtendExecutionGraphBudget { .. }
-                | Self::ContinueExecutionGraphNode { .. }
-                | Self::StartExecutionGraph { .. }
-                | Self::AcceptExecutionGraphResult { .. }
-                | Self::ActOnSessionGraph { .. }
-        )
-    }
-}
-
-/// What a request from a paired device reaches, which decides whether the
-/// host serves it to remote control.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RemoteScope<'a> {
-    /// Remote control does not serve the request.
-    NotServed,
-    /// The request reaches the project this scope names, not a named
-    /// session: the active project, or a project the host lists.
-    Project(ProjectScope),
-    /// The request reads the list of projects the host lists.
-    ProjectList,
-    /// The request reaches this session, only while the host lists it: on
-    /// the session page of a project the host lists.
-    Session(&'a SessionId),
 }
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
 //! Foreground dispatch preserving each workflow's admission and reply policy.
 
-use ag_session::{CreateSessionRequest, ProjectScope, ReviewRequest, SessionError, SessionId};
+use ag_session::{CreateSessionRequest, ReviewRequest, SessionError, SessionId};
 use tokio::sync::oneshot;
 
 use super::{
-    CommandDelivery, CommandInitiator, RemoteScope, ReviewRequestCommand, SessionCallPoolExtension,
+    CommandDelivery, CommandInitiator, ReviewRequestCommand, SessionCallPoolExtension,
     SessionCommand, SessionMutation,
 };
 use crate::app::message_admission::{MessageIntent, MessagePlan};
@@ -14,10 +14,6 @@ use crate::app::{App, AppError};
 use crate::domain::session::Status;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::turn_prompt::TurnPrompt;
-
-/// Refusal of a request from a paired device that remote control does not
-/// serve.
-const REMOTE_NOT_SERVED: &str = "Remote control does not serve this operation";
 
 /// Refusal of a request from the session's orchestrator that no graph
 /// directive applies through.
@@ -41,13 +37,10 @@ impl App {
     /// their existing lifetime: immediate admission, prepared creation, or
     /// worker-owned publication completion.
     ///
-    /// A paired device's mutation is refused first, in this same turn, when
-    /// remote control does not serve it or it names a project or session
-    /// the host does not list; see [`Self::remote_refusal`]. The session's
-    /// orchestrator is refused anything but the mutations its directives
-    /// apply; see [`SessionMutation::is_orchestrator_mutation`]. Every caller
-    /// but the terminal renews the lease of the page holding the session it
-    /// names.
+    /// The session's orchestrator is refused anything but the mutations its
+    /// directives apply; see [`SessionMutation::is_orchestrator_mutation`].
+    /// A session-API caller renews the lease of the page holding the session
+    /// it names.
     pub(crate) async fn admit_session_command(
         &mut self,
         command: SessionCommand,
@@ -67,15 +60,8 @@ impl App {
             initiator = ?initiator,
             "admitting session command"
         );
-        if let Some(refusal) = self
-            .remote_refusal(initiator, delivery.remote_scope())
-            .await
-        {
-            return delivery.refuse(refusal);
-        }
-        // Only the terminal can ask the user where the project publishes: a
-        // paired device or `agentty run` publishes once the user confirmed
-        // that on the host.
+        // Only the terminal can ask the user where the project publishes:
+        // `agentty run` publishes once the user confirmed that there.
         let publishes = matches!(
             delivery,
             CommandDelivery::Review { .. } | CommandDelivery::ReviewRequestMerge { .. }
@@ -114,13 +100,7 @@ impl App {
                 request,
                 response_tx,
             } => {
-                let changes_graph = request.changes_graph();
                 let result = self.execute_session_mutation(request, initiator).await;
-                // Remote devices refetch the graphs they show, whichever
-                // frontend admitted the change.
-                if changes_graph {
-                    self.publish_session_change();
-                }
                 if let Some(response_tx) = response_tx {
                     let _ = response_tx.send(result);
                 } else {
@@ -145,47 +125,6 @@ impl App {
         }
 
         Ok(())
-    }
-
-    /// Returns the error that turns away a request from `initiator` that
-    /// reaches `scope`, checked in the foreground turn that serves it.
-    ///
-    /// Only a paired device is limited. It reaches the operations remote
-    /// control serves, the list of projects the host lists, the active
-    /// project or another project the host lists, which it otherwise
-    /// answers as missing, and a session only while the host lists it: on
-    /// the session page of a listed project, active sessions and the
-    /// page's archive window, which it otherwise answers as missing. A
-    /// listed session whose page is not loaded has that page loaded here,
-    /// in this turn.
-    ///
-    /// `ag-remote` checks the same before it asks the host, in an earlier
-    /// turn. A project the terminal switches to or away from in between
-    /// changes nothing a device reaches; a project hidden or removed from
-    /// the list, or a session deleted or archived out of its page, in
-    /// between is refused here.
-    pub(crate) async fn remote_refusal(
-        &mut self,
-        initiator: CommandInitiator,
-        scope: RemoteScope<'_>,
-    ) -> Option<SessionError> {
-        if initiator != CommandInitiator::Remote {
-            return None;
-        }
-
-        match scope {
-            RemoteScope::NotServed => Some(SessionError::Operation(REMOTE_NOT_SERVED.to_string())),
-            RemoteScope::Project(ProjectScope::Active) | RemoteScope::ProjectList => None,
-            RemoteScope::Project(ProjectScope::Project(project_id)) => {
-                (!self.projects.is_listed(project_id)).then_some(SessionError::NotFound)
-            }
-            RemoteScope::Session(session_id) => match self.listed_session_project(session_id).await
-            {
-                Ok(Some(_)) => None,
-                Ok(None) => Some(SessionError::NotFound),
-                Err(error) => Some(error),
-            },
-        }
     }
 
     /// Admits terminal creation directly, retaining staged workspace setup.

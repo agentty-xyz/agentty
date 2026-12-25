@@ -65,7 +65,6 @@ impl AppRepositories {
                 pending_input: Arc::clone(&existing.pending_input),
                 platform_task: Arc::clone(&existing.platform_task),
                 project: Arc::clone(&existing.project),
-                remote_device: Arc::clone(&existing.remote_device),
                 review: Arc::clone(&existing.review),
                 run: Arc::clone(&existing.run),
                 sandbox_escape: Arc::clone(&existing.sandbox_escape),
@@ -98,7 +97,6 @@ impl AppRepositories {
                 pending_input: Arc::clone(&existing.pending_input),
                 platform_task: Arc::clone(&existing.platform_task),
                 project: Arc::clone(&existing.project),
-                remote_device: Arc::clone(&existing.remote_device),
                 review: Arc::clone(&existing.review),
                 run: Arc::clone(&existing.run),
                 sandbox_escape: Arc::clone(&existing.sandbox_escape),
@@ -131,44 +129,6 @@ impl AppRepositories {
                 pending_input: Arc::clone(&existing.pending_input),
                 platform_task: Arc::clone(&existing.platform_task),
                 project: Arc::clone(&existing.project),
-                remote_device: Arc::clone(&existing.remote_device),
-                review: Arc::clone(&existing.review),
-                run: Arc::clone(&existing.run),
-                sandbox_escape: Arc::clone(&existing.sandbox_escape),
-                session: Arc::clone(&existing.session),
-                session_document: Arc::clone(&existing.session_document),
-                session_orchestration: Arc::clone(&existing.session_orchestration),
-                setting: Arc::clone(&existing.setting),
-                task: Arc::clone(&existing.task),
-                task_worktree: Arc::clone(&existing.task_worktree),
-                usage: Arc::clone(&existing.usage),
-            }),
-        }
-    }
-
-    /// Replaces only paired-device persistence for deterministic host
-    /// remote-control tests.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn with_remote_device_repository(
-        &self,
-        remote_device: Arc<dyn crate::RemoteDeviceRepository>,
-    ) -> Self {
-        let existing = &self.repositories;
-
-        Self {
-            repositories: Arc::new(RepositorySet {
-                activity: Arc::clone(&existing.activity),
-                graph: Arc::clone(&existing.graph),
-                graph_dispatch: Arc::clone(&existing.graph_dispatch),
-                graph_proposal: Arc::clone(&existing.graph_proposal),
-                node_pull_request: Arc::clone(&existing.node_pull_request),
-                operation: Arc::clone(&existing.operation),
-                operation_liveness: Arc::clone(&existing.operation_liveness),
-                pending_input: Arc::clone(&existing.pending_input),
-                platform_task: Arc::clone(&existing.platform_task),
-                project: Arc::clone(&existing.project),
-                remote_device,
                 review: Arc::clone(&existing.review),
                 run: Arc::clone(&existing.run),
                 sandbox_escape: Arc::clone(&existing.sandbox_escape),
@@ -205,7 +165,6 @@ impl AppRepositories {
                 pending_input: Arc::clone(&existing.pending_input),
                 platform_task: Arc::clone(&existing.platform_task),
                 project: Arc::clone(&existing.project),
-                remote_device: Arc::clone(&existing.remote_device),
                 review: Arc::clone(&existing.review),
                 run: Arc::clone(&existing.run),
                 sandbox_escape: Arc::clone(&existing.sandbox_escape),
@@ -242,7 +201,6 @@ impl AppRepositories {
                 pending_input: Arc::clone(&existing.pending_input),
                 platform_task: Arc::clone(&existing.platform_task),
                 project: Arc::clone(&existing.project),
-                remote_device: Arc::clone(&existing.remote_device),
                 review: Arc::clone(&existing.review),
                 run: Arc::clone(&existing.run),
                 sandbox_escape: Arc::clone(&existing.sandbox_escape),

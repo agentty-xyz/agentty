@@ -47,7 +47,6 @@ async fn signed_in_queue_app() -> (App, tempfile::TempDir) {
     client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: true,
         })
     });

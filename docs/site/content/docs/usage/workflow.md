@@ -20,9 +20,8 @@ Agentty restores the last tab on startup.
   `p` to switch projects. Each row shows a short model name, such as `opus-5.5`, and its
   reasoning level.
 - **Settings**: Configure appearance, model defaults, and launch commands.
-- **Platform**: Sign in to an Agentty Platform for the remote control and Sync it
-  offers; see [Agentty Platform](@/docs/usage/platform.md) and
-  [Agentty Remote](@/docs/usage/remote-control.md).
+- **Platform**: Sign in to an Agentty Platform for the Sync it offers; see
+  [Agentty Platform](@/docs/usage/platform.md).
 
 Press `?`, shown as `?: help` in the top bar, to list the shortcuts available on the
 current page. With `NO_COLOR`, selections use bold reverse video.

@@ -64,7 +64,7 @@ pub(crate) struct AppViewSnapshot<'a> {
     pub(crate) local_harness_models: Vec<AgentModel>,
     pub(crate) mode: &'a AppMode,
     pub(crate) mru_project_order: &'a [usize],
-    /// Platform sign-in and remote-control state, or `None` unless the
+    /// Platform sign-in and account state, or `None` unless the
     /// launch offers the Platform tab.
     pub(crate) platform: Option<PlatformTabView<'a>>,
     /// Latest totals for the Agentty process and all of its descendants.
@@ -136,7 +136,6 @@ impl App {
             mru_project_order: project.mru_project_order,
             platform: self.platform.is_enabled().then(|| PlatformTabView {
                 platform: self.platform.view(),
-                remote_control: self.remote_control.view(),
                 sync_project: self.sync_project_row(),
             }),
             process_resources: sessions.process_resources,

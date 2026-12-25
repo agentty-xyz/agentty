@@ -17,7 +17,6 @@ persistence, and execution. Other commands dispatch directly to their handlers.
 flowchart LR
   T[Terminal] -->|direct call or mailbox| G[Command Gateway]
   A[Session API] -->|mailbox| G
-  R[Remote control] -->|session API| A
   G -->|applies command| WF[Session workflows]
   WF -->|save| D[(Durable components)]
   WF -->|queue work| W[Run Worker]
@@ -34,22 +33,17 @@ attempts, plan acceptance, and completion; and
 proposals, node and graph controls, budget and pool extensions, task worktree discard,
 and the orchestrator switch. Session, task, and graph reads remain separate queries.
 
-Each request carries a fresh command ID and an initiator: terminal, session API, remote
-control, or a session's
-[orchestrator](@/docs/core-components/execution-components/orchestrator.md) applying a
-graph directive its chat turn sent, whose output acceptance is recorded as the
-orchestrator's. The orchestrator may admit only node withdrawal, node continuation,
+Each request carries a fresh command ID and an initiator: terminal, session API, or a
+session's [orchestrator](@/docs/core-components/execution-components/orchestrator.md)
+applying a graph directive its chat turn sent, whose output acceptance is recorded as
+the orchestrator's. The orchestrator may admit only node withdrawal, node continuation,
 result acceptance, and resume; the gateway refuses it every other mutation and delivery.
 Durable messages, task attempts, and review publication also carry an operation
 correlation. The command ID identifies one admission attempt; the durable operation ID
 identifies the operation for deduplication. For terminal and session API requests, the
-initiator records provenance. For [remote-control](@/docs/usage/remote-control.md)
-requests it also sets the scope: in the foreground turn that serves them, the gateway
-refuses a mutation outside the set remote control serves, and answers a request that
-names a session the host does not list as if the session did not exist. Reads that name
-a session or another object carry the initiator too, so the same checks apply to them;
-reads of the active project as a whole serve every caller. The remote-control server
-checks the same limits before it asks the host.
+initiator records provenance. Reads that name a project or session carry the initiator
+too: a session API read
+[keeps the page it reads loaded](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-project-pages).
 
 ## Delivery and Acknowledgement
 

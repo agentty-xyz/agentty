@@ -514,7 +514,6 @@ impl App {
             .await
             .map_err(text)?
             .ok_or("the graph is gone")?;
-        self.publish_session_change();
 
         self.continue_expanded_graph(&expanded).await.map_err(text)
     }

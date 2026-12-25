@@ -99,34 +99,22 @@ Claude or Codex, speed. See [Settings Scope](@/docs/usage/workflow.md#settings-s
 
 ## Platform
 
-See [Agentty Platform](@/docs/usage/platform.md) and
-[Agentty Remote](@/docs/usage/remote-control.md).
+See [Agentty Platform](@/docs/usage/platform.md).
 
 | Key                 | Action                                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------------------ |
 | `q`                 | Quit after confirmation                                                                          |
 | `R`                 | Restart into an installed update, now or once running work ends; again cancels a waiting restart |
 | `s`                 | Sync active project branch                                                                       |
-| `Enter`             | Sign in and connect, cancel a sign-in, check the account, or start/stop                          |
-| `o`                 | Open the sign-in page or the pairing link in this browser                                        |
-| `c`                 | Copy the sign-in page link or the pairing link                                                   |
-| `a`                 | Turn keep on on or off once the account check has answered                                       |
+| `Enter`             | Sign in, cancel a sign-in, or check the account again                                            |
+| `o`                 | Open the sign-in page in this browser                                                            |
+| `c`                 | Copy the sign-in page link                                                                       |
 | `p`                 | Choose the active project's Sync project while Sync is on                                        |
 | `l`                 | Sign out                                                                                         |
-| `y`                 | Approve the oldest pairing request                                                               |
-| `x`                 | Deny the oldest pairing request                                                                  |
-| `n`                 | Replace the pairing code                                                                         |
-| `j` / `k`           | Move between paired devices                                                                      |
-| `d`                 | Remove the selected device                                                                       |
 | `Tab` / `Shift+Tab` | Switch to next / previous tab                                                                    |
 | `?`                 | Help                                                                                             |
 
-While signing in, `o` and `c` act on the sign-in page. Once this Agentty is registered,
-`Enter` starts or stops remote control through the platform's relay for this launch, `y`
-and `x` answer pairing requests, `j` / `k` or the arrow keys and `d` act on the paired
-devices, and, while remote control runs, `n`, `o`, and `c` act on its pairing link. With
-keep on, remote control through the platform starts whenever Agentty starts; see
-[Keep Remote Control On](@/docs/usage/platform.md#usage-platform-keep-on).
+`o` and `c` work while a sign-in waits for your approval.
 
 In the Sync project picker that `p` opens, `j` / `k` or the arrow keys move, `Enter`
 chooses the highlighted row, and `Esc` or `q` closes it; see

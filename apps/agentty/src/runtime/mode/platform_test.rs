@@ -5,12 +5,11 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::handle;
-use crate::app::platform::{Access, PlatformUpdate};
+use crate::app::platform::PlatformUpdate;
 use crate::infra::platform::{
-    AccessToken, DeviceAuthorization, DeviceCode, MockPlatformClient, PlatformError,
-    RemoteControlService, SignIn,
+    AccessToken, DeviceAuthorization, DeviceCode, MockPlatformClient, PlatformAccount, SignIn,
 };
-use crate::presentation::platform::PlatformState;
+use crate::presentation::platform::{PlatformAccess, PlatformState};
 use crate::test_support;
 
 /// Builds a key press of `character`.
@@ -22,10 +21,12 @@ fn key(character: char) -> KeyEvent {
 async fn platform_keys_follow_the_sign_in_state() {
     // Arrange
     let mut client = MockPlatformClient::new();
-    client
-        .expect_account()
-        .returning(|_| Err(PlatformError::Waitlisted));
-    client.expect_remove_instance().returning(|_, _| Ok(()));
+    client.expect_account().returning(|_| {
+        Ok(PlatformAccount {
+            login: "octocat".to_string(),
+            sync: false,
+        })
+    });
     client.expect_revoke_token().returning(|_| Ok(()));
     let (mut app, _base_dir) = test_support::new_test_app().await;
     app.enable_platform(
@@ -62,39 +63,17 @@ async fn platform_keys_follow_the_sign_in_state() {
         }),
     })
     .await;
-    handle(&mut app, key('n')).await;
-    app.apply_platform_update(PlatformUpdate::Refreshed {
-        request_id: 1,
-        login: None,
-        result: Ok(Access::Registered {
-            name: "Agentty on box".to_string(),
-            // Nothing listens there, so the signed-in Agentty stays local.
-            service: RemoteControlService {
-                pairing_url: "https://platform.example/sessions?pair".to_string(),
-                relay_url: "ws://127.0.0.1:9".to_string(),
-            },
-        }),
-        sync: false,
-    })
-    .await;
-    let is_registered = app.platform.view().is_registered();
-    let is_connected = app.remote_control.view().relay.is_some();
-    handle(&mut app, key('n')).await;
-    handle(&mut app, key('a')).await;
-    let is_kept_on = app
+    let checking = app
         .platform
         .view()
         .account()
-        .is_some_and(|account| account.keep_on);
+        .map(|account| account.access.clone());
     handle(&mut app, key('l')).await;
 
     // Assert
     assert_eq!(signed_out, PlatformState::SignedOut { notice: None });
     assert!(signing_in);
-    assert!(is_registered);
-    assert!(is_connected);
-    assert!(is_kept_on);
-    assert_eq!(app.remote_control.view().relay, None);
+    assert_eq!(checking, Some(PlatformAccess::Checking));
     assert_eq!(
         app.platform.view().state,
         PlatformState::SigningOut { notice: None }
@@ -108,9 +87,8 @@ async fn p_opens_the_sync_project_picker_only_while_sync_is_on() {
     for sync in [false, true] {
         let mut client = MockPlatformClient::new();
         client.expect_account().returning(move |_| {
-            Ok(crate::infra::platform::PlatformAccount {
+            Ok(PlatformAccount {
                 login: "octocat".to_string(),
-                remote_control: None,
                 sync,
             })
         });

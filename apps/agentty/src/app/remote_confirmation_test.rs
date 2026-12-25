@@ -919,30 +919,34 @@ async fn callers_that_cannot_ask_the_user_are_refused_until_the_host_confirmed()
     let mut results = Vec::new();
 
     // Act
-    for initiator in [CommandInitiator::Remote, CommandInitiator::SessionApi] {
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        let publish = CommandDelivery::Review {
-            request: ReviewRequestCommand::new(session.clone(), None),
-            response_tx: Some(response_tx),
-        };
-        results.push(admitted_as(&mut app, initiator, publish).await.err());
-        results.push(response_rx.await.expect("answered").err());
-        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-        let merge = CommandDelivery::ReviewRequestMerge {
-            bypass: false,
-            response_tx: Some(response_tx),
-            session_id: session.clone(),
-        };
-        results.push(admitted_as(&mut app, initiator, merge).await.err());
-        results.push(response_rx.await.expect("answered").err());
-    }
+    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+    let publish = CommandDelivery::Review {
+        request: ReviewRequestCommand::new(session.clone(), None),
+        response_tx: Some(response_tx),
+    };
+    results.push(
+        admitted_as(&mut app, CommandInitiator::SessionApi, publish)
+            .await
+            .err(),
+    );
+    results.push(response_rx.await.expect("answered").err());
+    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+    let merge = CommandDelivery::ReviewRequestMerge {
+        bypass: false,
+        response_tx: Some(response_tx),
+        session_id: session.clone(),
+    };
+    results.push(
+        admitted_as(&mut app, CommandInitiator::SessionApi, merge)
+            .await
+            .err(),
+    );
+    results.push(response_rx.await.expect("answered").err());
 
     // Assert
     let refused = Some(SessionError::Operation(CONFIRM_ON_THE_HOST.to_string()));
     assert_eq!(results[1], refused);
     assert_eq!(results[3], refused);
-    assert_eq!(results[5], refused);
-    assert_eq!(results[7], refused);
     assert!(app.remote_needs_confirmation(&session_id).await);
 }
 
@@ -965,7 +969,6 @@ async fn the_terminal_is_not_refused_by_the_admission_check_and_confirmed_sessio
     // Act
     for (initiator, session_id) in [
         (CommandInitiator::SessionView, &unconfirmed),
-        (CommandInitiator::Remote, &confirmed),
         (CommandInitiator::SessionApi, &confirmed),
     ] {
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();

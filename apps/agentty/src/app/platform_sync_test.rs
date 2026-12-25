@@ -39,8 +39,8 @@ use crate::infra::db::{
 };
 use crate::infra::platform::{
     AccessToken, ClaimId, DeviceAuthorization, DeviceCode, PlatformAccount, PlatformClient,
-    PlatformError, RegisteredInstance, SignIn, SyncError, SyncHolder, SyncProjects, SyncStart,
-    SyncTask, SyncTaskLink, SyncTaskRef, SyncWork, SyncWorkInProgress,
+    PlatformError, SignIn, SyncError, SyncHolder, SyncProjects, SyncStart, SyncTask, SyncTaskLink,
+    SyncTaskRef, SyncWork, SyncWorkInProgress,
 };
 use crate::infra::sync_mcp_proxy::{HeldTaskSource, StoreHeldTaskSource, coordinate_tool_call};
 use crate::test_support;
@@ -142,26 +142,8 @@ impl PlatformClient for ScriptedSync {
 
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: self.sync,
         })
-    }
-
-    async fn register_instance(
-        &self,
-        _token: &AccessToken,
-        _instance_id: &str,
-        _name: &str,
-    ) -> Result<RegisteredInstance, PlatformError> {
-        Err(PlatformError::Unreachable)
-    }
-
-    async fn remove_instance(
-        &self,
-        _token: &AccessToken,
-        _instance_id: &str,
-    ) -> Result<(), PlatformError> {
-        Ok(())
     }
 
     async fn revoke_token(&self, _token: &AccessToken) -> Result<(), PlatformError> {
@@ -1753,7 +1735,7 @@ async fn an_answer_after_a_failed_account_check_of_the_same_sign_in_keeps_its_cl
 
     // Act: the account check fails while the start runs.
     platform.account_fails.store(true, Ordering::SeqCst);
-    app.activate_platform().await;
+    app.activate_platform();
     drive_until(&mut app, |app| app.platform.sync_access().is_none()).await;
     gate.notify_one();
     drive_until(&mut app, |app| has_started(app, &session_id)).await;

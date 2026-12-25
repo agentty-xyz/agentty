@@ -1,11 +1,11 @@
 //! Agentty Platform boundary: device sign-in, account and service
-//! discovery, instance registration, and the tasks of the platform's Sync
-//! over version 1 of the platform's HTTP API.
+//! discovery, and the tasks of the platform's Sync over version 1 of the
+//! platform's HTTP API.
 //!
 //! The client talks to whichever platform origin it is given. Every answer
 //! is untrusted: text the terminal shows is stripped of control characters
 //! and bounded, a task's milestone outside the contract is dropped, and
-//! addresses Agentty opens or links to must be web or `WebSocket` URLs.
+//! addresses Agentty opens or links to must be web URLs.
 //! Access tokens, device codes, user codes, and Sync claims never appear in
 //! `Debug` output. The only log is the task number of a dropped milestone,
 //! never answer text or a secret.
@@ -24,7 +24,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::platform_sync;
-use crate::domain::remote_url::{parse_page_url, parse_platform_url, parse_relay_url};
+use crate::domain::remote_url::{parse_page_url, parse_platform_url};
 
 /// Platform origin used unless `--platform-url` names another.
 pub const DEFAULT_PLATFORM_URL: &str = "https://platform.agentty.xyz";
@@ -32,7 +32,7 @@ pub const DEFAULT_PLATFORM_URL: &str = "https://platform.agentty.xyz";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Largest response body read from the platform, in bytes.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024;
-/// Longest login, instance name, or error message kept, in characters.
+/// Longest login or error message kept, in characters.
 const MAX_TEXT_CHARS: usize = 128;
 /// Longest Sync message shown in a session notice, in characters.
 const MAX_SYNC_MESSAGE_CHARS: usize = 300;
@@ -50,8 +50,6 @@ const MIN_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const MAX_POLL_INTERVAL: Duration = Duration::from_secs(60);
 /// Longest a sign-in may stay open, whatever the platform says.
 const MAX_EXPIRES_IN: Duration = Duration::from_secs(3600);
-/// Characters in an instance identifier: a hexadecimal SHA-256 digest.
-const INSTANCE_ID_CHARS: usize = 64;
 /// Longest Sync project name accepted, in characters.
 const MAX_SYNC_PROJECT_CHARS: usize = 100;
 /// Longest Sync project repository shown, in characters.
@@ -101,31 +99,6 @@ pub trait PlatformClient: Send + Sync {
     /// token and [`PlatformError::Waitlisted`] for an account the platform
     /// does not admit yet.
     async fn account(&self, token: &AccessToken) -> Result<PlatformAccount, PlatformError>;
-
-    /// Registers the instance `instance_id` under the account as `name`, or
-    /// renames it. The platform's relay admits registered instances.
-    ///
-    /// # Errors
-    /// Returns [`PlatformError::InstanceLimit`] when the account holds too
-    /// many instances, and the account errors of [`Self::account`].
-    async fn register_instance(
-        &self,
-        token: &AccessToken,
-        instance_id: &str,
-        name: &str,
-    ) -> Result<RegisteredInstance, PlatformError>;
-
-    /// Removes the instance `instance_id` from the account; succeeds when
-    /// it was not registered, including when the platform answers `404`.
-    ///
-    /// # Errors
-    /// Returns a [`PlatformError`] when the platform refuses or cannot be
-    /// reached.
-    async fn remove_instance(
-        &self,
-        token: &AccessToken,
-        instance_id: &str,
-    ) -> Result<(), PlatformError>;
 
     /// Revokes `token`.
     ///
@@ -333,8 +306,6 @@ pub struct SignIn {
 pub struct PlatformAccount {
     /// Account login.
     pub login: String,
-    /// Hosted remote control, when the platform offers a relay.
-    pub remote_control: Option<RemoteControlService>,
     /// Whether the platform has Sync enabled for the account.
     pub sync: bool,
 }
@@ -778,25 +749,6 @@ impl SyncError {
     }
 }
 
-/// Hosted remote control that a platform offers.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RemoteControlService {
-    /// Page a pairing link opens, in place of the relay's own page.
-    pub pairing_url: String,
-    /// Relay registered instances connect to, such as
-    /// `wss://relay.example`.
-    pub relay_url: String,
-}
-
-/// An instance as the platform registered it.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RegisteredInstance {
-    /// Identifier the relay routes by.
-    pub instance_id: String,
-    /// Name the platform shows for the instance.
-    pub name: String,
-}
-
 /// Why a platform request did not succeed.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlatformError {
@@ -809,13 +761,6 @@ pub enum PlatformError {
     /// The sign-in expired before the user approved it.
     #[error("The sign-in code expired.")]
     ExpiredToken,
-    /// The account holds as many instances as the platform allows.
-    #[error("This account has as many instances registered as the platform allows.")]
-    InstanceLimit,
-    /// The instance identifier is not a hexadecimal SHA-256 digest, so no
-    /// request was sent.
-    #[error("This Agentty's instance identifier is malformed.")]
-    InvalidInstance,
     /// A value of the request does not fit the platform contract, so no
     /// request was sent.
     #[error("The request does not fit what the platform accepts, so it was not sent.")]
@@ -975,62 +920,10 @@ impl PlatformClient for HttpPlatformClient {
     async fn account(&self, token: &AccessToken) -> Result<PlatformAccount, PlatformError> {
         let request = self.authorized(Method::GET, "/api/v1/account", token);
         let answer: AccountBody = self.fetch(request).await?;
-        let remote_control = answer
-            .services
-            .remote_control
-            .map(|service| {
-                Ok(RemoteControlService {
-                    pairing_url: parse_page_url(&service.pairing_url)
-                        .map_err(|_| PlatformError::InvalidResponse)?,
-                    relay_url: parse_relay_url(&service.relay_url)
-                        .map_err(|_| PlatformError::InvalidResponse)?,
-                })
-            })
-            .transpose()?;
-
         Ok(PlatformAccount {
             login: answer.account.validated_login()?,
-            remote_control,
             sync: matches!(answer.services.sync, Some(serde_json::Value::Object(_))),
         })
-    }
-
-    async fn register_instance(
-        &self,
-        token: &AccessToken,
-        instance_id: &str,
-        name: &str,
-    ) -> Result<RegisteredInstance, PlatformError> {
-        let request = self
-            .authorized(Method::PUT, &instance_path(instance_id)?, token)
-            .json(&serde_json::json!({ "name": name }));
-        let answer: InstanceBody = self.fetch(request).await?;
-        let name =
-            display_text(&answer.name, MAX_TEXT_CHARS).ok_or(PlatformError::InvalidResponse)?;
-        if answer.instance_id != instance_id {
-            return Err(PlatformError::InvalidResponse);
-        }
-
-        Ok(RegisteredInstance {
-            instance_id: answer.instance_id,
-            name,
-        })
-    }
-
-    async fn remove_instance(
-        &self,
-        token: &AccessToken,
-        instance_id: &str,
-    ) -> Result<(), PlatformError> {
-        let request = self.authorized(Method::DELETE, &instance_path(instance_id)?, token);
-        let (status, retry_after, body) = send_raw(request).await?;
-        // A platform that has no such registration, or no such route, has
-        // nothing to remove.
-        if status.is_success() || status == StatusCode::NOT_FOUND {
-            return Ok(());
-        }
-
-        Err(error_for(status, &body, retry_after))
     }
 
     async fn revoke_token(&self, token: &AccessToken) -> Result<(), PlatformError> {
@@ -1391,21 +1284,6 @@ fn session_label_text(session: Option<&str>) -> Option<String> {
     session.and_then(|session| display_text(session, platform_sync::MAX_SESSION_CHARS))
 }
 
-/// Returns the API path of the instance `instance_id`, the hexadecimal
-/// fingerprint of its relay key. Anything else could change the path a
-/// token is sent to, so it is refused before any request.
-fn instance_path(instance_id: &str) -> Result<String, PlatformError> {
-    let is_fingerprint = instance_id.len() == INSTANCE_ID_CHARS
-        && instance_id
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    if !is_fingerprint {
-        return Err(PlatformError::InvalidInstance);
-    }
-
-    Ok(format!("/api/v1/instances/{instance_id}"))
-}
-
 /// Sends `request` and returns the body of a successful answer, or the
 /// error an unsuccessful one describes.
 async fn send(request: RequestBuilder) -> Result<Vec<u8>, PlatformError> {
@@ -1465,7 +1343,6 @@ fn error_for(status: StatusCode, body: &[u8], retry_after: Option<Duration>) -> 
         (StatusCode::UNAUTHORIZED, _) => PlatformError::InvalidToken,
         (StatusCode::TOO_MANY_REQUESTS, _) => PlatformError::RateLimited { retry_after },
         (StatusCode::FORBIDDEN, "waitlisted") => PlatformError::Waitlisted,
-        (StatusCode::FORBIDDEN, "instance_limit") => PlatformError::InstanceLimit,
         (StatusCode::BAD_REQUEST, "authorization_pending") => PlatformError::AuthorizationPending,
         (StatusCode::BAD_REQUEST, "slow_down") => PlatformError::SlowDown,
         (StatusCode::BAD_REQUEST, "access_denied") => PlatformError::AccessDenied,
@@ -1581,26 +1458,10 @@ struct AccountBody {
 /// The `services` object of the account answer.
 #[derive(Default, Deserialize)]
 struct ServicesField {
-    #[serde(default)]
-    remote_control: Option<RemoteControlField>,
     /// Present, as an object Agentty reads nothing from, while the
     /// platform has Sync enabled for the account.
     #[serde(default)]
     sync: Option<serde_json::Value>,
-}
-
-/// The `services.remote_control` object of the account answer.
-#[derive(Deserialize)]
-struct RemoteControlField {
-    pairing_url: String,
-    relay_url: String,
-}
-
-/// Body of `PUT /api/v1/instances/{instance_id}`.
-#[derive(Deserialize)]
-struct InstanceBody {
-    instance_id: String,
-    name: String,
 }
 
 /// Body of `GET /api/v1/sync/projects`.

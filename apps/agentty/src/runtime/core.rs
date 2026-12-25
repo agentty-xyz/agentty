@@ -263,8 +263,7 @@ where
     /// `AgentResponseReceived` projection did not flip the view. Visible `@`
     /// lookup rows then request their file descriptions so drawing never reads
     /// files. Changed composer drafts go to the background draft writer, at
-    /// most once per save interval. Remote clients then hear of any change to
-    /// what the session API reports from memory.
+    /// most once per save interval.
     ///
     /// The drawn frame ends the latency measurement that began when the
     /// previous cycle's wait returned, so a slow wake-up-to-frame interval is
@@ -286,9 +285,6 @@ where
         self.app
             .expire_project_sync_status(self.clock.now_instant());
         self.app.save_composer_drafts();
-        // Covers everything the previous cycle's events, session commands,
-        // terminal input, and tick changed, as well as the reduction above.
-        self.app.publish_reported_state_changes();
         self.timing.record_reduce(CycleTiming::elapsed_since(
             self.clock.as_ref(),
             reduce_started_at,

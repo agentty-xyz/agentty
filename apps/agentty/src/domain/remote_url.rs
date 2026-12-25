@@ -1,25 +1,15 @@
-//! Validation of the addresses remote control and the platform connect to.
+//! Validation of the web addresses Agentty opens and the platform address it
+//! connects to.
 //!
 //! Each address names a host without credentials and carries no fragment:
-//! the pairing link appends its own fragment, and credentials would end up
-//! in the link, its QR code, or request logs. Each address is printable
-//! ASCII only, so one that a platform sends cannot carry terminal control
-//! sequences onto the screen.
+//! credentials would end up on the screen or in request logs. Each address is
+//! printable ASCII only, so one that a platform sends cannot carry terminal
+//! control sequences onto the screen.
 
-/// Accepts a relay base URL: `ws://` or `wss://`, a host, and no query.
-/// A trailing slash is dropped.
-///
-/// # Errors
-/// Returns a user-facing message naming the expected form.
-pub fn parse_relay_url(value: &str) -> Result<String, String> {
-    parse_base_url(value, &["wss://", "ws://"])
-        .ok_or_else(|| "expected a relay URL such as wss://relay.example".to_string())
-}
-
-/// Accepts a web page Agentty opens or links to, such as the page a pairing
-/// link opens or a sign-in page: `http://` or `https://` and a host. Unlike
-/// the other addresses, it may carry a query and keeps a trailing slash,
-/// since the page may be a directory.
+/// Accepts a web page Agentty opens or links to, such as a sign-in
+/// page: `http://` or `https://` and a host. Unlike the platform address, it
+/// may carry a query and keeps a trailing slash, since the page may be a
+/// directory.
 ///
 /// # Errors
 /// Returns a user-facing message naming the expected form.

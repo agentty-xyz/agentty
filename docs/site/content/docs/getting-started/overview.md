@@ -7,8 +7,7 @@ weight = 0
 <a id="overview-introduction"></a> Agentty is a set of open-source tools for agentic
 development. Its terminal ADE (Agentic Development Environment), `agentty`, is the
 subject of this page; the
-[Agentty Harness Design](@/docs/architecture/ag-harness-design.md),
-[Agentty Remote](@/docs/usage/remote-control.md), and
+[Agentty Harness Design](@/docs/architecture/ag-harness-design.md) and
 [Agentty Sync](@/docs/sync/_index.md) have pages of their own.
 
 <a id="overview-ai-sessions"></a> `agentty` runs AI coding agents in dedicated AI

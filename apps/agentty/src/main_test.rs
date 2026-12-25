@@ -220,29 +220,6 @@ fn host_name_reads_this_computer_name_as_text() {
 }
 
 #[test]
-fn cli_rejects_the_standalone_remote_control_flags() {
-    // Arrange: remote control runs only through a platform.
-    let removed: [&[&str]; 4] = [
-        &["--experimental-remote"],
-        &["--remote-relay", "wss://relay.example"],
-        &["--remote-control-port", "0"],
-        &["--remote-control-host", "box.tailnet.ts.net"],
-    ];
-
-    for args in removed {
-        // Act
-        let result = Cli::try_parse_from(std::iter::once("agentty").chain(args.iter().copied()));
-
-        // Assert
-        assert_eq!(
-            result.expect_err("the flag should be rejected").kind(),
-            ErrorKind::UnknownArgument,
-            "{args:?}"
-        );
-    }
-}
-
-#[test]
 fn cli_parses_a_cost_cap_only_for_a_harness_run() {
     // Arrange
     let run = [

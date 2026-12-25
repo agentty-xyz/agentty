@@ -223,7 +223,7 @@ belong to one figure, such as a hero title, stay where that figure is styled.
 | `--font-size-body` | 1rem    | Body text and form input                      |
 | `--font-size-xl`   | 1.1rem  | Lead paragraphs and the brand name            |
 | `--font-size-2xl`  | 1.35rem | Dialog and panel titles                       |
-| `--font-size-3xl`  | 2rem    | Large display figures, such as a pairing code |
+| `--font-size-3xl`  | 2rem    | Large display figures, such as a sign-in code |
 
 | Weight token             | Value | Use                                    |
 | ------------------------ | ----- | -------------------------------------- |

@@ -1,6 +1,6 @@
 //! Agentty adapter for the frontend-neutral `ag-session` programmatic API.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -21,13 +21,12 @@ use ag_session::{
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 
-use crate::app::command_gateway::{CommandInitiator, RemoteScope};
+use crate::app::command_gateway::CommandInitiator;
 use crate::app::graph_node_reply::QUESTIONS_NOT_PENDING;
 use crate::app::graph_question::GraphAnswerOutcome;
 use crate::app::message_admission::MessagePlan;
 use crate::app::project::ProjectContext;
 use crate::app::prompt_intent::PromptModelChange;
-use crate::app::review::ReviewCacheEntry;
 use crate::app::session::{
     SessionCreationSettings, SessionGitStatus, SessionManager, SessionPage,
     migrate_session_off_retired_model,
@@ -58,10 +57,9 @@ const GRAPH_ANSWERS_NOT_TAKEN: &str =
 
 #[async_trait]
 impl SessionBackend for SessionRuntimeHandle {
-    /// Reports the operations the host serves, to every caller. Naming
-    /// another listed project ([`SessionOperation::Projects`]) is served to
-    /// paired devices too; the host answers a project it does not list as
-    /// missing.
+    /// Reports the operations the host serves, to every caller. Any listed
+    /// project may be named ([`SessionOperation::Projects`]); the host
+    /// answers a project it does not list as missing.
     fn supports(&self, operation: SessionOperation) -> bool {
         matches!(
             operation,
@@ -423,17 +421,6 @@ impl App {
         ))
     }
 
-    /// Uses the same mailbox for paired remote-control devices, whose
-    /// requests the host limits to the projects and sessions it lists and
-    /// the operations remote control serves.
-    pub(crate) fn remote_session_service(&self) -> SessionService {
-        SessionService::new(Arc::new(
-            self.sessions
-                .handle()
-                .with_initiator(crate::app::command_gateway::CommandInitiator::Remote),
-        ))
-    }
-
     /// Drives one local API request while processing the actor commands ahead
     /// of it.
     ///
@@ -441,9 +428,7 @@ impl App {
     /// mailbox. Foreground callers use this helper so awaiting their own
     /// response never deadlocks the foreground executor. Pending creation also
     /// pumps reducer events so its background completion can acknowledge the
-    /// request; other commands retain their normal snapshot ordering. Each
-    /// pumped event ends with the remote revision check the foreground cycle
-    /// makes.
+    /// request; other commands retain their normal snapshot ordering.
     pub(crate) async fn drive_session_request<RequestFuture>(
         &mut self,
         request: RequestFuture,
@@ -466,50 +451,29 @@ impl App {
                     } else {
                         self.next_runtime_event().await
                     }
-                } => {
-                    Box::pin(self.apply_runtime_event(event)).await;
-                    // This loop stands in for the foreground cycle until the
-                    // request finishes.
-                    self.publish_reported_state_changes();
-                }
+                } => Box::pin(self.apply_runtime_event(event)).await,
             }
         }
     }
 
     /// Routes mutations to shared admission and keeps reads on the query path.
     ///
-    /// Each read's variant decides its remote-control scope: a paired
-    /// device's project read reaches the project list and only a project
-    /// the host lists, its session read only a session the host lists, and
-    /// its local reads are refused. A read of a session-API caller or a
-    /// paired device renews the lease of the page it reads.
+    /// A project or session read of a session-API caller renews the lease
+    /// of the page it reads.
     pub(crate) async fn apply_session_runtime_command(&mut self, command: SessionRuntimeCommand) {
         match command {
             SessionRuntimeCommand::Project { initiator, query } => {
-                match self.remote_refusal(initiator, query.remote_scope()).await {
-                    Some(refusal) => query.refuse(refusal),
-                    None => self.answer_project_query(initiator, query).await,
-                }
+                self.answer_project_query(initiator, query).await;
             }
             SessionRuntimeCommand::Session {
                 initiator,
                 query,
                 session_id,
             } => {
-                let scope = RemoteScope::Session(&session_id);
-                if self.remote_refusal(initiator, scope).await.is_some() {
-                    query.answer_unlisted();
-                } else {
-                    self.renew_session_page_lease(initiator, &session_id);
-                    self.answer_session_query(session_id, query).await;
-                }
+                self.renew_session_page_lease(initiator, &session_id);
+                self.answer_session_query(session_id, query).await;
             }
-            SessionRuntimeCommand::Local { initiator, query } => {
-                match self.remote_refusal(initiator, RemoteScope::NotServed).await {
-                    Some(refusal) => query.refuse(refusal),
-                    None => self.answer_local_query(query).await,
-                }
-            }
+            SessionRuntimeCommand::Local(query) => self.answer_local_query(query).await,
             SessionRuntimeCommand::RunGraphNode {
                 admitted_tx,
                 cancellation,
@@ -521,15 +485,11 @@ impl App {
             }
             SessionRuntimeCommand::Mutation(command) => {
                 let _ = self.admit_session_command(command).await;
-                // A mutation may write only the database, such as a
-                // transcript or a task, which the foreground fingerprint
-                // does not hold.
-                self.publish_session_change();
             }
         }
     }
 
-    /// Answers one project read that `initiator` may make.
+    /// Answers one project read of `initiator`.
     async fn answer_project_query(&mut self, initiator: CommandInitiator, query: ProjectQuery) {
         match query {
             ProjectQuery::HostContext { response_tx, scope } => {
@@ -567,7 +527,7 @@ impl App {
     /// most-recently-opened order, with the active project marked. An
     /// active project the switcher does not offer comes first, with its
     /// count taken from its loaded page.
-    pub(super) fn api_projects(&self) -> Vec<HostProject> {
+    fn api_projects(&self) -> Vec<HostProject> {
         let active_project_id = self.active_project_id();
         let mut projects = self
             .projects
@@ -637,8 +597,7 @@ impl App {
     /// Reports whether the host lists `session_id`: whether it is on the
     /// loaded page of a listed project, as
     /// [`Self::listed_session_project`] decides, which loads that page
-    /// first when needed. A paired device reaches this only once its scope
-    /// check found the session listed.
+    /// first when needed.
     async fn api_session_listed(
         &mut self,
         initiator: CommandInitiator,
@@ -650,7 +609,7 @@ impl App {
         Ok(is_listed)
     }
 
-    /// Answers one read of `session_id` that its caller may make.
+    /// Answers one read of `session_id`.
     async fn answer_session_query(&mut self, session_id: SessionId, query: SessionQuery) {
         match query {
             SessionQuery::Get { response_tx } => {
@@ -688,7 +647,7 @@ impl App {
         }
     }
 
-    /// Answers one graph, proposal, or task read that its caller may make.
+    /// Answers one graph, proposal, or task read.
     async fn answer_local_query(&self, query: LocalQuery) {
         match query {
             LocalQuery::GetAgentTaskHistory {
@@ -743,19 +702,10 @@ impl App {
     }
 
     /// Collects what a session snapshot reports from the loaded `session`
-    /// rather than its stored row, with its shown focused review as
-    /// `focused_review` reports it. Remote clients compare the same details,
-    /// so every live input of a snapshot is listed here once.
-    pub(super) fn live_session_details<FocusedReview>(
-        &self,
-        session: &Session,
-        focused_review: impl Fn(
-            &HashMap<SessionId, ReviewCacheEntry>,
-            &Session,
-        ) -> Option<FocusedReview>,
-    ) -> LiveSessionDetails<FocusedReview> {
+    /// rather than its stored row.
+    fn live_session_details(&self, session: &Session) -> LiveSessionDetails {
         LiveSessionDetails {
-            focused_review: focused_review(&self.review_cache, session),
+            focused_review: review::shown_focused_review(&self.review_cache, session),
             progress: session.status_line(self.session_progress_message(&session.id)),
             queued_actions: session.queued_action_labels(),
             queued_messages: session.queued_message_texts(),
@@ -874,11 +824,9 @@ impl App {
     /// rather than the terminal's list, and everything it starts from is
     /// that project's own: its checkout must be free of its sync, its base
     /// branch is the one checked out there now, and its default settings
-    /// are its stored ones. A paired device's request for a project the
-    /// host does not list was refused before it got here; one that inherits
-    /// from a session the host lists to it names that session's project, or
-    /// is refused here before the requested project's page loads. The
-    /// scope check may already have loaded the source session's page.
+    /// are its stored ones. A request that inherits from a session names
+    /// that session's project, or is refused before the requested project's
+    /// page loads.
     pub(super) async fn prepare_api_session_creation(
         &mut self,
         request: CreateSessionRequest,
@@ -1061,8 +1009,7 @@ impl App {
 
     /// Collects what [`Self::api_host_context`] reads from host memory for
     /// every project; each project's branch and name are in its status.
-    /// Remote clients compare the same inputs, so each is listed here once.
-    pub(super) fn api_host_inputs(&self) -> HostInputs {
+    fn api_host_inputs(&self) -> HostInputs {
         HostInputs {
             harness_model: self.services.harness_availability().default_model(),
             has_agent_cli: self.services.has_agent_cli(),
@@ -1082,7 +1029,7 @@ impl App {
     /// counts from the latest background fetch, and its latest explicit sync.
     /// A viewed project reports the branch detected when its page last
     /// loaded, and no counts until its first poll finishes.
-    pub(super) fn api_project_status_for(&self, context: &ProjectContext) -> HostProjectStatus {
+    fn api_project_status_for(&self, context: &ProjectContext) -> HostProjectStatus {
         HostProjectStatus {
             ahead_behind: context.git_status(),
             branch: context.git_branch().map(str::to_string),
@@ -1100,8 +1047,7 @@ impl App {
     ///
     /// Another listed project has its page loaded first, as every request
     /// naming it does, and syncs in its own checkout; see
-    /// [`Self::start_sync_main_for`]. A paired device's request for a
-    /// project the host does not list was refused before it got here.
+    /// [`Self::start_sync_main_for`].
     ///
     /// # Errors
     /// Returns [`ApiSessionError::NotFound`] for a project the host does not
@@ -1337,9 +1283,7 @@ impl App {
             progress,
             queued_actions,
             queued_messages,
-        } = live_session.map_or_default(|session| {
-            self.live_session_details(session, review::shown_focused_review)
-        });
+        } = live_session.map_or_default(|session| self.live_session_details(session));
         let graph = self.api_graph_summary(session_id).await;
 
         let live_status = live_session.map(|session| session.status);
@@ -2047,37 +1991,24 @@ impl App {
 }
 
 /// What a session snapshot reports from the loaded session rather than its
-/// stored row, with the shown focused review as `FocusedReview`: the review
-/// itself for the snapshot, or only its identity where it is compared.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct LiveSessionDetails<FocusedReview> {
+/// stored row. The default reports no live detail, as for a session the host
+/// has not loaded.
+#[derive(Default)]
+struct LiveSessionDetails {
     /// Focused review the session shows.
-    pub(super) focused_review: Option<FocusedReview>,
+    focused_review: Option<ag_session::SessionFocusedReview>,
     /// Line describing the session's current work.
-    pub(super) progress: Option<String>,
+    progress: Option<String>,
     /// Labels of the workflow actions waiting behind the active turn.
-    pub(super) queued_actions: Vec<String>,
+    queued_actions: Vec<String>,
     /// Messages waiting behind the active turn.
-    pub(super) queued_messages: Vec<String>,
-}
-
-impl<FocusedReview> Default for LiveSessionDetails<FocusedReview> {
-    /// Reports no live detail, as for a session the host has not loaded.
-    fn default() -> Self {
-        Self {
-            focused_review: None,
-            progress: None,
-            queued_actions: Vec::new(),
-            queued_messages: Vec::new(),
-        }
-    }
+    queued_messages: Vec<String>,
 }
 
 /// What the host context reads from host memory for every project. Its
 /// creation defaults come from stored settings, and its project's branch and
 /// name are in the project's status.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct HostInputs {
+struct HostInputs {
     /// Model new Harness sessions start on, while one is available.
     harness_model: Option<AgentModel>,
     /// Whether any agent CLI can run regular sessions.
@@ -2097,7 +2028,7 @@ struct InheritedCreationSettings {
 /// and the session footer show. Branch distances and merge conflicts come
 /// from the page's latest background poll, and are absent until one
 /// finishes.
-pub(super) fn api_session_entries(page: &SessionPage) -> Vec<ag_session::SessionListEntry> {
+fn api_session_entries(page: &SessionPage) -> Vec<ag_session::SessionListEntry> {
     let git_statuses = page.session_git_statuses();
 
     page.sessions()

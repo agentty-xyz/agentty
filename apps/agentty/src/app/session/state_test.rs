@@ -954,7 +954,6 @@ fn viewed_pages_are_reached_by_id_but_stay_off_the_active_page() {
         .title = Some("changed by id".to_string());
 
     // Assert
-    assert_eq!(state.loaded_project_ids(), vec![1, 4, 9]);
     assert_eq!(state.viewed_project_ids(), vec![4, 9]);
     assert_eq!(
         state
@@ -1212,10 +1211,9 @@ fn session_git_statuses_are_replaced_on_the_polled_projects_page_only() {
 }
 
 #[test]
-/// Verifies viewed pages are dropped by the listing check or all at once,
-/// and that a viewed page's transcripts are moved out and restored only for
-/// a loaded page.
-fn viewed_pages_are_retained_cleared_and_keep_their_transcripts() {
+/// Verifies viewed pages are dropped by the listing check, and that a viewed
+/// page's transcripts are moved out and restored only for a loaded page.
+fn viewed_pages_are_retained_and_keep_their_transcripts() {
     // Arrange
     let mut state = viewed_page_state();
     state
@@ -1238,13 +1236,11 @@ fn viewed_pages_are_retained_cleared_and_keep_their_transcripts() {
     let missing_page_transcripts = state.take_viewed_page_transcripts(5);
     state.retain_viewed_pages(|project_id| project_id == 9);
     let retained = state.viewed_project_ids();
-    state.clear_viewed_pages();
 
     // Assert
     assert!(untranscribed);
     assert!(restored);
     assert!(missing_page_transcripts.is_empty());
     assert_eq!(retained, vec![9]);
-    assert_eq!(state.viewed_project_ids(), Vec::<i64>::new());
     assert_eq!(state.sessions().len(), 3);
 }

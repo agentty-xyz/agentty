@@ -21,7 +21,7 @@ pub(crate) mod node_commit;
 pub mod platform_sync;
 pub mod project;
 pub mod question;
-/// Validation of relay, pairing page, and platform addresses.
+/// Validation of web page and platform addresses.
 pub mod remote_url;
 /// Live process-accounting projections.
 pub mod resource;

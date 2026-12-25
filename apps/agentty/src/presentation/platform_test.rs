@@ -28,7 +28,7 @@ fn only_a_signed_in_view_shows_whether_sync_is_on() {
 }
 
 #[test]
-fn only_a_signed_in_view_has_an_account_and_only_a_registered_one_uses_the_relay() {
+fn only_a_signed_in_view_has_an_account() {
     // Arrange
     let signed_in = |access| {
         view(PlatformState::SignedIn(PlatformAccountView {
@@ -40,14 +40,9 @@ fn only_a_signed_in_view_has_an_account_and_only_a_registered_one_uses_the_relay
         (
             PlatformView::new("https://platform.example".to_string()),
             false,
-            false,
         ),
-        (view(PlatformState::Requesting), false, false),
-        (
-            view(PlatformState::SigningOut { notice: None }),
-            false,
-            false,
-        ),
+        (view(PlatformState::Requesting), false),
+        (view(PlatformState::SigningOut { notice: None }), false),
         (
             view(PlatformState::SigningIn(PlatformSignInView {
                 link: "https://platform.example/device".to_string(),
@@ -55,40 +50,16 @@ fn only_a_signed_in_view_has_an_account_and_only_a_registered_one_uses_the_relay
                 user_code: "BCDF-GHJK".to_string(),
             })),
             false,
-            false,
         ),
-        (signed_in(PlatformAccess::Waitlisted), true, false),
-        (
-            signed_in(PlatformAccess::Registered {
-                name: "Agentty on box".to_string(),
-            }),
-            true,
-            true,
-        ),
+        (signed_in(PlatformAccess::Waitlisted), true),
+        (signed_in(PlatformAccess::Admitted), true),
     ];
 
-    for (view, has_account, is_registered) in views {
+    for (view, has_account) in views {
         // Act
         let account = view.account();
 
         // Assert
         assert_eq!(account.is_some(), has_account);
-        assert_eq!(view.is_registered(), is_registered);
     }
-}
-
-#[test]
-fn a_checked_account_offers_keep_on_starting_off() {
-    // Arrange
-    let checking = PlatformAccountView::checking(Some("octocat".to_string()));
-    let answered = PlatformAccountView {
-        access: PlatformAccess::NoRelay,
-        ..checking.clone()
-    };
-
-    // Act, Assert
-    assert!(!checking.keep_on);
-    assert_eq!(checking.keep_on_notice, None);
-    assert!(!checking.offers_keep_on());
-    assert!(answered.offers_keep_on());
 }

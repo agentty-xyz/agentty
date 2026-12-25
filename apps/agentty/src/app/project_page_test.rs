@@ -7,9 +7,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
 
-use ag_session::{SessionError as ApiSessionError, SessionId, test_support as model_fixture};
+use ag_session::{
+    ProjectScope, SessionError as ApiSessionError, SessionId, test_support as model_fixture,
+};
 use tempfile::TempDir;
 
+use crate::app::command_gateway::CommandInitiator;
 use crate::app::project::ProjectContext;
 use crate::app::session::{SessionGitStatus, session_folder};
 use crate::app::sync::{SyncHandle, SyncOrchestrator};
@@ -211,6 +214,32 @@ async fn unlisted_and_hidden_projects_are_not_found() {
     // Assert
     assert_eq!(hidden, Err(ApiSessionError::NotFound));
     assert_eq!(unknown, Err(ApiSessionError::NotFound));
+    assert_eq!(app.sessions.state().viewed_project_ids(), Vec::<i64>::new());
+}
+
+/// Verifies the terminal reaches only a page that is already loaded, and
+/// that its request loads none.
+#[tokio::test]
+async fn the_terminal_resolves_only_a_loaded_page() {
+    // Arrange
+    let (mut app, directory) = new_test_app().await;
+    let active_project_id = app.active_project_id();
+    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
+
+    // Act
+    let active = app
+        .resolve_project_scope(CommandInitiator::SessionView, ProjectScope::Active)
+        .await;
+    let other = app
+        .resolve_project_scope(
+            CommandInitiator::SessionView,
+            ProjectScope::Project(other_project_id),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(active, Ok(active_project_id));
+    assert_eq!(other, Err(ApiSessionError::NotFound));
     assert_eq!(app.sessions.state().viewed_project_ids(), Vec::<i64>::new());
 }
 

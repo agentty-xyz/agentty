@@ -1103,7 +1103,6 @@ impl HeadlessRun {
 
         loop {
             app.process_pending_app_events().await;
-            app.publish_reported_state_changes();
             // The session is read first: the worker records a queued
             // message's operation before the session's queue lets go of it.
             let session = self.load(app).await?;

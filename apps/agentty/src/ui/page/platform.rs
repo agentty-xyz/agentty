@@ -1,37 +1,37 @@
-//! Platform tab page showing the sign-in, the account, and remote control
-//! through the platform's relay.
+//! Platform tab page showing the sign-in, the account, and Sync.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Padding, Paragraph, Wrap};
+use unicode_width::UnicodeWidthStr;
 
 use crate::presentation::help_action::platform_tab_actions;
 use crate::presentation::platform::{
     PlatformAccess, PlatformAccountView, PlatformState, PlatformTabView, SyncProjectRow,
 };
-use crate::ui::Page;
-use crate::ui::page::remote_control::{
-    PageContent, QrPlacement, device_lines, field_line, hint_lines, muted_line, outcome_lines,
-    pairing_request_lines, relay_lines, relay_qr_code, render_section,
-};
 use crate::ui::style::palette;
+use crate::ui::{Page, layout, style};
+
+/// Separates the key hints on one row.
+const HINT_SEPARATOR: &str = " | ";
+
+/// Width of the left-hand field labels.
+const LABEL_WIDTH: usize = 8;
 
 /// Explains what signing in gives, while signed out.
-const SIGN_IN_PITCH: &str = "Sign in to use remote control: this Agentty connects out to the \
-                             platform's relay, and the phones and browsers you pair reach it from \
-                             the platform's page. Signing in grants no device any access: each \
-                             one still pairs with a one-time code that you approve here, and its \
-                             traffic is encrypted end to end.";
-/// Explains what keep on does, under its state.
-const KEEP_ON_HINT: &str =
-    "With keep on, remote control through the platform's relay starts whenever Agentty starts.";
+const SIGN_IN_PITCH: &str = "Sign in to use the platform's Sync, a shared record of the work your \
+                             sessions do: once you choose a Sync project for a project here, each \
+                             new session records its first message there as a task, so two \
+                             sessions do not start the same work. Sessions of a project without \
+                             one start no task.";
 
 /// Sync state while the account answer enables it.
 const SYNC_ON: &str = "On";
 
-/// Title of the Platform tab, which names no project: paired devices pick
-/// their own among the projects the terminal lists.
+/// Title of the Platform tab, which names no project, since the account is
+/// the same for all of them.
 const TITLE: &str = "Agentty Platform";
 
 /// Renders the Platform tab.
@@ -45,20 +45,8 @@ impl<'a> PlatformPage<'a> {
         Self { view }
     }
 
-    /// Lays the page out for content `width` columns wide and `height` rows
-    /// high, with the relay QR code wherever it fits.
-    fn content(&self, width: usize, height: usize) -> PageContent<'a> {
-        PageContent::new(
-            relay_qr_code(self.view.remote_control),
-            width,
-            height,
-            |text_width, placement| self.lines(text_width, placement),
-        )
-    }
-
-    /// Returns the render lines for text `width` columns wide, with the
-    /// relay QR code at `placement`.
-    fn lines(&self, width: usize, placement: QrPlacement) -> Vec<Line<'static>> {
+    /// Returns the render lines for text `width` columns wide.
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
         let platform = self.view.platform;
         let mut lines = vec![field_line(
             "Address",
@@ -103,7 +91,7 @@ impl<'a> PlatformPage<'a> {
                 }
             }
             PlatformState::SignedIn(account) => {
-                lines.extend(self.account_lines(account, width, placement));
+                lines.extend(self.account_lines(account));
             }
         }
 
@@ -113,69 +101,36 @@ impl<'a> PlatformPage<'a> {
         lines
     }
 
-    /// Returns the signed-in account, its keep-on state, and, while
-    /// registered, remote control through the platform's relay.
-    fn account_lines(
-        &self,
-        account: &PlatformAccountView,
-        width: usize,
-        placement: QrPlacement,
-    ) -> Vec<Line<'static>> {
+    /// Returns the signed-in account, its Sync, and, unless the platform
+    /// admits it, where its check stands.
+    fn account_lines(&self, account: &PlatformAccountView) -> Vec<Line<'static>> {
         let login = account.login.as_deref().unwrap_or("Signed in");
         let mut lines = vec![field_line("Account", login, palette::text())];
-        if let PlatformAccess::Registered { name } = &account.access {
-            lines.push(field_line("Name", name, palette::text()));
-        }
-        lines.extend(keep_on_lines(account));
         lines.push(sync_line(account));
         if account.sync {
             lines.extend(sync_project_lines(self.view.sync_project));
         }
-        lines.push(Line::from(""));
-        let (status, color) = match &account.access {
-            PlatformAccess::Checking => ("Checking the account...", palette::warning()),
-            PlatformAccess::NoRelay => (
-                "The platform offers this account no relay. Press Enter to check again.",
-                palette::text_muted(),
-            ),
+        match &account.access {
+            PlatformAccess::Admitted => {}
+            PlatformAccess::Checking => {
+                lines.push(Line::from(""));
+                lines.push(colored_line("Checking the account...", palette::warning()));
+            }
             PlatformAccess::Unavailable { message } => {
+                lines.push(Line::from(""));
                 lines.push(colored_line(message, palette::danger()));
                 lines.push(Line::from(""));
-                ("Press Enter to try again.", palette::text_muted())
+                lines.push(muted_line("Press Enter to try again."));
             }
-            PlatformAccess::Waitlisted => (
-                "This account is on the platform's waitlist and has no access yet, so this \
-                 Agentty does not use the platform's relay. Press Enter to check again.",
-                palette::warning(),
-            ),
-            PlatformAccess::Registered { .. } => {
-                lines.extend(self.remote_lines(width, placement));
-
-                return lines;
+            PlatformAccess::Waitlisted => {
+                lines.push(Line::from(""));
+                lines.push(colored_line(
+                    "This account is on the platform's waitlist and has no access yet. Press \
+                     Enter to check again.",
+                    palette::warning(),
+                ));
             }
-        };
-        lines.push(colored_line(status, color));
-
-        lines
-    }
-
-    /// Returns remote control through the platform's relay: pairing
-    /// requests, the relay link, outcomes, and paired devices.
-    fn remote_lines(&self, width: usize, placement: QrPlacement) -> Vec<Line<'static>> {
-        let remote_control = self.view.remote_control;
-        let mut lines = pairing_request_lines(remote_control);
-        if let Some(relay) = &remote_control.relay {
-            lines.push(field_line("Remote", "On", palette::success()));
-            lines.extend(relay_lines(relay, placement));
-        } else {
-            lines.push(field_line("Remote", "Off", palette::text_muted()));
-            lines.push(muted_line(
-                "Start remote control to follow and steer the sessions of your projects from a \
-                 paired phone or browser through the platform's relay.",
-            ));
         }
-        lines.extend(outcome_lines(remote_control));
-        lines.extend(device_lines(remote_control, width));
 
         lines
     }
@@ -193,29 +148,21 @@ impl Page for PlatformPage<'_> {
     /// Renders the platform state in one bordered section that fills the
     /// tab page.
     fn render(&mut self, frame: &mut Frame, area: Rect) {
-        render_section(frame, area, TITLE, |width, height| {
-            self.content(width, height)
-        });
-    }
-}
+        let main_area = layout::tab_page_area(area);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(TITLE)
+            .border_style(style::border_style())
+            .padding(Padding::horizontal(1));
+        let content_area = block.inner(main_area);
+        let lines = self.lines(usize::from(content_area.width));
 
-/// Returns the keep-on state, what it does, and a warning when its last
-/// change could not be saved.
-fn keep_on_lines(account: &PlatformAccountView) -> Vec<Line<'static>> {
-    let (state, color) = if account.keep_on {
-        ("On", palette::success())
-    } else {
-        ("Off", palette::text_muted())
-    };
-    let mut lines = vec![
-        field_line("Keep on", state, color),
-        muted_line(KEEP_ON_HINT),
-    ];
-    if let Some(notice) = &account.keep_on_notice {
-        lines.push(colored_line(notice, palette::warning()));
+        frame.render_widget(block, main_area);
+        frame.render_widget(
+            Paragraph::new(lines).wrap(Wrap { trim: true }),
+            content_area,
+        );
     }
-
-    lines
 }
 
 /// Returns whether the platform's Sync is on for the account, which records
@@ -261,6 +208,42 @@ fn sync_project_lines(row: SyncProjectRow<'_>) -> Vec<Line<'static>> {
     };
 
     vec![field_line("Project", &value, color), muted_line(&hint)]
+}
+
+/// Builds one `label  value` row with the value in `color`.
+fn field_line(label: &str, value: &str, color: Color) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("{label:<LABEL_WIDTH$}"),
+            Style::default().fg(palette::text_muted()),
+        ),
+        Span::styled(
+            value.to_string(),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
+    ])
+}
+
+/// Builds the key `hints` as muted rows of at most `width` columns that
+/// break only between hints, so no hint splits across rows.
+fn hint_lines(hints: &[String], width: usize) -> Vec<Line<'static>> {
+    let mut rows: Vec<String> = Vec::new();
+    for hint in hints {
+        match rows.last_mut() {
+            Some(row) if row.width() + HINT_SEPARATOR.len() + hint.width() <= width => {
+                row.push_str(HINT_SEPARATOR);
+                row.push_str(hint);
+            }
+            _ => rows.push(hint.clone()),
+        }
+    }
+
+    rows.iter().map(|row| muted_line(row)).collect()
+}
+
+/// Builds one muted explanatory row.
+fn muted_line(text: &str) -> Line<'static> {
+    colored_line(text, palette::text_muted())
 }
 
 /// Builds one row of `text` in `color`.

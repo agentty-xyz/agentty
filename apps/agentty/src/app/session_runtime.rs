@@ -24,8 +24,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app::SessionManager;
 use crate::app::command_gateway::{
-    CommandDelivery, CommandInitiator, GraphProposalCommand, RemoteScope, ReviewRequestCommand,
-    SessionCommand, SessionMutation,
+    CommandDelivery, CommandInitiator, GraphProposalCommand, ReviewRequestCommand, SessionCommand,
+    SessionMutation,
 };
 
 /// Maximum number of accepted API commands waiting for foreground execution.
@@ -35,13 +35,11 @@ const SESSION_RUNTIME_UNAVAILABLE: &str = "Session runtime is unavailable";
 
 /// A read query or an enveloped mutation awaiting foreground admission.
 ///
-/// Each read sits in the query type of its remote-control scope, which the
-/// foreground dispatch applies by variant: [`ProjectQuery`] reads a listed
-/// project, or the list, and reaches a paired device only for a project the
-/// host lists, [`SessionQuery`] reads the session [`Self::Session`] names
-/// and reaches a paired device only while the host lists that session on a
-/// listed project's page, and [`LocalQuery`] is not served to remote
-/// control.
+/// Each read sits in the query type of what it reads: [`ProjectQuery`]
+/// reads a listed project, or the list, [`SessionQuery`] reads the session
+/// [`Self::Session`] names, and [`LocalQuery`] reads a graph, proposal, or
+/// task. The first two carry their initiator, whose reads renew the lease of
+/// the page they need.
 pub(crate) enum SessionRuntimeCommand {
     /// A read of a listed project, or of the projects the host lists.
     Project {
@@ -55,10 +53,7 @@ pub(crate) enum SessionRuntimeCommand {
         session_id: SessionId,
     },
     /// A read of graphs, proposals, or tasks by their own identity.
-    Local {
-        initiator: CommandInitiator,
-        query: LocalQuery,
-    },
+    Local(LocalQuery),
     /// Trusted handoff of an already admitted graph task to its serial owner.
     /// No session service exposes it.
     RunGraphNode {
@@ -103,46 +98,6 @@ pub(crate) enum ProjectQuery {
     },
 }
 
-impl ProjectQuery {
-    /// Classifies the read for a paired device: the project its scope
-    /// names, the session it asks about, or the project list.
-    pub(crate) fn remote_scope(&self) -> RemoteScope<'_> {
-        match self {
-            Self::HostContext { scope, .. }
-            | Self::List { scope, .. }
-            | Self::ListProjectFiles { scope, .. } => RemoteScope::Project(*scope),
-            Self::ListProjects { .. } => RemoteScope::ProjectList,
-            Self::ProjectStatus { .. } => RemoteScope::Project(ProjectScope::Active),
-            Self::SessionListed { session_id, .. } => RemoteScope::Session(session_id),
-        }
-    }
-
-    /// Answers the read with `refusal` instead of serving it. A session out
-    /// of the caller's reach is reported as not listed.
-    pub(crate) fn refuse(self, refusal: SessionError) {
-        match self {
-            Self::HostContext { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::List { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::ListProjectFiles { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::ListProjects { response_tx } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::ProjectStatus { response_tx } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::SessionListed { response_tx, .. } => {
-                let _ = response_tx.send(Ok(false));
-            }
-        }
-    }
-}
-
 /// A read of the session its [`SessionRuntimeCommand::Session`] names.
 pub(crate) enum SessionQuery {
     Get {
@@ -166,33 +121,7 @@ pub(crate) enum SessionQuery {
     },
 }
 
-impl SessionQuery {
-    /// Answers the read as the host answers a session it does not list: no
-    /// session, diff, or files, and not found for its document and graphs,
-    /// as remote control reports a session it cannot see.
-    pub(crate) fn answer_unlisted(self) {
-        match self {
-            Self::Get { response_tx } => {
-                let _ = response_tx.send(Ok(None));
-            }
-            Self::GetDiff { response_tx } => {
-                let _ = response_tx.send(Ok(None));
-            }
-            Self::GetDocument { response_tx } => {
-                let _ = response_tx.send(Err(SessionError::NotFound));
-            }
-            Self::GetGraphs { response_tx, .. } => {
-                let _ = response_tx.send(Err(SessionError::NotFound));
-            }
-            Self::ListFiles { response_tx } => {
-                let _ = response_tx.send(Ok(None));
-            }
-        }
-    }
-}
-
-/// A read by graph, proposal, or task identity, or of a session's tasks,
-/// which only the terminal and in-process callers make.
+/// A read by graph, proposal, or task identity, or of a session's tasks.
 pub(crate) enum LocalQuery {
     GetAgentTaskHistory {
         response_tx: oneshot::Sender<Result<Option<ag_session::TaskAgentHistory>, SessionError>>,
@@ -215,29 +144,6 @@ pub(crate) enum LocalQuery {
         response_tx: oneshot::Sender<Result<Vec<ag_session::Task>, SessionError>>,
         session_id: SessionId,
     },
-}
-
-impl LocalQuery {
-    /// Answers the read with `refusal` instead of serving it.
-    pub(crate) fn refuse(self, refusal: SessionError) {
-        match self {
-            Self::GetAgentTaskHistory { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::GetExecutionGraph { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::GetGraphProposal { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::GetTask { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-            Self::ListTasks { response_tx, .. } => {
-                let _ = response_tx.send(Err(refusal));
-            }
-        }
-    }
 }
 
 /// Cloneable control capability for the foreground session runtime.
@@ -546,10 +452,7 @@ impl SessionRuntimeHandle {
         .await
     }
 
-    /// Selects caller provenance without changing mailbox ordering. The
-    /// foreground owner answers every request a session service can make
-    /// through a [`CommandInitiator::Remote`] handle within the
-    /// remote-control scope, refusing the others.
+    /// Selects caller provenance without changing mailbox ordering.
     pub(crate) fn with_initiator(mut self, initiator: CommandInitiator) -> Self {
         self.initiator = initiator;
 
@@ -847,17 +750,13 @@ impl SessionRuntimeHandle {
         .await
     }
 
-    /// Asks for one graph, proposal, or task read under this handle's
-    /// initiator.
+    /// Asks for one graph, proposal, or task read.
     async fn request_local<ResultValue>(
         &self,
         query: impl FnOnce(oneshot::Sender<Result<ResultValue, SessionError>>) -> LocalQuery,
     ) -> Result<ResultValue, SessionError> {
-        self.request(|response_tx| SessionRuntimeCommand::Local {
-            initiator: self.initiator,
-            query: query(response_tx),
-        })
-        .await
+        self.request(|response_tx| SessionRuntimeCommand::Local(query(response_tx)))
+            .await
     }
 
     /// Asks for one read of `session_id` under this handle's initiator.

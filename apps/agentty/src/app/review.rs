@@ -433,22 +433,6 @@ pub(crate) fn shown_focused_review(
     }
 }
 
-/// Identifies the focused review that [`shown_focused_review`] reports for
-/// `session`, without copying its text.
-///
-/// Every `Ready` or `Failed` entry carries its own invocation token, so the
-/// token changes whenever the shown review does.
-pub(crate) fn shown_focused_review_id(
-    review_cache: &HashMap<SessionId, ReviewCacheEntry>,
-    session: &Session,
-) -> Option<Uuid> {
-    match shown_review_entry(review_cache, session)? {
-        ReviewCacheEntry::Ready { request_id, .. }
-        | ReviewCacheEntry::Failed { request_id, .. } => Some(*request_id),
-        ReviewCacheEntry::Loading { .. } | ReviewCacheEntry::Suppressed => None,
-    }
-}
-
 /// Returns the cache entry of `session` while its status shows focused
 /// review output.
 fn shown_review_entry<'a>(
