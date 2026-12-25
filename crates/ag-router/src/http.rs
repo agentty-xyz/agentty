@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::base_url::is_direct;
 use crate::exchange::{Exchange, ExchangeRecorder};
 use crate::retry::{RetryKind, RetryNotice, RetryObserver, RetryPolicy};
 use crate::stream::{ProgressWatch, StreamClosed};
@@ -190,8 +191,12 @@ impl HttpClientError {
 /// Reqwest transport that retries each request under its [`RetryPolicy`]
 /// and bounds every response body it reads.
 pub(crate) struct HttpTransport {
+    /// Client of every endpoint but those of `direct_client`, through the
+    /// configured proxy, if any.
     client: reqwest::Client,
     clock: RetryClock,
+    /// Client without a proxy, for the endpoints [`is_direct`] accepts.
+    direct_client: reqwest::Client,
     /// Recorder each exchange is written to, when recording is on.
     recorder: Option<Arc<ExchangeRecorder>>,
     bound: RequestBound,
@@ -213,12 +218,13 @@ enum RequestBound {
 }
 
 impl HttpTransport {
-    /// Returns a transport sharing this one's client that writes every
+    /// Returns a transport sharing this one's clients that writes every
     /// exchange, each attempt of a retried request apart, to `recorder`.
     pub(crate) fn recording(&self, recorder: Arc<ExchangeRecorder>) -> Self {
         Self {
             client: self.client.clone(),
             clock: self.clock,
+            direct_client: self.direct_client.clone(),
             recorder: Some(recorder),
             bound: self.bound,
         }
@@ -240,7 +246,7 @@ impl HttpTransport {
         progress_timeout: Duration,
     ) -> Result<Self, HttpClientError> {
         Self::build(
-            reqwest::Client::builder(),
+            reqwest::Client::builder,
             RequestBound::Progress {
                 idle: idle_timeout,
                 progress: progress_timeout,
@@ -250,33 +256,35 @@ impl HttpTransport {
 
     /// Creates a transport for unstreamed responses, whose requests each
     /// time out after `request_timeout`, body included, waiting out retries
-    /// on the system clock, and whose client `builder` builds, with the
+    /// on the system clock, and whose clients come from `builder`, with the
     /// redirect policy of [`Self::client`].
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built.
     pub(crate) fn with_builder(
-        builder: reqwest::ClientBuilder,
+        builder: impl Fn() -> reqwest::ClientBuilder,
         request_timeout: Duration,
     ) -> Result<Self, HttpClientError> {
         Self::build(builder, RequestBound::Whole(request_timeout))
     }
 
-    /// Creates a transport whose requests `bound` bounds and whose client
-    /// `builder` builds, reading each response under the idle timeout of a
-    /// streaming bound.
+    /// Creates a transport whose requests `bound` bounds and whose
+    /// clients come from `builder`, reading each response under the idle
+    /// timeout of a streaming bound.
     fn build(
-        mut builder: reqwest::ClientBuilder,
+        builder: impl Fn() -> reqwest::ClientBuilder,
         bound: RequestBound,
     ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        if let RequestBound::Progress { idle, .. } = bound {
-            builder = builder.read_timeout(idle);
-        }
+        let bounded_builder = || match bound {
+            RequestBound::Progress { idle, .. } => builder().read_timeout(idle),
+            RequestBound::Whole(_) => builder(),
+        };
 
         Ok(Self {
-            client: Self::client(builder)?,
+            client: Self::client(bounded_builder())?,
             clock: RetryClock::system(),
+            direct_client: Self::client(bounded_builder().no_proxy())?,
             recorder: None,
             bound,
         })
@@ -338,6 +346,16 @@ impl HttpTransport {
             .map_err(|error| HttpClientError::new(&error))
     }
 
+    /// Returns the client that sends to `endpoint`. The transport serves the
+    /// endpoints of many providers, so each request picks its own.
+    fn client_for(&self, endpoint: &str) -> &reqwest::Client {
+        if is_direct(endpoint) {
+            &self.direct_client
+        } else {
+            &self.client
+        }
+    }
+
     /// Sends `request` and returns its successful response with the body
     /// unread, retrying the failures its [`RetryPolicy`] retries and
     /// reporting each retry to its observer before waiting. A `429` whose
@@ -373,7 +391,7 @@ impl HttpTransport {
                 )
             });
             let mut builder = self
-                .client
+                .client_for(request.endpoint())
                 .post(request.endpoint())
                 .headers(request.headers().clone());
             if let RequestBound::Whole(request_timeout) = self.bound {

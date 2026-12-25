@@ -50,7 +50,7 @@ fn image_input() -> TurnInput {
 fn a_router_whose_http_client_cannot_be_built_fails_construction_with_an_error() {
     // Arrange
     let unavailable = HttpTransport::with_builder(
-        reqwest::Client::builder().use_preconfigured_tls(()),
+        || reqwest::Client::builder().use_preconfigured_tls(()),
         Duration::from_secs(1),
     )
     .map(Arc::new);

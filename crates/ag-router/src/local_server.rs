@@ -18,7 +18,8 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::base_url::{
-    BASE_URL_REQUIREMENT, InvalidBaseUrl, KEYED_BASE_URL_REQUIREMENT, parsed_base_url,
+    BASE_URL_REQUIREMENT, InvalidBaseUrl, KEYED_BASE_URL_REQUIREMENT, client_builder_for,
+    parsed_base_url,
 };
 use crate::http::HttpClientError;
 
@@ -230,7 +231,9 @@ impl LocalServer {
     /// [`checked_base_url`](crate::checked_base_url) decides.
     ///
     /// Queries follow no redirect: a `3xx` fails with
-    /// [`LocalServerError::Status`].
+    /// [`LocalServerError::Status`]. Plain `http` to a loopback host goes to
+    /// the server directly; any other base URL uses the proxy the environment
+    /// configures.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built,
@@ -251,13 +254,16 @@ impl LocalServer {
     ) -> Result<Self, HttpClientError> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
+        let base_url = base_url.into().trim_end_matches('/').to_string();
+        let client = client_builder_for(&base_url, builder)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| HttpClientError::new(&error))?;
+
         Ok(Self {
             api_key: api_key.filter(|key| !key.trim().is_empty()),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            client: builder
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(|error| HttpClientError::new(&error))?,
+            base_url,
+            client,
         })
     }
 

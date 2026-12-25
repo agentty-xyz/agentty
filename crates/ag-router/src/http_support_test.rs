@@ -1,7 +1,8 @@
 //! Shared transport test fixtures.
 
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::header::HeaderMap;
@@ -12,6 +13,56 @@ use super::{
     decode_success_body,
 };
 use crate::stream::StreamStalled;
+
+/// Local HTTP proxy that forwards nothing: it notes the first line of each
+/// request and answers `400`.
+pub(crate) struct FakeProxy {
+    address: SocketAddr,
+    request_lines: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeProxy {
+    /// Starts the proxy on a thread that serves until the test process ends.
+    pub(crate) fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+        let address = listener
+            .local_addr()
+            .expect("listener should have an address");
+        let request_lines = Arc::new(Mutex::new(Vec::new()));
+        let noted_lines = Arc::clone(&request_lines);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                noted_lines
+                    .lock()
+                    .expect("proxy lines")
+                    .push(line.trim_end().to_string());
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+
+        Self {
+            address,
+            request_lines,
+        }
+    }
+
+    /// Returns a client builder configured to send everything through this
+    /// proxy, as the proxy variables of the environment do.
+    pub(crate) fn client_builder(&self) -> reqwest::ClientBuilder {
+        let proxy = reqwest::Proxy::all(format!("http://{}", self.address)).expect("proxy URL");
+
+        reqwest::Client::builder().proxy(proxy)
+    }
+
+    /// Returns the first line of each request the proxy received.
+    pub(crate) fn request_lines(&self) -> Vec<String> {
+        self.request_lines.lock().expect("proxy lines").clone()
+    }
+}
 
 /// Serves one chunked body of `content_type` to the first request on a
 /// local listener: its head at once, then each of `frames` as one chunk

@@ -32,8 +32,8 @@ const SIGNED_OUT_CODE: &str = "signed_out";
 /// sign-in.
 pub struct ChatGptAuth {
     cached: Mutex<Option<ChatGptCredentials>>,
-    /// Client for token requests, built when the first one is needed so
-    /// that a system without CA certificates fails that request, not
+    /// Client for token requests to `issuer`, built when the first one is
+    /// needed so that a system without CA certificates fails that request, not
     /// construction.
     http: OnceLock<reqwest::Client>,
     issuer: String,
@@ -55,6 +55,7 @@ impl ChatGptAuth {
     /// server.
     #[must_use]
     pub fn with_issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.http = OnceLock::new();
         self.issuer = issuer.into();
 
         self
@@ -81,7 +82,7 @@ impl ChatGptAuth {
         let http = if let Some(http) = self.http.get() {
             http.clone()
         } else {
-            let http = token::http_client()?;
+            let http = token::http_client(&self.issuer)?;
 
             self.http.get_or_init(|| http).clone()
         };

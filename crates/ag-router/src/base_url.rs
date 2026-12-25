@@ -3,6 +3,7 @@
 
 use std::net::IpAddr;
 
+use reqwest::ClientBuilder;
 use thiserror::Error;
 use url::Url;
 
@@ -91,6 +92,24 @@ pub(crate) fn parsed_base_url(text: &str, has_key: bool) -> Result<Url, InvalidB
     }
 
     Ok(url)
+}
+
+/// Returns whether a request to `url` goes straight to its address when a
+/// proxy is configured: over plain `http` to a loopback host, which only this
+/// machine reaches.
+pub(crate) fn is_direct(url: &str) -> bool {
+    Url::parse(url)
+        .is_ok_and(|url| url.scheme() == "http" && url.host_str().is_some_and(is_loopback_host))
+}
+
+/// Returns `builder` for a client that sends only to `base_url`: without a
+/// proxy when [`is_direct`] holds, otherwise unchanged.
+pub(crate) fn client_builder_for(base_url: &str, builder: ClientBuilder) -> ClientBuilder {
+    if is_direct(base_url) {
+        builder.no_proxy()
+    } else {
+        builder
+    }
 }
 
 /// Returns whether `host` names this machine: `localhost`, with or without a

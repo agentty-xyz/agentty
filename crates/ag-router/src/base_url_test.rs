@@ -1,7 +1,7 @@
 //! The base-URL check: what it accepts, what it refuses, and when a key may
 //! go over plain `http`.
 
-use super::{InvalidBaseUrl, checked_base_url, is_loopback_host};
+use super::{InvalidBaseUrl, checked_base_url, is_direct, is_loopback_host};
 
 #[test]
 fn an_https_url_is_accepted_without_its_trailing_slash() {
@@ -112,5 +112,25 @@ fn only_this_machine_is_loopback() {
 
         // Assert
         assert_eq!(answer, loopback, "{host:?}");
+    }
+}
+
+#[test]
+fn only_plain_http_to_loopback_is_direct() {
+    for (url, direct) in [
+        ("http://127.0.0.1:8000/v1", true),
+        ("http://LOCALHOST:11434/v1/chat/completions?key=value", true),
+        ("http://[::1]:8000/v1", true),
+        ("https://127.0.0.1:8000/v1", false),
+        ("http://192.168.1.10:8000/v1", false),
+        ("http://localhost.example.com/v1", false),
+        ("https://api.example.com/v1", false),
+        ("not a URL", false),
+    ] {
+        // Act
+        let answer = is_direct(url);
+
+        // Assert
+        assert_eq!(answer, direct, "{url:?}");
     }
 }

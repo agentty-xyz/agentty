@@ -42,6 +42,10 @@ change. For a server on another machine that needs a key, do one of these:
 `CHATGPT_AUTH_URL`, which replaces OpenAI's authorization server for the sign-in in
 Agentty and for `ag-harness login chatgpt`, follows the same rule.
 
+A plain `http` loopback address, of a model server or in `CHATGPT_AUTH_URL`, is reached
+directly when a proxy is configured, such as with `HTTP_PROXY`; every other request
+follows the proxy settings of the environment.
+
 Provider notes:
 
 - Kimi: the default is Moonshot AI's international endpoint; set `KIMI_BASE_URL` to

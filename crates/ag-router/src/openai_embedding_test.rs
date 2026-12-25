@@ -1010,7 +1010,7 @@ fn a_client_that_cannot_be_built_is_a_provider_configuration_error() {
     )
     .expect("valid model");
     let unavailable = HttpTransport::with_builder(
-        reqwest::Client::builder().use_preconfigured_tls(()),
+        || reqwest::Client::builder().use_preconfigured_tls(()),
         Duration::from_secs(1),
     );
 

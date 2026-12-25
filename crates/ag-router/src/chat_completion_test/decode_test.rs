@@ -17,7 +17,7 @@ fn oversized_content_is_reported_before_a_missing_tool_call() {
     // Arrange
     let oversized = "x".repeat(RESPONSE_CONTENT_LIMIT_BYTES + 1);
     let spec = ProviderSpec::new("custom", WireProtocol::ChatCompletions, "http://unused/v1");
-    let transport = HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(1))
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(1))
         .expect("client builds");
     let backend = ChatCompletionBackend::new(
         &spec,

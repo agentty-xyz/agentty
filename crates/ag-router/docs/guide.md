@@ -52,11 +52,13 @@ than `Auth::None`, the base URL must be `https`, or plain `http` to a loopback a
 as `checked_base_url` decides; `LocalServer` applies the same rule to its key, and the
 `ChatGPT` sign-in to its authorization server. Header and query values, and credentials
 or a query in the base URL, are never printed by debug output or errors, and all these
-requests follow no redirect, so keys never reach another host. `Router::new`,
-`LocalServer::new`, and the `OpenAiEmbeddings` constructors build the HTTP client up
-front and fail instead of panicking when it cannot be built, such as when the system
-provides no CA certificates: `Router::new` and `LocalServer::new` with
-`HttpClientError`, the embeddings with `ModelError::InvalidProviderConfig`.
+requests follow no redirect, so keys never reach another host. Plain `http` to a
+loopback address goes there directly when a proxy is configured; every other request
+uses the proxy settings of the environment. `Router::new`, `LocalServer::new`, and the
+`OpenAiEmbeddings` constructors build the HTTP client up front and fail instead of
+panicking when it cannot be built, such as when the system provides no CA certificates:
+`Router::new` and `LocalServer::new` with `HttpClientError`, the embeddings with
+`ModelError::InvalidProviderConfig`.
 
 ## Responses
 

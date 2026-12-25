@@ -67,7 +67,7 @@ fn instant_transport() -> HttpTransport {
             now,
             sleep: |_| tokio::time::sleep(Duration::ZERO),
         },
-        ..HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT)
+        ..HttpTransport::with_builder(reqwest::Client::builder, REQUEST_TIMEOUT)
             .expect("HTTP client builds")
     }
 }
@@ -533,7 +533,7 @@ async fn stops_retrying_a_rate_limit_whose_waits_shrink_to_nothing() {
             now,
             sleep: |_| tokio::time::sleep(Duration::ZERO),
         },
-        ..HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT)
+        ..HttpTransport::with_builder(reqwest::Client::builder, REQUEST_TIMEOUT)
             .expect("HTTP client builds")
     };
 
@@ -970,7 +970,7 @@ async fn cancelling_while_waiting_for_a_rate_limit_reset_stops_promptly() {
     .await;
     let observer = Arc::new(RecordingObserver::default());
     let request = request(&server, RetryPolicy::default(), &observer);
-    let transport = HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT)
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, REQUEST_TIMEOUT)
         .expect("HTTP client builds");
     let mut retries = RetryCount::default();
 
@@ -999,7 +999,7 @@ async fn cancelling_during_a_backoff_stops_promptly() {
         .with_base_delay(Duration::from_hours(1))
         .with_max_backoff(Duration::from_hours(1));
     let request = request(&server, policy, &observer);
-    let transport = HttpTransport::with_builder(reqwest::Client::builder(), REQUEST_TIMEOUT)
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, REQUEST_TIMEOUT)
         .expect("HTTP client builds");
     let mut retries = RetryCount::default();
 

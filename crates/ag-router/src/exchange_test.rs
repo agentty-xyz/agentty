@@ -56,10 +56,9 @@ fn reporter() -> (Reporter, Reports) {
 fn recording_into(directory: &Path, run: &str) -> (HttpTransport, Reports) {
     let (reporter, reports) = reporter();
     let recorder = ExchangeRecorder::new(directory.to_path_buf(), run, reporter);
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::new(recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::new(recorder));
 
     (transport, reports)
 }
@@ -502,10 +501,9 @@ async fn reports_a_failure_to_write_once_and_keeps_answering() {
         reporter(message);
     };
     let recorder = ExchangeRecorder::new(occupied.clone(), RUN, Arc::new(standard_error));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::new(recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::new(recorder));
     let request = marked_request(&server.uri());
 
     // Act
@@ -538,10 +536,9 @@ async fn ends_the_recording_when_writing_falls_behind_without_failing_the_reques
     let (queue, records) = mpsc::sync_channel(1);
     let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
     let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::clone(&recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::clone(&recorder));
     let request = marked_request(&server.uri());
 
     // Act
@@ -581,10 +578,9 @@ async fn flush_waits_for_the_records_queued_before_writing_fell_behind() {
     let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
     let writer = writer(&recording);
     let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::clone(&recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::clone(&recorder));
     let request = marked_request(&server.uri());
     exchange(&transport, &request)
         .await
@@ -624,10 +620,9 @@ async fn flush_returns_at_once_when_the_writer_ended() {
     let recording = Arc::new(Recording::new(occupied, reporter));
     let writer = writer(&recording);
     let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::clone(&recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::clone(&recorder));
     exchange(&transport, &marked_request(&server.uri()))
         .await
         .expect("request should succeed");
@@ -658,10 +653,9 @@ async fn flush_waits_until_the_last_exchange_is_written() {
         RUN,
         reporter,
     ));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::clone(&recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::clone(&recorder));
     let request = marked_request(&server.uri());
     exchange(&transport, &request)
         .await
@@ -694,10 +688,9 @@ async fn flush_stops_waiting_for_a_writer_that_does_not_write() {
     let (queue, records) = mpsc::sync_channel(64);
     let recording = Arc::new(Recording::new(scratch.path().to_path_buf(), reporter));
     let recorder = Arc::new(ExchangeRecorder::queueing(queue, recording, None));
-    let transport =
-        HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
-            .expect("HTTP client builds")
-            .recording(Arc::clone(&recorder));
+    let transport = HttpTransport::with_builder(reqwest::Client::builder, Duration::from_secs(30))
+        .expect("HTTP client builds")
+        .recording(Arc::clone(&recorder));
     let body = exchange(&transport, &marked_request(&server.uri())).await;
 
     // Act
