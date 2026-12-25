@@ -19,12 +19,10 @@ use std::collections::{BTreeMap, HashMap};
 use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::health::BoardHealth;
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
-use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::model::{
     Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, Spike, SpikeOutcome,
     StandingDecision, TaskKind, TaskLink, TaskState, Wait,
 };
-use ag_sync_types::proposal::Proposal;
 use ag_sync_types::review::{
     Commit, Finding, Lens, Outcome, ReviewRecord, ReviewSchedule, ReviewTask, Schedule, Severity,
     sort as sort_schedules,
@@ -46,7 +44,7 @@ use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::review::Reviewed;
 use crate::domain::task::{Hold, Staleness, Task, TaskEntry, TaskStatus};
 use crate::domain::wait::{AccountWaits, PersonWait};
-use crate::domain::{closing_check, dependency, idea};
+use crate::domain::{activity, closing_check, dependency};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
 use crate::store::{Counts, DoneLife, FinishedSpike, MilestoneEntry, TIMING_EVENT_KINDS};
@@ -449,15 +447,6 @@ pub(crate) async fn last_review(
     }))
 }
 
-/// The columns of `ideas i` joined to `projects p` that [`idea_of`] reads.
-macro_rules! idea_columns {
-    () => {
-        "p.key, i.id, i.submitter, i.text, i.state, i.failure, i.proposal, i.submitted_at_ms"
-    };
-}
-
-pub(crate) use idea_columns;
-
 /// The columns of `projects p` that [`stored_of`] and [`project_of`] read.
 macro_rules! project_columns {
     () => {
@@ -632,7 +621,7 @@ pub(crate) async fn holdings(
     github_id: u64,
     at_ms: u64,
 ) -> Result<Holdings, SyncError> {
-    let (from_ms, to_ms) = idea::day_of(at_ms);
+    let (from_ms, to_ms) = activity::day_of(at_ms);
     let row = sqlx::query(
         "SELECT (SELECT count(*) FROM projects WHERE owner_github_id = $1) AS owned, (SELECT \
          count(*) FROM projects WHERE created_by_github_id = $1 AND created_at_ms >= $2 AND \
@@ -1926,25 +1915,6 @@ fn spike_of(row: &PgRow) -> Result<(Option<Spike>, Option<SpikeOutcome>), SyncEr
         .transpose()?;
 
     Ok((spike, outcome))
-}
-
-/// Returns the idea a row of [`idea_columns`] holds. A state no rule spells
-/// is undecodable.
-pub(crate) fn idea_of(row: &PgRow) -> Result<Idea, SyncError> {
-    let state: String = column(row, "state")?;
-    let proposal: Option<Json<Proposal>> = column(row, "proposal")?;
-    let submitted_at_ms: i64 = column(row, "submitted_at_ms")?;
-
-    Ok(Idea {
-        failure: column(row, "failure")?,
-        id: column(row, "id")?,
-        project: column(row, "key")?,
-        proposal: proposal.map(|Json(proposal)| proposal),
-        state: IdeaState::parse(&state).ok_or_else(undecodable)?,
-        submitted_at_ms: submitted_at_ms.cast_unsigned(),
-        submitter: column(row, "submitter")?,
-        text: column(row, "text")?,
-    })
 }
 
 /// Returns the standing decision a row of `standing_decisions` holds, which

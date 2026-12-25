@@ -10,7 +10,7 @@ use ag_sync_types::model;
 use crate::body::CreateProject;
 use crate::clock::rfc3339;
 use crate::domain::refusal::Refusal;
-use crate::domain::{idea, repository, text};
+use crate::domain::{activity, repository, text};
 
 /// A valid project key: 1 to 63 characters of `a-z`, `0-9`, `.`, `_`, and
 /// `-`, starting with a letter or digit.
@@ -160,7 +160,7 @@ pub fn check_quota(holdings: Holdings, at_ms: u64) -> Result<(), Refusal> {
         )));
     }
     if created_that_day >= AGENT_PROJECTS_PER_DAY {
-        let (_, ends_at_ms) = idea::day_of(at_ms);
+        let (_, ends_at_ms) = activity::day_of(at_ms);
 
         return Err(Refusal::LimitReached(format!(
             "This account created {created_that_day} projects today, and an agent creates one \

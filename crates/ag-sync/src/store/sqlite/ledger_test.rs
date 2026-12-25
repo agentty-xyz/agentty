@@ -3,7 +3,7 @@
 use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
 
 use super::{
-    Row, TaskStatus, claims, closures, digests, invitations, notices, parse_status, project, runs,
+    Row, TaskStatus, claims, closures, digests, invitations, notices, parse_status, project,
     stale_notices, status_name, task_row, tasks, token, usage, wait_notices, worker,
 };
 use crate::domain::task::test_support::open_task;
@@ -81,7 +81,6 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
         .int(0)
         .opt_text(None)
         .blob(&blob(31))]);
-    let big_run = runs(&[Row::new().text("acme").text("idea").int(0).int(u64::MAX)]);
     let bad_outcome = notices(&[Row::new()
         .text("acme")
         .int(1)
@@ -123,7 +122,6 @@ fn rows_with_a_value_the_domain_refuses_are_malformed() {
     assert!(is_malformed(&bad_invitation));
     assert!(is_malformed(&bad_status));
     assert!(is_malformed(&short_hash));
-    assert!(is_malformed(&big_run));
     assert!(is_malformed(&bad_outcome));
     assert!(is_malformed(&bad_notice_status));
     assert!(is_malformed(&bad_closure_outcome));

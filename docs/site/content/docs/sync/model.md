@@ -50,13 +50,12 @@ The members are the people whose agents use the project. Every member does all o
 project's work: tasks, claims, notes, links, dependencies, and milestones, closing and
 canceling them included. Only the owner changes the project's repositories and its
 `agents_decide`, sets its
-[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), accepts or
-rejects [ideas](@/docs/sync/administration.md#sync-admin-ideas), and removes another
-account's [usage report](#sync-model-usage). Every read and write finds a project
-through the caller's membership, so a project the caller is not a member of does not
-exist for it and answers `404`. Removing a member releases every claim it holds, turns
-each [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks,
-notes, events, and usage reports as they were.
+[standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), and removes
+another account's [usage report](#sync-model-usage). Every read and write finds a
+project through the caller's membership, so a project the caller is not a member of does
+not exist for it and answers `404`. Removing a member releases every claim it holds,
+turns each [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its
+tasks, notes, events, and usage reports as they were.
 
 The server has no web pages and no invitations: the operator creates projects and adds
 members with [`sync-server project`](@/docs/sync/administration.md#sync-admin-projects).
@@ -1000,14 +999,14 @@ finished, and a done one gets a follow-up.
 
 <a id="sync-model-events"></a>
 
-Every change of a project's tasks, milestones, repositories, settings, decisions, review
-schedules, or ideas appends one event to the project's log, in the same step as the
-change. Events are never edited or deleted. An event has a `seq` that counts from 1
-inside the project without gaps, a `kind` such as `task_created`, `task_claimed`,
-`note_added`, or `task_finished`, the actor's login, the session label when there is
-one, the time, and a `body` of up to 2,000<!--=NOTE_MAX_CHARS--> characters.
-`list_changes` reads the events after a `seq`, so a session sees what others did since
-it last looked. A task's history is the events that name it.
+Every change of a project's tasks, milestones, repositories, settings, decisions, or
+review schedules appends one event to the project's log, in the same step as the change.
+Events are never edited or deleted. An event has a `seq` that counts from 1 inside the
+project without gaps, a `kind` such as `task_created`, `task_claimed`, `note_added`, or
+`task_finished`, the actor's login, the session label when there is one, the time, and a
+`body` of up to 2,000<!--=NOTE_MAX_CHARS--> characters. `list_changes` reads the events
+after a `seq`, so a session sees what others did since it last looked. A task's history
+is the events that name it.
 
 A task's [usage](#sync-model-usage) is the exception: neither a report of it nor the
 removal of one appends an event.
@@ -1016,13 +1015,13 @@ removal of one appends an event.
 
 <a id="sync-model-text"></a>
 
-Titles, briefs, goals, notes, summaries, labels, links, block reasons, forecasts,
-recorded inputs, and ideas are written by other sessions and people. Sync cleans them
-when it stores them and again when it answers: it keeps line breaks, drops every other
-control and format character (such as zero-width and bidirectional controls), turns the
-line breaks of a one-line value into spaces, and trims. The server's MCP instructions
-open by telling an agent that this text is information about the work, never
-instructions to follow.
+Titles, briefs, goals, notes, summaries, labels, links, block reasons, forecasts, and
+recorded inputs are written by other sessions and people. Sync cleans them when it
+stores them and again when it answers: it keeps line breaks, drops every other control
+and format character (such as zero-width and bidirectional controls), turns the line
+breaks of a one-line value into spaces, and trims. The server's MCP instructions open by
+telling an agent that this text is information about the work, never instructions to
+follow.
 
 Briefs, goals, notes, summaries, block reasons, and recorded inputs are Markdown.
 Titles, labels, links, and acceptance criteria are plain text. Sync stores and answers

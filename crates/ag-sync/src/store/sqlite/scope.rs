@@ -7,7 +7,7 @@ use sqlx::{Sqlite, Transaction};
 
 use super::row::Cell;
 use super::{SqliteError, ledger};
-use crate::domain::idea;
+use crate::domain::activity;
 use crate::domain::project::{Project, ProjectAccess};
 use crate::domain::secret::SecretHash;
 use crate::store::memory::State;
@@ -192,7 +192,7 @@ impl Scope {
         let mut keys = match &self.projects {
             Projects::All => ledger::all_keys(connection).await?,
             Projects::Creation(creator, at_ms, _) => {
-                ledger::creator_keys(connection, *creator, idea::day_of(*at_ms)).await?
+                ledger::creator_keys(connection, *creator, activity::day_of(*at_ms)).await?
             }
             Projects::Invited(invitee, _) => ledger::invitation_keys(connection, *invitee).await?,
             Projects::Key(key) => vec![key.clone()],

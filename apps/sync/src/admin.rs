@@ -13,7 +13,6 @@ use ag_sync::domain::refusal::{Refusal, SyncError};
 use ag_sync::entropy::OsEntropy;
 use ag_sync::roster::Roster;
 use ag_sync::service::SyncService;
-use ag_sync_types::model::TaskSummary;
 use thiserror::Error;
 use tokio::sync::Notify;
 
@@ -27,9 +26,8 @@ pub(crate) enum Action {
     Member(MemberCommand),
     /// A command about tokens.
     Token(TokenCommand),
-    /// A command about projects, ideas, decisions, or review schedules, whose
-    /// answer is JSON
-    /// when the flag is set.
+    /// A command about projects, decisions, or review schedules, whose
+    /// answer is JSON when the flag is set.
     Operator(operator::Action, bool),
 }
 
@@ -149,43 +147,8 @@ fn refusal_text(refusal: &Refusal) -> String {
         Refusal::ProjectExists => "a project has that key".to_owned(),
         Refusal::AlreadyMember => "that member belongs to the project already".to_owned(),
         Refusal::OwnerCannotLeave => "the owner cannot leave the project".to_owned(),
-        Refusal::IdeaNotFound => "the project has no idea with that identifier".to_owned(),
-        Refusal::IdeaNotProposed => "the idea has no proposal waiting for the owner".to_owned(),
-        Refusal::PossibleDuplicates { blocking, .. } => {
-            format!(
-                "open tasks may describe the same work: {}",
-                tasks(blocking.iter())
-            )
-        }
-        Refusal::PossibleDuplicatesInCall(calls) => {
-            let positions: Vec<String> = calls
-                .iter()
-                .map(|call| {
-                    format!(
-                        "@{} {} resembles {}",
-                        call.position,
-                        call.title,
-                        tasks(call.blocking.iter().chain(&call.equal))
-                    )
-                })
-                .collect();
-
-            format!(
-                "open tasks may describe the same work: {}",
-                positions.join("; ")
-            )
-        }
         _ => "the service refused the request".to_owned(),
     }
-}
-
-/// Returns `tasks` as `#number title`, separated by commas.
-fn tasks<'task>(tasks: impl Iterator<Item = &'task TaskSummary>) -> String {
-    let named: Vec<String> = tasks
-        .map(|task| format!("#{} {}", task.number, task.title))
-        .collect();
-
-    named.join(", ")
 }
 
 #[cfg(test)]

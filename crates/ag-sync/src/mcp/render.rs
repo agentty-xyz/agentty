@@ -2751,7 +2751,7 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
             .to_owned(),
         Refusal::AlwaysAsks(message) => message.clone(),
         Refusal::AlreadyMember => "That account is a member of the project already.".to_owned(),
-        Refusal::LimitReached(message) | Refusal::IdeaLimit(message) => format!("{message}."),
+        Refusal::LimitReached(message) => format!("{message}."),
         Refusal::NotDecidable(message) => format!(
             "{message}. Nothing was recorded. Follow an answer that get_task shows. When a person \
              must answer, ask your user and record their words with record_input, never a choice \
@@ -2765,19 +2765,12 @@ pub(crate) fn refusal(refusal: &Refusal, stale_after_ms: u64) -> String {
         ),
         Refusal::InvitationNotFound => "There is no such invitation.".to_owned(),
         Refusal::MemberNotFound => "There is no such member.".to_owned(),
-        Refusal::IdeaNotFound => "There is no such idea.".to_owned(),
         Refusal::WorkerNotFound => "Your account has no worker with that name.".to_owned(),
         Refusal::WorkerOnline(name) => format!(
             "Worker \"{name}\" still reports, so it stays: it can be removed once it has been \
              silent for {} minutes.",
             WORKER_OFFLINE_AFTER_MS / MINUTE_MS
         ),
-        Refusal::PlanningOff => {
-            "This project does not plan ideas: no planner runs for it, so it takes none.".to_owned()
-        }
-        Refusal::IdeaNotProposed => "The idea has no proposal waiting for the owner, who decides \
-                                     on the project's page."
-            .to_owned(),
         Refusal::OwnerCannotLeave => {
             "The owner cannot leave the project or be removed from it.".to_owned()
         }

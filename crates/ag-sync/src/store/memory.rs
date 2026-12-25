@@ -16,13 +16,11 @@ use ag_sync_types::dependency::Edge;
 use ag_sync_types::edit::{Current, Request as EditRequest};
 use ag_sync_types::funnel::{self, OnboardingFunnel};
 use ag_sync_types::human_input::{Topic, When};
-use ag_sync_types::idea::{Idea, IdeaState};
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
     Blocked, DoneWork, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus,
     RoadmapScope, StandingDecision, TaskKind, TaskLink, Wait,
 };
-use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{
     self as schedules, Lens, ReviewRecord, ReviewSchedule, Schedule, Severity,
 };
@@ -33,7 +31,7 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use crate::domain::account::Account;
-use crate::domain::activity::TaskTimes;
+use crate::domain::activity::{self, TaskTimes};
 use crate::domain::automatic_release::{
     AutomaticRelease, CLAIM_EVENTS_READ, ReleasedTask, is_claim_event,
 };
@@ -50,7 +48,6 @@ use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{self, EmptyMilestone, NextCheck};
 use crate::domain::event::{Event, Subject};
 use crate::domain::funnel::Window;
-use crate::domain::idea::{IdeaId, Recovery};
 use crate::domain::link::{self, LinkChange};
 use crate::domain::member::{
     self, Departure, Invitation, InvitationId, InviteContext, Member, Members, Received,
@@ -83,17 +80,16 @@ use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{
-    checkpoint, closing_check, decision, decision_change, guard, idea, project, repository, review,
+    checkpoint, closing_check, decision, decision_change, guard, project, repository, review,
     roadmap,
 };
 use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::decided::KeptDecision;
 use crate::store::{
-    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife,
-    Edited, EmptiedMilestone, Filing, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits,
-    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Recovered, Releaser,
-    ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead, Store,
-    TIMING_EVENT_KINDS, TakenIdea, TaskView,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
+    EmptiedMilestone, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView,
+    NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser, ReviewFound, Searched, Seed,
+    Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TaskView,
 };
 
 /// Everything Sync keeps, in this process's memory.
@@ -1522,234 +1518,6 @@ impl Store for MemoryStore {
         ledger.keep_review_schedule(review::advance(&kept, now_ms));
 
         Ok(Requested::Filed(Box::new(ledger.entry(number)?)))
-    }
-
-    async fn submit_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        text: &str,
-        submitter: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        let (from_ms, to_ms) = idea::day_of(at_ms);
-        let taken = ledger
-            .ideas
-            .iter()
-            .filter(|taken| (from_ms..to_ms).contains(&taken.submitted_at_ms))
-            .count();
-        let stored = idea::submit((id, &project.project.key), text, taken, (submitter, at_ms))?;
-        ledger.ideas.push(stored.clone());
-        ledger.append(
-            Subject::project(),
-            EventKind::IdeaSubmitted,
-            submitter,
-            None,
-            Some(id.as_str().to_owned()),
-            at_ms,
-        );
-
-        Ok(idea::answer(stored))
-    }
-
-    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
-        let mut state = self.state();
-        let next = state
-            .projects
-            .iter()
-            .flat_map(|(project, ledger)| {
-                ledger
-                    .ideas
-                    .iter()
-                    .filter(|idea| idea.state == IdeaState::Submitted)
-                    .map(move |idea| (idea.submitted_at_ms, &project.key, &idea.id, project))
-            })
-            .min()
-            .map(|(_, _, id, project)| (project.clone(), id.clone()));
-        let Some((project, id)) = next else {
-            return Ok(None);
-        };
-        let ledger = state
-            .projects
-            .get_mut(&project)
-            .ok_or(Refusal::ProjectNotFound)?;
-        let taken = ledger.change_idea(&id, idea::begin_planning);
-        if let Some(idea) = &taken {
-            ledger
-                .runs
-                .entry(idea.id.clone())
-                .or_default()
-                .begin(at_ms.max(idea.submitted_at_ms));
-        }
-
-        Ok(taken.map(|idea| TakenIdea {
-            idea: idea::answer(idea),
-            project,
-        }))
-    }
-
-    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError> {
-        let mut state = self.state();
-        let mut lapsed: Vec<(u64, ProjectKey, String, ProjectId)> = state
-            .projects
-            .iter()
-            .flat_map(|(project, ledger)| {
-                ledger
-                    .planning()
-                    .filter(|(_, run)| !idea::held(run.since_ms, (now_ms, lease_ms)))
-                    .map(move |(idea, run)| {
-                        (
-                            run.since_ms,
-                            project.key.clone(),
-                            idea.id.clone(),
-                            project.clone(),
-                        )
-                    })
-            })
-            .collect();
-        lapsed.sort();
-        let mut recovered = Recovered::default();
-        for (_, _, id, project) in lapsed {
-            let ledger = state
-                .projects
-                .get_mut(&project)
-                .ok_or(Refusal::ProjectNotFound)?;
-            match ledger.recover_idea(&id, now_ms) {
-                Some(Recovery::Requeue(_)) => recovered.requeued += 1,
-                Some(Recovery::Fail(_)) => recovered.failed += 1,
-                None => {}
-            }
-        }
-        recovered.next_ms = state
-            .projects
-            .values()
-            .flat_map(Ledger::planning)
-            .map(|(_, run)| run.since_ms.saturating_add(lease_ms))
-            .min();
-
-        Ok(recovered)
-    }
-
-    async fn propose_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        proposal: &Proposal,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        if !ledger.runs_since(id, run_ms) {
-            return Ok(false);
-        }
-
-        Ok(ledger.planned(
-            id,
-            |idea| idea::propose(idea, proposal),
-            EventKind::IdeaProposed,
-            at_ms,
-        ))
-    }
-
-    async fn accept_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        acceptance: Acceptance,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Accepted, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        let role = ledger
-            .role_of(project.member)
-            .ok_or(Refusal::ProjectNotFound)?;
-        let before = ledger.clone();
-        let accepted = ledger.accept(role, id, acceptance, (actor, at_ms));
-        if accepted.is_err() {
-            *ledger = before;
-        }
-
-        Ok(accepted?)
-    }
-
-    async fn reject_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        reason: &str,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        let role = ledger
-            .role_of(project.member)
-            .ok_or(Refusal::ProjectNotFound)?;
-        let (rejected, body) = idea::reject(role, ledger.idea(id), reason)?;
-        ledger.change_idea(id.as_str(), |_| Some(rejected.clone()));
-        ledger.append(
-            Subject::project(),
-            EventKind::IdeaRejected,
-            actor,
-            None,
-            Some(body),
-            at_ms,
-        );
-
-        Ok(idea::answer(rejected))
-    }
-
-    async fn fail_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        reason: &str,
-        at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
-        if !ledger.runs_since(id, run_ms) {
-            return Ok(false);
-        }
-
-        Ok(ledger.planned(
-            id,
-            |idea| idea::fail(idea, reason),
-            EventKind::IdeaFailed,
-            at_ms,
-        ))
-    }
-
-    async fn proposal_snapshot(&self, project: &ProjectAccess) -> Result<Snapshot, SyncError> {
-        let state = self.state();
-
-        Ok(state.ledger(project)?.snapshot())
-    }
-
-    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError> {
-        let state = self.state();
-
-        Ok(state
-            .ledger(project)?
-            .idea(id)
-            .cloned()
-            .map(idea::answer)
-            .ok_or(Refusal::IdeaNotFound)?)
-    }
-
-    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError> {
-        let state = self.state();
-        let mut ideas = state.ledger(project)?.ideas.clone();
-        ideas.sort_by(|left, right| {
-            (right.submitted_at_ms, &right.id).cmp(&(left.submitted_at_ms, &left.id))
-        });
-
-        Ok(ideas.into_iter().take(limit).map(idea::answer).collect())
     }
 
     async fn set_task_blocked(
@@ -3587,10 +3355,8 @@ impl State {
             embeddings: HashMap::new(),
             links: HashMap::new(),
             events: Vec::new(),
-            ideas: Vec::new(),
             review_records: Vec::new(),
             review_schedules: Vec::new(),
-            runs: BTreeMap::new(),
             invitations: Vec::new(),
             members: BTreeMap::from([(
                 project.id.owner,
@@ -3626,7 +3392,7 @@ impl State {
     /// Returns what the account `github_id` has when an agent creates a
     /// project for it at `at_ms`.
     fn holdings(&self, github_id: u64, at_ms: u64) -> Holdings {
-        let (from_ms, to_ms) = idea::day_of(at_ms);
+        let (from_ms, to_ms) = activity::day_of(at_ms);
         let projects = || self.projects.values().map(|ledger| &ledger.project);
 
         Holdings {
@@ -3729,10 +3495,6 @@ pub(super) struct Ledger {
     pub(super) links: HashMap<u64, Vec<TaskLink>>,
     /// Oldest first; an event's `seq` is its position counted from 1.
     pub(super) events: Vec<Event>,
-    /// Its ideas in the order they were submitted.
-    pub(super) ideas: Vec<Idea>,
-    /// The runs that took its ideas, by identifier.
-    pub(super) runs: BTreeMap<String, IdeaRun>,
     /// Its invitations, oldest first; expired ones stay until the project's
     /// next invitation, and no read answers them.
     pub(super) invitations: Vec<Invitation>,
@@ -4166,151 +3928,6 @@ impl Ledger {
             costs,
             value: entries,
         })
-    }
-
-    /// Applies `acceptance` to the idea `id` as [`Store::accept_idea`] says,
-    /// for the member whose role is `role`. A refusal may leave the ledger
-    /// changed: the caller restores it.
-    fn accept(
-        &mut self,
-        role: MemberRole,
-        id: &IdeaId,
-        acceptance: Acceptance,
-        (actor, at_ms): (&Account, u64),
-    ) -> Result<Accepted, Refusal> {
-        let applied = idea::accept(role, self.idea(id), &acceptance.proposal)?;
-        let number = match acceptance.milestone {
-            Filing::Existing(number) => number,
-            Filing::New(milestone) => self.insert_milestone(milestone)?,
-        };
-        let mut tasks = acceptance.tasks;
-        for planned in &mut tasks {
-            planned.task.draft.milestone = number;
-        }
-        let entries = self.insert_planned(&mut tasks)?.value;
-        let created: Vec<u64> = entries.iter().map(|entry| entry.task.number).collect();
-        self.append(
-            Subject::project(),
-            EventKind::IdeaAccepted,
-            actor,
-            None,
-            Some(idea::accepted_body(id, number, &created)),
-            at_ms,
-        );
-        self.change_idea(id.as_str(), |_| Some(applied.clone()));
-
-        Ok(Accepted {
-            idea: idea::answer(applied),
-            milestone: number,
-            tasks: entries,
-        })
-    }
-
-    /// Returns the idea `id`, if the project has it.
-    fn idea(&self, id: &IdeaId) -> Option<&Idea> {
-        self.ideas.iter().find(|idea| idea.id == id.as_str())
-    }
-
-    /// Replaces the idea `id` with what `change` makes of it, and returns
-    /// the new idea: nothing when there is no such idea or `change` makes
-    /// nothing of it.
-    fn change_idea(
-        &mut self,
-        id: &str,
-        change: impl FnOnce(&Idea) -> Option<Idea>,
-    ) -> Option<Idea> {
-        let stored = self.ideas.iter_mut().find(|idea| idea.id == id)?;
-        let changed = change(stored)?;
-        stored.clone_from(&changed);
-
-        Some(changed)
-    }
-
-    /// Returns the ideas that are `planning`, each with the run that took
-    /// it.
-    fn planning(&self) -> impl Iterator<Item = (&Idea, IdeaRun)> + '_ {
-        self.ideas
-            .iter()
-            .filter(|idea| idea.state == IdeaState::Planning)
-            .map(|idea| (idea, self.runs.get(&idea.id).copied().unwrap_or_default()))
-    }
-
-    /// Returns whether the run that took the idea `id` took it at `run_ms`,
-    /// counted from the idea's submission when the run started before it,
-    /// as [`Store::take_idea`] begins it: a run that a recovery ended, and
-    /// another run replaced, does not.
-    fn runs_since(&self, id: &IdeaId, run_ms: u64) -> bool {
-        self.idea(id)
-            .zip(self.runs.get(id.as_str()))
-            .is_some_and(|(idea, run)| run.since_ms == run_ms.max(idea.submitted_at_ms))
-    }
-
-    /// Recovers the `planning` idea `id` at `now_ms`, as
-    /// [`idea::recover`] decides, and appends `idea_failed` when its runs
-    /// are spent; returns what it did.
-    fn recover_idea(&mut self, id: &str, now_ms: u64) -> Option<Recovery> {
-        let runs = self.runs.get(id).map_or(0, |run| run.taken);
-        let mut recovery = None;
-        self.change_idea(id, |idea| {
-            recovery = idea::recover(idea, runs);
-            recovery.as_ref().map(Recovery::idea).cloned()
-        });
-        if let Some(Recovery::Fail(failed)) = &recovery {
-            self.append_by(
-                Subject::project(),
-                EventKind::IdeaFailed,
-                (&failed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
-                Some(id.to_owned()),
-                now_ms,
-            );
-        }
-
-        recovery
-    }
-
-    /// Changes the idea `id` as the planner's run does, with `change`, and
-    /// appends `kind` as the idea's submitter with the planner's session
-    /// label at `at_ms`; returns whether it changed.
-    fn planned(
-        &mut self,
-        id: &IdeaId,
-        change: impl FnOnce(&Idea) -> Option<Idea>,
-        kind: EventKind,
-        at_ms: u64,
-    ) -> bool {
-        let Some(changed) = self.change_idea(id.as_str(), change) else {
-            return false;
-        };
-        self.append_by(
-            Subject::project(),
-            kind,
-            (&changed.submitter, Some(idea::PLANNER_SESSION.to_owned())),
-            Some(id.as_str().to_owned()),
-            at_ms,
-        );
-
-        true
-    }
-
-    /// Returns what a proposal is checked against: see
-    /// [`Store::proposal_snapshot`].
-    fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            graph: self.open_graph(),
-            milestones: (1..)
-                .zip(&self.milestones)
-                .map(|(number, milestone)| (number, milestone.status))
-                .collect(),
-            next_milestone: u64::try_from(self.milestones.len())
-                .map_or(u64::MAX, |count| count + 1),
-            next_task: self.next_number(),
-            repositories: self.project.repositories.clone(),
-            tasks: self
-                .tasks
-                .iter()
-                .map(|task| (task.number, dependency::rule_status(task.status)))
-                .collect(),
-        }
     }
 
     /// Settles the milestone of task `number`, which has just closed, when
@@ -5148,23 +4765,6 @@ impl Ledger {
                 .filter_map(|task| task.first_claimed_at_ms)
                 .min();
         }
-    }
-}
-
-/// How many runs took an idea, and when the latest one did.
-#[derive(Clone, Copy, Default)]
-pub(super) struct IdeaRun {
-    /// When the latest run took the idea.
-    pub(super) since_ms: u64,
-    /// How many runs took the idea.
-    pub(super) taken: u32,
-}
-
-impl IdeaRun {
-    /// Records a run that took the idea at `at_ms`.
-    fn begin(&mut self, at_ms: u64) {
-        self.since_ms = at_ms;
-        self.taken = self.taken.saturating_add(1);
     }
 }
 

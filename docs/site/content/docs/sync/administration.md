@@ -1,6 +1,6 @@
 +++
 title = "Members, Tokens, and Operator Commands"
-description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and decides on ideas, standing decisions, rules, and review schedules with the sync-server command."
+description = "How the operator of a self-hosted Sync adds members, issues and revokes tokens, creates projects, and sets standing decisions, rules, and review schedules with the sync-server command."
 weight = 9
 [extra]
 api_reference = true
@@ -23,9 +23,8 @@ project where the owner would act.
   must be the one the server runs on. `--in-memory` is not accepted, because a store in
   another process's memory cannot be reached. The flags may come before or after the
   subcommand.
-- `project`, `idea`, `decision`, and `review` also take `--json`, which prints one JSON
-  document instead of tab-separated lines. `member` and `token` print tab-separated
-  lines only.
+- `project`, `decision`, and `review` also take `--json`, which prints one JSON document
+  instead of tab-separated lines. `member` and `token` print tab-separated lines only.
 - The answer goes to standard output, and logs go to standard error as JSON lines, so
   output is safe to pipe. A command that fails exits with a non-zero status and logs the
   reason, which never quotes a secret.
@@ -101,31 +100,6 @@ that member owns fewer than 10<!--=AGENT_PROJECTS_OWNED_MAX--> projects and crea
 fewer than 3<!--=AGENT_PROJECTS_PER_DAY--> in the UTC day, those from `project create`
 included. `project create` itself has no such limit. No command deletes a project, so
 turn the flag on only when every member's agents may add projects.
-
-## Ideas
-
-<a id="sync-admin-ideas"></a>
-
-These commands read and decide the ideas that the store holds. An idea is free-form text
-from a member; a `proposed` one carries a plan, a milestone with its tasks, that waits
-for the owner. A `submitted` or `planning` one has no plan, so it stays as it is and can
-be neither accepted nor rejected. No command or tool adds one: to plan a goal, call
-[`plan_goal`](@/docs/sync/mcp.md#sync-mcp-plan-goal).
-
-| Command                              | Does                                                                                                            |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| `sync-server idea list PROJECT`      | Lists the latest ideas, the newest first, as identifier, state, submitter, and text.                            |
-| `sync-server idea show PROJECT ID`   | Prints an idea, its failure reason if any, and its proposal: the milestone, the questions, and the task titles. |
-| `sync-server idea accept PROJECT ID` | Accepts the proposal of a `proposed` idea and prints the idea, `M` and its milestone number, and the new tasks. |
-| `sync-server idea reject PROJECT ID` | Rejects the proposal. `--reason TEXT` records one line.                                                         |
-
-After its first line, `idea accept` prints a `related` line for each open task that may
-conflict with a new task, with the reason and title, and an `unchecked` line for each
-new task that some open tasks were compared with by title alone.
-
-Accepting checks the proposal against the project as it is now, then creates the
-milestone and all tasks in one step, with the rules of `create_milestone` and
-`create_tasks`. The first rule it breaks refuses the whole accept.
 
 ## Standing Decisions
 

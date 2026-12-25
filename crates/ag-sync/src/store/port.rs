@@ -7,13 +7,11 @@ use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::idea::Idea;
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
     Activity, DoneWork, EventKind, MilestoneStatus, RoadmapScope, StandingDecision, StatusForecast,
     StatusTiming, TaskKind, TaskLink, TaskState,
 };
-use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead, Unmet};
 use ag_sync_types::timing::{DoneTiming, TaskTiming, status_timing};
@@ -36,7 +34,6 @@ use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::event::Event;
 use crate::domain::funnel::Window;
 use crate::domain::guard;
-use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{self, Milestone, MilestoneDraft, MilestoneEdit};
@@ -44,7 +41,7 @@ use crate::domain::notice::{
     ClosureKey, DigestKey, DueNotice, Notice, NoticeChange, NoticeEnding, NoticeKey, ProjectHead,
     StaleKey, WaitKey,
 };
-use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
+use crate::domain::project::{Project, ProjectAccess, ProjectKey};
 use crate::domain::pull_request::{Applied, ClosedPullRequest, LinkedTask};
 use crate::domain::refusal::SyncError;
 use crate::domain::related::{Embedded, Filed, Finished};
@@ -63,62 +60,6 @@ use crate::domain::wait::{AccountWaits, NextWait, SentWait};
 use crate::domain::work::Work;
 use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, PendingDecision, Position};
-
-/// An idea a planner run took, with the project it belongs to.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TakenIdea {
-    /// The idea, now `planning`.
-    pub idea: Idea,
-    /// The project the idea belongs to.
-    pub project: ProjectId,
-}
-
-/// What recovering the ideas that stopped runs left `planning` did.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Recovered {
-    /// Ideas that were `planning` past their lease and are `failed`: their
-    /// runs are spent.
-    pub failed: u64,
-    /// When the earliest lease of an idea still `planning` ends, if one is.
-    pub next_ms: Option<u64>,
-    /// Ideas that were `planning` past their lease and are `submitted`
-    /// again.
-    pub requeued: u64,
-}
-
-/// The milestone the owner's accept files the proposal's tasks under.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Filing {
-    /// An open milestone of the project, by its number.
-    Existing(u64),
-    /// A milestone the accept creates, as [`Store::create_milestone`] does.
-    New(NewMilestone),
-}
-
-/// What the owner's accept applies, built from the proposal by the same
-/// domain functions the MCP tools `create_milestone` and `create_tasks` use.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Acceptance {
-    /// The milestone the tasks are filed under.
-    pub milestone: Filing,
-    /// The proposal as it is applied, which the idea keeps.
-    pub proposal: Proposal,
-    /// The tasks in order, unclaimed, each behind its own duplicate guard.
-    /// The store files every one of them under the milestone, whose number
-    /// the new milestone takes only when it is created.
-    pub tasks: Vec<PlannedTask>,
-}
-
-/// What the owner's accept created.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Accepted {
-    /// The idea, now `accepted`, holding the proposal that was applied.
-    pub idea: Idea,
-    /// The number of the milestone the tasks were filed under.
-    pub milestone: u64,
-    /// The tasks it created, in order.
-    pub tasks: Vec<TaskEntry>,
-}
 
 /// What a search found: the tasks, best first, and how many words of the
 /// query counted.
@@ -1668,174 +1609,6 @@ pub trait Store: Send + Sync {
         request: &Request,
         now_ms: u64,
     ) -> Result<Requested, SyncError>;
-
-    /// Takes the oldest `submitted` idea of every project, by submission
-    /// time, then project key, then identifier, for a planner run at
-    /// `at_ms`: under its project's lock it moves the idea to `planning`,
-    /// as [`crate::domain::idea::begin_planning`] decides, and appends no
-    /// event. Returns it with its project, or nothing when no idea waits.
-    /// Of two takers of one idea, one takes it. It is the planner's read,
-    /// which names no account: no tool or route reaches it.
-    ///
-    /// # Errors
-    ///
-    /// Fails only as [`SyncError::Internal`].
-    async fn take_idea(&self, at_ms: u64) -> Result<Option<TakenIdea>, SyncError>;
-
-    /// Recovers, at `now_ms`, the ideas that a stopped run left `planning`:
-    /// each idea whose `planning` began at `updated_at_ms`, with
-    /// `updated_at_ms` plus `lease_ms` not after `now_ms`
-    /// ([`crate::domain::idea::held`] is the opposite), oldest first. Under
-    /// its project's lock, and after reading it again there, as
-    /// [`crate::domain::idea::recover`] decides over the runs that took
-    /// it, it moves the idea back to `submitted`, appending nothing, or,
-    /// once [`crate::domain::idea::MAX_RUNS`] runs took it, to `failed`,
-    /// appending `idea_failed` as [`Store::fail_idea`] does. An idea that
-    /// another run took meanwhile is left alone, and of two recoverers of
-    /// one idea, one recovers it. Names no account, like
-    /// [`Store::take_idea`]. Returns how many ideas it did each to, and
-    /// when the earliest lease among the ideas still `planning` ends.
-    ///
-    /// # Errors
-    ///
-    /// Fails only as [`SyncError::Internal`].
-    async fn recover_ideas(&self, now_ms: u64, lease_ms: u64) -> Result<Recovered, SyncError>;
-
-    /// Stores `proposal` for the `planning` idea `id` of the project at
-    /// `at_ms`, under the project's lock, as
-    /// [`crate::domain::idea::propose`] decides: it moves the idea to
-    /// `proposed` and appends `idea_proposed` as the idea's submitter with
-    /// the session label `planner`. The store keeps the proposal as given;
-    /// the planner checks it first. Returns whether it did: `false`
-    /// changes nothing and appends nothing, for an idea that is missing, not
-    /// `planning`, or taken by another run than the one that took it at
-    /// `run_ms`, the `at_ms` of its [`Store::take_idea`], so that a run a
-    /// recovery ended cannot end the run that replaced it.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`.
-    async fn propose_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        proposal: &Proposal,
-        at_ms: u64,
-    ) -> Result<bool, SyncError>;
-
-    /// Ends the `planning` idea `id` of the project as failed for `reason`
-    /// at `at_ms`, under the project's lock, as
-    /// [`crate::domain::idea::fail`] decides: it moves the idea to
-    /// `failed` with the reason as one cleaned line of at most 300
-    /// characters and appends `idea_failed` as the idea's submitter with
-    /// the session label `planner`. Returns whether it did: `false`
-    /// changes nothing and appends nothing, for an idea that is missing, not
-    /// `planning`, or taken by another run than the one that took it at
-    /// `run_ms`, the `at_ms` of its [`Store::take_idea`], so that a run a
-    /// recovery ended cannot end the run that replaced it.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`.
-    async fn fail_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        run_ms: u64,
-        reason: &str,
-        at_ms: u64,
-    ) -> Result<bool, SyncError>;
-
-    /// Applies the proposal of the `proposed` idea `id` for the owner, as
-    /// `actor` at `at_ms`, under the project's lock, in one transaction: as
-    /// [`crate::domain::idea::accept`] decides it, it creates the new
-    /// milestone as [`Store::create_milestone`] does or takes the open one
-    /// named, files every task of `acceptance` under it and creates them as
-    /// [`Store::create_tasks`] does, with its duplicate guard, appends
-    /// `idea_accepted` naming the idea, the milestone, and the tasks, and
-    /// stores the applied proposal with the state `accepted`. A refusal
-    /// undoes all of it. The tasks' creator is the actor.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`, `NotOwner`, `IdeaNotFound`,
-    /// `IdeaNotProposed`, and every refusal of the creations.
-    async fn accept_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        acceptance: Acceptance,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Accepted, SyncError>;
-
-    /// Turns the proposal of the `proposed` idea `id` down for the owner, as
-    /// `actor` at `at_ms`, under the project's lock, as
-    /// [`crate::domain::idea::reject`] decides: it moves the idea to
-    /// `rejected` with the proposal as it was and appends `idea_rejected`
-    /// with the cleaned reason. Returns the idea.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`, `NotOwner`, `IdeaNotFound`,
-    /// `IdeaNotProposed`, or `Invalid` naming `reason`.
-    async fn reject_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        reason: &str,
-        actor: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError>;
-
-    /// Returns, in one read, what [`Proposal::check`] compares a proposal
-    /// with: the project's repositories, what each of its tasks and
-    /// milestones is stored as, its open tasks and the dependencies between
-    /// them, and the numbers its next task and milestone take.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`.
-    async fn proposal_snapshot(&self, project: &ProjectAccess) -> Result<Snapshot, SyncError>;
-
-    /// Takes the idea `text` for the project as `submitter` at `at_ms`,
-    /// under the project's lock, as [`crate::domain::idea::submit`] decides
-    /// over the ideas the project took on that UTC day, whatever became of
-    /// them: it stores the idea `id` as `submitted` and appends
-    /// `idea_submitted`, naming neither a task nor a milestone, with the
-    /// identifier as its body. Returns the idea.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`, `Invalid` naming `text`, or
-    /// `IdeaLimit` for the 21st idea of the day.
-    async fn submit_idea(
-        &self,
-        project: &ProjectAccess,
-        id: &IdeaId,
-        text: &str,
-        submitter: &Account,
-        at_ms: u64,
-    ) -> Result<Idea, SyncError>;
-
-    /// Returns the idea `id` of the project, in one read, its text cleaned
-    /// again.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound` or `IdeaNotFound`, also for an
-    /// identifier of another project.
-    async fn idea(&self, project: &ProjectAccess, id: &IdeaId) -> Result<Idea, SyncError>;
-
-    /// Returns at most `limit` ideas of the project, the latest submitted
-    /// first and then by identifier descending, in one read, their text
-    /// cleaned again.
-    ///
-    /// # Errors
-    ///
-    /// Refuses with `ProjectNotFound`.
-    async fn ideas(&self, project: &ProjectAccess, limit: usize) -> Result<Vec<Idea>, SyncError>;
 
     /// Blocks or unblocks open task `number` as `request` asks, as `actor`
     /// with the `session` label at `at_ms`, under the project's lock, as

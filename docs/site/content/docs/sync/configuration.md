@@ -24,7 +24,6 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 | `sync-server member`      | Manages the roster, as [Members](@/docs/sync/administration.md#sync-admin-members) describes.  |
 | `sync-server token`       | Manages access tokens, as [Tokens](@/docs/sync/administration.md#sync-admin-tokens) describes. |
 | `sync-server project`     | Manages projects, their repositories, and their members.                                       |
-| `sync-server idea`        | Lists ideas and decides on their proposals.                                                    |
 | `sync-server decision`    | Manages a project's standing decisions and rules.                                              |
 | `sync-server review`      | Manages a project's review schedules.                                                          |
 
@@ -121,12 +120,12 @@ retry.
 
 <a id="sync-config-operator"></a>
 
-| Flag     | Commands                      | Meaning                                                                |
-| -------- | ----------------------------- | ---------------------------------------------------------------------- |
-| `--json` | `project`, `idea`, `decision` | Prints the answer as one JSON document instead of tab-separated lines. |
+| Flag     | Commands                        | Meaning                                                                |
+| -------- | ------------------------------- | ---------------------------------------------------------------------- |
+| `--json` | `project`, `decision`, `review` | Prints the answer as one JSON document instead of tab-separated lines. |
 
 `--json` has no environment variable. The flags of each subcommand, such as `--name`,
-`--owner`, `--repository`, `--add`, `--remove`, and `--reason`, are described with
+`--owner`, `--repository`, `--add`, and `--remove`, are described with
 [the commands](@/docs/sync/administration.md).
 
 ## Run in a Container

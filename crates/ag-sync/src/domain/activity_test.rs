@@ -1,7 +1,7 @@
 use ag_sync_types::limit::STATUS_ACTIVITY_DAYS;
 use ag_sync_types::model::{ActivityCounts, DayActivity};
 
-use super::{DAY_MS, TaskTimes, history};
+use super::{DAY_MS, TaskTimes, day_of, history};
 use crate::domain::task::TaskStatus;
 
 /// The 1,000th UTC day after the epoch, at noon.
@@ -31,6 +31,23 @@ fn day(day_ms: u64, created: u64, done: u64, canceled: u64) -> DayActivity {
         counts: counts(created, done, canceled),
         day_ms,
     }
+}
+
+#[test]
+fn a_day_runs_from_midnight_to_midnight_utc() {
+    // Arrange
+    let start = 1_000 * DAY_MS;
+    let end = 1_001 * DAY_MS;
+
+    // Act
+    let noon = day_of(NOW_MS);
+    let first = day_of(start);
+    let last = day_of(end - 1);
+
+    // Assert
+    assert_eq!(noon, (start, end));
+    assert_eq!(first, (start, end));
+    assert_eq!(last, (start, end));
 }
 
 #[test]

@@ -10,9 +10,7 @@ use ag_sync_types::decision_record::{AgentDecision, DecisionRecord, RuleDraft};
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::idea::Idea;
 use ag_sync_types::model::{DoneWork, MilestoneStatus, RoadmapScope, StandingDecision};
-use ag_sync_types::proposal::{Proposal, Snapshot};
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{RoadmapLimits, RoadmapRead};
 use ag_sync_types::usage::{MilestoneUsage, SourceUsage, UsageReport};
@@ -20,10 +18,9 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    Acceptance, Accepted, AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited,
-    FinishedSpike, Listed, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
-    PlannedTask, Recovered, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits,
-    Store, TakenIdea, TaskView,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser,
+    ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TaskView,
 };
 use crate::domain::account::Account;
 use crate::domain::automatic_release::ReleasedTask;
@@ -36,7 +33,6 @@ use crate::domain::dependency::DependencyChange;
 use crate::domain::earlier_decision::{Compared, EarlierQuery};
 use crate::domain::empty_milestone::{EmptyMilestone, NextCheck};
 use crate::domain::funnel::Window;
-use crate::domain::idea::IdeaId;
 use crate::domain::link::LinkChange;
 use crate::domain::member::{Departure, Invitation, InvitationId, Members, Received};
 use crate::domain::milestone::{Milestone, MilestoneEdit};
@@ -534,81 +530,6 @@ impl Store for FailingStore {
         _request: &Request,
         _now_ms: u64,
     ) -> Result<Requested, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn submit_idea(
-        &self,
-        _project: &ProjectAccess,
-        _id: &IdeaId,
-        _text: &str,
-        _submitter: &Account,
-        _at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn take_idea(&self, _at_ms: u64) -> Result<Option<TakenIdea>, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn recover_ideas(&self, _now_ms: u64, _lease_ms: u64) -> Result<Recovered, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn propose_idea(
-        &self,
-        _project: &ProjectAccess,
-        _id: &IdeaId,
-        _run_ms: u64,
-        _proposal: &Proposal,
-        _at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn accept_idea(
-        &self,
-        _project: &ProjectAccess,
-        _id: &IdeaId,
-        _acceptance: Acceptance,
-        _actor: &Account,
-        _at_ms: u64,
-    ) -> Result<Accepted, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn reject_idea(
-        &self,
-        _project: &ProjectAccess,
-        _id: &IdeaId,
-        _reason: &str,
-        _actor: &Account,
-        _at_ms: u64,
-    ) -> Result<Idea, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn fail_idea(
-        &self,
-        _project: &ProjectAccess,
-        _id: &IdeaId,
-        _run_ms: u64,
-        _reason: &str,
-        _at_ms: u64,
-    ) -> Result<bool, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn proposal_snapshot(&self, _project: &ProjectAccess) -> Result<Snapshot, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn idea(&self, _project: &ProjectAccess, _id: &IdeaId) -> Result<Idea, SyncError> {
-        Err(unavailable())
-    }
-
-    async fn ideas(&self, _project: &ProjectAccess, _limit: usize) -> Result<Vec<Idea>, SyncError> {
         Err(unavailable())
     }
 

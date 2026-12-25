@@ -10,7 +10,7 @@ use futures_util::future::join_all;
 use tempfile::TempDir;
 
 use crate::clock::test_support::TEST_NOW_MS;
-use crate::domain::idea;
+use crate::domain::activity;
 use crate::domain::notice::{
     ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
 };
@@ -31,15 +31,15 @@ use crate::store::contract::{
     checkpoint_test, claim_release_test, claim_test, claim_worker_test, closing_check_test,
     closure_test, concurrency_test, decision_answer_test, decision_test, dependency_test,
     digest_test, earlier_decision_test, edit_test, embedding_test, empty_milestone_test,
-    follow_up_test, funnel_test, human_input_test, idea_decision_test, idea_planning_test,
-    idea_test, invitation_test, joinable_scenarios, kind_test, leave_test, link_test, member_test,
-    milestone_dependency_test, milestone_test, milestone_usage_test, notice_test,
-    noticed_scenarios, other_claims_test, ownership_test, person_only_test, person_wait_test,
-    project_test, pull_request_test, quota_test, recorded_decision_test, released_test,
-    repair_test, repository_test, review_due_test, review_record_test, review_schedule_test,
-    roadmap_test, roster_test, rule_test, scenarios, settle_test, spike_test, stale_notice_test,
-    status_test, task_test, task_time_test, token_test, undelivered_test, unfinished_test,
-    usage_test, wait_test, work_test, work_time_test, worker_test,
+    follow_up_test, funnel_test, human_input_test, invitation_test, joinable_scenarios, kind_test,
+    leave_test, link_test, member_test, milestone_dependency_test, milestone_test,
+    milestone_usage_test, notice_test, noticed_scenarios, other_claims_test, ownership_test,
+    person_only_test, person_wait_test, project_test, pull_request_test, quota_test,
+    recorded_decision_test, released_test, repair_test, repository_test, review_due_test,
+    review_record_test, review_schedule_test, roadmap_test, roster_test, rule_test, scenarios,
+    settle_test, spike_test, stale_notice_test, status_test, task_test, task_time_test, token_test,
+    undelivered_test, unfinished_test, usage_test, wait_test, work_test, work_time_test,
+    worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
@@ -196,7 +196,7 @@ async fn a_quota_reads_the_projects_owned_and_those_created_that_day_alone() -> 
     // Arrange: projects made for another owner around the edges of a day,
     // and an old one the creator still owns.
     let fixture = Fixture::open().await?;
-    let (from_ms, to_ms) = idea::day_of(at(0).now_ms);
+    let (from_ms, to_ms) = activity::day_of(at(0).now_ms);
     for (name, owner, created_at_ms) in [
         ("before", STRANGER, from_ms - 1),
         ("first", STRANGER, from_ms),

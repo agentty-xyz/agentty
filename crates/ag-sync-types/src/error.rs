@@ -83,18 +83,6 @@ pub const ERROR_OWNER_CANNOT_LEAVE: &str = "owner_cannot_leave";
 /// always answers (`422`); the message names those topics.
 pub const ERROR_ALWAYS_ASKS: &str = "always_asks";
 
-/// `error` code of the 21st idea a project takes in one UTC day (`429`);
-/// the message says when the day ends.
-pub const ERROR_IDEA_LIMIT: &str = "idea_limit";
-
-/// `error` code of an accept or a reject of an idea whose state is not
-/// `proposed` (`409`).
-pub const ERROR_IDEA_NOT_PROPOSED: &str = "idea_not_proposed";
-
-/// `error` code of an idea call for a project that does not plan: no
-/// planner runs, or the host leaves the project out (`409`).
-pub const ERROR_PLANNING_OFF: &str = "planning_off";
-
 /// `error` code of removing a worker that still reports (`409`).
 pub const ERROR_WORKER_ONLINE: &str = "worker_online";
 

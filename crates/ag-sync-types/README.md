@@ -7,7 +7,7 @@ and people take, note on, and finish.
 - **Values.** What a task, a milestone, an event, a roadmap, and a status are as JSON.
 - **Limits.** The length and count limits their text and lists keep.
 - **Rules.** The cleaning applied to untrusted text, and the rules that decide a change
-  of dependencies, links, blocks, forecasts, repositories, ideas, and usage reports.
+  of dependencies, links, blocks, forecasts, repositories, and usage reports.
 
 The crate holds data, names, and decisions only: no I/O, clock, storage, or transport.
 The [`ag-sync`](https://github.com/agentty-xyz/agentty/tree/main/crates/ag-sync) crate

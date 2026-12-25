@@ -24,7 +24,7 @@ Three packages make up Sync:
 ```mermaid
 flowchart LR
     Agent["Agent client"] -->|"MCP and a bearer token"| Endpoint["/mcp endpoint"]
-    Operator["Operator"] -->|"sync-server member, token, project, idea, decision, review"| Service
+    Operator["Operator"] -->|"sync-server member, token, project, decision, review"| Service
     Endpoint --> Service["Service and rules"]
     Service --> Store[("Store: memory, SQLite, or Postgres")]
     Embedding["Embedding worker"] --> Store

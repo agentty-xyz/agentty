@@ -306,34 +306,6 @@ pub const DECISION_REASON_MAX_CHARS: usize = 1_000;
 /// Most characters of what undoes a decision.
 pub const DECISION_UNDO_MAX_CHARS: usize = 1_000;
 
-/// Most ideas a project takes per UTC day, counted at submission: the
-/// 21st is refused until the next day.
-pub const IDEAS_PER_DAY: usize = 20;
-
-/// Most ideas a list of a project's ideas holds, the latest submitted
-/// first.
-pub const IDEAS_LISTED_MAX: usize = 50;
-
-/// Most characters of an idea's `text`.
-pub const IDEA_TEXT_MAX_CHARS: usize = 4_000;
-
-/// Most characters of the reason an idea failed, on one line.
-pub const IDEA_FAILURE_MAX_CHARS: usize = 300;
-
-/// Most characters of the reason an owner gives for rejecting a proposal,
-/// on one line.
-pub const IDEA_REJECTION_MAX_CHARS: usize = 300;
-
-/// Most tokens, input and output together, that one planning run spends
-/// before it ends as a failed idea: the per-run spend cap.
-pub const PLANNER_RUN_MAX_TOKENS: u64 = 200_000;
-
-/// Most questions for the owner a proposal holds.
-pub const PROPOSAL_QUESTIONS_MAX: usize = 10;
-
-/// Most characters of one question for the owner, on one line.
-pub const PROPOSAL_QUESTION_MAX_CHARS: usize = 500;
-
 /// Most tokens one figure of a usage report states: a trillion.
 pub const USAGE_TOKENS_MAX: u64 = 1_000_000_000_000;
 

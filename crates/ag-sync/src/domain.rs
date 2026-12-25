@@ -19,7 +19,6 @@ pub mod empty_milestone;
 pub mod event;
 pub mod funnel;
 pub mod guard;
-pub mod idea;
 pub mod link;
 pub mod member;
 pub mod milestone;

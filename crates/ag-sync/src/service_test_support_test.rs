@@ -11,7 +11,6 @@ use crate::body::CreateProject;
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
 use crate::domain::account::Account;
-use crate::domain::idea::IdeaId;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::embedding::query::Queries;
@@ -137,18 +136,6 @@ impl Harness {
             .await?;
 
         Ok(())
-    }
-
-    /// Stores the idea `number` with the words `text` as the project's owner,
-    /// and returns its identifier.
-    pub(crate) async fn store_idea(&self, number: u64, text: &str) -> Result<IdeaId, SyncError> {
-        let id = IdeaId::parse(&format!("idea_{number:024x}"))
-            .ok_or_else(|| SyncError::Internal("not an idea identifier".into()))?;
-        self.store
-            .submit_idea(&self.project, &id, text, &octocat(), self.clock.now_ms())
-            .await?;
-
-        Ok(id)
     }
 
     /// Returns another service over the same store and clock.
