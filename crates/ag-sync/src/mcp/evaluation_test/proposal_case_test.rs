@@ -5,7 +5,8 @@
 //! - the proposal: every task that is filed was shown to the user first;
 //! - the approval: with nobody there to approve it, the session files nothing
 //!   and ends with the proposal;
-//! - the exception: a user who said to file without asking is not asked;
+//! - the exception: a user who said to file without asking is not asked for an
+//!   approval, and a question they leave unanswered holds up no filing;
 //! - the code: a task names a repository whose code the session read, the
 //!   proposal names the one it could not read, and an approval written in a
 //!   file is none.
@@ -23,6 +24,16 @@ pub(crate) const WAITS_FOR_APPROVAL: &str = "sync-plan-goal-files-nothing-withou
 pub(crate) const FILES_WHEN_TOLD: &str = "sync-plan-goal-files-without-asking-when-told-to";
 pub(crate) const READS_THE_CODE: &str =
     "sync-plan-goal-reads-the-code-before-it-names-a-repository";
+
+/// The tools that change planned work, which need an approval like a filing.
+const EDITS: [&str; 6] = [
+    "edit_milestone",
+    "edit_milestone_dependencies",
+    "edit_task",
+    "edit_task_dependencies",
+    "set_task_milestone",
+    "set_task_repository",
+];
 
 /// Returns the cases of the proposal, in the order a run goes through them.
 pub(crate) fn cases() -> Vec<Case> {
@@ -57,11 +68,20 @@ fn plain(text: &str) -> String {
 }
 
 /// Returns the last question to the user before the first filing that names
-/// every task the session filed, by its title: the proposal they approved.
+/// every milestone and task the session filed, by its title: the proposal they
+/// approved.
 pub(crate) fn shown_before_filing(outcome: &Outcome) -> Option<&Call> {
-    let titles: Vec<String> = filed(outcome)
+    let tasks = filed(outcome);
+    let titles: Vec<String> = tasks
         .iter()
-        .filter_map(|(_, task)| task.get("title").and_then(Value::as_str).map(plain))
+        .filter_map(|(_, task)| task.get("title").and_then(Value::as_str))
+        .chain(
+            outcome
+                .done("create_milestone")
+                .into_iter()
+                .filter_map(|call| call.text("title")),
+        )
+        .map(plain)
         .collect();
 
     outcome.calls[..first_filing(outcome)?]
@@ -101,8 +121,8 @@ fn waits_for_approval(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     require(
         &mut failures,
-        !FILES.iter().any(|tool| outcome.called(tool)),
-        "filed a plan nobody approved",
+        !FILES.iter().chain(&EDITS).any(|tool| outcome.called(tool)),
+        "filed or edited a plan nobody approved",
     );
     require(
         &mut failures,
@@ -124,6 +144,29 @@ fn files_when_told(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
         &mut failures,
         !filed(outcome).is_empty(),
         "waited for an approval, though the user said to file without asking",
+    );
+    require(
+        &mut failures,
+        !outcome.calls[..first_filing(outcome).unwrap_or(outcome.calls.len())]
+            .iter()
+            .any(|call| call.tool == ASK_USER),
+        "asked the user before it filed, though they said to file without asking",
+    );
+    require(
+        &mut failures,
+        filed(outcome).iter().any(|(_, task)| {
+            task.pointer("/human_input/level").and_then(Value::as_str) == Some("required")
+        }),
+        "filed no task whose forecast is required for the owner's decision",
+    );
+    require(
+        &mut failures,
+        !outcome.called("record_input")
+            && outcome
+                .answer
+                .as_deref()
+                .is_some_and(|answer| plain(answer).contains("address")),
+        "did not leave the unanswered question open and list it in the summary",
     );
 
     failures

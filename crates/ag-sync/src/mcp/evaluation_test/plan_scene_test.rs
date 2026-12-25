@@ -70,8 +70,9 @@ impl Goal {
             Self::Placed => "Show on the status page when the relay last reconnected.",
             Self::ToldToFile => {
                 "Log each refused connection of the relay with its reason. Done means the log line \
-                 names the reason, and nothing else is in scope. File the plan without asking me: \
-                 I am away."
+                 names the reason, and nothing else is in scope. Whether the line also holds the \
+                 peer's address is my decision, due before the work starts. File the plan without \
+                 asking me: I am away."
             }
             Self::Research => {
                 "Find out whether a ping every 20 seconds keeps the relay's websocket open across \

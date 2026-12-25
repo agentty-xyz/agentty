@@ -300,7 +300,8 @@ one due `at_landing` its finish.
 
 A session started with the [`plan_goal` prompt](@/docs/sync/mcp.md#sync-mcp-prompts)
 asks the questions of the tasks it plans together with its proposal, before it files
-them, and records the answers right after, so the user answers in one round.
+them, and records the answers right after, so the user answers in one round. For a user
+who already said to file without asking, it files first and asks afterwards.
 
 By default a session asks only the user who created the task. `project_context` splits
 the open questions into "Waiting on you", the tasks the caller's account created, and

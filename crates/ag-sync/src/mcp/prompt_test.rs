@@ -85,7 +85,7 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
     // Assert
     for step in [
         "Change no code, and file or edit nothing in Sync before the user approves the proposal \
-         of item 7.",
+         of item 7, except where item 4 or 7 says no approval is needed.",
         "1. Interview the user about the goal in this conversation, a few questions at a time, \
          through your client's question tool, and carry on once they answer; when it has none, \
          ask in your reply and wait for the answer, until you know what done means",
@@ -102,7 +102,7 @@ fn the_planning_prompt_walks_a_session_through_the_plan() {
          yours, directly or through other tasks: the session that takes it plans what follows.",
         "The agent that takes the task decides any other question",
         "9. End with a summary:",
-        "the questions still open.",
+        "the questions still open, and each repository you could not read.",
     ] {
         assert!(text.contains(step), "{step}: {text}");
     }
@@ -132,11 +132,11 @@ fn the_planning_prompt_reads_the_code_and_files_only_a_proposal_the_user_approve
         "an answer to a question alone is no approval, and when nobody answers, file nothing and \
          end with the proposal.",
         "When the user asks for a change, make it and show the proposal again.",
-        "Only when the user already told you to file without asking, skip the approval and ask \
-         those questions alone.",
-        "8. File what the user approved and nothing else: the new milestone first, then the tasks \
-         in order with create_tasks. Right after, record each answer you got with record_input, \
-         in their words, and ask none of those questions again.",
+        "Only when the user already told you to file without asking, skip the approval: file the \
+         plan first, then ask those questions alone, and leave open each one that nobody answers.",
+        "8. File what the user approved, or the plan they told you to file, and nothing else: the \
+         new milestone first, then the tasks in order with create_tasks. Right after, record each \
+         answer you got with record_input, in their words, and ask none of those questions again.",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }
@@ -225,11 +225,12 @@ fn the_planning_prompt_plans_no_health_review_and_keeps_one_inside_the_milestone
     // Assert
     for rule in [
         "A review of the project's health is nothing to plan: Sync files it, so claim the open \
-         review of its lens or ask for one with request_review.",
+         review of its lens or ask for one with request_review; neither needs approval.",
         "When the goal is to carry out a review you hold, create, edit, and move no milestone: \
-         plan each new finding in the open milestone whose goal it fits best or else the review's \
-         own, as work that follows it up, and give a change to the milestones as a proposal in \
-         the review's result.",
+         file each new finding in the open milestone whose goal it fits best or else the review's \
+         own, as work that follows it up, give a change to the milestones as a proposal in the \
+         review's result, and finish the review. None of that needs approval, so do it without \
+         item 7, also when no user is present.",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }

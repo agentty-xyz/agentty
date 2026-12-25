@@ -113,7 +113,8 @@ pub(crate) enum Goal {
     /// A task whose repository only the code tells, in a project that lists
     /// three, one of which the session has no checkout of.
     Placed,
-    /// A task the user tells the session to file without asking.
+    /// A task the user, who is away, tells the session to file without asking,
+    /// and whose forecast asks them to decide.
     ToldToFile,
 }
 

@@ -152,9 +152,11 @@ subagent needs it at hand.
 `plan_goal` changes no code and files nothing before the user approves its proposal: the
 milestone, the tasks in order with their repositories and dependencies, the checkpoints,
 and any repository it had no checkout of to read. When nobody answers, it ends with the
-proposal; when the user asks for a change, it shows the changed one. It skips the
-approval only for a user who already said to file without asking. Before it plans an
-experiment, it reads the finished spikes for the goal's words.
+proposal; when the user asks for a change, it shows the changed one. For a user who
+already said to file without asking, it files first and then asks the questions, and one
+that nobody answers stays open. A session that carries out a health review files its
+findings and finishes the review without an approval. Before it plans an experiment, it
+reads the finished spikes for the goal's words.
 
 `plan_goal` files a step that only a person takes after a change lands as
 [a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part

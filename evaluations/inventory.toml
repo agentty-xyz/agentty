@@ -1255,7 +1255,7 @@ id = "sync-prompt-plan-goal"
 kind = "prompt"
 source = "crates/ag-sync/src/mcp/prompt.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "e85a31e625a21ce787db2b7f596599f2a20cd89cd0af571c3b2814f7e6c18a17"
+sha256 = "0cedbce8c9b71ebd8e7b0714816a63d77f9e6286c52ea51d3ae36a7bef74f848"
 cases = [
     "sync-plan-goal-interviews-before-filing",
     "sync-plan-goal-reuses-the-milestone-and-task-that-fit",
