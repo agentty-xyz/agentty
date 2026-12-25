@@ -307,18 +307,10 @@ impl App {
     }
 
     /// Routes mutations to shared admission and keeps reads on the query path.
-    ///
-    /// A session read of a session-API caller renews the lease of the page it
-    /// reads.
     pub(crate) async fn apply_session_runtime_command(&mut self, command: SessionRuntimeCommand) {
         match command {
             SessionRuntimeCommand::Project(query) => self.answer_project_query(query).await,
-            SessionRuntimeCommand::Session {
-                initiator,
-                query,
-                session_id,
-            } => {
-                self.renew_session_page_lease(initiator, &session_id);
+            SessionRuntimeCommand::Session { query, session_id } => {
                 self.answer_session_query(session_id, query).await;
             }
             SessionRuntimeCommand::Local(query) => self.answer_local_query(query).await,
@@ -460,14 +452,8 @@ impl App {
     /// Validates one creation request and captures its launch settings. Drafts
     /// persist immediately; materialized worktrees return an owned effect plan.
     ///
-    /// A request may name any listed project. Another project than the
-    /// active one has its page loaded, so the new session joins that page
-    /// rather than the terminal's list, and everything it starts from is
-    /// that project's own: its checkout must be free of its sync, its base
-    /// branch is the one checked out there now, and its default settings
-    /// are its stored ones. A request that inherits from a session names
-    /// that session's project, or is refused before the requested project's
-    /// page loads.
+    /// A request names the active project, whose checkout must be free of its
+    /// sync. One that inherits from a session of another project is refused.
     pub(super) async fn prepare_api_session_creation(
         &mut self,
         request: CreateSessionRequest,
@@ -522,24 +508,18 @@ impl App {
     }
 
     /// Validates `request`, loads inherited settings if any, prepares the
-    /// project page and checkout, and resolves the session base branch.
+    /// project checkout, and resolves the session base branch.
     async fn prepare_creation_context(
         &mut self,
         request: &CreateSessionRequest,
     ) -> Result<(String, Option<SessionCreationSettings>), ApiSessionError> {
         self.validate_api_session_request(request)?;
-        // Before the requested project's page loads: this is what keeps a
-        // creation that inherits from a session in that session's own
-        // project.
         let inherited_settings = self
             .inherited_creation_settings(
                 request.inherit_from_session_id.as_ref(),
                 request.project_id,
             )
             .await?;
-        if request.project_id != self.active_project_id() {
-            self.ensure_project_page(request.project_id).await?;
-        }
         self.ensure_project_checkout_available(request.project_id)
             .map_err(api_error_from_app)?;
 
@@ -547,9 +527,9 @@ impl App {
             .map_or((None, None), |inherited| {
                 (Some(inherited.base_branch), Some(inherited.settings))
             });
-        let base_branch = self
-            .api_creation_base_branch(request.project_id, base_branch_override)
-            .await?;
+        let base_branch = base_branch_override
+            .or_else(|| self.projects.git_branch().map(str::to_string))
+            .ok_or_else(git_branch_required)?;
 
         Ok((base_branch, creation_settings))
     }
@@ -775,13 +755,13 @@ impl App {
         Ok(())
     }
 
-    /// Checks that `request` names a listed project, answering any other
+    /// Checks that `request` names the active project, answering any other
     /// as missing, and that a backend can run the session it asks for.
     fn validate_api_session_request(
         &self,
         request: &CreateSessionRequest,
     ) -> Result<(), ApiSessionError> {
-        if !self.projects.is_listed(request.project_id) {
+        if request.project_id != self.active_project_id() {
             return Err(ApiSessionError::NotFound);
         }
         if request.mode == CreateSessionMode::Harness
@@ -1397,30 +1377,9 @@ impl App {
         }))
     }
 
-    /// Resolves the base branch a new session of `project_id` starts from:
-    /// `base_branch_override`, inherited from a source session, or else the
-    /// project's branch. The active project's branch is the one its status
-    /// tracks; another project's is detected in its checkout now.
-    async fn api_creation_base_branch(
-        &self,
-        project_id: i64,
-        base_branch_override: Option<String>,
-    ) -> Result<String, ApiSessionError> {
-        if let Some(base_branch) = base_branch_override {
-            return Ok(base_branch);
-        }
-        let base_branch = if project_id == self.active_project_id() {
-            self.projects.git_branch().map(str::to_string)
-        } else {
-            self.detect_viewed_project_branch(project_id).await
-        };
-
-        base_branch.ok_or_else(git_branch_required)
-    }
-
-    /// Attempts to register a newly persisted session on its project's
-    /// loaded page before acknowledging creation, scheduling a refresh retry
-    /// when loading is temporarily unavailable.
+    /// Attempts to register a newly persisted session before acknowledging
+    /// creation, scheduling a refresh retry when loading is temporarily
+    /// unavailable.
     pub(super) async fn finish_api_session_creation(&mut self, session_id: &str) {
         if self.sessions.session_for_id(session_id).is_some() {
             return;
@@ -1470,7 +1429,7 @@ struct InheritedCreationSettings {
     settings: SessionCreationSettings,
 }
 
-/// Summarizes the sessions on one loaded page in their display order.
+/// Summarizes the sessions of `page` in their display order.
 fn api_session_summaries(page: &SessionPage) -> Vec<ag_session::SessionSummary> {
     page.sessions()
         .iter()

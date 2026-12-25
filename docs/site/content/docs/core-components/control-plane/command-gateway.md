@@ -41,9 +41,7 @@ result acceptance, and resume; the gateway refuses it every other mutation and d
 Durable messages, task attempts, and review publication also carry an operation
 correlation. The command ID identifies one admission attempt; the durable operation ID
 identifies the operation for deduplication. For terminal and session API requests, the
-initiator records provenance. Reads that name a session carry the initiator too: a
-session API read
-[keeps the page it reads loaded](@/docs/architecture/runtime-flow.md#architecture-runtime-flow-project-pages).
+initiator records provenance.
 
 ## Delivery and Acknowledgement
 

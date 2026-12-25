@@ -1,22 +1,24 @@
 //! Session API project tests covering retired-model migration, rejection
-//! of cross-project inheritance, and the sessions a caller creates and
-//! changes in a listed project the terminal does not show.
+//! of cross-project inheritance, and a turn that outlives a project switch.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use ag_contracts::AgentRequestKind;
 use ag_session::{
-    AgentKind, AgentModel, CreateSessionMode, CreateSessionRequest, ReasoningLevel,
-    SessionError as ApiSessionError, SessionId, SessionSettingsChange,
-    test_support as model_fixture,
+    AgentKind, AgentModel, CreateSessionMode, CreateSessionRequest,
+    SessionError as ApiSessionError, SessionId, test_support as model_fixture,
 };
-use tempfile::TempDir;
+use ag_worker::test_support::MockAppServerClient;
+use tokio::sync::Notify;
 
 use super::support::{
-    request_session, request_session_creation, request_settings, terminal_list, viewed_session_ids,
+    app_server_response, request_message, request_session, request_session_creation,
 };
-use crate::app::session::session_branch;
-use crate::app::test_support::{ProjectSyncContext, add_listed_project, insert_loadable_session};
-use crate::app::{App, ProjectSyncPhase, ProjectSyncStatus};
-use crate::domain::session::Status;
-use crate::domain::setting::SettingName;
+use crate::app::test_support::add_listed_project;
+
+/// Failure guard for awaited turn steps; passing runs never wait this long.
+const TURN_GUARD: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn runtime_backend_migrates_retired_model_for_inactive_project_lookup() {
@@ -115,183 +117,115 @@ async fn runtime_backend_rejects_cross_project_inheritance() {
     );
 }
 
-/// Stores Claude Opus as the default agent and model of `project_id`.
-async fn prefer_claude_opus(app: &App, project_id: i64) {
-    app.services
-        .db()
-        .settings()
-        .upsert_project_settings(
-            project_id,
-            vec![
-                (SettingName::DefaultSmartAgent, "claude".to_string()),
-                (
-                    SettingName::DefaultSmartModel,
-                    AgentModel::ClaudeOpus55.as_str().to_string(),
-                ),
-            ],
-        )
-        .await
-        .expect("project settings should persist");
-}
-
-/// Checks out the new branch `branch` in the checkout of the project
-/// `name`, which [`add_listed_project`] made under `directory`.
-fn check_out_new_branch(directory: &TempDir, name: &str, branch: &str) {
-    let status = std::process::Command::new("git")
-        .args(["checkout", "--quiet", "-b", branch])
-        .current_dir(directory.path().join(name))
-        .status()
-        .expect("git should run");
-
-    assert!(status.success(), "git checkout should succeed");
-}
-
 #[tokio::test]
-async fn runtime_backend_creates_sessions_in_a_viewed_project_from_its_own_checkout() {
+async fn a_turn_finishes_after_the_user_opens_another_project() {
     // Arrange
-    // The active project has no branch, so nothing created elsewhere can
-    // start from it.
-    let (mut app, directory) = crate::test_support::new_test_app().await;
-    let active_project_id = app.active_project_id();
-    insert_loadable_session(&app, "active1", Status::Review, active_project_id).await;
-    app.refresh_sessions_now().await;
-    app.sessions.select_session_index(Some(0));
-    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
-    prefer_claude_opus(&app, other_project_id).await;
-    app.ensure_project_page(other_project_id)
-        .await
-        .expect("listed page should load");
-    // The checkout moves to another branch after its page loaded.
-    check_out_new_branch(&directory, "other", "release");
-    app.project_sync_statuses.insert(
-        other_project_id,
-        ProjectSyncStatus {
-            context: ProjectSyncContext {
-                default_branch: "release".to_string(),
-                operation_id: 1,
-                project_id: other_project_id,
-                project_name: "other".to_string(),
-            },
-            phase: ProjectSyncPhase::Running,
-        },
-    );
-    let terminal_before = terminal_list(&app);
-    let default_model = app.sessions.default_session_model();
-    let request = |mode| CreateSessionRequest {
-        inherit_from_session_id: None,
-        mode,
-        project_id: other_project_id,
-    };
-
-    // Act
-    let while_syncing = request_session_creation(&mut app, request(CreateSessionMode::Draft)).await;
-    app.project_sync_statuses.remove(&other_project_id);
-    let mut created = Vec::new();
-    for mode in [CreateSessionMode::Draft, CreateSessionMode::Regular] {
-        created.push(
-            request_session_creation(&mut app, request(mode))
-                .await
-                .expect("a viewed project should take new sessions"),
-        );
-    }
-
-    // Assert
-    assert_eq!(
-        while_syncing,
-        Err(ApiSessionError::Operation(
-            "Project `other` is synchronizing `release`; try this base-branch operation again \
-             after sync"
-                .to_string()
-        ))
-    );
-    let mut created_rows = Vec::new();
-    for session_id in &created {
-        let row = app
-            .services
-            .db()
-            .sessions()
-            .load_session(session_id)
-            .await
-            .expect("session read")
-            .expect("created session");
-        created_rows.push((row.project_id, row.base_branch, row.agent, row.model));
-    }
-    let expected_row = (
-        Some(other_project_id),
-        "release".to_string(),
-        "claude".to_string(),
-        AgentModel::ClaudeOpus55.as_str().to_string(),
-    );
-    assert_eq!(created_rows, vec![expected_row.clone(), expected_row]);
-    assert_eq!(
-        viewed_session_ids(&app, other_project_id),
-        created.iter().map(ToString::to_string).collect::<Vec<_>>()
-    );
-    // The regular session's worktree branch lives in the viewed checkout.
-    let branches = std::process::Command::new("git")
-        .args(["branch", "--list", &session_branch(&created[1])])
-        .current_dir(directory.path().join("other"))
-        .output()
-        .expect("git should run");
-    assert!(
-        !branches.stdout.is_empty(),
-        "the session branch should exist"
-    );
-    assert_eq!(terminal_list(&app), terminal_before);
-    assert_eq!(terminal_before.0, vec!["active1".to_string()]);
-    assert_eq!(app.sessions.default_session_model(), default_model);
-}
-
-#[tokio::test]
-async fn runtime_backend_changes_a_viewed_session_and_leaves_the_terminals_list_alone() {
-    // Arrange
-    let (mut app, directory) = crate::test_support::new_test_app().await;
-    let active_project_id = app.active_project_id();
-    insert_loadable_session(&app, "active1", Status::Review, active_project_id).await;
-    app.refresh_sessions_now().await;
-    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
-    insert_loadable_session(&app, "viewed1", Status::Review, other_project_id).await;
-    app.ensure_project_page(other_project_id)
-        .await
-        .expect("listed page should load");
-    let terminal_sessions = |app: &App| {
-        app.sessions
-            .sessions()
-            .iter()
-            .map(|session| (session.id.to_string(), session.reasoning_level_override))
-            .collect::<Vec<_>>()
-    };
-    let terminal_sessions_before = terminal_sessions(&app);
-
-    // Act
-    let changed = request_settings(
+    let turn_started = Arc::new(Notify::new());
+    let turn_release = Arc::new(Notify::new());
+    let clients = crate::test_support::test_app_clients()
+        .with_app_server_client_override(Arc::new(held_app_server(&turn_started, &turn_release)));
+    let (mut app, directory) = crate::test_support::new_git_test_app_with_clients(clients).await;
+    let project_id = app.active_project_id();
+    let session_id = request_session_creation(
         &mut app,
-        SessionId::from("viewed1"),
-        SessionSettingsChange {
-            reasoning_level: Some(ReasoningLevel::Low),
-            ..SessionSettingsChange::default()
+        CreateSessionRequest {
+            inherit_from_session_id: None,
+            mode: CreateSessionMode::Regular,
+            project_id,
         },
     )
-    .await;
+    .await
+    .expect("session should be created");
+    app.set_session_model(&session_id, model_fixture::codex_selection())
+        .await
+        .expect("session model should update");
+    request_message(&mut app, session_id.clone(), "initial prompt")
+        .await
+        .expect("turn should start");
+    crate::test_support::finish_session_creation_tasks(&mut app).await;
+    tokio::time::timeout(TURN_GUARD, turn_started.notified())
+        .await
+        .expect("turn should reach the agent");
+    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
+
+    // Act
+    app.switch_project(other_project_id)
+        .await
+        .expect("listed project should open");
+    let is_loaded_while_away = app.sessions.session_for_id(&session_id).is_some();
+    let status_while_away = stored_status(&app, &session_id).await;
+    turn_release.notify_one();
+    tokio::time::timeout(TURN_GUARD, async {
+        while stored_status(&app, &session_id).await == "InProgress" {
+            app.process_pending_app_events().await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the turn should finish while another project is shown");
+    let replies = app
+        .services
+        .db()
+        .sessions()
+        .load_session_messages(&session_id)
+        .await
+        .expect("messages");
+    app.switch_project(project_id)
+        .await
+        .expect("the turn's project should open again");
 
     // Assert
-    assert_eq!(changed, Ok(()));
-    assert_eq!(
-        app.sessions
-            .session_for_id("viewed1")
-            .and_then(|session| session.reasoning_level_override),
-        Some(ReasoningLevel::Low)
+    assert!(!is_loaded_while_away);
+    assert_eq!(status_while_away, "InProgress");
+    assert!(
+        replies
+            .iter()
+            .any(|message| message.content.contains("Finished while away"))
     );
-    assert_eq!(
-        app.services
-            .db()
-            .sessions()
-            .load_session("viewed1")
-            .await
-            .expect("session read")
-            .and_then(|row| row.reasoning_level_override),
-        Some("low".to_string())
-    );
-    assert_eq!(terminal_sessions(&app), terminal_sessions_before);
-    assert_eq!(terminal_sessions_before.len(), 1);
+    assert!(app.sessions.session_for_id(&session_id).is_some());
+}
+
+/// Builds an app server that reports each session turn on `turn_started`
+/// and answers it once `turn_release` is notified.
+fn held_app_server(turn_started: &Arc<Notify>, turn_release: &Arc<Notify>) -> MockAppServerClient {
+    let turn_started = Arc::clone(turn_started);
+    let turn_release = Arc::clone(turn_release);
+    let mut app_server = MockAppServerClient::new();
+    app_server.expect_run_isolated_turn().returning(|_, _| {
+        Box::pin(async { Ok(app_server_response(r#"{"answer":"Title"}"#, None)) })
+    });
+    app_server.expect_run_turn().returning(move |request, _| {
+        let is_utility = request.request_kind == AgentRequestKind::UtilityPrompt;
+        let turn_started = Arc::clone(&turn_started);
+        let turn_release = Arc::clone(&turn_release);
+
+        Box::pin(async move {
+            if !is_utility {
+                turn_started.notify_one();
+                turn_release.notified().await;
+            }
+
+            Ok(app_server_response(
+                r#"{"answer":"Finished while away","questions":[]}"#,
+                Some("conversation-1"),
+            ))
+        })
+    });
+    app_server
+        .expect_shutdown_session()
+        .returning(|_| Box::pin(async {}));
+
+    app_server
+}
+
+/// Returns the stored status of `session_id`.
+async fn stored_status(app: &crate::app::App, session_id: &str) -> String {
+    app.services
+        .db()
+        .sessions()
+        .load_session(session_id)
+        .await
+        .expect("session read")
+        .expect("stored session")
+        .status
 }

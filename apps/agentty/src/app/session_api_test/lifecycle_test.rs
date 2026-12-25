@@ -16,6 +16,7 @@ use super::support::{
     persist_inherited_launch_settings, request_durable_message, request_host_context,
     request_message, request_session, request_session_creation,
 };
+use crate::app::test_support::add_listed_project;
 use crate::app::{App, AppEvent};
 use crate::domain::agent::{AgentCliInfo, HarnessModelStatus};
 
@@ -185,17 +186,10 @@ async fn runtime_backend_lists_loaded_sessions() {
 }
 
 #[tokio::test]
-async fn runtime_backend_refuses_creation_in_a_project_it_does_not_list() {
+async fn runtime_backend_refuses_creation_outside_the_active_project() {
     // Arrange
-    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
-    // Saved, but not offered by the switcher until the list reloads.
-    let unlisted_project_id = app
-        .services
-        .db()
-        .projects()
-        .upsert_project("/unlisted-project", Some("develop".to_string()))
-        .await
-        .expect("unlisted project should persist");
+    let (mut app, directory) = crate::test_support::new_git_test_app().await;
+    let other_project_id = add_listed_project(&mut app, &directory, "other").await;
 
     // Act
     let creation_error = request_session_creation(
@@ -203,15 +197,14 @@ async fn runtime_backend_refuses_creation_in_a_project_it_does_not_list() {
         CreateSessionRequest {
             inherit_from_session_id: None,
             mode: CreateSessionMode::Draft,
-            project_id: unlisted_project_id,
+            project_id: other_project_id,
         },
     )
     .await
-    .expect_err("unlisted project creation should fail");
+    .expect_err("only the active project should take new sessions");
 
     // Assert
     assert_eq!(creation_error, ApiSessionError::NotFound);
-    assert_eq!(app.sessions.state().viewed_project_ids(), Vec::<i64>::new());
 }
 
 #[tokio::test]
@@ -851,18 +844,27 @@ async fn visible_durable_turn_persists_continuation_prompt() {
 }
 
 #[tokio::test]
-async fn creation_base_branch_requires_a_branch() {
+async fn creation_requires_a_branch_in_the_active_project() {
     // Arrange
-    let (app, _temp_dir) = crate::test_support::new_test_app().await;
+    let (mut app, _temp_dir) = crate::test_support::new_test_app().await;
+    let project_id = app.active_project_id();
 
     // Act
-    let active_error = app
-        .api_creation_base_branch(app.active_project_id(), None)
-        .await
-        .err();
+    let creation = request_session_creation(
+        &mut app,
+        CreateSessionRequest {
+            inherit_from_session_id: None,
+            mode: CreateSessionMode::Draft,
+            project_id,
+        },
+    )
+    .await;
 
     // Assert
-    let expected =
-        ApiSessionError::Operation("Git branch is required to create a session".to_string());
-    assert_eq!(active_error.as_ref(), Some(&expected));
+    assert_eq!(
+        creation,
+        Err(ApiSessionError::Operation(
+            "Git branch is required to create a session".to_string()
+        ))
+    );
 }

@@ -173,8 +173,8 @@ impl App {
     }
 
     /// Returns a session still held in `Queued` by its merge to `Watching`
-    /// when it is watched, or to `Review`, through its handle, so the
-    /// release reaches a session on any loaded page.
+    /// when it is watched, or to `Review`, through its handle, so the release
+    /// also reaches a session of a project the terminal does not show.
     async fn release_queued_session(&self, session_id: &SessionId) {
         let Ok(handles) = self.sessions.session_handles_or_err(session_id) else {
             return;

@@ -1128,8 +1128,7 @@ async fn after_a_restart_waiting_sessions_wait_for_a_key_whatever_the_account_sa
             .expect("recovery");
 
         // Act
-        app.resume_ready_workspace_prompts(app.active_project_id())
-            .await;
+        app.resume_ready_workspace_prompts().await;
         let waiting = [status(&app, &conflicted), status(&app, &interrupted)];
         let choices = [
             app.platform.task_choice(&conflicted),

@@ -888,15 +888,15 @@ impl App {
     /// Starts bounded `/apply`-equivalent turns for newly ready focused
     /// reviews when the project enables automatic remediation.
     ///
-    /// The setting is the active project's, so only sessions on the active
-    /// page are addressed.
+    /// The setting is the active project's, so only its loaded sessions are
+    /// addressed.
     pub(crate) fn auto_address_focused_reviews(&mut self, ready_session_ids: Vec<SessionId>) {
         if !self.settings.auto_address_review_comments() {
             return;
         }
 
         for session_id in ready_session_ids {
-            if !self.sessions.is_in_active_page(&session_id) {
+            if self.sessions.session_for_id(&session_id).is_none() {
                 continue;
             }
 

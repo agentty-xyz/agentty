@@ -28,6 +28,9 @@ use crate::test_support::{new_test_app, new_test_app_with_clients, test_app_clie
 #[path = "graph_proposal_orchestrator_test.rs"]
 mod orchestrator;
 
+#[path = "graph_proposal_project_test.rs"]
+mod project;
+
 #[tokio::test]
 async fn expansion_proposals_append_nodes_to_a_completed_graph_and_run_them() {
     // Arrange

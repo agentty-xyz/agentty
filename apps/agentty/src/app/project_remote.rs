@@ -298,13 +298,13 @@ impl App {
         {
             return;
         }
-        let Some(context) = self.projects.context(project_id) else {
+        if project_id != self.active_project_id() {
             return;
-        };
+        }
         let target = (
             project_id,
-            context.name().to_string(),
-            context
+            self.projects.project_name().to_string(),
+            self.projects
                 .git_branch()
                 .map_or_else(|| "not detected".to_string(), str::to_string),
         );

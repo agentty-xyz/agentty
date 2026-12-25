@@ -490,7 +490,7 @@ impl App {
             if self.role_review_suppression.contains_key(session_id) {
                 continue;
             }
-            let Some(session) = self.sessions.active_page_session(session_id) else {
+            let Some(session) = self.sessions.session_for_id(session_id) else {
                 continue;
             };
             let current_status = session.status;
@@ -702,7 +702,7 @@ impl App {
 
         let completed_auto_address_iterations = if auto_address {
             let auto_address_is_enabled = self.settings.auto_address_review_comments()
-                && self.sessions.is_in_active_page(session_id);
+                && self.sessions.session_for_id(session_id).is_some();
             let completed_iterations = self
                 .auto_address_review_iterations
                 .get(session_id)
@@ -865,7 +865,7 @@ impl App {
     /// The review agent is the active project's, so only a session on the
     /// active page starts one here.
     fn start_review_diff_load(&mut self, session_id: &SessionId, is_manual: bool) -> bool {
-        let Some(session) = self.sessions.active_page_session(session_id) else {
+        let Some(session) = self.sessions.session_for_id(session_id) else {
             return false;
         };
         let review_agent = review::session_review_agent(

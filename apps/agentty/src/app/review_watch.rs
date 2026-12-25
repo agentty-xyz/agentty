@@ -381,7 +381,7 @@ impl App {
         // requests are the only ones polled.
         let watched_folder = self
             .sessions
-            .active_page_session(session_id)
+            .session_for_id(session_id)
             .filter(|session| session.status == Status::Watching)
             .map(|session| session.folder.clone());
         let mut follow_up = ReviewFollowUp::plan(&attention, &current_keys).zip(watched_folder);

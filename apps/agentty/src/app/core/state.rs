@@ -393,7 +393,7 @@ pub struct App {
     /// `f`.
     pub(crate) review_cache: HashMap<SessionId, ReviewCacheEntry>,
     /// Sessions whose pull request merges on its forge now, held in
-    /// `Queued` until the merge settles, whichever project page is loaded.
+    /// `Queued` until the merge settles, whichever project the terminal shows.
     pub(crate) review_request_merges: HashSet<SessionId>,
     /// Caches the persisted review diff baseline across turns and project
     /// switches independently of visible output. Lazily recovered after
@@ -693,23 +693,14 @@ impl App {
             .touch_project_last_opened(project.id)
             .await;
 
-        // A page session-API callers view becomes the active page, and the
-        // previous one stays loaded for them while its lease is live.
-        let now = self.services.clock().now_instant();
-        let is_previous_page_viewed = self
-            .sessions
-            .state_mut()
-            .switch_active_page(project.id, now);
-        let previous_context = self.projects.update_active_project_context(
+        self.sessions.state_mut().switch_active_page(project.id);
+        self.projects.update_active_project_context(
             project.id,
             project.display_label(),
             git_branch,
             git_upstream_ref,
             project.path,
         );
-        if is_previous_page_viewed {
-            self.projects.set_viewed_context(previous_context);
-        }
         self.settings = SettingsManager::from_repositories(
             self.services.db().clone(),
             self.services.available_agent_kinds(),
@@ -726,7 +717,13 @@ impl App {
         .await;
         self.sessions
             .set_default_session_model(default_session_model);
-        self.hydrate_focused_review_cache(project.id).await;
+        for (session_id, persisted_review) in
+            Self::load_focused_review_cache(self.services.db(), project.id).await
+        {
+            self.review_cache
+                .entry(session_id)
+                .or_insert(persisted_review);
+        }
         self.reload_projects().await;
         self.sessions.reset_archive_page();
         self.refresh_sessions_now().await;
@@ -2316,10 +2313,6 @@ impl App {
     /// question panel for the viewed session's pending graph questions, and
     /// schedules the open Diff page's live re-read.
     ///
-    /// On the same schedule, each viewed page reloads when its own
-    /// fingerprint changed, and viewed pages whose lease went idle are
-    /// dropped.
-    ///
     /// Returns `true` when the fallback poll refreshed render-visible session
     /// state.
     pub async fn refresh_sessions_if_needed(&mut self) -> bool {
@@ -2328,17 +2321,10 @@ impl App {
         let graph_refreshed = self.refresh_graph_chat_if_needed().await;
         let graph_questions_opened = self.reconcile_graph_question_mode().await;
         let resources_refreshed = self.sessions.refresh_resources().await;
-        let is_refresh_due = self.sessions.is_session_refresh_due();
-        let active_refreshed = self
+        let refreshed = self
             .sessions
             .refresh_sessions_if_needed(&mut self.mode, &self.projects, &self.services)
             .await;
-        let mut viewed_refreshed = false;
-        if is_refresh_due {
-            self.evict_idle_viewed_pages(now);
-            viewed_refreshed = self.refresh_viewed_pages().await;
-        }
-        let refreshed = active_refreshed || viewed_refreshed;
         if refreshed {
             app::review::prune_review_cache(
                 &mut self.review_cache,
@@ -2351,13 +2337,11 @@ impl App {
         refreshed || resources_refreshed || graph_refreshed || graph_questions_opened
     }
 
-    /// Forces immediate reload of the active page, and reloads each viewed
-    /// page whose own fingerprint changed.
+    /// Forces immediate reload of the active project's sessions.
     pub(crate) async fn refresh_sessions_now(&mut self) {
         self.sessions
             .refresh_sessions_now(&mut self.mode, &self.projects, &self.services)
             .await;
-        self.refresh_viewed_pages().await;
         app::review::prune_review_cache(
             &mut self.review_cache,
             &self.pending_focused_review_persistence,
@@ -2365,43 +2349,38 @@ impl App {
         );
         app::review::hydrate_review_transients(&self.review_cache, self.sessions.state_mut());
         self.restart_git_status_task();
-        self.resume_ready_workspace_prompts(self.active_project_id())
-            .await;
+        self.resume_ready_workspace_prompts().await;
     }
 
-    /// Reloads project list snapshots from persistence, and drops the viewed
-    /// pages of projects that left the list.
+    /// Reloads project list snapshots from persistence.
     pub(in crate::app) async fn reload_projects(&mut self) {
         let session_worktree_root = self.services.agentty_root().join(AGENTTY_WT_DIR);
         let project_items =
             Self::load_project_items(self.services.db(), &session_worktree_root).await;
         self.projects.replace_project_items(project_items);
-        self.drop_unlisted_viewed_pages();
     }
 
-    /// Publishes the current project/session sync contexts and requests an
-    /// immediate orchestrator refresh when the active project or a viewed
-    /// project has a git branch.
+    /// Publishes the current project/session sync context and requests an
+    /// immediate orchestrator refresh when the active project has a git
+    /// branch.
     pub(in crate::app) fn restart_git_status_task(&mut self) {
         self.publish_sync_context_for_refresh();
-        if self.projects.has_polled_git_branch() {
+        if self.projects.has_git_branch() {
             self.sync_handle.request_refresh();
         }
     }
 
-    /// Publishes fresh sync contexts, the active project's and the viewed
-    /// projects', after reducer-applied session changes that may affect
-    /// polling targets.
+    /// Publishes a fresh sync context after reducer-applied session changes
+    /// that may affect polling targets.
     pub(in crate::app) fn publish_sync_context(&self) {
         self.sync_handle.publish_context(Self::sync_context_for(
             &self.projects,
             &self.services,
             &self.sessions,
         ));
-        self.publish_viewed_sync_contexts();
     }
 
-    /// Publishes fresh sync contexts and forces new generations so in-flight
+    /// Publishes a fresh sync context and forces a new generation so in-flight
     /// status completions computed before the requested refresh are ignored.
     pub(in crate::app) fn publish_sync_context_for_refresh(&self) {
         self.sync_handle
@@ -2410,29 +2389,6 @@ impl App {
                 &self.services,
                 &self.sessions,
             ));
-        self.sync_handle
-            .publish_refresh_viewed_contexts(self.viewed_sync_contexts());
-    }
-
-    /// Publishes the git-status polling contexts of the viewed projects, so
-    /// polling follows exactly the viewed pages that are loaded.
-    pub(in crate::app) fn publish_viewed_sync_contexts(&self) {
-        self.sync_handle
-            .publish_viewed_contexts(self.viewed_sync_contexts());
-    }
-
-    /// Builds one git-status polling context per viewed page, in ascending
-    /// project order.
-    ///
-    /// Review requests stay polled for the active project only, so these
-    /// contexts carry no review-request targets.
-    pub(crate) fn viewed_sync_contexts(&self) -> Vec<sync::SyncContext> {
-        self.sessions
-            .state()
-            .viewed_project_ids()
-            .into_iter()
-            .filter_map(|project_id| self.viewed_polling_context(project_id))
-            .collect()
     }
 
     /// The active page's sessions whose node pull requests are polled,
@@ -2464,11 +2420,11 @@ impl App {
             generation: 0,
             fs_client: services.fs_client(),
             git_client: services.git_client(),
-            node_pull_requests: Some(NodePullRequestSources {
+            node_pull_requests: NodePullRequestSources {
                 clock: services.clock(),
                 db: services.db().clone(),
                 session_ids: Self::node_pull_request_session_ids(sessions),
-            }),
+            },
             project_branch_name: projects.git_branch().map(str::to_string),
             project_id: projects.active_project_id(),
             project_name: projects.project_name().to_string(),
@@ -2485,16 +2441,9 @@ impl App {
     pub(crate) fn session_git_status_targets(
         sessions: &SessionManager,
     ) -> Vec<sync::SessionGitStatusTarget> {
-        Self::page_git_status_targets(sessions, sessions.state().sessions())
-    }
-
-    /// Builds git-status polling targets for the active session branches
-    /// among `page_sessions`, one loaded page's sessions.
-    pub(in crate::app) fn page_git_status_targets(
-        sessions: &SessionManager,
-        page_sessions: &[crate::domain::session::Session],
-    ) -> Vec<sync::SessionGitStatusTarget> {
-        page_sessions
+        sessions
+            .state()
+            .sessions()
             .iter()
             .filter(|session| !matches!(session.status, Status::Canceled | Status::Done))
             .filter(|session| Self::session_has_git_status_target(sessions, session))
@@ -2576,7 +2525,7 @@ impl App {
     /// for clarification sessions. Graph questions dismissed earlier open
     /// again once the view reconciles.
     fn open_session(&mut self, target_session_id: &str) {
-        let Some(session) = self.sessions.active_page_session(target_session_id) else {
+        let Some(session) = self.sessions.session_for_id(target_session_id) else {
             return;
         };
         self.graph_questions.forget_dismissal(target_session_id);
@@ -3008,8 +2957,8 @@ impl App {
         }
     }
 
-    /// Drops thinking text for sessions that are no longer loaded on any page
-    /// or no longer actively running.
+    /// Drops thinking text for sessions that are no longer loaded or no
+    /// longer actively running.
     pub(super) fn retain_valid_session_progress_messages(&mut self) {
         self.session_progress_messages.retain(|session_id, _| {
             self.sessions

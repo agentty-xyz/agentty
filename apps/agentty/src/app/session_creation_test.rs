@@ -454,75 +454,41 @@ async fn reserve_ready_session_with_unreadable_prompt(app: &mut App, project_id:
     session_id
 }
 
-/// Registers the new session `session_id` of `project_id` and completes
-/// its creation as workspace setup does.
-async fn finish_reserved_creation(app: &mut App, project_id: i64, session_id: &str) {
-    app.finish_api_session_creation(session_id).await;
+#[tokio::test]
+async fn a_first_prompt_saved_in_another_project_starts_when_the_user_opens_it() {
+    // Arrange
+    let (mut app, directory) = crate::test_support::new_test_app().await;
+    let project_id = add_listed_project(&mut app, &directory, "other").await;
+    let session_id = reserve_ready_session_with_unreadable_prompt(&mut app, project_id).await;
+
+    // Act
+    // Setup finishes while the terminal shows another project.
+    app.finish_api_session_creation(&session_id).await;
     app.pending_session_creations.insert(
-        session_id.to_string(),
+        session_id.clone(),
         PendingSessionCreation {
             project_id,
             response_tx: None,
-            session_id: Some(session_id.to_string()),
+            session_id: Some(session_id.clone()),
         },
     );
-    app.complete_session_creation(session_id, Ok(session_id.to_string()))
+    app.complete_session_creation(&session_id, Ok(session_id.clone()))
         .await;
-}
-
-#[tokio::test]
-async fn a_new_session_of_a_viewed_project_joins_its_page_and_dispatches_its_saved_prompt() {
-    // Arrange
-    let (mut app, directory) = crate::test_support::new_test_app().await;
-    let viewed_project_id = add_listed_project(&mut app, &directory, "viewed").await;
-    let unloaded_project_id = add_listed_project(&mut app, &directory, "unloaded").await;
-    app.ensure_project_page(viewed_project_id)
+    let is_loaded_before = app.sessions.session_for_id(&session_id).is_some();
+    let state_before = preparation_state(&app, &session_id).await;
+    app.switch_project(project_id)
         .await
-        .expect("listed page should load");
-    let viewed_session_id =
-        reserve_ready_session_with_unreadable_prompt(&mut app, viewed_project_id).await;
-    let unloaded_session_id =
-        reserve_ready_session_with_unreadable_prompt(&mut app, unloaded_project_id).await;
-
-    // Act
-    finish_reserved_creation(&mut app, viewed_project_id, &viewed_session_id).await;
-    finish_reserved_creation(&mut app, unloaded_project_id, &unloaded_session_id).await;
-    let viewed_page_session_ids = app
-        .sessions
-        .state()
-        .viewed_page(viewed_project_id)
-        .map(|page| {
-            page.sessions()
-                .iter()
-                .map(|session| session.id.to_string())
-                .collect::<Vec<_>>()
-        });
-    let is_unloaded_session_loaded = app.sessions.session_for_id(&unloaded_session_id).is_some();
-    let waiting_state = preparation_state(&app, &unloaded_session_id).await;
-    app.ensure_project_page(unloaded_project_id)
-        .await
-        .expect("listed page should load");
+        .expect("listed project should open");
 
     // Assert
+    assert!(!is_loaded_before);
+    assert_eq!(state_before, SessionPreparationState::Ready);
+    assert!(app.sessions.session_for_id(&session_id).is_some());
+    // The unreadable prompt fails once it is dispatched.
     assert_eq!(
-        viewed_page_session_ids,
-        Some(vec![viewed_session_id.clone()])
-    );
-    assert_eq!(
-        preparation_state(&app, &viewed_session_id).await,
+        preparation_state(&app, &session_id).await,
         SessionPreparationState::Failed
     );
-    // A session of a project with no loaded page waits for that page, then
-    // joins it and has its prompt dispatched once it loads.
-    assert!(!is_unloaded_session_loaded);
-    assert_eq!(waiting_state, SessionPreparationState::Ready);
-    assert!(app.sessions.session_for_id(&unloaded_session_id).is_some());
-    assert_eq!(
-        preparation_state(&app, &unloaded_session_id).await,
-        SessionPreparationState::Failed
-    );
-    assert!(app.sessions.sessions().is_empty());
-    assert!(matches!(app.mode, AppMode::List));
 }
 
 /// Returns the stored workspace-preparation state of `session_id`.
@@ -934,7 +900,6 @@ async fn delayed_api_creation_allows_other_commands_before_answering() {
     .await
     .expect("command must return before Git finishes");
     app.apply_session_runtime_command(SessionRuntimeCommand::Session {
-        initiator: CommandInitiator::SessionApi,
         query: SessionQuery::Get {
             response_tx: lookup_tx,
         },
@@ -1248,8 +1213,7 @@ async fn invalid_saved_prompt_is_retained_with_retry_feedback() {
         .expect("save corrupt payload");
 
     // Act
-    app.resume_ready_workspace_prompts(app.active_project_id())
-        .await;
+    app.resume_ready_workspace_prompts().await;
     let preparation = app
         .services
         .db()

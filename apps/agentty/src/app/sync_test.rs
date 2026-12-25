@@ -13,16 +13,17 @@ use mockall::Sequence;
 use opentelemetry::global;
 use opentelemetry::trace::SpanId;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 
 use super::{
     BaseComparisonCache, CommitPair, FetchResult, ProjectSyncContext, ProjectSyncPhase,
     ProjectSyncStatus, ReviewPass, ReviewRequestPassUpdate, ReviewRequestSyncTarget,
     SessionGitStatusTarget, SyncContext, SyncHandle, SyncMainCompletion, SyncMainFinished,
-    SyncMainRequest, SyncOrchestrator, polling_versions, review_request_repo_url,
-    sync_review_request_status, sync_task_result_from_summary,
+    SyncMainRequest, SyncOrchestrator, review_request_repo_url, sync_review_request_status,
+    sync_task_result_from_summary,
 };
 use crate::app::core::SyncReviewRequestTaskResult;
+use crate::app::node_pull_request_sync::NodePullRequestSources;
 use crate::app::node_pull_request_sync::test_support::seed_open_node_pull_request;
 use crate::app::poll_schedule::FailureBackoff;
 use crate::app::review_watch_config::ReviewWatchConfig;
@@ -113,8 +114,9 @@ fn session_git_status_target(session_id: &str) -> SessionGitStatusTarget {
     }
 }
 
-/// Builds one minimal sync context fixture around mock clients.
-fn sync_context_fixture(
+/// Builds one minimal sync context fixture around mock clients and an empty
+/// store.
+async fn sync_context_fixture(
     generation: u64,
     review_request_sync_targets: Vec<ReviewRequestSyncTarget>,
 ) -> SyncContext {
@@ -123,7 +125,11 @@ fn sync_context_fixture(
         generation,
         fs_client: Arc::new(MockFsClient::new()),
         git_client: Arc::new(MockGitClient::new()),
-        node_pull_requests: None,
+        node_pull_requests: NodePullRequestSources {
+            clock: crate::infra::clock::from_environment(),
+            db: AppRepositories::in_memory().await.expect("database"),
+            session_ids: Vec::new(),
+        },
         project_branch_name: Some("main".to_string()),
         project_id: 1,
         project_name: "agentty".to_string(),
@@ -260,15 +266,42 @@ fn expect_github_origin(mock_git_client: &mut MockGitClient) {
         .returning(|_| Box::pin(async { Ok(Some(test_origin())) }));
 }
 
-/// Builds an orchestrator polling the active context from `context_rx` and
-/// no viewed project, returning it with the app event receiver. No session
-/// has a recorded remote.
+/// Builds a Git client for `passes` passes that each fetch successfully and
+/// find no branches.
+fn quiet_git_client(passes: usize) -> MockGitClient {
+    let mut mock_git_client = repo_root_git_client(passes);
+    mock_git_client
+        .expect_fetch_remote()
+        .times(passes)
+        .returning(|_, _| Box::pin(async { Ok(()) }));
+    mock_git_client
+        .expect_branch_tracking_statuses()
+        .times(passes)
+        .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
+
+    mock_git_client
+}
+
+/// Builds a Git client for `passes` passes that finds no repository root
+/// above the working directory and reads `origin` on GitHub, for a test to
+/// add the rest.
+fn repo_root_git_client(passes: usize) -> MockGitClient {
+    let mut mock_git_client = MockGitClient::new();
+    mock_git_client
+        .expect_find_git_repo_root()
+        .times(passes)
+        .returning(|_| Box::pin(async { None }));
+    expect_github_origin(&mut mock_git_client);
+
+    mock_git_client
+}
+
+/// Builds an orchestrator polling the context from `context_rx`, returning
+/// it with the app event receiver. No session has a recorded remote.
 async fn orchestrator_for(
     context_rx: watch::Receiver<SyncContext>,
 ) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
-    let (_viewed_context_tx, viewed_context_rx) = watch::channel(Vec::new());
-
-    orchestrator_with_viewed(context_rx, viewed_context_rx).await
+    orchestrator_over(empty_repositories().await, context_rx)
 }
 
 /// Builds an orchestrator like [`orchestrator_for`], over a store where
@@ -276,39 +309,17 @@ async fn orchestrator_for(
 async fn recorded_orchestrator_for(
     context_rx: watch::Receiver<SyncContext>,
 ) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
-    let (_viewed_context_tx, viewed_context_rx) = watch::channel(Vec::new());
-
-    orchestrator_over(
-        repositories_with_recorded_remote().await,
-        context_rx,
-        viewed_context_rx,
-    )
-}
-
-/// Builds an orchestrator polling the active context from `context_rx` and
-/// the viewed contexts from `viewed_context_rx`, returning it with the app
-/// event receiver.
-async fn orchestrator_with_viewed(
-    context_rx: watch::Receiver<SyncContext>,
-    viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
-) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
-    orchestrator_over(empty_repositories().await, context_rx, viewed_context_rx)
+    orchestrator_over(repositories_with_recorded_remote().await, context_rx)
 }
 
 /// Builds an orchestrator over `repositories`.
 fn orchestrator_over(
     repositories: AppRepositories,
     context_rx: watch::Receiver<SyncContext>,
-    viewed_context_rx: watch::Receiver<Vec<SyncContext>>,
 ) -> (SyncOrchestrator, mpsc::UnboundedReceiver<AppEvent>) {
     let (app_event_tx, app_event_rx) = mpsc::unbounded_channel();
     let (_command_tx, command_rx) = mpsc::unbounded_channel();
-    let orchestrator = SyncOrchestrator::new(
-        (app_event_tx, repositories),
-        command_rx,
-        context_rx,
-        viewed_context_rx,
-    );
+    let orchestrator = SyncOrchestrator::new((app_event_tx, repositories), command_rx, context_rx);
 
     (orchestrator, app_event_rx)
 }
@@ -346,7 +357,7 @@ async fn refresh_pass_traces_failed_fetch_and_tracking_status() {
         });
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(2, Vec::new())
+        ..sync_context_fixture(2, Vec::new()).await
     };
     let (_context_tx, context_rx) = watch::channel(context);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
@@ -432,7 +443,7 @@ async fn refresh_pass_fetches_nothing_from_an_origin_that_is_not_the_confirmed_r
             .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
         let context = SyncContext {
             git_client: Arc::new(mock_git_client),
-            ..sync_context_fixture(0, Vec::new())
+            ..sync_context_fixture(0, Vec::new()).await
         };
         let (_context_tx, context_rx) = watch::channel(context);
         let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
@@ -468,7 +479,7 @@ async fn refresh_pass_fetches_nothing_from_an_origin_that_is_not_the_confirmed_r
 async fn an_unconfirmed_remote_is_told_once_until_a_fetch_goes_through() {
     // Arrange
     let (mut orchestrator, mut app_event_rx) = {
-        let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+        let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
         orchestrator_for(context_rx).await
     };
 
@@ -498,7 +509,7 @@ async fn superseded_refresh_pass_is_traced_as_canceled() {
     // Arrange
     let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
     let exporter = install_span_exporter();
-    let (context_tx, _context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (context_tx, _context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let context_tx = Arc::new(context_tx);
     let mut mock_git_client = repo_root_git_client(1);
     mock_git_client
@@ -518,7 +529,7 @@ async fn superseded_refresh_pass_is_traced_as_canceled() {
         });
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(0, Vec::new())
+        ..sync_context_fixture(0, Vec::new()).await
     };
     context_tx.send_replace(context);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_tx.subscribe()).await;
@@ -580,7 +591,7 @@ async fn refresh_pass_backs_off_failing_fetches_until_one_succeeds() {
         .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(0, Vec::new())
+        ..sync_context_fixture(0, Vec::new()).await
     };
     let (_context_tx, context_rx) = watch::channel(context);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
@@ -674,7 +685,7 @@ fn project_sync_status_is_running_only_for_active_phases() {
 /// orchestrator queue and emits an operation-scoped terminal event.
 async fn orchestrator_runner_forwards_manual_sync_request() {
     // Arrange
-    let mut sync_context = sync_context_fixture(0, Vec::new());
+    let mut sync_context = sync_context_fixture(0, Vec::new()).await;
     sync_context.project_branch_name = None;
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let (sync_handle, orchestrator) = SyncHandle::unstarted(
@@ -727,7 +738,7 @@ async fn unstarted_orchestrator_first_pass_reads_context_published_before_spawn(
         .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
     let initial_context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(0, Vec::new())
+        ..sync_context_fixture(0, Vec::new()).await
     };
     let reconciled_context = initial_context.clone();
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
@@ -811,7 +822,7 @@ async fn run_sync_main_emits_captured_review_updates_after_success() {
         git_client: Arc::clone(&git_client),
         review_request_sync_targets: vec![review_request_sync_target("session-1", None)],
         working_dir,
-        ..sync_context_fixture(0, Vec::new())
+        ..sync_context_fixture(0, Vec::new()).await
     };
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let (_context_tx, context_rx) = watch::channel(sync_context.clone());
@@ -874,7 +885,7 @@ async fn run_sync_main_traces_its_phases_beneath_one_failed_root() {
     // Arrange
     let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
     let exporter = install_span_exporter();
-    let mut sync_context = sync_context_fixture(0, Vec::new());
+    let mut sync_context = sync_context_fixture(0, Vec::new()).await;
     sync_context.project_branch_name = None;
     let (_context_tx, context_rx) = watch::channel(sync_context.clone());
     let (mut orchestrator, _orchestrator_event_rx) = orchestrator_for(context_rx).await;
@@ -922,7 +933,7 @@ async fn run_sync_main_traces_its_phases_beneath_one_failed_root() {
 /// forwarded to the foreground event queue.
 async fn emit_review_request_pass_updates_preserves_batch_routing() {
     // Arrange
-    let context = sync_context_fixture(7, Vec::new());
+    let context = sync_context_fixture(7, Vec::new()).await;
     let (_context_tx, context_rx) = watch::channel(context.clone());
     let (orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
     let updates = vec![
@@ -967,24 +978,23 @@ async fn emit_review_request_pass_updates_preserves_batch_routing() {
     assert!(app_event_rx.try_recv().is_err());
 }
 
-#[test]
+#[tokio::test]
 /// Same polling inputs keep the published generation stable while changed
 /// inputs bump it, so in-flight results are only discarded when targets
 /// actually moved.
-fn publish_context_bumps_generation_only_on_changed_inputs() {
+async fn publish_context_bumps_generation_only_on_changed_inputs() {
     // Arrange
     let (command_tx, _command_rx) = mpsc::unbounded_channel();
-    let initial_context = sync_context_fixture(0, Vec::new());
+    let initial_context = sync_context_fixture(0, Vec::new()).await;
     let (context_tx, context_rx) = watch::channel(initial_context);
-    let (sync_handle, _viewed_context_rx) = SyncHandle::new(command_tx, context_tx);
+    let sync_handle = SyncHandle::new(command_tx, context_tx);
 
     // Act
-    sync_handle.publish_context(sync_context_fixture(0, Vec::new()));
+    sync_handle.publish_context(sync_context_fixture(0, Vec::new()).await);
     let unchanged_generation = context_rx.borrow().generation;
-    sync_handle.publish_context(sync_context_fixture(
-        0,
-        vec![review_request_sync_target("session-1", None)],
-    ));
+    sync_handle.publish_context(
+        sync_context_fixture(0, vec![review_request_sync_target("session-1", None)]).await,
+    );
     let changed_generation = context_rx.borrow().generation;
 
     // Assert
@@ -992,11 +1002,11 @@ fn publish_context_bumps_generation_only_on_changed_inputs() {
     assert_eq!(changed_generation, 1);
 }
 
-#[test]
+#[tokio::test]
 /// Refresh-timestamp churn on a linked review request must not register
 /// as a polling-input change, otherwise every successful refresh would
 /// invalidate in-flight results of the same pass.
-fn same_polling_inputs_ignores_linked_refresh_timestamp() {
+async fn same_polling_inputs_ignores_linked_refresh_timestamp() {
     // Arrange
     let mut earlier_linked = linked_review_request("#42", ReviewRequestState::Open);
     earlier_linked.last_refreshed_at = 100;
@@ -1008,11 +1018,13 @@ fn same_polling_inputs_ignores_linked_refresh_timestamp() {
             "session-1",
             Some(earlier_linked),
         )],
-    );
+    )
+    .await;
     let later_context = sync_context_fixture(
         0,
         vec![review_request_sync_target("session-1", Some(later_linked))],
-    );
+    )
+    .await;
 
     // Act
     let same_inputs = earlier_context.same_polling_inputs(&later_context);
@@ -1021,10 +1033,10 @@ fn same_polling_inputs_ignores_linked_refresh_timestamp() {
     assert!(same_inputs);
 }
 
-#[test]
+#[tokio::test]
 /// A linked review request changing state is a polling-input change so
 /// the generation bumps and stale results are discarded.
-fn same_polling_inputs_detects_linked_state_change() {
+async fn same_polling_inputs_detects_linked_state_change() {
     // Arrange
     let open_context = sync_context_fixture(
         0,
@@ -1032,14 +1044,16 @@ fn same_polling_inputs_detects_linked_state_change() {
             "session-1",
             Some(linked_review_request("#42", ReviewRequestState::Open)),
         )],
-    );
+    )
+    .await;
     let merged_context = sync_context_fixture(
         0,
         vec![review_request_sync_target(
             "session-1",
             Some(linked_review_request("#42", ReviewRequestState::Merged)),
         )],
-    );
+    )
+    .await;
 
     // Act
     let same_inputs = open_context.same_polling_inputs(&merged_context);
@@ -1065,7 +1079,7 @@ async fn refresh_pass_defers_fetch_while_project_sync_runs() {
         .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(0, Vec::new())
+        ..sync_context_fixture(0, Vec::new()).await
     };
     let project_id = context.project_id;
     let (_context_tx, context_rx) = watch::channel(context);
@@ -1098,7 +1112,7 @@ async fn refresh_pass_defers_fetch_while_project_sync_runs() {
 /// at the threshold instead of retrying silently at full rate.
 async fn record_review_sync_outcome_backs_off_and_notifies_after_threshold() {
     // Arrange
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
     let target = review_request_sync_target("session-1", None);
     let failure: Result<SyncReviewRequestTaskResult, String> = Err("gh exploded".to_string());
@@ -1134,7 +1148,7 @@ async fn record_review_sync_outcome_backs_off_and_notifies_after_threshold() {
 /// normal cadence again.
 async fn record_review_sync_outcome_success_resets_backoff() {
     // Arrange
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
     let target = review_request_sync_target("session-1", None);
     let failure: Result<SyncReviewRequestTaskResult, String> = Err("gh exploded".to_string());
@@ -1199,14 +1213,14 @@ async fn scheduled_refresh_pass_polls_the_active_page_node_pull_requests() {
             Box::pin(async move { Ok(head) })
         });
     let context = SyncContext {
-        git_client: Arc::new(quiet_git_client(2, 2)),
-        node_pull_requests: Some(crate::app::node_pull_request_sync::NodePullRequestSources {
+        git_client: Arc::new(quiet_git_client(2)),
+        node_pull_requests: NodePullRequestSources {
             clock: crate::infra::clock::from_environment(),
             db,
             session_ids: vec!["session-1".into()],
-        }),
+        },
         review_request_client: Arc::new(review_request_client),
-        ..sync_context_fixture(4, Vec::new())
+        ..sync_context_fixture(4, Vec::new()).await
     };
     let (_context_tx, context_rx) = watch::channel(context);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
@@ -1275,7 +1289,7 @@ async fn record_review_sync_outcome_idles_unchanged_targets_unless_checks_run() 
         Some(linked_review_request("#42", ReviewRequestState::Open)),
     );
     for (case, task_result, expects_idle) in cases {
-        let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+        let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
         let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
         let result = Ok(task_result);
 
@@ -1307,7 +1321,7 @@ async fn record_review_sync_outcome_idles_unchanged_targets_unless_checks_run() 
 /// target to the full cadence, while an unchanged idle poll keeps it idle.
 async fn idle_review_target_returns_to_full_cadence_on_change() {
     // Arrange
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
     let target = review_request_sync_target(
         "session-1",
@@ -1373,8 +1387,9 @@ async fn collect_review_request_updates_skips_idle_targets_unless_forced() {
                 Some(linked_review_request("#42", ReviewRequestState::Open)),
             )],
         )
+        .await
     };
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
     for _ in 0..4 {
         orchestrator
@@ -1403,12 +1418,12 @@ async fn collect_review_request_updates_skips_idle_targets_unless_forced() {
 /// forgets once they leave its targets.
 async fn only_a_polling_review_pass_forgets_targets_it_does_not_hold() {
     // Arrange
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, _app_event_rx) = orchestrator_for(context_rx).await;
     let polled_target = review_request_sync_target("polled-session", None);
     let failure: Result<SyncReviewRequestTaskResult, String> = Err("gh exploded".to_string());
     orchestrator.record_review_sync_outcome(&polled_target, &failure, 0);
-    let other_targets_context = sync_context_fixture(0, Vec::new());
+    let other_targets_context = sync_context_fixture(0, Vec::new()).await;
 
     // Act
     orchestrator
@@ -2092,13 +2107,13 @@ fn review_request_repo_url_supports_gitlab_merge_request_paths() {
 async fn collect_review_request_pass_updates_skips_backed_off_and_stale_targets() {
     // Arrange
     let targets = vec![review_request_sync_target("session-1", None)];
-    let (context_tx, context_rx) = watch::channel(sync_context_fixture(0, targets.clone()));
+    let (context_tx, context_rx) = watch::channel(sync_context_fixture(0, targets.clone()).await);
     let context_tx = Arc::new(context_tx);
     let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
     let failure: Result<SyncReviewRequestTaskResult, String> = Err("gh exploded".to_string());
     orchestrator.record_review_sync_outcome(&targets[0], &failure, 0);
     orchestrator.record_review_sync_outcome(&targets[0], &failure, 1);
-    let backed_off_context = sync_context_fixture(0, targets.clone());
+    let backed_off_context = sync_context_fixture(0, targets.clone()).await;
     let mut mock_review_request_client = MockReviewRequestClient::new();
     mock_review_request_client
         .expect_detect_remote()
@@ -2113,9 +2128,9 @@ async fn collect_review_request_pass_updates_skips_backed_off_and_stale_targets(
         });
     let stale_after_refresh_context = SyncContext {
         review_request_client: Arc::new(mock_review_request_client),
-        ..sync_context_fixture(0, targets.clone())
+        ..sync_context_fixture(0, targets.clone()).await
     };
-    let stale_before_refresh_context = sync_context_fixture(0, targets);
+    let stale_before_refresh_context = sync_context_fixture(0, targets).await;
 
     // Act
     let backed_off_updates = orchestrator
@@ -2156,7 +2171,7 @@ async fn refresh_pass_emits_review_updates_only_when_requested() {
         });
     let context = SyncContext {
         git_client: Arc::new(mock_git_client),
-        ..sync_context_fixture(3, vec![review_request_sync_target("session-1", None)])
+        ..sync_context_fixture(3, vec![review_request_sync_target("session-1", None)]).await
     };
     let (_context_tx, context_rx) = watch::channel(context);
     let (mut orchestrator, mut app_event_rx) = orchestrator_for(context_rx).await;
@@ -2436,10 +2451,10 @@ async fn collect_review_request_pass_updates_loads_configuration_only_for_watche
         fs_client: Arc::new(fs_client),
         git_client: Arc::new(mock_git_client),
         review_request_client: Arc::new(mock_review_request_client),
-        ..sync_context_fixture(0, vec![watched_target])
+        ..sync_context_fixture(0, vec![watched_target]).await
     };
-    let unwatched_context = sync_context_fixture(0, Vec::new());
-    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
+    let unwatched_context = sync_context_fixture(0, Vec::new()).await;
+    let (_context_tx, context_rx) = watch::channel(sync_context_fixture(0, Vec::new()).await);
     let (mut orchestrator, _app_event_rx) = recorded_orchestrator_for(context_rx).await;
 
     // Act
@@ -2467,10 +2482,10 @@ async fn collect_review_request_pass_updates_loads_configuration_only_for_watche
     );
 }
 
-#[test]
+#[tokio::test]
 /// Starting or stopping a watch changes what each pass fetches, so it must
 /// register as a polling-input change.
-fn same_polling_inputs_detects_watch_change() {
+async fn same_polling_inputs_detects_watch_change() {
     // Arrange
     let linked = linked_review_request("#42", ReviewRequestState::Open);
     let unwatched_context = sync_context_fixture(
@@ -2479,689 +2494,17 @@ fn same_polling_inputs_detects_watch_change() {
             "session-1",
             Some(linked.clone()),
         )],
-    );
+    )
+    .await;
     let mut watched_target = review_request_sync_target("session-1", Some(linked));
     watched_target.is_watched = true;
-    let watched_context = sync_context_fixture(0, vec![watched_target]);
+    let watched_context = sync_context_fixture(0, vec![watched_target]).await;
 
     // Act
     let same_inputs = unwatched_context.same_polling_inputs(&watched_context);
 
     // Assert
     assert!(!same_inputs);
-}
-
-/// Polled status of each fixture session of a polled project: two commits
-/// ahead of `main` and one ahead of its remote branch.
-const POLLED_SESSION_STATUS: SessionGitStatus = SessionGitStatus {
-    base_status: Some((2, 0)),
-    has_merge_conflict: Some(false),
-    remote_status: Some((1, 0)),
-};
-
-/// One git status event as its project, generation, project-branch counts,
-/// and session statuses.
-type ReceivedGitStatus = (
-    i64,
-    u64,
-    Option<(u32, u32)>,
-    HashMap<SessionId, SessionGitStatus>,
-);
-
-/// Builds the git-status polling context of viewed project `project_id` at
-/// `generation`, which polls session `viewed<project_id>` through
-/// `git_client`.
-fn viewed_sync_context(project_id: i64, generation: u64, git_client: MockGitClient) -> SyncContext {
-    SyncContext {
-        git_client: Arc::new(git_client),
-        project_id,
-        project_name: format!("project{project_id}"),
-        session_git_status_targets: vec![session_git_status_target(&format!("viewed{project_id}"))],
-        working_dir: PathBuf::from(format!("/tmp/project{project_id}")),
-        ..sync_context_fixture(generation, Vec::new())
-    }
-}
-
-/// Builds a Git client for one pass of project `project_id` that fetches,
-/// reports `upstream_status` for `main`, and finds the project's session at
-/// [`POLLED_SESSION_STATUS`].
-fn polled_git_client(project_id: i64, upstream_status: (u32, u32)) -> MockGitClient {
-    let mut mock_git_client = repo_root_git_client(1);
-    mock_git_client
-        .expect_fetch_remote()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok(()) }));
-    let session_branch = format!("wt/viewed{project_id}");
-    mock_git_client
-        .expect_branch_tracking_statuses()
-        .once()
-        .returning(move |_| {
-            let branch_tracking_statuses = HashMap::from([
-                tracked_branch("main", "main-tip", Some(upstream_status)),
-                tracked_branch(&session_branch, "session-tip", Some((1, 0))),
-            ]);
-
-            Box::pin(async move { Ok(branch_tracking_statuses) })
-        });
-    mock_git_client
-        .expect_get_ref_ahead_behind()
-        .once()
-        .returning(|_, _, _| Box::pin(async { Ok((2, 0)) }));
-
-    mock_git_client
-}
-
-/// Builds a Git client for `passes` passes, `fetches` of which fetch
-/// successfully, that finds no branches. With no fetches it expects none,
-/// so a test can add its own.
-fn quiet_git_client(passes: usize, fetches: usize) -> MockGitClient {
-    let mut mock_git_client = repo_root_git_client(passes);
-    if fetches > 0 {
-        mock_git_client
-            .expect_fetch_remote()
-            .times(fetches)
-            .returning(|_, _| Box::pin(async { Ok(()) }));
-    }
-    mock_git_client
-        .expect_branch_tracking_statuses()
-        .times(passes)
-        .returning(|_| Box::pin(async { Ok(HashMap::new()) }));
-
-    mock_git_client
-}
-
-/// Builds a Git client for `passes` passes that finds no repository root
-/// above the working directory and reads `origin` on GitHub, for a test to
-/// add the rest.
-fn repo_root_git_client(passes: usize) -> MockGitClient {
-    let mut mock_git_client = MockGitClient::new();
-    mock_git_client
-        .expect_find_git_repo_root()
-        .times(passes)
-        .returning(|_| Box::pin(async { None }));
-    expect_github_origin(&mut mock_git_client);
-
-    mock_git_client
-}
-
-/// Waits for the next git status event of `polled_project_id`, returning
-/// its generation and project-branch counts.
-async fn next_git_status_of(
-    app_event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
-    polled_project_id: i64,
-) -> (u64, Option<(u32, u32)>) {
-    loop {
-        let event = tokio::time::timeout(Duration::from_secs(5), app_event_rx.recv())
-            .await
-            .expect("a git status should arrive")
-            .expect("the orchestrator holds the event sender");
-        if let AppEvent::GitStatusUpdated {
-            generation,
-            project_id,
-            status,
-            ..
-        } = event
-            && project_id == polled_project_id
-        {
-            return (generation, status);
-        }
-    }
-}
-
-/// Drains every git status event `app_event_rx` holds, ordered by project
-/// and generation.
-fn received_git_statuses(
-    app_event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
-) -> Vec<ReceivedGitStatus> {
-    let mut statuses = Vec::new();
-    while let Ok(event) = app_event_rx.try_recv() {
-        if let AppEvent::GitStatusUpdated {
-            generation,
-            project_id,
-            session_statuses,
-            status,
-        } = event
-        {
-            statuses.push((project_id, generation, status, session_statuses));
-        }
-    }
-    statuses.sort_by_key(|(project_id, generation, ..)| (*project_id, *generation));
-
-    statuses
-}
-
-/// Waits for the next viewed pass to finish and hands it back to
-/// `orchestrator`.
-async fn finish_next_viewed_pass(orchestrator: &mut SyncOrchestrator) {
-    let finished = tokio::time::timeout(
-        Duration::from_secs(5),
-        orchestrator.viewed_passes.finished_rx.recv(),
-    )
-    .await
-    .expect("a viewed pass should finish")
-    .expect("the orchestrator holds the finished sender");
-
-    orchestrator.finish_viewed_pass(finished).await;
-}
-
-#[tokio::test]
-/// Each refresh pass polls every viewed project with a git branch in its
-/// own task beside the active project, and each snapshot carries its
-/// project and its own context's generation; the active project is polled
-/// by its own pass only.
-async fn refresh_pass_polls_viewed_projects_beside_the_active_one_with_their_own_generations() {
-    // Arrange
-    let active_context = SyncContext {
-        git_client: Arc::new(polled_git_client(1, (0, 1))),
-        session_git_status_targets: vec![session_git_status_target("viewed1")],
-        ..sync_context_fixture(1, Vec::new())
-    };
-    let (_context_tx, context_rx) = watch::channel(active_context);
-    let branchless_context = SyncContext {
-        project_branch_name: None,
-        ..viewed_sync_context(4, 7, MockGitClient::new())
-    };
-    let (viewed_context_tx, viewed_context_rx) = watch::channel(vec![
-        viewed_sync_context(1, 9, MockGitClient::new()),
-        viewed_sync_context(2, 5, polled_git_client(2, (3, 0))),
-        viewed_sync_context(3, 6, polled_git_client(3, (0, 4))),
-        branchless_context,
-    ]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-
-    // Act
-    orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-    for _ in 0..2 {
-        finish_next_viewed_pass(&mut orchestrator).await;
-    }
-    let statuses = received_git_statuses(&mut app_event_rx);
-    viewed_context_tx.send_replace(vec![viewed_sync_context(2, 5, MockGitClient::new())]);
-    orchestrator.start_new_viewed_passes();
-
-    // Assert
-    let session_statuses = |project_id: i64| {
-        HashMap::from([(
-            SessionId::from(format!("viewed{project_id}")),
-            POLLED_SESSION_STATUS,
-        )])
-    };
-    assert_eq!(
-        statuses,
-        vec![
-            (1, 1, Some((0, 1)), session_statuses(1)),
-            (2, 5, Some((3, 0)), session_statuses(2)),
-            (3, 6, Some((0, 4)), session_statuses(3)),
-        ]
-    );
-    // A project polled before waits for the next pass, and one no longer
-    // viewed is forgotten.
-    assert_eq!(
-        orchestrator
-            .viewed_passes
-            .projects
-            .keys()
-            .copied()
-            .collect::<Vec<_>>(),
-        vec![2]
-    );
-    assert!(!orchestrator.viewed_passes.is_running(2));
-}
-
-#[tokio::test]
-/// A viewed pass whose inputs change after it emitted, but before the
-/// orchestrator hears it finished, still runs again from the new inputs.
-async fn viewed_pass_superseded_after_it_emitted_reruns_once_it_reports_back() {
-    // Arrange
-    let (_context_tx, context_rx) = watch::channel(SyncContext {
-        project_branch_name: None,
-        ..sync_context_fixture(0, Vec::new())
-    });
-    let mut mock_git_client = quiet_git_client(2, 0);
-    mock_git_client
-        .expect_fetch_remote()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok(()) }));
-    let (viewed_context_tx, viewed_context_rx) = watch::channel(vec![SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 5, mock_git_client)
-    }]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-
-    // Act
-    orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-    let finished = tokio::time::timeout(
-        Duration::from_secs(5),
-        orchestrator.viewed_passes.finished_rx.recv(),
-    )
-    .await
-    .expect("a viewed pass should finish")
-    .expect("the orchestrator holds the finished sender");
-    viewed_context_tx.send_modify(|contexts| contexts[0].generation = 6);
-    orchestrator.finish_viewed_pass(finished).await;
-    finish_next_viewed_pass(&mut orchestrator).await;
-
-    // Assert
-    assert_eq!(
-        received_git_statuses(&mut app_event_rx),
-        vec![(2, 5, None, HashMap::new()), (2, 6, None, HashMap::new())]
-    );
-}
-
-#[tokio::test]
-/// A requested refresh rereads each viewed project's branches without
-/// fetching its remote, so viewed projects are fetched once per tick only.
-async fn requested_refresh_reads_viewed_projects_without_fetching_them() {
-    // Arrange
-    let (_context_tx, context_rx) = watch::channel(SyncContext {
-        project_branch_name: None,
-        ..sync_context_fixture(0, Vec::new())
-    });
-    let (_viewed_context_tx, viewed_context_rx) = watch::channel(vec![SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 5, quiet_git_client(1, 0))
-    }]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-
-    // Act
-    orchestrator.run_refresh_pass(ReviewPass::Forced).await;
-    finish_next_viewed_pass(&mut orchestrator).await;
-
-    // Assert
-    assert_eq!(
-        received_git_statuses(&mut app_event_rx),
-        vec![(2, 5, None, HashMap::new())]
-    );
-}
-
-#[tokio::test]
-/// A viewed pass that newer polling inputs superseded emits nothing and
-/// runs again at once from them, comparing against the refs it just
-/// fetched.
-async fn superseded_viewed_pass_reruns_from_the_new_inputs_without_fetching_again() {
-    // Arrange
-    let (_context_tx, context_rx) = watch::channel(SyncContext {
-        project_branch_name: None,
-        ..sync_context_fixture(0, Vec::new())
-    });
-    let (viewed_context_tx, viewed_context_rx) = watch::channel(Vec::<SyncContext>::new());
-    let viewed_context_tx = Arc::new(viewed_context_tx);
-    let mut mock_git_client = repo_root_git_client(2);
-    mock_git_client
-        .expect_fetch_remote()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok(()) }));
-    let mut branch_reads = 0_u8;
-    mock_git_client
-        .expect_branch_tracking_statuses()
-        .times(2)
-        .returning({
-            let viewed_context_tx = Arc::clone(&viewed_context_tx);
-            move |_| {
-                branch_reads = branch_reads.saturating_add(1);
-                let upstream_status = if branch_reads == 1 {
-                    viewed_context_tx.send_modify(|contexts| contexts[0].generation = 6);
-
-                    (9, 9)
-                } else {
-                    (1, 1)
-                };
-
-                Box::pin(async move {
-                    Ok(HashMap::from([tracked_branch(
-                        "main",
-                        "main-tip",
-                        Some(upstream_status),
-                    )]))
-                })
-            }
-        });
-    viewed_context_tx.send_replace(vec![SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 5, mock_git_client)
-    }]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-
-    // Act
-    orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-    finish_next_viewed_pass(&mut orchestrator).await;
-    finish_next_viewed_pass(&mut orchestrator).await;
-
-    // Assert
-    assert_eq!(
-        received_git_statuses(&mut app_event_rx),
-        vec![(2, 6, Some((1, 1)), HashMap::new())]
-    );
-    assert!(!orchestrator.viewed_passes.is_running(2));
-}
-
-#[tokio::test]
-/// A viewed project's fetch that hangs and then fails neither holds up the
-/// active project's passes nor touches the active project's backoff, and
-/// backs off its own project's later fetches.
-async fn a_slow_failing_viewed_fetch_neither_delays_the_active_pass_nor_shares_its_backoff() {
-    // Arrange
-    let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
-    let exporter = install_span_exporter();
-    let (_context_tx, context_rx) = watch::channel(SyncContext {
-        git_client: Arc::new(quiet_git_client(3, 3)),
-        ..sync_context_fixture(1, Vec::new())
-    });
-    let fetch_released = Arc::new(Notify::new());
-    let mut viewed_git_client = quiet_git_client(3, 0);
-    let mut fetch_attempts = 0_u8;
-    viewed_git_client.expect_fetch_remote().times(2).returning({
-        let fetch_released = Arc::clone(&fetch_released);
-        move |_, _| {
-            fetch_attempts = fetch_attempts.saturating_add(1);
-            let fetch_released = (fetch_attempts == 1).then(|| Arc::clone(&fetch_released));
-
-            Box::pin(async move {
-                if let Some(fetch_released) = fetch_released {
-                    fetch_released.notified().await;
-                }
-
-                Err(GitError::CommandFailed {
-                    command: "git fetch".to_string(),
-                    stderr: "ssh: Could not resolve hostname private.example".to_string(),
-                })
-            })
-        }
-    });
-    let (_viewed_context_tx, viewed_context_rx) = watch::channel(vec![SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 5, viewed_git_client)
-    }]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-
-    // Act
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        orchestrator.run_refresh_pass(ReviewPass::Skip),
-    )
-    .await
-    .expect("the active pass should not wait for the viewed fetch");
-    let while_viewed_fetch_hangs = received_git_statuses(&mut app_event_rx);
-    fetch_released.notify_one();
-    finish_next_viewed_pass(&mut orchestrator).await;
-    for _ in 0..2 {
-        orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-        finish_next_viewed_pass(&mut orchestrator).await;
-    }
-
-    // Assert
-    assert_eq!(while_viewed_fetch_hangs, vec![(1, 1, None, HashMap::new())]);
-    assert_eq!(
-        received_git_statuses(&mut app_event_rx)
-            .iter()
-            .map(|(project_id, ..)| *project_id)
-            .collect::<Vec<_>>(),
-        vec![1, 1, 2, 2, 2]
-    );
-    // Two failed fetches back off the third pass of the viewed project only.
-    assert_eq!(
-        orchestrator
-            .fetch_failures
-            .iter()
-            .map(|(project_id, backoff)| (*project_id, backoff.consecutive_failures))
-            .collect::<Vec<_>>(),
-        vec![(2, 2)]
-    );
-    let spans = exporter.get_finished_spans().expect("finished spans");
-    let viewed_refreshes = spans
-        .iter()
-        .filter(|span| {
-            span.name == "sync.refresh"
-                && span
-                    .attributes
-                    .contains(&KeyValue::new("agentty.sync.viewed_project", true))
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(viewed_refreshes.len(), 3);
-    assert!(
-        viewed_refreshes[0]
-            .attributes
-            .contains(&KeyValue::new("agentty.outcome", "failed"))
-    );
-    assert!(
-        viewed_refreshes[2]
-            .attributes
-            .contains(&KeyValue::new("agentty.sync.fetch_backed_off", true))
-    );
-    assert!(!format!("{spans:?}").contains("private"));
-}
-
-#[tokio::test]
-/// Fetches of one project never overlap: once a switch makes a project
-/// whose viewed pass still runs the active one, its active pass skips the
-/// fetch, and an explicit sync of it waits for that pass to finish.
-async fn a_running_viewed_pass_defers_its_projects_active_fetch_and_explicit_sync() {
-    // Arrange
-    let _provider_guard = TRACER_PROVIDER_LOCK.lock().await;
-    let exporter = install_span_exporter();
-    let (context_tx, context_rx) = watch::channel(SyncContext {
-        project_branch_name: None,
-        ..sync_context_fixture(0, Vec::new())
-    });
-    let fetch_released = Arc::new(Notify::new());
-    let mut viewed_git_client = quiet_git_client(1, 0);
-    viewed_git_client.expect_fetch_remote().once().returning({
-        let fetch_released = Arc::clone(&fetch_released);
-        move |_, _| {
-            let fetch_released = Arc::clone(&fetch_released);
-
-            Box::pin(async move {
-                fetch_released.notified().await;
-
-                Ok(())
-            })
-        }
-    });
-    let (viewed_context_tx, viewed_context_rx) = watch::channel(vec![SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 5, viewed_git_client)
-    }]);
-    let (mut orchestrator, mut app_event_rx) =
-        orchestrator_with_viewed(context_rx, viewed_context_rx).await;
-    // A pass while the project's pass still runs starts no second one.
-    for _ in 0..2 {
-        orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-    }
-    // The terminal switches to the viewed project.
-    context_tx.send_replace(SyncContext {
-        git_client: Arc::new(quiet_git_client(1, 0)),
-        project_id: 2,
-        ..sync_context_fixture(6, Vec::new())
-    });
-    viewed_context_tx.send_replace(Vec::new());
-    let (sync_event_tx, _sync_event_rx) = mpsc::unbounded_channel();
-    let sync_request = SyncMainRequest {
-        app_event_tx: sync_event_tx,
-        operation: ProjectSyncContext {
-            project_id: 2,
-            ..project_sync_context()
-        },
-        session_model: AgentModel::Gemini38Flash,
-        sync_context: SyncContext {
-            project_branch_name: None,
-            project_id: 2,
-            ..sync_context_fixture(6, Vec::new())
-        },
-    };
-
-    // Act
-    orchestrator.run_refresh_pass(ReviewPass::Skip).await;
-    orchestrator.run_sync_main(sync_request).await;
-    let is_sync_waiting = orchestrator.sync_main_tasks.running_project_ids.is_empty()
-        && orchestrator.viewed_passes.waiting_sync_mains.len() == 1;
-    fetch_released.notify_one();
-    finish_next_viewed_pass(&mut orchestrator).await;
-
-    // Assert
-    assert!(is_sync_waiting);
-    assert!(orchestrator.viewed_passes.waiting_sync_mains.is_empty());
-    assert!(
-        orchestrator
-            .sync_main_tasks
-            .running_project_ids
-            .contains(&2)
-    );
-    assert!(orchestrator.viewed_passes.projects.is_empty());
-    // The viewed pass lost its project's role, so only the active one
-    // reported.
-    assert_eq!(
-        received_git_statuses(&mut app_event_rx),
-        vec![(2, 6, None, HashMap::new())]
-    );
-    let deferred_refreshes = exporter
-        .get_finished_spans()
-        .expect("finished spans")
-        .into_iter()
-        .filter(|span| {
-            span.name == "sync.refresh"
-                && span
-                    .attributes
-                    .contains(&KeyValue::new("agentty.sync.fetch_deferred_for_pass", true))
-        })
-        .count();
-    assert_eq!(deferred_refreshes, 1);
-}
-
-#[test]
-/// Viewed contexts keep their generation while their inputs hold, and every
-/// changed, forced, or re-added context takes one no context had before;
-/// the active context answers for its own project.
-fn viewed_contexts_take_generations_no_other_context_had() {
-    // Arrange
-    let (command_tx, _command_rx) = mpsc::unbounded_channel();
-    let (context_tx, _context_rx) = watch::channel(sync_context_fixture(0, Vec::new()));
-    let (sync_handle, mut viewed_context_rx) = SyncHandle::new(command_tx, context_tx);
-    let viewed = |project_ids: &[i64]| {
-        project_ids
-            .iter()
-            .map(|project_id| viewed_sync_context(*project_id, 0, MockGitClient::new()))
-            .collect::<Vec<_>>()
-    };
-    let versions = |viewed_context_rx: &mut watch::Receiver<Vec<SyncContext>>| {
-        let has_changed = viewed_context_rx
-            .has_changed()
-            .expect("the handle holds the sender");
-
-        (
-            has_changed,
-            polling_versions(&viewed_context_rx.borrow_and_update()),
-        )
-    };
-
-    // Act
-    sync_handle.publish_viewed_contexts(viewed(&[2, 3]));
-    let loaded = versions(&mut viewed_context_rx);
-    sync_handle.publish_viewed_contexts(viewed(&[2, 3]));
-    let unchanged = versions(&mut viewed_context_rx);
-    sync_handle.publish_refresh_viewed_contexts(viewed(&[2, 3]));
-    let forced = versions(&mut viewed_context_rx);
-    sync_handle.publish_viewed_contexts(viewed(&[3]));
-    let evicted = versions(&mut viewed_context_rx);
-    let evicted_generation = sync_handle.generation_for(2);
-    sync_handle.publish_viewed_contexts(viewed(&[1, 2, 3]));
-    let reloaded = versions(&mut viewed_context_rx);
-    sync_handle.publish_context(sync_context_fixture(
-        0,
-        vec![review_request_sync_target("session-1", None)],
-    ));
-
-    // Assert
-    assert_eq!(loaded, (true, vec![(2, 1), (3, 2)]));
-    // The orchestrator hears nothing when no generation changed.
-    assert_eq!(unchanged, (false, vec![(2, 1), (3, 2)]));
-    assert_eq!(forced, (true, vec![(2, 3), (3, 4)]));
-    assert_eq!(evicted, (true, vec![(3, 4)]));
-    assert_eq!(evicted_generation, None);
-    // A re-added project never reuses a generation any context had.
-    assert_eq!(reloaded, (true, vec![(1, 5), (2, 6), (3, 4)]));
-    // The active context answers for its own project, so a viewed context
-    // of it never matches.
-    assert_eq!(sync_handle.current_generation(), 7);
-    assert_eq!(sync_handle.generation_for(1), Some(7));
-    assert_eq!(sync_handle.generation_for(3), Some(4));
-    assert_eq!(sync_handle.generation_for(9), None);
-}
-
-#[tokio::test]
-/// The running orchestrator polls a project as soon as it becomes viewed,
-/// without waiting for the next tick, and once a pass that a refresh
-/// superseded reports back, runs it again from the refreshed inputs.
-async fn running_orchestrator_polls_a_newly_viewed_project_at_once_and_reruns_superseded_passes() {
-    // Arrange
-    let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
-    let (sync_handle, orchestrator) = SyncHandle::unstarted(
-        app_event_tx,
-        empty_repositories().await,
-        SyncContext {
-            git_client: Arc::new(quiet_git_client(1, 1)),
-            ..sync_context_fixture(0, Vec::new())
-        },
-    );
-    let sync_handle = Arc::new(sync_handle);
-    let mut rerun_git_client = repo_root_git_client(1);
-    rerun_git_client
-        .expect_branch_tracking_statuses()
-        .once()
-        .returning(|_| {
-            Box::pin(async {
-                Ok(HashMap::from([tracked_branch(
-                    "main",
-                    "main-tip",
-                    Some((1, 1)),
-                )]))
-            })
-        });
-    let rerun_context = SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 0, rerun_git_client)
-    };
-    let mut first_git_client = repo_root_git_client(1);
-    first_git_client
-        .expect_fetch_remote()
-        .once()
-        .returning(|_, _| Box::pin(async { Ok(()) }));
-    first_git_client
-        .expect_branch_tracking_statuses()
-        .once()
-        .returning({
-            let sync_handle = Arc::clone(&sync_handle);
-            move |_| {
-                sync_handle.publish_refresh_viewed_contexts(vec![rerun_context.clone()]);
-
-                Box::pin(async { Ok(HashMap::new()) })
-            }
-        });
-    let first_context = SyncContext {
-        session_git_status_targets: Vec::new(),
-        ..viewed_sync_context(2, 0, first_git_client)
-    };
-    orchestrator.spawn();
-    // The first tick polls the active project before any project is viewed.
-    next_git_status_of(&mut app_event_rx, 1).await;
-
-    // Act
-    sync_handle.publish_viewed_contexts(vec![first_context]);
-    let viewed_status = next_git_status_of(&mut app_event_rx, 2).await;
-
-    // Assert
-    assert_eq!(
-        viewed_status,
-        (
-            sync_handle
-                .generation_for(2)
-                .expect("the viewed project is published"),
-            Some((1, 1))
-        )
-    );
 }
 
 #[tokio::test]

@@ -35,14 +35,12 @@ const SESSION_RUNTIME_UNAVAILABLE: &str = "Session runtime is unavailable";
 /// Each read sits in the query type of what it reads: [`ProjectQuery`]
 /// reads the active project, [`SessionQuery`] reads the session
 /// [`Self::Session`] names, and [`LocalQuery`] reads a graph, proposal, or
-/// task. A session read carries its initiator, which renews the lease of the
-/// page it needs.
+/// task.
 pub(crate) enum SessionRuntimeCommand {
     /// A read of the active project.
     Project(ProjectQuery),
     /// A read of one session.
     Session {
-        initiator: CommandInitiator,
         query: SessionQuery,
         session_id: SessionId,
     },
@@ -530,14 +528,13 @@ impl SessionRuntimeHandle {
             .await
     }
 
-    /// Asks for one read of `session_id` under this handle's initiator.
+    /// Asks for one read of `session_id`.
     async fn request_session<ResultValue>(
         &self,
         session_id: SessionId,
         query: impl FnOnce(oneshot::Sender<Result<ResultValue, SessionError>>) -> SessionQuery,
     ) -> Result<ResultValue, SessionError> {
         self.request(|response_tx| SessionRuntimeCommand::Session {
-            initiator: self.initiator,
             query: query(response_tx),
             session_id,
         })

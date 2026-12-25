@@ -242,12 +242,9 @@ impl NodePullRequestPoller {
         is_stale: impl Fn() -> bool,
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
     ) -> Outcome {
-        let Some(sources) = &context.node_pull_requests else {
-            return Outcome::Completed;
-        };
         let phase = Span::child("sync.node_pull_requests");
         let outcome = self
-            .poll_targets(context, sources, &is_stale, app_event_tx)
+            .poll_targets(context, &is_stale, app_event_tx)
             .with_context(phase.context())
             .await;
         phase.finish(outcome);
@@ -255,14 +252,14 @@ impl NodePullRequestPoller {
         outcome
     }
 
-    /// Loads the targets of `sources` and polls this pass's share of them.
+    /// Loads the targets of `context` and polls this pass's share of them.
     async fn poll_targets(
         &mut self,
         context: &SyncContext,
-        sources: &NodePullRequestSources,
         is_stale: &impl Fn() -> bool,
         app_event_tx: &mpsc::UnboundedSender<AppEvent>,
     ) -> Outcome {
+        let sources = &context.node_pull_requests;
         let pass_index = self.pass_index;
         self.pass_index = self.pass_index.wrapping_add(1);
         let (targets, mut outcome) = load_targets(sources).await;
@@ -511,9 +508,8 @@ async fn absent_branch(
         .repository_common_dir(context.working_dir.clone())
         .await
         .ok()?;
-    let sources = context.node_pull_requests.as_ref()?;
     let url = crate::app::node_pull_request::session_remote(
-        &sources.db,
+        &context.node_pull_requests.db,
         target.worktree.session_id.as_str(),
     )
     .await

@@ -726,7 +726,7 @@ fn test_refresh_projects_batch_sets_only_project_reload_scope() {
 }
 
 #[test]
-fn test_git_status_batch_keeps_each_projects_newest_generation_in_any_order() {
+fn test_git_status_batch_keeps_newest_generation_when_older_arrives_later() {
     // Arrange
     let mut event_batch = AppEventBatch::default();
     let newer_session_statuses = HashMap::from([(
@@ -737,40 +737,27 @@ fn test_git_status_batch_keeps_each_projects_newest_generation_in_any_order() {
             remote_status: None,
         },
     )]);
-    let update = |project_id, generation, status| AppEvent::GitStatusUpdated {
-        generation,
-        project_id,
-        session_statuses: if status == Some((3, 4)) {
-            newer_session_statuses.clone()
-        } else {
-            HashMap::new()
-        },
-        status,
-    };
 
     // Act
-    // Project 1 hears its newer status first, project 2 last.
-    event_batch.collect_event(update(1, 2, Some((3, 4))));
-    event_batch.collect_event(update(2, 1, Some((5, 5))));
-    event_batch.collect_event(update(1, 1, Some((9, 9))));
-    event_batch.collect_event(update(2, 3, Some((6, 0))));
+    event_batch.collect_event(AppEvent::GitStatusUpdated {
+        generation: 2,
+        session_statuses: newer_session_statuses.clone(),
+        status: Some((3, 4)),
+    });
+    event_batch.collect_event(AppEvent::GitStatusUpdated {
+        generation: 1,
+        session_statuses: HashMap::new(),
+        status: Some((9, 9)),
+    });
 
     // Assert
-    let batched = |project_id: i64| {
-        event_batch
-            .git_status_updates
-            .get(&project_id)
-            .map(|update| (update.generation, update.status))
-    };
-    assert_eq!(batched(1), Some((2, Some((3, 4)))));
-    assert_eq!(batched(2), Some((3, Some((6, 0)))));
-    assert_eq!(
-        event_batch
-            .git_status_updates
-            .get(&1)
-            .map(|update| &update.session_statuses),
-        Some(&newer_session_statuses)
-    );
+    let git_status_update = event_batch
+        .git_status_update
+        .as_ref()
+        .expect("newest git status should remain batched");
+    assert_eq!(git_status_update.generation, 2);
+    assert_eq!(git_status_update.status, Some((3, 4)));
+    assert_eq!(git_status_update.session_statuses, newer_session_statuses);
 }
 
 #[test]
@@ -974,17 +961,6 @@ fn queue_unrelated_session_progress(app: &App) {
         .expect("unrelated event should queue before the diff result");
 }
 
-#[tokio::test]
-async fn completed_turn_starts_auto_review_when_project_is_inactive() {
-    // A session of another project reviews with its own project's agent,
-    // whether no page holds it or a session-API caller views its page.
-    for is_viewed in [false, true] {
-        // Arrange, Act & Assert
-        Box::pin(completed_inactive_turn_starts_auto_review_with_its_projects_agent(is_viewed))
-            .await;
-    }
-}
-
 /// Stores review defaults for `project_id` that differ from the active
 /// project's: Claude Sonnet at low reasoning in fast mode.
 async fn persist_inactive_review_settings(app: &App, project_id: i64) {
@@ -1016,25 +992,8 @@ async fn persist_inactive_review_settings(app: &App, project_id: i64) {
         .expect("failed to persist inactive-project review settings");
 }
 
-/// Loads the page of the inactive project `project_id`, holding
-/// `session_id`, as a session-API caller views it.
-async fn view_inactive_project_page(app: &mut App, project_id: i64, session_id: &SessionId) {
-    std::fs::create_dir_all(crate::app::session::session_folder(
-        app.services.base_path(),
-        session_id.as_str(),
-    ))
-    .expect("session folder");
-    app.reload_projects().await;
-    app.ensure_project_page(project_id)
-        .await
-        .expect("listed page should load");
-    assert!(app.sessions.session_for_id(session_id).is_some());
-    assert!(!app.sessions.is_in_active_page(session_id));
-}
-
-/// Runs [`completed_turn_starts_auto_review_when_project_is_inactive`] for a
-/// session whose page a session-API caller views when `is_viewed` is set.
-async fn completed_inactive_turn_starts_auto_review_with_its_projects_agent(is_viewed: bool) {
+#[tokio::test]
+async fn completed_turn_starts_auto_review_with_its_inactive_projects_agent() {
     // Arrange
     let diff_text = "diff --git a/file.rs b/file.rs\n+inactive change";
     let expected_hash = crate::app::test_support::diff_content_hash(diff_text);
@@ -1069,9 +1028,6 @@ async fn completed_inactive_turn_starts_auto_review_with_its_projects_agent(is_v
         )
         .await
         .expect("failed to insert inactive session");
-    if is_viewed {
-        view_inactive_project_page(&mut app, inactive_project_id, &session_id).await;
-    }
     persist_inactive_review_settings(&app, inactive_project_id).await;
     let turn_applied_state = TurnAppliedState {
         follow_up_tasks: Vec::new(),
