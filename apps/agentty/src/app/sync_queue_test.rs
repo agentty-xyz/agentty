@@ -181,6 +181,7 @@ fn multi_select_client(works: Arc<Mutex<Vec<SyncWork>>>) -> MockPlatformClient {
                     depends_on: Vec::new(),
                     human_input: None,
                     links: Vec::new(),
+                    number: Some(14),
                 }),
                 milestone: None,
                 number: 14,

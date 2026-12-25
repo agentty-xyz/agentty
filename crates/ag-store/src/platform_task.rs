@@ -391,6 +391,7 @@ impl From<StoredPlatformTask> for PlatformTaskRow {
             }),
             _ => None,
         };
+        let task_number = stored.task_number.and_then(|number| number.try_into().ok());
 
         Self {
             brief: stored.brief,
@@ -410,8 +411,8 @@ impl From<StoredPlatformTask> for PlatformTaskRow {
             task_context: stored
                 .task_context_json
                 .as_deref()
-                .and_then(decode_task_context),
-            task_number: stored.task_number.and_then(|number| number.try_into().ok()),
+                .and_then(|raw| decode_task_context(raw, task_number)),
+            task_number,
             task_project: stored.task_project,
             task_title: stored.task_title,
             task_url: stored.task_url,
@@ -446,7 +447,8 @@ fn stored_number(number: u64) -> i64 {
     i64::try_from(number).unwrap_or(i64::MAX)
 }
 
-/// Encodes `context` as compact JSON for `task_context_json`.
+/// Encodes `context` as compact JSON for `task_context_json`, without its
+/// number, which has a column of its own.
 fn encode_task_context(context: &TaskContext) -> String {
     let dependencies: Vec<serde_json::Value> = context
         .depends_on
@@ -487,8 +489,9 @@ fn encode_task_context(context: &TaskContext) -> String {
     .to_string()
 }
 
-/// Decodes a stored `task_context_json` column, returning `None` if malformed.
-fn decode_task_context(raw: &str) -> Option<TaskContext> {
+/// Decodes the stored `task_context_json` column of a session that took
+/// task `number`, returning `None` if malformed.
+fn decode_task_context(raw: &str, number: Option<u64>) -> Option<TaskContext> {
     let value: serde_json::Value = serde_json::from_str(raw).ok()?;
     let object = value.as_object()?;
     let brief = object
@@ -574,6 +577,7 @@ fn decode_task_context(raw: &str) -> Option<TaskContext> {
         depends_on,
         human_input,
         links,
+        number,
     })
 }
 

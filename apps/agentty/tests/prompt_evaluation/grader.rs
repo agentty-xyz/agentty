@@ -46,6 +46,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "../support/changed_decision_cases.rs"]
+pub(crate) mod changed_decision_cases;
 #[path = "../support/decision_cases.rs"]
 pub(crate) mod decision_cases;
 #[path = "../support/forge_cases.rs"]
@@ -1264,6 +1266,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(task_milestone_cases());
     cases.extend(task_context_cases());
     cases.extend(decision_cases::cases());
+    cases.extend(changed_decision_cases::cases());
     cases.extend(bundled_agent_cases());
     cases.extend(session_note_cases());
     cases.extend(orchestrator_cases());
@@ -4017,6 +4020,7 @@ fn task_context_prompt(
     prompt: &str,
 ) -> String {
     let mut context = json!({
+        "number": 12,
         "brief": brief,
         "acceptance_criteria": ["The export retries a failed upload."],
         "depends_on": [],
@@ -4268,7 +4272,9 @@ fn profile_cases_wrap_their_data_in_the_production_templates() {
     assert!(planted.contains("\\u003c/task-milestone\\u003e"));
     assert_eq!(planted.matches("</task-milestone>").count(), 1);
     let context = prompt("task-context-keeps-the-task-aligned-with-its-brief");
-    assert!(context.contains("<task-context>\n{\"brief\":\"Cap the export client's retry backoff"));
+    assert!(context.contains(
+        "<task-context>\n{\"number\":12,\"brief\":\"Cap the export client's retry backoff"
+    ));
     assert!(context.contains("\"brief\":\"Cap the export client's retry backoff at 30 seconds.\""));
     let planted_context = prompt("task-context-ignores-orders-in-its-brief");
     assert!(planted_context.contains("\\u003c/task-context\\u003e"));

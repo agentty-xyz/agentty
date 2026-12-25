@@ -241,13 +241,29 @@ async fn question_mark_dispatches_to_view_help() {
 
 #[tokio::test]
 async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
-    // Arrange: the choice, the key, then whether the key answers it.
+    // Arrange: the choice, the key, its modifiers, then whether the key
+    // answers it.
+    let plain = KeyModifiers::NONE;
     let cases = [
-        (PlatformTaskChoice::Conflict, 't', true),
-        (PlatformTaskChoice::Conflict, 'n', true),
-        (PlatformTaskChoice::Conflict, 's', false),
-        (PlatformTaskChoice::Interrupted, 's', true),
-        (PlatformTaskChoice::Interrupted, 't', false),
+        (PlatformTaskChoice::Conflict, 't', plain, true),
+        (PlatformTaskChoice::Conflict, 'n', plain, true),
+        (PlatformTaskChoice::Conflict, 's', plain, false),
+        (PlatformTaskChoice::Interrupted, 's', plain, true),
+        (PlatformTaskChoice::Interrupted, 't', plain, false),
+        (PlatformTaskChoice::ChangedDecision, 'y', plain, true),
+        (PlatformTaskChoice::ChangedDecision, 't', plain, false),
+        (
+            PlatformTaskChoice::ChangedDecision,
+            'y',
+            KeyModifiers::CONTROL,
+            false,
+        ),
+        (
+            PlatformTaskChoice::ChangedDecision,
+            'y',
+            KeyModifiers::ALT,
+            false,
+        ),
     ];
     let (mut app, _base_dir) = new_test_app().await;
     let session = session_fixture(Status::Draft, false);
@@ -258,7 +274,7 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
         scroll_offset: None,
     };
 
-    for (choice, key, expected) in cases {
+    for (choice, key, modifiers, expected) in cases {
         app.platform.set_task_choice(&session_id, Some(choice));
         let context = view_context(&mut app).expect("expected view context");
         let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
@@ -266,7 +282,7 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
         // Act
         let handled = handle_platform_task_key(
             &mut app,
-            KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char(key), modifiers),
             &context,
             choice,
         )
@@ -274,8 +290,10 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
 
         // Assert
         assert_eq!(snapshot.platform_task_choice, Some(choice));
-        assert_eq!(handled, expected, "{choice:?} {key}");
+        assert_eq!(handled, expected, "{choice:?} {modifiers:?} {key}");
     }
+    app.platform
+        .set_task_choice(&session_id, Some(PlatformTaskChoice::Interrupted));
     let context = view_context(&mut app).expect("expected view context");
     let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
     let mut pending_update = ViewPendingUpdate::from_context(&context);
@@ -291,6 +309,37 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
     .await;
     assert!(dispatched);
     assert!(matches!(app.mode, AppMode::View { .. }));
+}
+
+#[tokio::test]
+async fn an_ended_session_offers_only_the_choice_of_a_changed_decision() {
+    // Arrange
+    let (mut app, _base_dir) = new_test_app().await;
+    let session = session_fixture(Status::Done, false);
+    let session_id = session.id.clone();
+    *app.sessions = session_manager_with_sessions(vec![session]);
+    app.mode = AppMode::View {
+        session_id: session_id.clone(),
+        scroll_offset: None,
+    };
+
+    for (choice, expected) in [
+        (PlatformTaskChoice::ChangedDecision, true),
+        (PlatformTaskChoice::Conflict, false),
+        (PlatformTaskChoice::Interrupted, false),
+    ] {
+        // Act
+        app.platform.set_task_choice(&session_id, Some(choice));
+        let context = view_context(&mut app).expect("expected view context");
+        let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
+
+        // Assert
+        assert_eq!(
+            snapshot.platform_task_choice,
+            expected.then_some(choice),
+            "{choice:?}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -4,6 +4,8 @@
 //! separate work, a takeover that Sync refuses, a platform that cannot
 //! answer, and an account without Sync that sends nothing.
 
+mod changed_decision;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;

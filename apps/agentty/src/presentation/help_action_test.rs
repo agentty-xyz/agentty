@@ -386,6 +386,10 @@ fn a_session_held_back_by_the_platform_sync_lists_its_choices_instead_of_start()
             vec![("t", "take over"), ("n", "separate work")],
         ),
         (PlatformTaskChoice::Interrupted, vec![("s", "ask again")]),
+        (
+            PlatformTaskChoice::ChangedDecision,
+            vec![("y", "work follows")],
+        ),
     ];
 
     for (choice, expected) in cases {

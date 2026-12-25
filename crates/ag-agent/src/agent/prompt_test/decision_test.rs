@@ -21,6 +21,7 @@ fn render(records_decisions: Option<bool>) -> String {
         depends_on: Vec::new(),
         human_input: None,
         links: Vec::new(),
+        number: Some(12),
     });
     request.sync_mcp = records_decisions.map(|records_decisions| SessionMcpServer {
         bearer_token: McpBearerToken::new("loopback-secret".to_string()),
@@ -49,6 +50,15 @@ fn the_task_context_says_what_the_agent_may_decide() {
     assert!(rules.contains("yours only where Sync's `project_context` says that agents decide"));
     assert!(rules.contains("Send any `claim_id`: the session replaces it with its own."));
     assert!(rules.contains("`human_input` in the block below is a person's answer and settles"));
+    assert!(rules.contains(
+        "read the task again with Sync's `get_task` and the `number` in the block. When a person \
+         changed"
+    ));
+    assert!(
+        rules.contains(
+            "Only the user confirms that, once the session ends, except on a closing check"
+        )
+    );
     assert!(!prompt.contains("\n\n\n"));
     assert!(!prompt.contains("{%"));
 }

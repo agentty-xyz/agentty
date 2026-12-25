@@ -221,11 +221,17 @@ impl PlatformClient for ScriptedSync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
+        work_follows_change: bool,
     ) -> Result<(), SyncError> {
+        let confirmed = if work_follows_change {
+            " work_follows_change"
+        } else {
+            ""
+        };
         self.answer(
             &self.settle_answers,
             format!(
-                "finish {} {} {summary} {}",
+                "finish {} {} {summary} {}{confirmed}",
                 task.number,
                 claim_id.expose(),
                 result_url.unwrap_or_default(),
@@ -2565,6 +2571,7 @@ async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, title
         depends_on: Vec::new(),
         human_input: None,
         links: Vec::new(),
+        number: Some(number),
     };
     let milestone = TaskMilestone {
         goal: String::new(),
@@ -2747,3 +2754,6 @@ async fn a_closing_check_its_agent_finished_or_released_ends_with_its_session() 
 
 #[path = "platform_sync_settlement_test.rs"]
 mod settlement;
+
+#[path = "platform_sync_changed_decision_test.rs"]
+mod changed_decision;

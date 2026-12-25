@@ -59,6 +59,7 @@ fn task_context_is_fenced_inside_milestone_and_before_response_style() {
             label: Some("Spec".to_string()),
             target: "https://example.com/spec".to_string(),
         }],
+        number: Some(370),
     };
 
     // Act
@@ -103,6 +104,7 @@ fn task_context_is_fenced_inside_milestone_and_before_response_style() {
         decoded["acceptance_criteria"],
         serde_json::json!(["Shows queue", "Passes tests"])
     );
+    assert_eq!(decoded["number"], 370);
     assert_eq!(decoded["depends_on"][0]["number"], 362);
     assert_eq!(decoded["links"][0]["label"], "Spec");
     assert_eq!(decoded["human_input"]["recorded_by"], "octocat");
@@ -142,6 +144,7 @@ fn task_context_escapes_tags_strips_hidden_chars_bounds_lists_and_ignores_utilit
             target: format!("https://example.com/{idx}/{}", "x".repeat(520)),
         }))
         .collect(),
+        number: None,
     };
     let mut utility = session_request(
         TurnPrompt::from_text("Go".to_string()),
@@ -162,6 +165,7 @@ fn task_context_escapes_tags_strips_hidden_chars_bounds_lists_and_ignores_utilit
             depends_on: Vec::new(),
             human_input: None,
             links: Vec::new(),
+            number: Some(370),
         }),
     );
     let util_rendered = session_turn_prompt(&utility).expect("utility prompt");
@@ -186,6 +190,7 @@ fn task_context_escapes_tags_strips_hidden_chars_bounds_lists_and_ignores_utilit
     assert_eq!(decoded["depends_on"].as_array().map(Vec::len), Some(20));
     assert_eq!(decoded["links"].as_array().map(Vec::len), Some(5));
     assert!(decoded.get("human_input").is_none());
+    assert!(decoded.get("number").is_none());
     assert!(empty.text.starts_with("# Response Style\n\n"));
     assert_eq!(util_rendered.text, "Go");
 }

@@ -194,6 +194,18 @@ finished, or cannot be reached, the ended session shows the reason. Agentty asks
 the next time it checks your account, as each launch does, and the session says so once
 Sync accepts. Deleting the session gives the task back instead.
 
+<a id="usage-platform-sync-change"></a> A person can
+[change what an agent decided](@/docs/sync/human-input.md#sync-human-input-change) on
+the task while the session works on it. When the platform's Sync then refuses the
+finish, the ended session lists each question with its new answer. Open the session in
+the terminal, check that the work follows every answer, and press `y`: Agentty finishes
+the task and tells Sync that you confirmed it. If the work does not follow them, delete
+the session, which gives the task back. Agentty asks Sync once more before it sends your
+`y`: when an answer changed again meanwhile, the session shows the new ones and waits
+for another `y`. Only a change that reaches Sync in the moment between those two
+requests is confirmed without being shown. Agentty never confirms by itself, also not
+when it asks again, and your agent cannot do it for you.
+
 A session only takes tasks and bugs. A
 [checkpoint](@/docs/sync/model.md#sync-model-checkpoints), a
 [spike](@/docs/sync/model.md#sync-model-spikes), and a [review](@/docs/sync/reviews.md)
@@ -256,6 +268,7 @@ a file, diff, or later message:
 | A turn that may edit starts while the session holds a task                                    | A request for the list of Sync's tools                                                                                                                                                                                                   |
 | A session holds a task                                                                        | That a turn started or ended; the session's branch name, once its worktree exists, pushed or not, and again when it is published; the review request's link, when one opens or is found                                                  |
 | The session is merged or done                                                                 | Its title, cut to 2,000 characters, by then usually the first line of the agent's commit message, and its review request's link                                                                                                          |
+| You press `y` in an ended session                                                             | The same, and that the work follows what a person changed of an agent's decisions                                                                                                                                                        |
 | The session is canceled, is deleted while Sync is on, or ends with a closing check still held | That it gives the task up                                                                                                                                                                                                                |
 
 A session's label is this Agentty's name and a short identifier. Each request about a
@@ -270,9 +283,9 @@ agent these fields, also after a restart, a resumed conversation, or a compacted
 context:
 
 - **Milestone**: its number, title, and goal.
-- **Task context**: the brief; the acceptance criteria; the number, state, and title of
-  each task it depends on; the label and target of each link; and the recorded answer of
-  a person, with who recorded it and when.
+- **Task context**: the task's number; the brief; the acceptance criteria; the number,
+  state, and title of each task it depends on; the label and target of each link; and
+  the recorded answer of a person, with who recorded it and when.
 
 Every member of the Sync project can write this text, and so can their agents, so in a
 project shared with you it comes from other people too. It comes in two delimited
@@ -303,10 +316,12 @@ release, or cancel it, and adds the session's claim to the agent's notes on it. 
 turn that may edit, the agent can also record a
 [decision](@/docs/sync/human-input.md#sync-human-input-agent) on that task with
 `record_decision`: Agentty fills in the claim, and replaces any `claim_id` the agent
-gives. The turn's prompt says so when the platform's Sync offers the tool. Only a
-milestone's closing check is the agent's to finish or release, with the claim filled in
-by Agentty. Sync's rules decide every other call. What the tools answer reaches the
-agent as the platform sent it, without the blocks above.
+gives. The turn's prompt says so when the platform's Sync offers the tool, and asks the
+agent to read the task again before it reports the work as complete, since a person may
+have changed a decision by then. Only a milestone's closing check is the agent's to
+finish or release, with the claim filled in by Agentty. Sync's rules decide every other
+call. What the tools answer reaches the agent as the platform sent it, without the
+blocks above.
 
 To keep a project's agents without these tools and texts, choose `None` as its Sync
 project before you start a session. A turn that is already running when Sync goes off or

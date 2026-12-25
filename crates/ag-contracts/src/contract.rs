@@ -462,6 +462,9 @@ pub struct TaskContext {
     pub human_input: Option<TaskContextHumanInput>,
     /// Reference links attached to the task.
     pub links: Vec<TaskContextLink>,
+    /// The task's number within its project, by which its agent reads it
+    /// again; a fork, which keeps the context but not the task, has none.
+    pub number: Option<u64>,
 }
 
 impl TaskContext {
@@ -486,7 +489,8 @@ impl TaskContext {
     /// Longest dependency or task title string, in characters.
     pub const MAX_TITLE_CHARS: usize = 200;
 
-    /// Returns `true` when every field of this task context is empty.
+    /// Returns `true` when this task context says nothing beyond the task's
+    /// number.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.brief.trim().is_empty()

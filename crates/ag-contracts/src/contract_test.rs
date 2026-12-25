@@ -328,6 +328,7 @@ fn task_context_is_empty_only_when_every_field_is_empty() {
         depends_on: Vec::new(),
         human_input: None,
         links: Vec::new(),
+        number: Some(12),
     };
     let with_brief = TaskContext {
         brief: "Details".to_string(),

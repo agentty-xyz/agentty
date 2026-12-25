@@ -807,6 +807,7 @@ async fn a_held_tasks_context_survives_restart_and_forks_without_claiming() {
                 target: "https://example.com/other".to_string(),
             },
         ],
+        number: Some(12),
     };
     database
         .platform_tasks()
@@ -861,7 +862,13 @@ async fn a_held_tasks_context_survives_restart_and_forks_without_claiming() {
 
     // Assert
     assert_eq!(reloaded.task_context, Some(context.clone()));
-    assert_eq!(forked.task_context, Some(context));
+    assert_eq!(
+        forked.task_context,
+        Some(TaskContext {
+            number: None,
+            ..context
+        })
+    );
     assert_eq!(forked.claim_id, None);
     assert_eq!(corrupted.task_context, None);
 }

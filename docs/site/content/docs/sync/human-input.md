@@ -229,10 +229,9 @@ Editing the forecast after a change does not lift the confirmation that `finish_
 asks for. The confirmation covers every answer recorded until then, so the reply of
 `finish_task` lists them.
 
-An agent inside an Agentty session cannot confirm a change on the task its session
-holds: Agentty finishes that task itself, without `work_follows_change`, and Sync
-refuses it. Delete the session, which releases the task, and finish it from a session
-that calls Sync directly.
+In an Agentty session that holds the task, Agentty finishes it when the session ends,
+and
+[the user confirms a change there](@/docs/usage/platform.md#usage-platform-sync-change).
 
 ## A Person's Step After Landing
 

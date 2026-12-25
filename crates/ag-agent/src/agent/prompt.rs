@@ -426,6 +426,8 @@ fn fenced_milestone(milestone: &TaskMilestone) -> Option<String> {
 
 #[derive(serde::Serialize)]
 struct FencedTaskContext {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    number: Option<u64>,
     brief: String,
     acceptance_criteria: Vec<String>,
     depends_on: Vec<FencedTaskDependency>,
@@ -456,7 +458,7 @@ struct FencedTaskHumanInput {
 }
 
 /// Returns `context` as the one-line JSON object its prompt block holds,
-/// or `None` when every field has nothing printable.
+/// or `None` when nothing but the number is printable.
 fn fenced_task_context(context: &TaskContext) -> Option<String> {
     let brief = normalized_text(&context.brief, TaskContext::MAX_BRIEF_CHARS, '\n');
     let acceptance_criteria: Vec<String> = context
@@ -518,6 +520,7 @@ fn fenced_task_context(context: &TaskContext) -> Option<String> {
         return None;
     }
     let payload = FencedTaskContext {
+        number: context.number,
         brief,
         acceptance_criteria,
         depends_on,

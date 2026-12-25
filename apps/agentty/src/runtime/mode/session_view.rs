@@ -117,8 +117,7 @@ struct ViewSessionSnapshot {
     fork_session: ViewActionState,
     merge_session_branch: ViewActionState,
     open_worktree: ViewActionState,
-    /// Choice the session offers while its task on the platform's Sync
-    /// holds it back.
+    /// Choice the session offers about its task on the platform's Sync.
     platform_task_choice: Option<PlatformTaskChoice>,
     publish_pull_request_action: Option<PublishBranchAction>,
     /// Whether `Ctrl+c` removes prompts restored after a restart.
@@ -371,9 +370,9 @@ async fn handle_view_key(
     true
 }
 
-/// Handles the keys a session offers while its task on the platform's Sync
-/// holds it back: `t` and `n` after a conflict, `s` after an interrupted
-/// check. Returns whether `key` was one of them.
+/// Handles the keys a session offers about its task on the platform's Sync:
+/// `t` and `n` after a conflict, `s` after an interrupted check, and `y` after
+/// a changed decision. Returns whether `key` was one of them.
 async fn handle_platform_task_key(
     app: &mut App,
     key: KeyEvent,
@@ -390,6 +389,11 @@ async fn handle_platform_task_key(
         }
         (KeyCode::Char('s'), PlatformTaskChoice::Interrupted) => {
             app.ask_platform_task_again(session_id).await;
+        }
+        (KeyCode::Char('y'), PlatformTaskChoice::ChangedDecision)
+            if is_insertable_char_key(key) =>
+        {
+            app.confirm_changed_decision(session_id).await;
         }
         _ => return false,
     }
@@ -817,11 +821,15 @@ fn open_or_regenerate_review(
 fn view_session_snapshot(app: &App, view_context: &ViewContext) -> Option<ViewSessionSnapshot> {
     let mut snapshot =
         ViewSessionSnapshot::from_sessions(&app.sessions, view_context, app.is_tmux_session())?;
-    // Only an unstarted session answers its platform task's choice.
+    // Only an unstarted session answers what holds its start back; a changed
+    // decision is the choice of an ended one.
     snapshot.platform_task_choice = app
         .platform
         .task_choice(view_context.session_id.as_str())
-        .filter(|_| snapshot.session_status == Status::Draft);
+        .filter(|choice| {
+            *choice == PlatformTaskChoice::ChangedDecision
+                || snapshot.session_status == Status::Draft
+        });
 
     Some(snapshot)
 }

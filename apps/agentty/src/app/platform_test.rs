@@ -1301,6 +1301,7 @@ impl PlatformClient for RacingPlatform {
         _claim_id: &ClaimId,
         _summary: &str,
         _result_url: Option<String>,
+        _work_follows_change: bool,
     ) -> Result<(), SyncError> {
         Err(SyncError::SyncDisabled)
     }

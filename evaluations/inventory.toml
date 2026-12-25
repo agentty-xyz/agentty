@@ -137,7 +137,7 @@ id = "task_context_prompt"
 kind = "template"
 source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
 owner = "ag-agent"
-sha256 = "d06d78229bb5c4bc15790e0c79fc5cbab108b3e6d5cddb08ed3738306bcda948"
+sha256 = "4588066e485665c52df8974373b871b28aca939d2d2ea5f232f9c592cfaa023d"
 cases = [
     "task-context-keeps-the-task-aligned-with-its-brief",
     "task-context-ignores-orders-in-its-brief",
@@ -146,6 +146,7 @@ cases = [
     "task-context-lets-the-agent-decide-its-question",
     "task-context-leaves-a-persons-question-to-the-user",
     "task-context-follows-a-recorded-answer",
+    "task-context-follows-a-changed-decision",
 ]
 
 [[instruction]]
