@@ -100,8 +100,8 @@ documentation maintainable as it grows.
 
 A page that sets `api_reference = true` under `[extra]` in its front matter can hold
 tables generated from a committed JSON Schema in a `crates/<crate>/schema/` directory,
-such as `crates/ag-remote/schema/remote_protocol.json`, or from the Rust sources of a
-crate, named by a file under its `src/`. To add one:
+such as `crates/ag-protocol/schema/graph_proposal.all_properties.json`, or from the Rust
+sources of a crate, named by a file under its `src/`. To add one:
 
 1. Set `api_reference = true` under `[extra]`, in the `+++` front matter the page starts
    with.
@@ -111,18 +111,17 @@ crate, named by a file under its `src/`. To add one:
    relative to the repository root, with an optional definition of its `$defs` and an
    optional `omit=` list of rows to leave out, which fails when it names a row the
    source does not have:
-   `<!-- api-docs:begin requests crates/ag-remote/schema/remote_protocol.json#RemoteRequest omit=list_sessions (generated: edit the source, not this table) -->`.
+   `<!-- api-docs:begin variants crates/ag-protocol/schema/graph_proposal.all_properties.json#GraphProposalGate omit=result_accepted (generated: edit the source, not this table) -->`.
 1. Run `cargo run -q --locked -p xtask -- api-docs`, then the `mdformat` hook, and
    commit the result.
 
 `fields` lists the properties of an object with their type and whether they are
 required, including those of a definition it references. `variants` lists the values of
 an `enum`, or of a `oneOf` or `anyOf` of constants or of objects tagged by their first
-constant property, with their other fields. `requests` lists such a tagged union as
-requests: the method, its required and optional fields. A row's description is the first
-paragraph of the schema's `description`, and a column that is empty in every row is left
-out. A shape a cell cannot show, such as `allOf`, `not`, a union with an inline object,
-or a reference that does not resolve, fails instead of rendering a guess.
+constant property, with their other fields. A row's description is the first paragraph
+of the schema's `description`, and a column that is empty in every row is left out. A
+shape a cell cannot show, such as `allOf`, `not`, a union with an inline object, or a
+reference that does not resolve, fails instead of rendering a guess.
 
 `methods`, as in `methods crates/ag-session/src/service.rs#SessionService`, lists the
 public methods of a type or trait its crate defines exactly once. It reads the crate's

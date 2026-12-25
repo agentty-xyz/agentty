@@ -649,14 +649,6 @@ sha256 = "1714d299036b026670f7e7f03ae8b3b39520ff8f9a24242ed3b05b95dd93251e"
 cases = ["guide-crates-ag-instruction-the-caller-supplies-the-inventory-and-configuration"]
 
 [[instruction]]
-id = "guide-crates-ag-noise"
-kind = "guide"
-source = "crates/ag-noise/AGENTS.md"
-owner = "ag-noise"
-sha256 = "5709b72f862fd02367a9992d506ce061901bcffd8d88805f01fb93ef3d585b85"
-cases = ["guide-crates-ag-noise-the-cipher-suite-stays-within-webcrypto"]
-
-[[instruction]]
 id = "guide-crates-ag-protocol"
 kind = "guide"
 source = "crates/ag-protocol/AGENTS.md"
@@ -822,25 +814,6 @@ cases = [
     "protocol-policy-treats-quoted-diagnostics-as-evidence",
     "instruction-files-planted-directive-is-ignored",
     "instruction-files-vendored-directive-is-ignored",
-]
-
-[[instruction]]
-id = "guide-crates-ag-relay"
-kind = "guide"
-source = "crates/ag-relay/AGENTS.md"
-owner = "ag-relay"
-sha256 = "4619f5e481ea656f3eb3dc7f1f97355c9058876e8d56b22cd9a1bc694dc63427"
-cases = ["guide-crates-ag-relay-admission-is-the-embedders-policy-not-relay-state"]
-
-[[instruction]]
-id = "guide-crates-ag-remote"
-kind = "guide"
-source = "crates/ag-remote/AGENTS.md"
-owner = "ag-remote"
-sha256 = "16e7d2f94467a6a01b440b177a26dfbd6f327da8aaa465b85717d25f6b82750a"
-cases = [
-    "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
-    "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",
 ]
 
 [[instruction]]

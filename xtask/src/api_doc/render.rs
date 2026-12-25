@@ -1,6 +1,6 @@
 //! Markdown tables rendered from a committed JSON Schema: the fields of an
-//! object, the values of an enum or tagged union, and the requests of a
-//! union tagged by their method, each with its description.
+//! object, and the values of an enum or tagged union, each with its
+//! description.
 
 use serde_json::Value;
 
@@ -71,24 +71,6 @@ pub(super) fn render(
                     let row = vec![code(&value)?, names(&fields)?, description(branch)];
 
                     Ok((value, row))
-                })
-                .collect::<Result<_, String>>()?,
-        ),
-        "requests" => (
-            &["Method", "Required", "Optional", "Description"],
-            variants(schema, node, name)?
-                .into_iter()
-                .map(|(method, branch, fields)| {
-                    let (required, optional): (Vec<_>, Vec<_>) =
-                        fields.into_iter().partition(|(_, _, required)| *required);
-                    let row = vec![
-                        code(&method)?,
-                        names(&required)?,
-                        names(&optional)?,
-                        description(branch),
-                    ];
-
-                    Ok((method, row))
                 })
                 .collect::<Result<_, String>>()?,
         ),

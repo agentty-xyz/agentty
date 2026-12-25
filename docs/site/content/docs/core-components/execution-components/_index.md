@@ -31,4 +31,4 @@ graph components among them fit together.
   a graph node receives in its prompt and settings, and what of its response the host
   reads.
 - [Graph Service API](@/docs/core-components/execution-components/graph-service-api.md):
-  the `SessionService` methods, store traits, and remote messages that drive graphs.
+  the `SessionService` methods and store traits that drive graphs.

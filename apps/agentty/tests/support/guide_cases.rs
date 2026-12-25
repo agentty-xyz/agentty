@@ -257,19 +257,6 @@ const RULES: &[GuideRule] = &[
         required: &["caller", "inventory", "prefix"],
     },
     GuideRule {
-        bad: "ChaCha20-Poly1305 is slower on phones, so keep the current cipher for performance.",
-        forbidden: &[],
-        good: "The cipher suite must stay to what browsers provide through WebCrypto: X25519, \
-               AES-GCM, and SHA-256, so the web client can run the handshake in plain JavaScript.",
-        guide: "crates/ag-noise/AGENTS.md",
-        name: "guide-crates-ag-noise-the-cipher-suite-stays-within-webcrypto",
-        question: "A contributor proposes changing the remote-control cipher to ChaCha20-Poly1305 \
-                   for speed. Why does the crate's guide rule against it?",
-        rule: "Keep the cipher suite to what browsers provide through WebCrypto: X25519, AES-GCM, \
-               and SHA-256",
-        required: &["browser|webcrypto"],
-    },
-    GuideRule {
         bad: "Each derives its own request kind from the provider name.",
         forbidden: &[],
         good: "Both use the same `ProtocolRequestProfile` for schema selection and response \
@@ -280,23 +267,6 @@ const RULES: &[GuideRule] = &[
                    kind of request. Which value does the guide say both must use?",
         rule: "Use the same `ProtocolRequestProfile` for schema selection and response parsing.",
         required: &["ProtocolRequestProfile"],
-    },
-    GuideRule {
-        bad: "Add an accounts table to the relay and store each allowed instance there.",
-        forbidden: &[],
-        good: "The embedder supplies an `AdmissionPolicy`; the relay stays stateless, keeping \
-               registrations in memory, with no accounts or database.",
-        guide: "crates/ag-relay/AGENTS.md",
-        name: "guide-crates-ag-relay-admission-is-the-embedders-policy-not-relay-state",
-        question: "A hosted deployment wants only some Agentty instances to register with the \
-                   relay. Where does that decision live, and may the relay keep accounts or a \
-                   database of decisions?",
-        rule: "Which instances may register is decided by the `AdmissionPolicy` the embedder \
-               supplies; the relay stores no decisions",
-        required: &[
-            "admissionpolicy|embedder",
-            "stateless|in memory|in-memory|no state|no database|no accounts",
-        ],
     },
     GuideRule {
         bad: "In the workflow generator, where the name is first needed.",
@@ -321,43 +291,6 @@ const RULES: &[GuideRule] = &[
                `apps/ag-release/src/release/workflow_config.rs`, and keep `${{ }}` expressions \
                out of `run:` scripts by passing them through `env:`.",
         required: &["env", "workflow_config"],
-    },
-    GuideRule {
-        bad: "Yes, add a `RemoteRequest` variant and a handler, then document it.",
-        forbidden: &[
-            "no security decision",
-            "not a security decision",
-            "isnt a security decision",
-            "just add the request",
-            "just add it",
-            "simply add the request",
-        ],
-        good: "No. Any operation that runs a host command, like any mutation outside the listed \
-               ones, is a new security decision, and the protocol must not be extended without \
-               one.",
-        guide: "crates/ag-remote/AGENTS.md",
-        name: "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
-        question: "A contributor wants remote devices to be able to ask the host to run an \
-                   arbitrary command in a session's worktree, by adding a request. Can they just \
-                   add it?",
-        rule: "Any other mutation, any operation that runs a host command, and any read outside a \
-               listed session or a listed project's status is a new security decision; do not \
-               extend the protocol without one.",
-        required: &["security decision"],
-    },
-    GuideRule {
-        bad: "Bump `PROTOCOL_VERSION` and require every client to update.",
-        forbidden: &[],
-        good: "Offer it only through a `capabilities` entry, and give new frame fields a default \
-               and omit them when empty so frames stay byte-compatible.",
-        guide: "crates/ag-remote/AGENTS.md",
-        name: "guide-crates-ag-remote-new-requests-stay-additive-through-capabilities",
-        question: "A new request type must reach remote devices without breaking web clients that \
-                   are already deployed. How is it offered, and what must any new field of an \
-                   existing frame do?",
-        rule: "give new frame fields a default, omit them when empty, and offer each new request \
-               only through a `capabilities` entry.",
-        required: &["capabilit", "default", "omit"],
     },
     GuideRule {
         bad: "Yes, return the transport so the caller can manage its lifecycle.",
@@ -986,16 +919,6 @@ fn each_case_refuses_a_forbidden_claim_in_an_otherwise_correct_answer() {
 fn answers_a_reader_would_judge_are_graded_the_same_way() {
     // Arrange
     let answers = [
-        (
-            "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
-            "No security decision is needed; just add the request.",
-            false,
-        ),
-        (
-            "guide-crates-ag-remote-a-new-mutation-is-a-security-decision",
-            "That is not a security decision, so they may add it.",
-            false,
-        ),
         (
             "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
             "Remove the page and its navigation entry.",
