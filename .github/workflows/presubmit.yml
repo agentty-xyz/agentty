@@ -54,7 +54,8 @@ jobs:
   # Builds the self-host image of the Sync server without pushing it, then
   # starts it to check that the model it carries loads. The job always runs,
   # so its check name stays stable; the build runs only when the change
-  # touches the image's inputs.
+  # touches the image's inputs. The `sync_image_filter` test in `xtask` fails
+  # when the crates listed there drift from Cargo's dependency graph.
   sync-image:
     name: Sync server image
     runs-on: ubuntu-24.04
@@ -83,6 +84,7 @@ jobs:
             apps/sync \
             container/sync-server.Containerfile \
             container/sync-server.containerignore \
+            crates/ag-harness \
             crates/ag-router \
             crates/ag-sqlite \
             crates/ag-sync \
