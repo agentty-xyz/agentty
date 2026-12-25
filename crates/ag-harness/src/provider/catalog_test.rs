@@ -1368,7 +1368,7 @@ fn configuration_reports_optional_environment_failures() {
     let error = configuration
         .client_from_environment(|name| {
             if name == muse::MODEL_API_BASE_URL_ENV {
-                Err(env::VarError::NotUnicode("invalid".into()))
+                Err(env::VarError::NotUnicode("http://unread.example/v1".into()))
             } else {
                 Ok("test-key".to_string())
             }
@@ -1384,6 +1384,7 @@ fn configuration_reports_optional_environment_failures() {
             source: env::VarError::NotUnicode(_)
         }
     ));
+    assert!(!format!("{error} {error:?}").contains("unread"), "{error}");
 }
 
 #[test]

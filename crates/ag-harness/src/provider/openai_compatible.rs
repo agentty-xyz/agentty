@@ -173,11 +173,10 @@ pub(crate) fn local_server(
     let base_url = match environment(OPENAI_COMPATIBLE_BASE_URL_ENV) {
         Ok(base_url) if !base_url.trim().is_empty() => base_url.trim().to_string(),
         Ok(_) | Err(env::VarError::NotPresent) => DEFAULT_BASE_URL.to_string(),
-        Err(source) => {
-            return Err(ModelConfigurationError::Environment {
-                name: OPENAI_COMPATIBLE_BASE_URL_ENV,
-                source,
-            });
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err(ModelConfigurationError::base_url_not_unicode(
+                OPENAI_COMPATIBLE_BASE_URL_ENV,
+            ));
         }
     };
 

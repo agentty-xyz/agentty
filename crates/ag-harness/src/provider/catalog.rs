@@ -909,10 +909,9 @@ impl ModelConfiguration {
                     },
                 )
             }
-            Err(source) => Err(ModelConfigurationError::Environment {
-                name: base_url_environment,
-                source,
-            }),
+            Err(env::VarError::NotUnicode(_)) => Err(
+                ModelConfigurationError::base_url_not_unicode(base_url_environment),
+            ),
         }
     }
 }
@@ -994,6 +993,18 @@ pub enum ModelConfigurationError {
         /// Provider whose client family is disabled.
         provider: ModelProvider,
     },
+}
+
+impl ModelConfigurationError {
+    /// Returns the error for a base URL variable `name` that is not valid
+    /// Unicode, with a placeholder for the value: a base URL that cannot be
+    /// read cannot be shortened to its origin.
+    pub(super) fn base_url_not_unicode(name: &'static str) -> Self {
+        Self::Environment {
+            name,
+            source: env::VarError::NotUnicode("<not shown>".into()),
+        }
+    }
 }
 
 /// Returns whether `base_url` reaches a server on this machine or a private

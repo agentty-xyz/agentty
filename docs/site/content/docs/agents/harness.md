@@ -134,7 +134,11 @@ agentty
 
 - The model must support tool calls. Typical base URLs are `http://127.0.0.1:8080/v1`
   for `llama-server`, `http://127.0.0.1:1234/v1` for LM Studio, and
-  `http://127.0.0.1:8000/v1` for vLLM.
+  `http://127.0.0.1:8000/v1` for vLLM. The URL takes no user name, password, query, or
+  fragment: set `OPENAI_COMPATIBLE_API_KEY` instead. With any of them, or without
+  `http://` or `https://`, the picker lists no models from the server and turns fail.
+  When reading the server's models or context window fails, the error names the server
+  by its scheme, host, and port.
 - Ollama loads models with a 4,096-token window unless `OLLAMA_CONTEXT_LENGTH` or the
   app setting raises it, and silently drops the start of longer requests. Agentty reads
   the window an Ollama model runs with before each turn, fits requests to it, and stops

@@ -1845,3 +1845,7 @@ impl Model for ResumeOnlyModel {
 #[cfg(test)]
 #[path = "config_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "config_server_log_test.rs"]
+mod server_log_tests;

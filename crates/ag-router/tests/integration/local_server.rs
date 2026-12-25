@@ -208,7 +208,10 @@ async fn a_failing_models_api_reports_its_status() {
         error,
         LocalServerError::Status { status: 404, .. }
     ));
-    assert!(error.to_string().ends_with("/v1/models returned HTTP 404"));
+    assert_eq!(
+        error.to_string(),
+        format!("{} returned HTTP 404", server.uri())
+    );
 }
 
 #[tokio::test]

@@ -262,6 +262,7 @@ impl core::fmt::Display for ag_router::LocalOnnxError
 pub fn ag_router::LocalOnnxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::LocalOnnxError
 #[non_exhaustive] pub enum ag_router::LocalServerError
+pub ag_router::LocalServerError::InvalidBaseUrl
 pub ag_router::LocalServerError::Request
 pub ag_router::LocalServerError::Request::source: alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>
 pub ag_router::LocalServerError::Request::url: alloc::string::String
