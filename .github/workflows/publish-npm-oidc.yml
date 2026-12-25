@@ -18,6 +18,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: release
     env:
       PLAN: ${{ inputs.plan }}
     steps:

@@ -187,6 +187,47 @@ fn render_builds_the_plain_pipeline_and_the_tool_from_the_workspace() {
 }
 
 #[test]
+fn render_puts_host_in_the_configured_environment_and_checks_the_release_branch() {
+    // Arrange
+    let plain = workspace(&metadata(None));
+    let configured = workspace(&metadata(Some(json!({
+        "environment": "Release: #1",
+        "release-branch": "releases/v1 # stable",
+    }))));
+    let check = "Check that the tagged commit is on the release branch";
+
+    // Act
+    let (plain_text, plain_yaml) = render(&plain, None);
+    let (text, yaml) = render(&configured, None);
+
+    // Assert
+    assert_eq!(yaml["jobs"]["host"]["environment"], "Release: #1");
+    for (id, job) in yaml["jobs"].as_object().expect("jobs") {
+        assert_eq!(job["environment"].is_null(), id != "host", "{id}");
+    }
+    assert_eq!(
+        step(&yaml, "plan", "Checkout")["with"]["fetch-depth"],
+        "${{ github.event_name != 'push' && 2 || 0 }}"
+    );
+    assert_eq!(step_names(&yaml, "plan")[..2], ["Checkout", check]);
+    let check = step(&yaml, "plan", check);
+    assert_eq!(check["if"], "${{ github.event_name == 'push' }}");
+    assert_eq!(
+        check["env"],
+        json!({"RELEASE_BRANCH": "releases/v1 # stable"})
+    );
+    assert!(text.contains("#   `plan` requires the tagged commit to be on"));
+    assert!(text.contains("#   `host` runs in the `workflow.environment` environment"));
+    assert_eq!(
+        step(&plain_yaml, "plan", "Checkout")["with"]["fetch-depth"],
+        2
+    );
+    assert!(plain_yaml["jobs"]["host"]["environment"].is_null());
+    assert!(!plain_text.contains("RELEASE_BRANCH"));
+    assert!(!plain_text.contains("workflow.environment"));
+}
+
+#[test]
 fn render_installs_the_homebrew_formulas_in_smoke_when_configured() {
     // Arrange
     let without_homebrew = workspace(&metadata(None));

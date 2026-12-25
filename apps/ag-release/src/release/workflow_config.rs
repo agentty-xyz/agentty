@@ -10,10 +10,12 @@ use std::collections::BTreeMap;
 use crate::release::config::ConfigTable;
 
 /// Keys accepted in `[workspace.metadata.release.workflow]`.
-const WORKFLOW_KEYS: [&str; 5] = [
+const WORKFLOW_KEYS: [&str; 7] = [
     "distributions",
+    "environment",
     "jobs",
     "node-version",
+    "release-branch",
     "smoke-paths",
     "tool",
 ];
@@ -75,10 +77,15 @@ const COMMIT_LENGTH: usize = 40;
 pub(crate) struct WorkflowConfig {
     /// Container images of the dry run's install test, in configured order.
     pub(crate) distributions: Vec<Distribution>,
+    /// GitHub environment of the `host` job, or `None` for none.
+    pub(crate) environment: Option<String>,
     /// Reusable-workflow jobs, in configured order.
     pub(crate) jobs: Vec<CustomJob>,
     /// Node.js version that `smoke` sets up, or `None` for the runner's.
     pub(crate) node_version: Option<String>,
+    /// Branch that must contain the commit of a release tag, or `None` to
+    /// accept a tag of any commit.
+    pub(crate) release_branch: Option<String>,
     /// Extra workspace-relative paths whose change runs `smoke`.
     pub(crate) smoke_paths: Vec<String>,
     /// Where jobs install `ag-release` from, or `None` when it is a package
@@ -94,10 +101,6 @@ impl WorkflowConfig {
     /// holds an invalid value.
     pub(crate) fn parse(table: &ConfigTable<'_>) -> Result<Self, String> {
         table.reject_unknown(&WORKFLOW_KEYS)?;
-        let node_version = table.optional_string("node-version")?;
-        if let Some(node_version) = node_version {
-            Self::check_text(node_version, &table.key("node-version"))?;
-        }
         let smoke_paths = table.relative_paths("smoke-paths")?;
         for path in &smoke_paths {
             Self::check_text(path, &table.key("smoke-paths"))?;
@@ -105,8 +108,10 @@ impl WorkflowConfig {
 
         Ok(Self {
             distributions: Self::parse_distributions(table)?,
+            environment: Self::parse_text(table, "environment")?,
             jobs: Self::parse_jobs(table)?,
-            node_version: node_version.map(ToString::to_string),
+            node_version: Self::parse_text(table, "node-version")?,
+            release_branch: Self::parse_text(table, "release-branch")?,
             smoke_paths,
             tool: table
                 .optional_table("tool")?
@@ -137,6 +142,17 @@ impl WorkflowConfig {
         }
 
         Ok(())
+    }
+
+    /// Returns the nonempty string at `key` that the workflow embeds, or
+    /// `None` when it is absent.
+    fn parse_text(table: &ConfigTable<'_>, key: &str) -> Result<Option<String>, String> {
+        let text = table.optional_string(key)?;
+        if let Some(text) = text {
+            Self::check_text(text, &table.key(key))?;
+        }
+
+        Ok(text.map(ToString::to_string))
     }
 
     fn parse_distributions(table: &ConfigTable<'_>) -> Result<Vec<Distribution>, String> {
@@ -288,8 +304,8 @@ pub(crate) struct CustomJob {
     pub(crate) plan: bool,
     /// Whether a `publish` job also runs for prereleases.
     pub(crate) prerelease: bool,
-    /// Names of the repository secrets passed to the reusable workflow
-    /// under the same names, in configured order.
+    /// Names of the secrets passed to the reusable workflow under the same
+    /// names, in configured order.
     pub(crate) secrets: Vec<String>,
     pub(crate) stage: JobStage,
     /// Reusable workflow reference, copied verbatim.

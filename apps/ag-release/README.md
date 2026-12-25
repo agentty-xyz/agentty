@@ -95,7 +95,9 @@ The optional `workflow` table configures the generated
 ```toml
 [workspace.metadata.release.workflow]
 tool = { git = "https://github.com/<owner>/<name>", rev = "<commit>" }
+environment = "release"                                # must exist in the repository
 node-version = "24.x"
+release-branch = "main"
 smoke-paths = [".github/workflows/publish-npm.yml"]
 
 [workspace.metadata.release.workflow.distributions]  # container image -> expected error
@@ -119,6 +121,8 @@ secrets = ["HOMEBREW_TAP_DEPLOY_KEY"]
 | ----------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `tool`                  | build from the workspace | `git` (`https://` URL) and `rev` (full 40-digit commit) to install `ag-release` from                    |
 | `node-version`          | the runner's Node.js     | `actions/setup-node` version for `smoke`                                                                |
+| `environment`           | none                     | GitHub environment of the `host` job (see [Release Environment](#release-environment))                  |
+| `release-branch`        | none                     | Branch that must contain a release tag's commit; `plan` fails a tag push otherwise                      |
 | `smoke-paths`           | `[]`                     | Unique relative paths whose change runs `smoke`                                                         |
 | `distributions`         | none                     | Image to `""` (must install) or text the installer's failure contains; needs `shell` and a Linux target |
 | `jobs.<id>.stage`       | required                 | `"check"` or `"publish"`                                                                                |
@@ -126,7 +130,7 @@ secrets = ["HOMEBREW_TAP_DEPLOY_KEY"]
 | `jobs.<id>.permissions` | `{}`                     | `GITHUB_TOKEN` permission names to `read`, `write`, or `none`, as GitHub documents them                 |
 | `jobs.<id>.plan`        | `false`                  | Pass the plan JSON as the reusable workflow's `plan` input                                              |
 | `jobs.<id>.prerelease`  | `false`                  | Run a `publish` job for prereleases too                                                                 |
-| `jobs.<id>.secrets`     | `[]`                     | Unique repository secret names passed to the reusable workflow under the same names                     |
+| `jobs.<id>.secrets`     | `[]`                     | Unique secret names passed to the reusable workflow under the same names                                |
 
 `tool` is required unless `ag-release` is a package of the workspace. Job ids must be
 valid GitHub job ids that differ, ignoring case, from each other and from the built-in
@@ -277,7 +281,7 @@ install, and keep the workspace root at the repository root.
 
 | Job             | Runs on                                                      | Does                                                                                                     |
 | --------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `plan`          | Every pull request, merge-queue check, tag push, and dry run | `plan` (with the pushed tag), `workflow --check`, and detection of release tooling changes               |
+| `plan`          | Every pull request, merge-queue check, tag push, and dry run | `plan` (with the pushed tag), `release-branch` check, `workflow --check`, and release tooling detection  |
 | `smoke`         | Pull requests that change release tooling                    | On each runner label of `targets`: builds, assembles, and installs the host target, and runs each binary |
 | `build`         | Tag pushes and dry runs                                      | `rustup target add` and `build` for each `matrix` entry, on its runner; `musl-tools` for musl targets    |
 | `assemble`      | After every build                                            | `assemble`, `notes`, and `notes --title`                                                                 |
@@ -301,6 +305,30 @@ Configured `jobs` call reusable workflows at one of two stages:
 - `publish` jobs run after `host` on tag pushes, for example to publish packages, whose
   installers download the release's archives. They skip prereleases unless
   `prerelease = true`.
+
+### Release Environment
+
+With `environment` set, the `host` job runs in that
+[GitHub environment](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+and starts once the environment's protection rules pass, such as the approval of a
+required reviewer. Create the environment before the first release that names it.
+Without the key, no job names an environment.
+
+- GitHub does not accept `environment` on a job that calls a reusable workflow, so a
+  `publish` job runs in one only when the job inside the called workflow sets it. Use
+  the same name there.
+- Trusted publishers of npm and crates.io can name the environment too. Both match the
+  file name of the calling workflow, `release.yml`, not that of the reusable workflow.
+- A secret listed in `secrets` may be stored in the repository or in the environment. A
+  called job that sets the environment reads the environment's value, which takes
+  precedence over the one passed to it.
+- An approval covers the jobs that wait at that moment. `publish` jobs start after
+  `host` succeeds, so with a required reviewer a release asks twice: once for `host`,
+  then once for all `publish` jobs that name the environment, which wait together. A
+  prerelease that skips them asks once. A job that is run again asks again, and one that
+  nobody approves within 30 days fails.
+
+### Test Without Publishing
 
 To test a workflow without publishing, as `smoke` does, build the host target with
 `--profile dev`, pass the same `--target` to `plan` and `assemble`, and install from the

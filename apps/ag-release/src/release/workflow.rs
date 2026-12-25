@@ -95,12 +95,16 @@ struct ReleaseWorkflow<'config> {
     /// configured images.
     distribution_runner: Option<String>,
     distributions: Vec<QuotedDistribution>,
+    /// YAML scalar of the `host` job's GitHub environment.
+    environment: Option<String>,
     /// Whether a musl target is configured, whose build needs musl tools.
     musl: bool,
     /// YAML scalar of the Node.js version `smoke` sets up.
     node_version: Option<String>,
     /// Custom jobs that run after the GitHub release.
     publish_jobs: Vec<&'config CustomJob>,
+    /// YAML scalar of the branch that must contain a release tag's commit.
+    release_branch: Option<String>,
     /// Installers that `smoke` installs through.
     smoke: SmokeInstallers,
     /// Shell words of the paths whose change runs `smoke`.
@@ -146,12 +150,14 @@ impl<'config> ReleaseWorkflow<'config> {
                     image: Self::quoted(&distribution.image),
                 })
                 .collect(),
+            environment: workflow_config.environment.as_deref().map(Self::quoted),
             musl: config
                 .targets
                 .keys()
                 .any(|target| target.libc() == Libc::Musl),
             node_version: workflow_config.node_version.as_deref().map(Self::quoted),
             publish_jobs: jobs(JobStage::Publish),
+            release_branch: workflow_config.release_branch.as_deref().map(Self::quoted),
             smoke: SmokeInstallers {
                 homebrew: config.installers.contains(&Installer::Homebrew),
                 npm: config.installers.contains(&Installer::Npm),

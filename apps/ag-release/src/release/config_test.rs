@@ -166,8 +166,8 @@ fn parse_rejects_unknown_keys_and_invalid_tables() {
         (
             "/workflow/unknown",
             Some(json!(true)),
-            "unknown key `$.workflow.unknown`; expected one of: distributions, jobs, \
-             node-version, smoke-paths, tool",
+            "unknown key `$.workflow.unknown`; expected one of: distributions, environment, jobs, \
+             node-version, release-branch, smoke-paths, tool",
         ),
         (
             "/apps/demo-app/npm_scope",
