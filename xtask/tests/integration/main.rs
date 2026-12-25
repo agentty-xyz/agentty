@@ -34,6 +34,7 @@ mod slow_test;
 mod slow_test_hook;
 mod sonar_issue_gate;
 mod support;
+mod sync_image_filter;
 mod test_focused;
 mod timing;
 mod timing_workflow;
