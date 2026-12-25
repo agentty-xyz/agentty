@@ -106,8 +106,11 @@ turn the flag on only when every member's agents may add projects.
 
 <a id="sync-admin-ideas"></a>
 
-These commands work whether or not a planner runs, because they decide the ideas that a
-running server's planner proposed.
+These commands read and decide the ideas that the store holds. An idea is free-form text
+from a member; a `proposed` one carries a plan, a milestone with its tasks, that waits
+for the owner. A `submitted` or `planning` one has no plan, so it stays as it is and can
+be neither accepted nor rejected. No command or tool adds one: to plan a goal, call
+[`plan_goal`](@/docs/sync/mcp.md#sync-mcp-plan-goal).
 
 | Command                              | Does                                                                                                            |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -118,8 +121,11 @@ running server's planner proposed.
 
 After its first line, `idea accept` prints a `related` line for each open task that may
 conflict with a new task, with the reason and title, and an `unchecked` line for each
-new task that some open tasks were compared with by title alone. See
-[Ideas and the Planner](@/docs/sync/planner.md) for what accepting does.
+new task that some open tasks were compared with by title alone.
+
+Accepting checks the proposal against the project as it is now, then creates the
+milestone and all tasks in one step, with the rules of `create_milestone` and
+`create_tasks`. The first rule it breaks refuses the whole accept.
 
 ## Standing Decisions
 

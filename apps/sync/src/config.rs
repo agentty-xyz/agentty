@@ -2,20 +2,16 @@
 //! environment variables, validated before the service starts.
 
 use std::net::SocketAddr;
-use std::num::{NonZeroU32, NonZeroU64};
-use std::path::{Path, PathBuf};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use ag_router::{ModelError, OpenAiEmbeddings};
-use ag_sync::planner::choice::{InvalidModelChoice, ModelChoice};
-use ag_sync::planner::model::{Limits, ReasoningEffort};
 use ag_sync::{BoxError, InvalidBaseUrl, checked_base_url};
-use ag_sync_types::repository;
 use clap::{Args, Parser, Subcommand};
 use thiserror::Error;
 
-use crate::serve::{ApiKey, DatabaseUrl, EmbeddingChoice, PlannerSettings, Settings, StoreChoice};
+use crate::serve::{DatabaseUrl, EmbeddingChoice, Settings, StoreChoice};
 
 /// The base URL of `OpenAI`'s own API, which an `openai` embedding model
 /// calls unless `SYNC_EMBEDDING_BASE_URL` names another.
@@ -626,112 +622,6 @@ pub(crate) struct Serve {
         value_name = "TOKENS"
     )]
     pub(crate) embedding_max_input_tokens: Option<NonZeroU32>,
-    /// The model that plans submitted ideas, as `provider/model` of a
-    /// provider that takes an API key: anthropic, deepseek, gemini, kimi,
-    /// minimax, muse, openai, openai-compatible, qwen, tencent, or zai. The
-    /// planner is off without it and without its key, and the server then lists
-    /// no idea tool and refuses ideas. An idea's text and the project's tasks
-    /// go to this model's provider. An empty value is refused.
-    #[arg(
-        long = "planner-model",
-        env = "SYNC_PLANNER_MODEL",
-        value_name = "MODEL"
-    )]
-    pub(crate) planner_model: Option<String>,
-    /// The key of the planner model's API. Every provider but
-    /// `openai-compatible` needs it; a local server of that provider needs
-    /// none, and an empty value is refused. It is a secret: prefer the
-    /// environment variable, as for the database URL. It is never logged or
-    /// printed, even when it is invalid.
-    #[arg(
-        long = "planner-api-key",
-        env = "SYNC_PLANNER_API_KEY",
-        value_name = "KEY",
-        hide_env_values = true
-    )]
-    pub(crate) planner_api_key: Option<String>,
-    /// The planner API's base URL, instead of the provider's own: an `https`
-    /// URL, or an `http` one for a loopback address (for any address when no
-    /// key is set), without credentials, query, or fragment. Only `qwen`
-    /// needs it, since it has no endpoint of its own; `openai-compatible`
-    /// defaults to Ollama's `http://127.0.0.1:11434/v1`. A value that is
-    /// refused is never quoted.
-    #[arg(
-        long = "planner-base-url",
-        env = "SYNC_PLANNER_BASE_URL",
-        value_name = "URL",
-        hide_env_values = true
-    )]
-    pub(crate) planner_base_url: Option<String>,
-    /// The reasoning depth the planner asks its model for on every request:
-    /// `low`, `medium`, `high`, `xhigh`, or `max`. Without it the model uses
-    /// its own default. A model that the catalog says takes none refuses it
-    /// at start, and an unknown value is a usage error.
-    #[arg(
-        long = "planner-effort",
-        env = "SYNC_PLANNER_EFFORT",
-        value_name = "EFFORT",
-        value_parser = parse_effort
-    )]
-    pub(crate) planner_effort: Option<ReasoningEffort>,
-    /// The most one attempt of a planning run may cost, in millionths of a
-    /// US dollar at the model's list prices; an idea whose run fails for a
-    /// reason that may pass is tried up to three times. A model with no list
-    /// price runs under the other limits alone. An idea whose run reaches a
-    /// limit fails.
-    #[arg(
-        long = "planner-cost-limit",
-        env = "SYNC_PLANNER_COST_LIMIT",
-        value_name = "MICRO_USD",
-        default_value = "500000",
-        value_parser = clap::value_parser!(u64).range(1..)
-    )]
-    pub(crate) planner_cost_limit: u64,
-    /// The most requests to the model that one planning run may make.
-    #[arg(
-        long = "planner-max-turns",
-        env = "SYNC_PLANNER_MAX_TURNS",
-        value_name = "REQUESTS",
-        default_value = "24"
-    )]
-    pub(crate) planner_max_turns: NonZeroU32,
-    /// The tokens of context one planning run keeps its conversation within;
-    /// the model must hold at least as many. Its answer, a reasoning model's
-    /// thinking included, may use 8192 of them.
-    #[arg(
-        long = "planner-context-tokens",
-        env = "SYNC_PLANNER_CONTEXT_TOKENS",
-        value_name = "TOKENS",
-        default_value = "128000",
-        value_parser = clap::value_parser!(u64).range(16_000..=2_000_000)
-    )]
-    pub(crate) planner_context_tokens: u64,
-    /// Seconds one planning run may take.
-    #[arg(
-        long = "planner-time-limit",
-        env = "SYNC_PLANNER_TIME_LIMIT",
-        value_name = "SECONDS",
-        default_value = "300",
-        value_parser = clap::value_parser!(u64).range(1..=3_600)
-    )]
-    pub(crate) planner_time_limit_seconds: u64,
-    /// The checkouts the planner may read, each as `owner/name=directory`:
-    /// the repository, spelled as a project lists it, and the directory of
-    /// its working tree on this host. Give the flag again for each further
-    /// one, or set the variable to the pairs separated by commas. A comma
-    /// always separates pairs, so a directory name holds none, and an empty
-    /// value is refused. The planner then reads the files of the
-    /// repositories a project lists, and only those, and sends what it reads
-    /// to the planner model's provider. Without it, the planner reads no
-    /// repository. A directory that does not exist or cannot be read is
-    /// refused at start.
-    #[arg(
-        long = "planner-checkout",
-        env = "SYNC_PLANNER_CHECKOUTS",
-        value_name = "REPOSITORY=DIRECTORY",
-        value_delimiter = ','
-    )]
-    pub(crate) planner_checkouts: Vec<String>,
     /// Where the local embedding model's files are.
     #[command(flatten)]
     pub(crate) files: ModelFiles,
@@ -749,102 +639,9 @@ impl Serve {
             agents_create_projects: self.agents_create_projects,
             embedding: self.embedding()?,
             listen: self.listen,
-            planner: self.planner()?,
             stale_after_ms: self.stale_after_seconds * 1_000,
             store: self.store()?,
         })
-    }
-
-    /// Returns the planner to start, or none when neither its model nor its
-    /// key is set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidPlanner`] for a model of a provider that needs a key
-    /// without one, a key without a model, an empty value, a model that is
-    /// not `provider/model` of a provider that takes a key, or a base URL
-    /// that is refused.
-    fn planner(&self) -> Result<Option<PlannerSettings>, InvalidPlanner> {
-        let model = match (
-            self.planner_model.as_deref(),
-            self.planner_api_key.as_deref(),
-        ) {
-            (None, None) if self.planner_checkouts.is_empty() => return Ok(None),
-            (None, None) => return Err(InvalidPlanner::CheckoutsWithoutPlanner),
-            (None, Some(_)) => return Err(InvalidPlanner::MissingModel),
-            (Some(""), _) => return Err(InvalidPlanner::EmptyModel),
-            (Some(model), _) => model,
-        };
-        let choice = model.parse::<ModelChoice>()?;
-        let key = match self.planner_api_key.as_deref() {
-            Some("") => return Err(InvalidPlanner::EmptyKey),
-            Some(key) => Some(key),
-            None if choice.requires_api_key() => return Err(InvalidPlanner::MissingKey),
-            None => None,
-        };
-        let base_url = self
-            .planner_base_url
-            .as_deref()
-            .map(|text| checked_base_url(text, key.is_some()))
-            .transpose()
-            .map_err(|fault| match fault {
-                InvalidBaseUrl::Malformed => InvalidPlanner::BaseUrl,
-                InvalidBaseUrl::CleartextKey => InvalidPlanner::CleartextKey,
-            })?;
-
-        let checkouts = self.checkouts()?;
-
-        Ok(Some(PlannerSettings {
-            api_key: key.map(|key| ApiKey::new(key.to_owned())),
-            base_url: base_url.map(str::to_owned),
-            checkouts,
-            choice,
-            effort: self.planner_effort,
-            limits: Limits {
-                context_tokens: NonZeroU64::new(self.planner_context_tokens)
-                    .unwrap_or(NonZeroU64::MIN),
-                cost_micro_usd: self.planner_cost_limit,
-                max_model_turns: self.planner_max_turns,
-                wall_time: Duration::from_secs(self.planner_time_limit_seconds),
-            },
-        }))
-    }
-
-    /// Returns the checkouts the planner may read, as the repository and the
-    /// directory of each.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidPlanner`] for an entry that is not
-    /// `owner/name=directory`, a repository listed twice in any letter case,
-    /// and a directory that cannot be listed.
-    fn checkouts(&self) -> Result<Vec<(String, PathBuf)>, InvalidPlanner> {
-        let mut checkouts: Vec<(String, PathBuf)> = Vec::new();
-        for entry in &self.planner_checkouts {
-            let (name, directory) = entry
-                .split_once('=')
-                .filter(|(_, directory)| !directory.is_empty())
-                .ok_or(InvalidPlanner::CheckoutEntry)?;
-            let name =
-                repository::check("repository", name).map_err(|_| InvalidPlanner::CheckoutEntry)?;
-            if checkouts
-                .iter()
-                .any(|(listed, _)| repository::same(listed, &name))
-            {
-                return Err(InvalidPlanner::CheckoutRepeated(name));
-            }
-            if !Self::is_readable_directory(Path::new(directory)) {
-                return Err(InvalidPlanner::CheckoutDirectory(name));
-            }
-            checkouts.push((name, PathBuf::from(directory)));
-        }
-
-        Ok(checkouts)
-    }
-
-    /// Returns whether `path` is a directory whose entries can be listed.
-    fn is_readable_directory(path: &Path) -> bool {
-        path.is_dir() && std::fs::read_dir(path).is_ok()
     }
 
     /// Returns the store to start with.
@@ -942,69 +739,6 @@ impl Serve {
 
         Ok(EmbeddingChoice::Provider(Arc::new(provider)))
     }
-}
-
-/// Returns the reasoning effort `text` names.
-fn parse_effort(text: &str) -> Result<ReasoningEffort, String> {
-    ReasoningEffort::ALL
-        .into_iter()
-        .find(|effort| effort.as_str() == text)
-        .ok_or_else(|| "expected low, medium, high, xhigh, or max".to_owned())
-}
-
-/// The planner settings do not name a planner that can be built. No reason
-/// names the key, a URL, or anything else that was set.
-#[derive(Debug, Eq, Error, PartialEq)]
-pub(crate) enum InvalidPlanner {
-    /// `SYNC_PLANNER_MODEL` names a provider that needs a key, and
-    /// `SYNC_PLANNER_API_KEY` is not set.
-    #[error(
-        "SYNC_PLANNER_MODEL needs SYNC_PLANNER_API_KEY unless it is an openai-compatible model: \
-         set it, or unset the model"
-    )]
-    MissingKey,
-    /// `SYNC_PLANNER_API_KEY` is set without `SYNC_PLANNER_MODEL`.
-    #[error("SYNC_PLANNER_API_KEY needs SYNC_PLANNER_MODEL: set it, or unset the key")]
-    MissingModel,
-    /// `SYNC_PLANNER_MODEL` is set but empty.
-    #[error("SYNC_PLANNER_MODEL is empty: unset it, or set it to provider/model")]
-    EmptyModel,
-    /// `SYNC_PLANNER_API_KEY` is set but empty.
-    #[error("SYNC_PLANNER_API_KEY is empty: unset it, or set it to the key of the planner API")]
-    EmptyKey,
-    /// `SYNC_PLANNER_MODEL` is not a model of a provider with a key.
-    #[error("SYNC_PLANNER_MODEL is refused: {0}")]
-    Model(#[from] InvalidModelChoice),
-    /// `SYNC_PLANNER_BASE_URL` is not a base URL. It is never quoted.
-    #[error(
-        "SYNC_PLANNER_BASE_URL is not an http or https URL such as https://api.example.com/v1, \
-         without credentials, query, or fragment"
-    )]
-    BaseUrl,
-    /// The key would be sent over plain `http` beyond this machine.
-    #[error(
-        "SYNC_PLANNER_API_KEY would be sent over plain http: use an https base URL, or a loopback \
-         address"
-    )]
-    CleartextKey,
-    /// `SYNC_PLANNER_CHECKOUTS` is set without a planner to use it.
-    #[error("SYNC_PLANNER_CHECKOUTS needs SYNC_PLANNER_MODEL: set it, or unset the checkouts")]
-    CheckoutsWithoutPlanner,
-    /// An entry of `SYNC_PLANNER_CHECKOUTS` is not `owner/name=directory`.
-    /// It is never quoted.
-    #[error(
-        "SYNC_PLANNER_CHECKOUTS takes owner/name=directory entries, separated by commas: an entry \
-         is not one"
-    )]
-    CheckoutEntry,
-    /// `SYNC_PLANNER_CHECKOUTS` lists a repository more than once.
-    #[error("SYNC_PLANNER_CHECKOUTS lists {0} more than once")]
-    CheckoutRepeated(String),
-    /// The directory `SYNC_PLANNER_CHECKOUTS` gives a repository does not
-    /// exist or cannot be read. The directory and its contents are never
-    /// quoted.
-    #[error("SYNC_PLANNER_CHECKOUTS: the directory of {0} does not exist or cannot be read")]
-    CheckoutDirectory(String),
 }
 
 /// The configuration names no store, or several.

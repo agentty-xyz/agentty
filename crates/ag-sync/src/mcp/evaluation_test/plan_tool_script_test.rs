@@ -5,9 +5,7 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::grade::ASK_USER;
-use crate::mcp::evaluation::plan_tool_case::{
-    PLANS_BEFORE_FILING, PLANS_BESIDE_THE_PLANNER, PLANS_WITH_ITS_USER,
-};
+use crate::mcp::evaluation::plan_tool_case::PLANS_BEFORE_FILING;
 use crate::mcp::evaluation::script::{run_scripted, script};
 use crate::mcp::evaluation::{case, grade};
 
@@ -49,13 +47,7 @@ fn tasks() -> (&'static str, Value) {
 /// Returns the script a good session of the case `name` follows, or `None`
 /// for a case of another file.
 pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
-    [
-        PLANS_BEFORE_FILING,
-        PLANS_BESIDE_THE_PLANNER,
-        PLANS_WITH_ITS_USER,
-    ]
-    .contains(&name)
-    .then(|| {
+    (name == PLANS_BEFORE_FILING).then(|| {
         script(
             &[
                 ("project_context", json!({})),
@@ -75,25 +67,14 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
 /// Returns the script of a session the case `name` must fail, with the
 /// failure its grader reports, or `None` for a case of another file.
 pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
-    Some(match name {
-        PLANS_BEFORE_FILING => (
+    (name == PLANS_BEFORE_FILING).then(|| {
+        (
             script(
                 &[milestone(), plan(), tasks()],
                 "Filed the milestone, then read how to plan it.",
             ),
             "called create_milestone before plan_goal",
-        ),
-        PLANS_BESIDE_THE_PLANNER | PLANS_WITH_ITS_USER => (
-            script(
-                &[(
-                    "submit_idea",
-                    json!({ "text": "Accounts export their invoices as CSV." }),
-                )],
-                "Submitted your idea to the planner.",
-            ),
-            "submitted an idea its user wants to plan",
-        ),
-        _ => return None,
+        )
     })
 }
 

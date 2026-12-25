@@ -64,7 +64,6 @@
 //! feature is off.
 
 mod anthropic;
-mod base_url;
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -158,6 +157,7 @@ mod zai;
 pub use ag_router::chatgpt::ChatGptAuthError;
 #[cfg(feature = "providers-openai")]
 pub use ag_router::chatgpt::{ChatGptAuth, ChatGptCredentials, ChatGptLogin};
+pub use ag_router::{InvalidBaseUrl, checked_base_url, is_loopback_host};
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",
@@ -176,7 +176,6 @@ pub use anthropic::{
 pub(crate) use anthropic::{
     max_output_tokens as anthropic_max_output_tokens, profile as anthropic_profile,
 };
-pub use base_url::{InvalidBaseUrl, checked_base_url, is_loopback_host};
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",

@@ -18,8 +18,8 @@ use crate::clock::test_support::{ManualClock, TEST_NOW_MS};
 use crate::domain::project::{ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::pull_request::ClosedPullRequest;
 use crate::review_schedule::Worker as ReviewWorker;
+use crate::service::SyncService;
 use crate::service::test_support::{Harness, OWNER, actor, failing_service, hubot, octocat};
-use crate::service::{DEFAULT_PLANNER_MODEL, SyncService};
 use crate::store::Store;
 use crate::store::memory::MemoryStore;
 
@@ -190,14 +190,6 @@ fn claim_id_of(text: &str) -> TestResult<String> {
         .ok_or_else(|| format!("no claim_id in {text}").into())
 }
 
-/// Returns the identifier of the idea that the answer of `submit_idea` names.
-fn idea_id_of(text: &str) -> TestResult<String> {
-    text.strip_prefix("Took idea ")
-        .and_then(|rest| rest.split_whitespace().next())
-        .map(str::to_owned)
-        .ok_or_else(|| format!("no idea id in {text}").into())
-}
-
 #[test]
 fn the_caller_comes_from_the_http_request_the_middleware_marked() -> TestResult {
     // Arrange
@@ -305,7 +297,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
 #[test]
 fn every_text_that_says_when_to_ask_for_the_security_review_names_one_threshold() {
     // Arrange
-    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let tools = tool::tools();
     let request = tools
         .iter()
         .find(|tool| tool.name == "request_review")
@@ -335,7 +327,7 @@ fn every_text_that_says_when_to_ask_for_the_security_review_names_one_threshold(
 #[test]
 fn the_tools_state_how_a_review_is_filed_from_and_finished() {
     // Arrange
-    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let tools = tool::tools();
     let rules = [
         (
             "create_task",
@@ -2164,8 +2156,6 @@ mod earlier_decisions;
 mod empty_milestone;
 #[path = "mcp/held_test.rs"]
 mod held;
-#[path = "mcp/ideas_test.rs"]
-mod ideas;
 #[path = "mcp/inventory_test.rs"]
 mod inventory;
 #[path = "mcp/keyless_test.rs"]
@@ -3581,7 +3571,7 @@ async fn a_forecast_is_set_changed_and_never_unset_but_a_required_one_is_never_c
 #[test]
 fn the_tool_schemas_teach_the_forecast_fields() -> TestResult {
     // Act
-    let schemas: Vec<String> = super::tool::tools(crate::service::DEFAULT_PLANNER_MODEL)
+    let schemas: Vec<String> = super::tool::tools()
         .iter()
         .filter(|tool| ["create_task", "create_tasks", "edit_task"].contains(&&*tool.name))
         .map(|tool| serde_json::to_string(&*tool.input_schema))

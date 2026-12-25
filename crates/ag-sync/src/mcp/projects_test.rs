@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::super::render::{INTERNAL_FAILURE, NO_SUCH_PROJECT};
 use super::super::{INSTRUCTIONS, McpCaller, SyncMcp};
-use super::{CLIENT_SHOWS, TestResult, answer, claim_id_of, idea_id_of};
+use super::{CLIENT_SHOWS, TestResult, answer, claim_id_of};
 use crate::body::{CreateProject, InviteMember, SetReviewSchedule};
 use crate::clock::Clock;
 use crate::domain::project::Project;
@@ -187,8 +187,6 @@ fn every_tool() -> Vec<(&'static str, Value)> {
         ),
         ("close_milestone", json!({ "number": 1, "status": "done" })),
         ("reopen_milestone", json!({ "number": 1 })),
-        ("submit_idea", json!({ "text": "Add search" })),
-        ("get_idea", json!({ "id": "idea_000000000000000000000000" })),
         ("set_task_milestone", json!({ "number": 1, "milestone": 1 })),
         (
             "set_task_repository",
@@ -254,12 +252,6 @@ fn milestone_steps() -> Vec<(&'static str, Value, &'static str)> {
             "M2",
         ),
         ("reopen_milestone", json!({ "number": 2 }), "M2"),
-        (
-            "submit_idea",
-            json!({ "text": "Add search" }),
-            "Took idea idea_",
-        ),
-        ("get_idea", json!({ "id": "IDEA_1" }), "Add search"),
     ]
 }
 
@@ -398,11 +390,7 @@ async fn every_tool_works_on_another_project_the_account_is_a_member_of() -> Tes
 
     // Act
     let mut answers = Vec::new();
-    let mut idea = String::new();
     for (tool, mut arguments, expected) in steps() {
-        if arguments["id"] == json!("IDEA_1") {
-            arguments["id"] = json!(idea);
-        }
         for (placeholder, claim) in ["CLAIM_1", "CLAIM_2"].iter().zip(&claims) {
             if arguments["claim_id"] == json!(placeholder) {
                 arguments["claim_id"] = json!(claim);
@@ -412,9 +400,6 @@ async fn every_tool_works_on_another_project_the_account_is_a_member_of() -> Tes
         if expected == "claim_id: " {
             claims.push(claim_id_of(&text)?);
         }
-        if tool == "submit_idea" {
-            idea = idea_id_of(&text)?;
-        }
         answers.push((tool, text, expected));
     }
     let (default_refused, default_task) = fixture
@@ -422,7 +407,7 @@ async fn every_tool_works_on_another_project_the_account_is_a_member_of() -> Tes
         .await?;
 
     // Assert
-    let tools: Vec<String> = super::super::tool::tools(crate::service::DEFAULT_PLANNER_MODEL)
+    let tools: Vec<String> = super::super::tool::tools()
         .iter()
         .filter(|tool| !["create_project", "report_worker"].contains(&tool.name.as_ref()))
         .map(|tool| tool.name.to_string())
@@ -503,7 +488,7 @@ async fn every_tool_refuses_a_key_of_no_project_of_the_account_alike_and_changes
     }
 
     // Assert
-    let tools: Vec<String> = super::super::tool::tools(crate::service::DEFAULT_PLANNER_MODEL)
+    let tools: Vec<String> = super::super::tool::tools()
         .iter()
         .filter(|tool| !["create_project", "report_worker"].contains(&tool.name.as_ref()))
         .map(|tool| tool.name.to_string())

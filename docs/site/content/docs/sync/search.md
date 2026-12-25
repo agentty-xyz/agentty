@@ -51,10 +51,9 @@ its title, its brief, and its findings, so an agent that searches the words of a
 it means to test finds what an earlier spike found out. Pass `kind` `spike` and `state`
 `closed` to list only the finished ones. The match of a task that follows up a
 [review](@/docs/sync/reviews.md) says which lens the review looked through and, once the
-review finished, how serious its record rates the finding; the answer of the planner's
-`search_tasks` carries the same two fields. The answer ends by telling the agent to
-claim a match that is its work, or to create a task. The agent judges whether a match is
-the same work; Sync does not.
+review finished, how serious its record rates the finding. The answer ends by telling
+the agent to claim a match that is its work, or to create a task. The agent judges
+whether a match is the same work; Sync does not.
 
 When the model is off, still loading, or too slow, the answer says that it ranked by
 word match alone. A query waits at most 2 seconds for its vector, and never fails

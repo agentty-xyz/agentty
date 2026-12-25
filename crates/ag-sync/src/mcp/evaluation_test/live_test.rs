@@ -292,12 +292,7 @@ pub(crate) fn settings(
     results: &Path,
     date: &str,
 ) -> Result<Settings, String> {
-    Settings::from_environment(
-        environment,
-        results,
-        (date, "sync-instructions"),
-        &case::case_names(),
-    )
+    Settings::from_environment(environment, results, date, &case::case_names())
 }
 
 /// Returns the cases `settings` selects, in the order of the full list.

@@ -83,12 +83,6 @@ pub(crate) mod held_case;
 mod held_scene;
 #[path = "evaluation_test/held_script_test.rs"]
 pub(crate) mod held_script;
-#[path = "evaluation_test/idea_case_test.rs"]
-pub(crate) mod idea_case;
-#[path = "evaluation_test/idea_scene_test.rs"]
-mod idea_scene;
-#[path = "evaluation_test/idea_script_test.rs"]
-pub(crate) mod idea_script;
 #[path = "evaluation_test/import_case_test.rs"]
 pub(crate) mod import_case;
 #[path = "evaluation_test/import_scene_test.rs"]

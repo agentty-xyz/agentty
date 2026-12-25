@@ -39,7 +39,6 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 
 [dev-dependencies]
-ag-evaluation = { workspace = true, features = ["scripted-model"] }
 ag-router = { workspace = true, features = ["local-onnx", "test-utils"] }
 ag-sync = { workspace = true, features = ["test-utils"] }
 prost.workspace = true

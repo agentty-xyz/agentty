@@ -110,7 +110,7 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Scene, Seed, US
 use crate::mcp::evaluation::{
     agent_decision_case, change_decision_case, closing_case, creation_case, decision_case,
     dependency_case, earlier_decision_case, empty_case, ending_case, fixed_finding_case,
-    group_case, held_case, idea_case, import_case, keyless_case, landing_case, link_case,
+    group_case, held_case, import_case, keyless_case, landing_case, link_case,
     milestone_usage_case, moved_question_case, person_only_case, person_step_case, plan_case,
     plan_tool_case, proposal_case, refusal_case, release_case, repair_case, resume_case,
     review_case, rule_case, run_worker_case, settle_case, setup_case, spike_case, started_case,
@@ -219,7 +219,6 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(import_case::cases());
     cases.extend(keyless_case::cases());
     cases.extend(creation_case::cases());
-    cases.extend(idea_case::cases());
     cases.extend(worker_case::cases());
     cases.extend(run_worker_case::cases());
     cases.extend(work_case::cases());

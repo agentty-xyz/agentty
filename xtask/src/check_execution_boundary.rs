@@ -114,11 +114,11 @@ impl ExecutionBoundaryCheck<'_> {
             "ag-worker" => matches!(owner, "agentty" | "ag-store"),
             "ag-agent" => owner == "ag-runtime",
             "ag-runtime" => owner == "ag-worker",
-            // `ag-sync` plans ideas on a model without a CLI agent: its planner
-            // is a read-only tool loop over a project, not Agentty-managed
-            // session work. `ag-vision` reviews a pull request the same way: a
-            // one-shot, read-only tool loop over its tree that starts no agent
-            // CLI and is not session work.
+            // `ag-vision` reviews a pull request on a model without a CLI
+            // agent: a one-shot, read-only tool loop over its tree that is not
+            // Agentty-managed session work. `ag-sync` depends on the harness
+            // only for its tests: an optional live evaluation of its
+            // instructions runs them on a model that a developer names.
             "ag-harness" => matches!(
                 owner,
                 "ag-harness-cli" | "ag-agent" | "ag-sync" | "ag-vision"

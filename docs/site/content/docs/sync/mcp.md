@@ -239,7 +239,6 @@ caller's account and no project, and are not repeated below.
 | `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, what agents [decided](@/docs/sync/human-input.md#sync-human-input-agent) on it, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                      |
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `plan_goal`       | The steps for planning a goal with the user, and nothing of the project; see [Planning a Goal](@/docs/sync/mcp.md#sync-mcp-plan-goal).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 <a id="sync-mcp-plan-goal"></a>
@@ -249,9 +248,7 @@ caller's account and no project, and are not repeated below.
 this" gets the same steps without starting a prompt, also in a client that offers none.
 It files nothing and calls no model. The agent calls it when its user wants something
 that is not planned work yet, and before it files a milestone with several tasks, unless
-a prompt the user started, such as `import_issues`, already gave it the steps. Where a
-[planner](@/docs/sync/planner.md) runs, its description sends an idea the user only
-wants to hand over to `submit_idea`.
+a prompt the user started, such as `import_issues`, already gave it the steps.
 
 <a id="sync-mcp-rules"></a>
 
@@ -513,7 +510,7 @@ end, and to say in the summary what it did not read; a review's box is not raise
 | `set_task_repository`    | Corrects the repository a task's work is done in.                                                                                                     |
 | `record_input`           | Records the user's answer to a forecast, or their [change](@/docs/sync/human-input.md#sync-human-input-change) of an agent's decision.                |
 
-### Milestones, Repositories, and Ideas
+### Milestones and Repositories
 
 | Tool                          | Does                                                                                                                                                       |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -524,7 +521,6 @@ end, and to say in the summary what it did not read; a review's box is not raise
 | `close_milestone`             | Closes a milestone as `done`, with `criteria_met`, or `canceled`, such as one a [closing check](@/docs/sync/model.md#sync-model-closing-checks) left open. |
 | `reopen_milestone`            | Opens a closed milestone again, such as one Sync closed before a follow-up was filed.                                                                      |
 | `edit_project_repositories`   | Adds or removes the project's repositories. Only the owner.                                                                                                |
-| `submit_idea`                 | Submits the user's idea for the [planner](@/docs/sync/planner.md), where one runs.                                                                         |
 
 Every limit the arguments state, such as a title of 200<!--=TITLE_MAX_CHARS-->
 characters or a plan of 25<!--=CREATE_TASKS_MAX--> tasks, is in

@@ -16,9 +16,7 @@ use crate::service::test_support::{Harness, STALE_AFTER_MS, hubot, octocat};
 /// of its own and one of another account have been stale for `stale_ms`.
 async fn rows(claim_release: ClaimRelease, stale_ms: u64) -> TestResult<Vec<String>> {
     let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
-    let service = harness
-        .unplanned_service()
-        .with_claim_release(claim_release);
+    let service = harness.other_service().with_claim_release(claim_release);
     let caller = |account| McpCaller {
         account,
         project: Some(harness.project.clone()),

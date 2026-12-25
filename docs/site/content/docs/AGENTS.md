@@ -52,10 +52,10 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   and `agents/harness.md` for the `ag-harness` agent's providers, keys, sandbox, caches,
   and turn behavior.
 - Update the `sync/` pages for Sync's model, MCP tools and prompts, stores, search,
-  planner, tokens, or settings: `configuration.md` for each `sync-server` flag and
-  variable, `administration.md` for operator commands, and `mcp.md` for tools. Write
-  them from the `ag-sync`, `ag-sync-types`, and `sync-server` sources, and keep only
-  what a self-hosted operator or agent uses.
+  tokens, or settings: `configuration.md` for each `sync-server` flag and variable,
+  `administration.md` for operator commands, and `mcp.md` for tools. Write them from the
+  `ag-sync`, `ag-sync-types`, and `sync-server` sources, and keep only what a
+  self-hosted operator or agent uses.
 - Update the `vision/` pages for Vision's action, review program, models, limits, or
   what a review reads and posts: `setup.md` for the workflow, token, approvals, skips,
   and check, `models.md` for providers and the notice, `limits.md` for limits and spend,

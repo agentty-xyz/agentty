@@ -28,9 +28,7 @@ flowchart LR
     Endpoint --> Service["Service and rules"]
     Service --> Store[("Store: memory, SQLite, or Postgres")]
     Embedding["Embedding worker"] --> Store
-    Planner["Planner worker"] --> Service
     Dates["Review and wait workers"] --> Store
-    Planner -.->|"provider/model API"| Model["Planner model"]
 ```
 
 ## Concepts
@@ -44,10 +42,12 @@ flowchart LR
 - A **checkpoint** stands for work that is not planned yet.
 - A **spike** is a time-boxed experiment on a hypothesis that ends in a recorded
   outcome.
-- An **idea** is free-form text a member submits. A planner proposes a milestone and
-  tasks for it, and the project's owner accepts or rejects the proposal.
 
 [Projects, Milestones, and Tasks](@/docs/sync/model.md) defines each of them.
+
+To turn a goal into milestones and tasks, ask your agent to plan it: the
+[`plan_goal`](@/docs/sync/mcp.md#sync-mcp-plan-goal) tool gives it the steps, and it
+files nothing before you approve its proposal.
 
 ## Start a Server
 
@@ -63,7 +63,6 @@ to an agent calling its tools, and [Deploy Sync to Fly.io](@/docs/sync/fly.md) h
   prompts, and every tool.
 - [Search and Embeddings](@/docs/sync/search.md): the duplicate guard, `search_tasks`,
   and the embedding models.
-- [Ideas and the Planner](@/docs/sync/planner.md): turning an idea into a proposal.
 - [Project Health Review Schedules](@/docs/sync/reviews.md): how often each lens of a
   project's health is reviewed.
 - [Stores](@/docs/sync/stores.md): memory, SQLite, and Postgres.

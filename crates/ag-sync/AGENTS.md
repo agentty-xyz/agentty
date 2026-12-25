@@ -10,13 +10,11 @@ Describe a feature in its doc comments and in the pages under
 
 - A program that embeds Sync composes it: it chooses the store, the clock, the random
   source, and each adapter. The core reads no configuration, environment, or process
-  state, and names no host or hosting provider. It names a model provider only through
-  `planner::choice`. Accounts are GitHub identities and agent sessions reach the use
-  cases through MCP, so both appear in names and docs; anything else about an account
-  service stays behind a port.
-- A port is a trait with a fake that the tests use, such as `planner::Planner` and
-  `notifier::Notifier`. A port the program leaves out switches its feature off; it never
-  changes another rule.
+  state, and names no host, hosting provider, or model provider. Accounts are GitHub
+  identities and agent sessions reach the use cases through MCP, so both appear in names
+  and docs; anything else about an account service stays behind a port.
+- A port is a trait with a fake that the tests use, such as `notifier::Notifier`. A port
+  the program leaves out switches its feature off; it never changes another rule.
 - `src/domain` holds every rule as a pure function. A store calls them inside its own
   atomic operation and never reimplements one. A rule that every store and reader must
   compute alike belongs to `ag-sync-types`; the domain calls it, maps its refusals, and
@@ -29,16 +27,13 @@ Describe a feature in its doc comments and in the pages under
   exist for it.
 - The MCP endpoint checks the token before any MCP handling: a stored token against the
   store, and a signed one only through the `http::SignIn` the program supplies.
-- `planner::model::ModelPlanner` is the crate's only run of a language model. It goes
-  through `ag-harness`, which the `check-execution-boundary` hook allows for this crate.
-  `planner::tool` and `planner::answer` stay harness-free.
-- The planner worker logs identifiers and counts, never an idea's text, a proposal, or a
-  failure's reason. A `SyncError::Internal` is logged, so it never carries task text, a
-  token, a credential, or a claim id.
+- The crate runs no generative model. `ag-harness` is a dependency of its tests alone,
+  for the optional live evaluation, which the `check-execution-boundary` hook allows.
+- A `SyncError::Internal` is logged, so it never carries task text, a token, a
+  credential, or a claim id.
 - The texts a model reads are instructions that this crate builds in Rust: the MCP
-  server's instructions, tools, and prompts, and the planner's guides, tools, and answer
-  schema. List each in `evaluations/inventory.toml`, which `src/mcp/inventory_test.rs`
-  and `src/planner/inventory_test.rs` compare. The answers are listed as one file,
+  server's instructions, tools, and prompts. List each in `evaluations/inventory.toml`,
+  which `src/mcp/inventory_test.rs` compares. The answers are listed as one file,
   `src/mcp/render.rs`.
 
 ## Stores

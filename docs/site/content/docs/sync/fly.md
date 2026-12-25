@@ -105,8 +105,8 @@ What each part does:
   directory, which the `[mounts]` section replaces with the volume. The image already
   listens on `0.0.0.0:8788`, which `internal_port` names.
 - `auto_stop_machines = "off"` keeps the machine running. The server has background
-  workers for embeddings, the planner, due reviews, and blocks that wait on a date, and
-  a stopped machine would run none of them.
+  workers for embeddings, due reviews, and blocks that wait on a date, and a stopped
+  machine would run none of them.
 - The check calls the [`/healthz` probe](@/docs/sync/mcp.md#sync-mcp-addresses), which
   answers `ok` without a credential. Fly.io marks the machine unhealthy when it fails.
 - The `[[vm]]` size is a starting point: a machine needs memory for the server and the
@@ -247,30 +247,6 @@ fly ssh console --app my-sync -C "sync-server member add alice"
 
 [Postgres](@/docs/sync/stores.md#sync-stores-postgres) says what the database needs and
 how TLS follows the URL.
-
-## Add a Planner Model (Optional)
-
-<a id="sync-fly-planner"></a>
-
-To turn ideas into proposed milestones and tasks, give the app a planner model and the
-key of its API, as [Planner](@/docs/sync/configuration.md#sync-config-planner) lists.
-The model is not a secret, so add it to the `[env]` section of `fly.toml`; the key is
-one, so it goes in a secret, read from the prompt:
-
-```toml
-  SYNC_PLANNER_MODEL = "<provider>/<model>"
-```
-
-```bash
-read -rs key
-printf 'SYNC_PLANNER_API_KEY="%s"\n' "$key" | fly secrets import --stage --app my-sync
-unset key
-```
-
-Both reach the machine at the next `fly deploy --ha=false`, and a key without a model
-stops the server from starting. Add `SYNC_PLANNER_EFFORT` to `[env]` to set the
-reasoning depth. The idea's text and what the planner reads of the project go to the
-model's provider.
 
 ## TLS and Your Own Domain
 

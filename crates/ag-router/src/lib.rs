@@ -18,6 +18,7 @@
 
 mod anthropic;
 mod anthropic_schema;
+mod base_url;
 mod call_id;
 mod chat_completion;
 pub mod chatgpt;
@@ -49,6 +50,7 @@ mod tool;
 #[cfg(feature = "local-onnx")]
 mod wordpiece;
 
+pub use base_url::{InvalidBaseUrl, checked_base_url, is_loopback_host};
 pub use credential::CredentialSource;
 pub use embedding::{
     EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest, EmbeddingResponse,

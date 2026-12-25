@@ -35,7 +35,7 @@ struct Fixture {
 impl Fixture {
     async fn new() -> TestResult<Self> {
         let harness = Harness::new().await.map_err(debug)?;
-        let creating: SyncService = harness.unplanned_service().with_agent_projects(true);
+        let creating: SyncService = harness.other_service().with_agent_projects(true);
         let keyless = McpCaller {
             account: octocat(),
             project: None,

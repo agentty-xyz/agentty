@@ -214,6 +214,21 @@ impl core::fmt::Debug for ag_router::InstructionPlacement
 pub fn ag_router::InstructionPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ag_router::InstructionPlacement
 impl core::marker::StructuralPartialEq for ag_router::InstructionPlacement
+pub enum ag_router::InvalidBaseUrl
+pub ag_router::InvalidBaseUrl::CleartextKey
+pub ag_router::InvalidBaseUrl::Malformed
+impl core::clone::Clone for ag_router::InvalidBaseUrl
+pub fn ag_router::InvalidBaseUrl::clone(&self) -> Self
+impl core::cmp::Eq for ag_router::InvalidBaseUrl
+impl core::cmp::PartialEq for ag_router::InvalidBaseUrl
+pub fn ag_router::InvalidBaseUrl::eq(&self, &Self) -> bool
+impl core::error::Error for ag_router::InvalidBaseUrl
+impl core::fmt::Debug for ag_router::InvalidBaseUrl
+pub fn ag_router::InvalidBaseUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ag_router::InvalidBaseUrl
+pub fn ag_router::InvalidBaseUrl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for ag_router::InvalidBaseUrl
+impl core::marker::StructuralPartialEq for ag_router::InvalidBaseUrl
 #[non_exhaustive] pub enum ag_router::Jitter
 pub ag_router::Jitter::Equal
 pub ag_router::Jitter::Full
@@ -1089,8 +1104,10 @@ pub fn ag_router::OpenAiEmbeddings::model(&self) -> &ag_router::EmbeddingModel
 pub trait ag_router::RetryObserver: core::marker::Send + core::marker::Sync
 pub fn ag_router::RetryObserver::retrying<'life0, 'async_trait>(&'life0 self, ag_router::RetryNotice) -> core::pin::Pin<alloc::boxed::Box<(dyn core::future::future::Future<Output = ()> + core::marker::Send + 'async_trait)>> where Self: 'async_trait, 'life0: 'async_trait
 pub fn ag_router::bounded_diagnostic(impl core::fmt::Display) -> alloc::string::String
+pub fn ag_router::checked_base_url(&str, bool) -> core::result::Result<&str, ag_router::InvalidBaseUrl>
 pub fn ag_router::ensure_content_size(&str) -> core::result::Result<(), ag_router::OutputValidationError>
 pub fn ag_router::flush_exchange_recordings(core::time::Duration) -> bool
+pub fn ag_router::is_loopback_host(&str) -> bool
 pub fn ag_router::is_valid_function_name(&str) -> bool
 pub fn ag_router::reasoning_view(&str) -> ag_router::ReasoningView<'_>
 pub fn ag_router::replayable_function_name(&str) -> core::option::Option<alloc::string::String>

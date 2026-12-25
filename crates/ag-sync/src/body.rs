@@ -747,8 +747,8 @@ pub struct AcceptIdea {
     /// The owner who accepts, whom the events name.
     pub actor: Actor,
     /// The proposal to apply instead of the stored one, which the owner
-    /// edited; the stored one when left out. Either is checked as a
-    /// planner's proposal is.
+    /// edited; the stored one when left out. Either is checked before it is
+    /// applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<Proposal>,
 }
@@ -807,14 +807,6 @@ pub enum RelatedReason {
     CloseInMeaning,
     /// Its title shares these uncommon words of the created task's title.
     SharesWords(Vec<String>),
-}
-
-/// The answer to [`SubmitIdea`]: the identifier of the idea Sync took, which
-/// is in its `submitted` state.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct IdeaTaken {
-    /// The idea's identifier.
-    pub id: String,
 }
 
 /// A project's ideas, the latest submitted first and then
@@ -945,17 +937,4 @@ pub struct ApplyReviewPreset {
 pub struct ReviewSchedules {
     /// The schedules, at most one per lens.
     pub schedules: Vec<ReviewSchedule>,
-}
-
-/// Takes an idea for the project. It answers [`IdeaTaken`] at once and calls
-/// no model.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct SubmitIdea {
-    /// The person who submits it, whom the idea's `submitter` and its event
-    /// name.
-    pub actor: Actor,
-    /// The idea, free-form text of 1 to
-    /// [`IDEA_TEXT_MAX_CHARS`](ag_sync_types::limit::IDEA_TEXT_MAX_CHARS)
-    /// characters once cleaned.
-    pub text: String,
 }

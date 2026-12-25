@@ -436,7 +436,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "hex",
- "regex",
  "reqwest",
  "rmcp",
  "schemars",
@@ -5457,7 +5456,6 @@ dependencies = [
 name = "sync-server"
 version = "0.25.0"
 dependencies = [
- "ag-evaluation",
  "ag-router",
  "ag-sync",
  "ag-sync-types",

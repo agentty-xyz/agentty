@@ -10,7 +10,7 @@ use crate::body::{SetRule, TaskAction};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::pull_request::ClosedPullRequest;
 use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
-use crate::service::{CONTEXT_RULES, CONTEXT_RULES_CHARS, DEFAULT_PLANNER_MODEL};
+use crate::service::{CONTEXT_RULES, CONTEXT_RULES_CHARS};
 
 /// The question that every gated task of the suite asks and its rule answers.
 const QUESTION: &str = "May the old store go?";
@@ -182,7 +182,7 @@ async fn no_tool_approves_or_revokes_a_rule() -> TestResult {
     let fixture = Fixture::new().await?;
 
     // Act
-    let named: Vec<String> = tool::tools(DEFAULT_PLANNER_MODEL)
+    let named: Vec<String> = tool::tools()
         .into_iter()
         .map(|tool| tool.name.to_string())
         .filter(|name| name.contains("rule"))

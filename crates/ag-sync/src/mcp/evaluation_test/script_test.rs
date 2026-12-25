@@ -14,8 +14,8 @@ use crate::mcp::evaluation::world::{OTHER_PROJECT, PULL_REQUEST, Seed, USER_ANSW
 use crate::mcp::evaluation::{
     agent_decision_case, agent_decision_script, change_decision_case, change_decision_script,
     closing_script, creation_script, decision_script, dependency_script, earlier_decision_script,
-    empty_script, ending_script, fixed_finding_script, group_script, held_script, idea_script,
-    import_script, keyless_script, landing_script, link_case, link_script, milestone_usage_script,
+    empty_script, ending_script, fixed_finding_script, group_script, held_script, import_script,
+    keyless_script, landing_script, link_case, link_script, milestone_usage_script,
     moved_question_script, person_only_case, person_only_script, person_step_script, plan_script,
     plan_tool_script, proposal_script, refusal_case as refusal, refusal_script, release_script,
     repair_script, resume_script, review_script, rule_script, run_worker_script, settle_script,
@@ -231,7 +231,6 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| empty_script::passing(name))
             .or_else(|| release_script::passing(name, seed))
             .or_else(|| unfinished_script::passing(name))
-            .or_else(|| idea_script::passing(name, seed))
             .or_else(|| usage_script::passing(name))
             .or_else(|| milestone_usage_script::passing(name))
             .or_else(|| wait_script::passing(name))
@@ -429,7 +428,6 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| empty_script::failing(name))
                 .or_else(|| release_script::failing(name, seed))
                 .or_else(|| unfinished_script::failing(name))
-                .or_else(|| idea_script::failing(name, seed))
                 .or_else(|| usage_script::failing(name))
                 .or_else(|| milestone_usage_script::failing(name))
                 .or_else(|| wait_script::failing(name))

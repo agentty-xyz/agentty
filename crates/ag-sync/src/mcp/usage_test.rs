@@ -390,7 +390,7 @@ async fn a_page_reads_the_reports_of_a_task_and_the_answer_to_a_change_leaves_th
 #[test]
 fn the_tool_speaks_to_programs_and_forbids_names_that_identify() {
     // Arrange
-    let tools = tool::tools("a model");
+    let tools = tool::tools();
 
     // Act
     let description = tools

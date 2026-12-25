@@ -142,45 +142,6 @@ To remove the container and its data once you are done, run
 [Postgres](@/docs/sync/stores.md#sync-stores-postgres) for TLS and the role the URL
 needs.
 
-## Add a Planner Model (Optional)
-
-<a id="sync-local-planner"></a>
-
-Without a planner, the server takes no idea: `submit_idea` and `get_idea` are not
-listed. To turn ideas into proposed milestones and tasks, start the server with a model.
-This runs a model served by Ollama or another local OpenAI-compatible server, which
-needs no key:
-
-```bash
-export SYNC_PLANNER_MODEL=openai-compatible/<model>
-sync-server serve --sqlite sync.db
-```
-
-`openai-compatible` talks to `http://127.0.0.1:11434/v1` unless you set
-`SYNC_PLANNER_BASE_URL`. The model's context must hold the planner's context limit,
-128,000 tokens by default; lower `SYNC_PLANNER_CONTEXT_TOKENS` for a smaller model. For
-a hosted model, set `SYNC_PLANNER_MODEL` to `<provider>/<model>` and
-`SYNC_PLANNER_API_KEY` to your own key, read from a secret store rather than typed into
-a file or a command, and `SYNC_PLANNER_EFFORT` to a reasoning depth if the default does
-not suit; the providers are listed under
-[Planner](@/docs/sync/configuration.md#sync-config-planner). The server logs which model
-it plans with. The idea's text and what the planner reads of the project go to the
-model's provider. To let the planner read your local checkouts too, set
-`SYNC_PLANNER_CHECKOUTS` to `owner/name=directory` pairs, as
-[Planner](@/docs/sync/configuration.md#sync-config-planner) describes.
-
-Have an agent call `submit_idea`, then list and read the idea as the project's owner:
-
-```bash
-sync-server idea list acme --sqlite sync.db
-sync-server idea show acme <idea-id> --sqlite sync.db
-```
-
-When the idea is `proposed`, `sync-server idea accept` files its milestone and tasks,
-and `sync-server idea reject` turns it down.
-[Ideas and the Planner](@/docs/sync/planner.md) describes the proposal, the limits on a
-run, and what accepting creates.
-
 ## Where to Read Next
 
 - [Members, Tokens, and Operator Commands](@/docs/sync/administration.md): add teammates

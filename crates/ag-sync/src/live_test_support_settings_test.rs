@@ -48,7 +48,7 @@ fn settings(variables: &[(&str, &str)]) -> Result<Settings, String> {
     Settings::from_environment(
         environment(variables),
         Path::new("results"),
-        ("2026-12-08", "sync-test"),
+        "2026-12-08",
         &CASES,
     )
 }
@@ -80,7 +80,7 @@ fn reads_every_setting_and_names_the_results_file_after_the_run() {
     assert!(settings.baseline.is_none());
     assert_eq!(
         settings.output,
-        Path::new("results/2026-12-08-muse-muse-spark-1.3-contributor-low-sync-test.jsonl")
+        Path::new("results/2026-12-08-muse-muse-spark-1.3-contributor-low-sync-instructions.jsonl")
     );
 }
 

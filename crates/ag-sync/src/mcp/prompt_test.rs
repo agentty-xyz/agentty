@@ -899,7 +899,7 @@ fn word_runs(text: &str) -> std::collections::BTreeSet<String> {
 #[test]
 fn the_worker_prompt_points_to_the_tools_and_repeats_none_of_their_rules() {
     // Arrange
-    let tools = crate::mcp::tool::tools(crate::service::DEFAULT_PLANNER_MODEL);
+    let tools = crate::mcp::tool::tools();
 
     // Act
     let text = worker_text(&studio());
@@ -1224,7 +1224,7 @@ fn the_work_prompt_carries_the_free_slot_rule_from_its_one_home() {
 #[test]
 fn the_work_prompt_repeats_no_rule_of_the_tools_beyond_the_shared_free_slot_rule() {
     // Arrange
-    let tools = crate::mcp::tool::tools(crate::service::DEFAULT_PLANNER_MODEL);
+    let tools = crate::mcp::tool::tools();
     let text = work_text(&json!({})).replace(&free_slot_rule("50 GB"), "");
 
     // Act

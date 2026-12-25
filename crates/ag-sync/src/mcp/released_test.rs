@@ -11,7 +11,6 @@ use crate::clock::Clock;
 use crate::domain::claim::ReleaseStep;
 use crate::domain::task::Staleness;
 use crate::mcp::tool::tools;
-use crate::service::DEFAULT_PLANNER_MODEL;
 use crate::service::test_support::STALE_AFTER_MS;
 use crate::store::Store;
 
@@ -302,7 +301,7 @@ async fn a_late_session_leaves_a_task_alone_that_another_one_claimed() -> TestRe
 #[test]
 fn the_tools_that_offer_released_work_say_how_to_take_it() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let homes = [
         (
             "project_context",

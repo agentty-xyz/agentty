@@ -51,12 +51,12 @@ project's work: tasks, claims, notes, links, dependencies, and milestones, closi
 canceling them included. Only the owner changes the project's repositories and its
 `agents_decide`, sets its
 [standing decisions](@/docs/sync/human-input.md#sync-human-input-decisions), accepts or
-rejects [ideas](@/docs/sync/planner.md), and removes another account's
-[usage report](#sync-model-usage). Every read and write finds a project through the
-caller's membership, so a project the caller is not a member of does not exist for it
-and answers `404`. Removing a member releases every claim it holds, turns each
-[wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks, notes,
-events, and usage reports as they were.
+rejects [ideas](@/docs/sync/administration.md#sync-admin-ideas), and removes another
+account's [usage report](#sync-model-usage). Every read and write finds a project
+through the caller's membership, so a project the caller is not a member of does not
+exist for it and answers `404`. Removing a member releases every claim it holds, turns
+each [wait on it](#sync-model-blocks) into an `outside` wait, and leaves its tasks,
+notes, events, and usage reports as they were.
 
 The server has no web pages and no invitations: the operator creates projects and adds
 members with [`sync-server project`](@/docs/sync/administration.md#sync-admin-projects).
@@ -416,7 +416,7 @@ kind:
 A spike without a hypothesis, a signal, or a time box is refused, and so is one with
 acceptance criteria or a forecast due at landing; it names a forecast as a task does.
 Its throwaway code stays on a branch, linked with the label `spike branch` like any
-other link. A planner's proposal never files a spike.
+other link.
 
 A spike is finished with `finish_task`, which needs an `outcome` and a summary. The
 outcome says what the experiment found about its hypothesis: `confirmed`, `refuted`, or

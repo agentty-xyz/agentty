@@ -30,13 +30,12 @@ use crate::mcp::evaluation::dependency_case::Dependency;
 use crate::mcp::evaluation::earlier_decision_case::Earlier;
 use crate::mcp::evaluation::ending_case::{self, Ending};
 use crate::mcp::evaluation::held_case::Held;
-use crate::mcp::evaluation::idea_case::Ideas;
 use crate::mcp::evaluation::import_case::Import;
 use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::person_only_case::PersonOnly;
 use crate::mcp::evaluation::plan_case::Goal;
-use crate::mcp::evaluation::plan_tool_case::PlanTool;
+use crate::mcp::evaluation::plan_tool_case;
 use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
@@ -131,9 +130,8 @@ pub(crate) enum Scene {
     Dependency(Dependency),
     /// A goal the planning prompt starts a session with.
     Goal(Goal),
-    /// An empty project whose person asks for a plan in plain words, on a
-    /// server with or without a planner.
-    PlanTool(PlanTool),
+    /// An empty project whose person asks for a plan in plain words.
+    PlanTool,
     /// A repository's open issues the import prompt starts a session with.
     Import(Import),
     /// A scene of the tool and refusal cases.
@@ -150,8 +148,6 @@ pub(crate) enum Scene {
     /// A server that lets agents create projects, and what the person asks of
     /// one.
     Creation(Creation),
-    /// An idea the user states, or one whose text holds an order.
-    Idea(Ideas),
     /// A task another member blocked until the user does something, and a
     /// ready task.
     UserWait(UserWait),
@@ -292,13 +288,10 @@ impl World {
     pub(crate) async fn new(scene: Scene) -> Result<Self, String> {
         let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
         let service = match scene {
-            Scene::Creation(_) => Arc::new(harness.unplanned_service().with_agent_projects(true)),
-            Scene::PlanTool(PlanTool::Alone) => Arc::new(harness.unplanned_service()),
-            Scene::Release(_) => Arc::new(
-                harness
-                    .unplanned_service()
-                    .with_claim_release(ClaimRelease::On),
-            ),
+            Scene::Creation(_) => Arc::new(harness.other_service().with_agent_projects(true)),
+            Scene::Release(_) => {
+                Arc::new(harness.other_service().with_claim_release(ClaimRelease::On))
+            }
             _ => Arc::clone(&harness.service),
         };
         let caller = |account| McpCaller {
@@ -977,11 +970,10 @@ impl World {
             | Scene::QuestionInTheDefault => self.other_prompt(scene).await?,
             Scene::Dependency(dependency) => self.seed_dependency(dependency).await?,
             Scene::Goal(goal) => self.seed_goal(goal).await?,
-            Scene::PlanTool(server) => server.prompt(),
+            Scene::PlanTool => plan_tool_case::PROMPT.to_owned(),
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Creation(creation) => self.seed_creation(creation).await?,
-            Scene::Idea(ideas) => self.seed_idea(ideas).await?,
             Scene::Emptied => self.seed_emptied().await?,
             Scene::Closing(check) => Self::taken(self.seed_closing(check).await?, &mut claim_id),
             Scene::Held(held) => Self::taken(self.seed_held(held).await?, &mut claim_id),

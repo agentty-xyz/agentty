@@ -55,14 +55,14 @@ hands each to a Run Worker lane.
 
 <a id="supporting-boundaries"></a> Only `ag-worker` depends on `ag-runtime`, and only
 `ag-runtime` depends on `ag-agent`. Only `ag-harness-cli`, `ag-agent`, `ag-sync`, and
-`ag-vision` may depend on `ag-harness`; `ag-sync` runs its idea planner, a read-only
-tool loop over one project, on a model of the harness, and `ag-vision` runs a one-shot,
-read-only review tool loop over a pull request's tree. Neither starts an agent CLI or
-does Agentty-managed session work. Applications configure worker handles and import
-shared types from `ag-contracts`. A host that enables harness sessions must also call
-`ag_worker::dispatch_sandbox_helper` first in `main`, before starting any runtime, so
-its own executable serves as the native sandbox helper; without the call, commands run
-unsandboxed and every turn warns about it.
+`ag-vision` may depend on `ag-harness`; `ag-vision` runs a one-shot, read-only review
+tool loop over a pull request's tree, which starts no agent CLI and does no
+Agentty-managed session work, and `ag-sync` depends on it only for its tests.
+Applications configure worker handles and import shared types from `ag-contracts`. A
+host that enables harness sessions must also call `ag_worker::dispatch_sandbox_helper`
+first in `main`, before starting any runtime, so its own executable serves as the native
+sandbox helper; without the call, commands run unsandboxed and every turn warns about
+it.
 
 Commands a host runs on its own behalf in the native sandbox, such as commit hooks,
 involve no model. They take the same worker, runtime, and harness path through

@@ -17,8 +17,7 @@ use crate::body::{
     ApplyReviewPreset, ChangeMilestoneDependencies, ChangeProjectRepositories,
     ChangeTaskDependencies, ChangeTaskKind, ChangeTaskLinks, CloseMilestone, CreateMilestone,
     CreateToken, EditMilestone, InviteMember, MoveMilestone, RecordHumanInput, SetReviewSchedule,
-    SetStandingDecision, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, SubmitIdea,
-    TaskAction,
+    SetStandingDecision, SetTaskBlocked, SetTaskMilestone, SetTaskRepository, TaskAction,
 };
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
@@ -533,15 +532,7 @@ async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() ->
             },
         )
         .await;
-    let taken = service
-        .submit_idea_for(
-            project,
-            &SubmitIdea {
-                actor: admin,
-                text: "Add a search page".to_owned(),
-            },
-        )
-        .await?;
+    let stored = harness.store_idea(1, "Add a search page").await?;
     let ideas = service.ideas(project).await?;
 
     // Assert
@@ -559,7 +550,7 @@ async fn standing_decisions_and_ideas_are_set_listed_and_revoked_by_request() ->
             .iter()
             .map(|idea| idea.id.clone())
             .collect::<Vec<_>>(),
-        [taken.id]
+        [stored.as_str()]
     );
 
     Ok(())
