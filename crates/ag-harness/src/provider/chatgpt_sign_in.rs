@@ -6,6 +6,7 @@ use std::time::Duration;
 use std::{env, io};
 
 use ag_router::chatgpt::{ChatGptAuthError, ChatGptCredentials, ChatGptLogin};
+use ag_router::{InvalidBaseUrl, checked_base_url};
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -45,6 +46,12 @@ pub enum ChatGptSignInError {
     /// not build its token HTTP client.
     #[error(transparent)]
     Auth(#[from] ChatGptAuthError),
+    /// The authorization server that replaces `OpenAI`'s is refused.
+    #[error("the authorization server from {CHATGPT_AUTH_URL_ENV} is refused: {reason}")]
+    AuthUrl {
+        /// Why its base URL is refused.
+        reason: InvalidBaseUrl,
+    },
     /// The loopback callback listener failed.
     #[error("cannot receive the sign-in callback on 127.0.0.1: {0}")]
     Callback(#[source] io::Error),
@@ -103,7 +110,8 @@ impl ChatGptSignIn {
     ) -> Self {
         let issuer = environment(CHATGPT_AUTH_URL_ENV)
             .ok()
-            .filter(|issuer| !issuer.trim().is_empty());
+            .map(|issuer| issuer.trim().to_string())
+            .filter(|issuer| !issuer.is_empty());
 
         Self::new(auth_file).with_issuer(issuer)
     }
@@ -148,9 +156,14 @@ impl ChatGptSignIn {
     ///
     /// # Errors
     ///
-    /// Returns an error when the stored sign-in is unreadable or no
-    /// loopback port can be bound.
+    /// Returns an error when the authorization server's base URL is one
+    /// [`checked_base_url`] refuses to send a key to, the stored sign-in is
+    /// unreadable, or no loopback port can be bound.
     pub async fn start(self) -> Result<PendingChatGptSignIn, ChatGptSignInError> {
+        if let Some(issuer) = &self.issuer {
+            checked_base_url(issuer, true)
+                .map_err(|reason| ChatGptSignInError::AuthUrl { reason })?;
+        }
         let previous = match ChatGptCredentials::load(&self.auth_file) {
             Ok(previous) => Some(previous),
             Err(ChatGptAuthError::NotSignedIn { .. }) => None,

@@ -148,8 +148,9 @@ impl OpenAiEmbeddings {
     /// does not list, `dimensions` the model does not take or above its
     /// length, a base URL that is not an absolute `http` or `https` URL
     /// without credentials, a query, or a fragment, a blank key, or an HTTP
-    /// client that cannot be built, such as without CA certificates. No
-    /// reason quotes the base URL or the key.
+    /// client that cannot be built, such as without CA certificates. As
+    /// [`checked_base_url`](crate::checked_base_url) decides, plain `http` is
+    /// refused beyond loopback. No reason quotes the base URL or the key.
     pub fn openai(
         base_url: impl Into<String>,
         api_key: impl Into<String>,
@@ -203,7 +204,10 @@ impl OpenAiEmbeddings {
     /// would not form a `provider/model` identifier, a base URL that is not
     /// an absolute `http` or `https` URL without credentials, a query, or a
     /// fragment, a blank key, or an HTTP client that cannot be built, such
-    /// as without CA certificates. No reason quotes the base URL or the key.
+    /// as without CA certificates. As
+    /// [`checked_base_url`](crate::checked_base_url) decides, plain `http`
+    /// beyond loopback is refused with a key. No reason quotes the base URL or
+    /// the key.
     pub fn compatible(
         base_url: impl Into<String>,
         api_key: Option<String>,

@@ -34,7 +34,9 @@ use super::protocol::{
     SessionCreateParams, SessionOpened, SessionResumeParams, SessionTranscriptParams, SessionUsage,
     StoreChoice, Transcript, line,
 };
-use crate::{connect_model, select_cataloged, select_direct, stored_model_identity_parts};
+use crate::{
+    connect_model, error_chain, select_cataloged, select_direct, stored_model_identity_parts,
+};
 
 /// Event lines runs may queue before the next one waits for the server to
 /// write them.
@@ -648,7 +650,8 @@ impl ServeError {
 
     /// Converts to a JSON-RPC error object: [`NOT_INITIALIZED`] for a
     /// request before `initialize`, and otherwise a [`SERVER_ERROR`]
-    /// classified by [`ErrorKind`].
+    /// classified by [`ErrorKind`]. A configuration failure carries the
+    /// messages of its sources, which name the setting to change.
     fn into_object(self) -> ErrorObject {
         let (kind, retryable) = match &self {
             Self::NotInitialized => return ErrorObject::new(NOT_INITIALIZED, self.to_string()),
@@ -657,11 +660,15 @@ impl ServeError {
             Self::SessionOpen(_) => (ErrorKind::Conflict, false),
             Self::UnknownRun(_) | Self::UnknownSession(_) => (ErrorKind::NotFound, false),
         };
+        let message = match &self {
+            Self::Config(error) => error_chain(error.as_ref()),
+            _ => self.to_string(),
+        };
 
         ErrorObject {
             code: SERVER_ERROR,
             data: Some(ErrorData::new(kind, retryable)),
-            message: self.to_string(),
+            message,
         }
     }
 }

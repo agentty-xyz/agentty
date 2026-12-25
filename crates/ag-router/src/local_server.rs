@@ -17,7 +17,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::base_url::{BASE_URL_REQUIREMENT, parsed_base_url};
+use crate::base_url::{
+    BASE_URL_REQUIREMENT, InvalidBaseUrl, KEYED_BASE_URL_REQUIREMENT, parsed_base_url,
+};
 use crate::http::HttpClientError;
 
 /// Deadline for one inventory request, short so a stopped or hung server
@@ -176,6 +178,10 @@ pub enum LocalServerError {
     /// was sent.
     #[error("{BASE_URL_REQUIREMENT}")]
     InvalidBaseUrl,
+    /// The key would go over plain `http` to an address that is not
+    /// loopback, so nothing was sent.
+    #[error("{KEYED_BASE_URL_REQUIREMENT}")]
+    CleartextKey,
     /// The server could not be reached or its response body was invalid.
     #[error("request to {url} failed: {source}")]
     Request {
@@ -194,6 +200,16 @@ pub enum LocalServerError {
     },
 }
 
+impl LocalServerError {
+    /// Returns the error of a query whose base URL is refused for `fault`.
+    fn refused(fault: InvalidBaseUrl) -> Self {
+        match fault {
+            InvalidBaseUrl::Malformed => Self::InvalidBaseUrl,
+            InvalidBaseUrl::CleartextKey => Self::CleartextKey,
+        }
+    }
+}
+
 /// Client for one local OpenAI-compatible endpoint.
 pub struct LocalServer {
     api_key: Option<String>,
@@ -208,7 +224,13 @@ impl LocalServer {
     ///
     /// The base URL is checked before the first request: each query fails
     /// with [`LocalServerError::InvalidBaseUrl`] unless it is an absolute
-    /// `http` or `https` URL without credentials, a query, or a fragment.
+    /// `http` or `https` URL without credentials, a query, or a fragment, and
+    /// with [`LocalServerError::CleartextKey`] when `api_key` would go over
+    /// plain `http` beyond loopback, as
+    /// [`checked_base_url`](crate::checked_base_url) decides.
+    ///
+    /// Queries follow no redirect: a `3xx` fails with
+    /// [`LocalServerError::Status`].
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built,
@@ -233,6 +255,7 @@ impl LocalServer {
             api_key: api_key.filter(|key| !key.trim().is_empty()),
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client: builder
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|error| HttpClientError::new(&error))?,
         })
@@ -441,8 +464,8 @@ impl LocalServer {
         &self,
         builder: RequestBuilder,
     ) -> Result<T, LocalServerError> {
-        let origin = parsed_base_url(&self.base_url)
-            .ok_or(LocalServerError::InvalidBaseUrl)?
+        let origin = parsed_base_url(&self.base_url, self.api_key.is_some())
+            .map_err(LocalServerError::refused)?
             .origin()
             .ascii_serialization();
         let builder = match &self.api_key {

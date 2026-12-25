@@ -861,6 +861,46 @@ async fn initial_prompt_prints_answer_and_model_metadata() {
     assert_eq!(output.stderr, [] as [u8; 0]);
 }
 
+#[test]
+fn a_key_is_not_sent_over_plain_http_to_another_machine() {
+    // Arrange
+    let run = |base_url: &[&str], variable: Option<&str>| {
+        let (_storage, mut command) = harness_command().expect("temporary storage should exist");
+        command
+            .args(["run", "muse-test", "Hello"])
+            .args(base_url)
+            .env("MODEL_API_KEY", "made-up-value")
+            .env_remove("MODEL_API_BASE_URL");
+        if let Some(variable) = variable {
+            command.env("MODEL_API_BASE_URL", variable);
+        }
+
+        command.output().expect("CLI request should run")
+    };
+
+    // Act
+    let outputs = [
+        (
+            run(&["--base-url", "http://models.example/v1"], None),
+            "--base-url is refused",
+        ),
+        (
+            run(&[], Some("http://models.example/v1")),
+            "MODEL_API_BASE_URL",
+        ),
+    ];
+
+    // Assert
+    for (output, setting) in outputs {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(stderr.contains(setting), "{stderr}");
+        assert!(stderr.contains("SSH tunnel"), "{stderr}");
+        assert!(!stderr.contains("made-up-value"), "{stderr}");
+        assert!(!stderr.contains("models.example"), "{stderr}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_output_and_metadata_cannot_spoof_terminal_framing() {
     // Arrange

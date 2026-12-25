@@ -92,6 +92,7 @@ fn a_refusal_says_what_to_fix() {
 fn only_this_machine_is_loopback() {
     for (host, loopback) in [
         ("localhost", true),
+        ("localhost.", true),
         ("127.0.0.1", true),
         ("127.1.2.3", true),
         ("::1", true),
@@ -99,8 +100,12 @@ fn only_this_machine_is_loopback() {
         ("0.0.0.0", false),
         ("192.168.1.10", false),
         ("localhost.example.com", false),
+        ("localhost..", false),
         ("example.com", false),
         ("", false),
+        // An IPv4-mapped address is refused; the plain IPv4 form is the one
+        // to write.
+        ("[::ffff:127.0.0.1]", false),
     ] {
         // Act
         let answer = is_loopback_host(host);

@@ -1072,12 +1072,16 @@ fn model_catalog(
     }
 }
 
-/// Joins the messages of `error` and its sources, outermost first.
+/// Joins the messages of `error` and its sources, outermost first, leaving
+/// out a source whose message the one before already ends with.
 fn error_chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
-        let _ = write!(text, ": {cause}");
+        let message = cause.to_string();
+        if !text.ends_with(&message) {
+            let _ = write!(text, ": {message}");
+        }
         source = cause.source();
     }
 
@@ -1107,8 +1111,9 @@ fn model_connector(
 ///
 /// # Errors
 /// Returns the provider configuration the environment lacks or gets wrong,
-/// or [`CliError::ChatGptAuthFileLocation`] when no `ChatGPT` sign-in
-/// location is known.
+/// [`CliError::BaseUrlOption`] when `base_url` is refused, or
+/// [`CliError::ChatGptAuthFileLocation`] when no `ChatGPT` sign-in location is
+/// known.
 fn connect_model(
     provider: ModelProvider,
     model: &str,
@@ -1126,7 +1131,14 @@ fn connect_model(
             chatgpt_shared_auth_file(&mut *environment).ok_or(CliError::ChatGptAuthFileLocation)?;
         configuration = configuration.auth_file(auth_file);
     }
-    let client = configuration.client_from_environment(&mut *environment)?;
+    let client = configuration
+        .client_from_environment(&mut *environment)
+        .map_err(|error| match error {
+            ModelConfigurationError::InvalidBaseUrl { reason, .. } if base_url.is_some() => {
+                CliError::BaseUrlOption { reason }
+            }
+            error => error.into(),
+        })?;
     let profile = provider
         .declared_profile(model, environment)?
         .unwrap_or(MODEL_PROFILE);
@@ -1637,6 +1649,10 @@ enum CliError {
     Catalog(#[from] CatalogError),
     #[error(transparent)]
     ContextBudget(#[from] ContextBudgetError),
+    #[error("--base-url is refused: {reason}")]
+    BaseUrlOption {
+        reason: ag_harness::provider::InvalidBaseUrl,
+    },
     #[error("--base-url or {name} is required")]
     BaseUrlRequired { name: &'static str },
     #[error("CHATGPT_AUTH_FILE, AGENTTY_ROOT, or HOME is required to locate the ChatGPT sign-in")]

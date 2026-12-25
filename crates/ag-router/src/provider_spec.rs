@@ -10,7 +10,7 @@ use std::sync::Arc;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use sha2::{Digest as _, Sha256};
 
-use crate::base_url::{BASE_URL_REQUIREMENT, parsed_base_url};
+use crate::base_url::checked_base_url;
 use crate::credential::CredentialSource;
 use crate::input::TurnInput;
 use crate::model::{GenerationOptions, ModelError, ModelMessage, ReasoningEffort};
@@ -934,19 +934,20 @@ impl ProviderSpec {
     /// problem: a blank identifier or one containing `/`, which no
     /// `provider/model` identifier routes to; a base URL that is not an
     /// absolute `http` or `https` URL without credentials, a query, or a
-    /// fragment; a blank key; an invalid or reserved header, including an
-    /// [`Auth::Header`] name the router sets itself other than
-    /// `Authorization` and `session-id` where the router sends it; a blank
-    /// effort name or overflow marker; or an option the protocol cannot
-    /// express. No reason quotes the base URL or a header value, which may
-    /// carry keys.
+    /// fragment, or that is plain `http` beyond loopback while an [`Auth`]
+    /// other than [`Auth::None`] is set, as
+    /// [`checked_base_url`](crate::checked_base_url) decides; a blank key; an
+    /// invalid or reserved header, including an [`Auth::Header`] name the
+    /// router sets itself other than `Authorization` and `session-id` where
+    /// the router sends it; a blank effort name or overflow marker; or an
+    /// option the protocol cannot express. No reason quotes the base URL or a
+    /// header value, which may carry keys.
     pub fn validate(&self) -> Result<(), ModelError> {
         if self.id.trim().is_empty() || self.id.contains('/') {
             return Err(invalid("provider identifier must be nonblank without `/`"));
         }
-        if parsed_base_url(&self.base_url).is_none() {
-            return Err(invalid(BASE_URL_REQUIREMENT));
-        }
+        checked_base_url(&self.base_url, !matches!(self.auth, Auth::None))
+            .map_err(|fault| invalid(fault.requirement()))?;
         self.validate_auth()?;
         if let ReasoningMapping::Effort(names) = &self.reasoning
             && names.names.iter().any(|name| name.trim().is_empty())

@@ -9,7 +9,7 @@ use std::{env, fmt};
 use ag_router::chatgpt::ChatGptAuthError;
 #[cfg(feature = "providers-openai")]
 use ag_router::chatgpt::ChatGptCredentials;
-use ag_router::{LocalServer, RunningModel};
+use ag_router::{InvalidBaseUrl, LocalServer, RunningModel, checked_base_url};
 use thiserror::Error;
 
 use super::{
@@ -563,8 +563,10 @@ impl ModelProvider {
     /// # Errors
     ///
     /// Returns [`ModelConfigurationError::Environment`] for a base URL that
-    /// is not valid Unicode, and [`ModelConfigurationError::Metadata`] when
-    /// the HTTP client cannot be built.
+    /// is not valid Unicode, [`ModelConfigurationError::InvalidBaseUrl`] for
+    /// one that [`checked_base_url`] refuses, and
+    /// [`ModelConfigurationError::Metadata`] when the HTTP client cannot be
+    /// built.
     pub fn local_server(
         self,
         environment: impl FnMut(&str) -> Result<String, env::VarError>,
@@ -807,7 +809,10 @@ impl ModelConfiguration {
     /// # Errors
     ///
     /// Returns [`ModelConfigurationError`] when credentials, an endpoint, or
-    /// the model identifier are unavailable or invalid.
+    /// the model identifier are unavailable or invalid. A base URL that
+    /// [`checked_base_url`] refuses, such as plain `http` to another machine
+    /// when the client sends a key or a sign-in's token, fails with
+    /// [`ModelConfigurationError::InvalidBaseUrl`].
     ///
     /// [`ModelProvider::ChatGpt`] reads the credential file set by
     /// [`Self::auth_file`], else the one `CHATGPT_AUTH_FILE` names, and
@@ -840,7 +845,7 @@ impl ModelConfiguration {
         let credential = self.api_key_credential(&mut environment)?;
         let reported_cost = self.provider == ModelProvider::OpenAiCompatible
             && openai_compatible::reported_cost(&mut environment)?;
-        let base_url = self.resolve_base_url(&mut environment)?;
+        let base_url = self.resolve_base_url(credential.sends_key(), &mut environment)?;
         let exchange_directory = Self::exchange_directory(environment)?;
         let client = self
             .provider
@@ -887,19 +892,39 @@ impl ModelConfiguration {
         }
     }
 
-    /// Returns the explicit base URL, else the provider's environment
-    /// variable, else its default.
+    /// Returns the configured base URL once [`checked_base_url`] accepts it
+    /// for a client that sends a key or none.
     fn resolve_base_url(
+        &mut self,
+        has_key: bool,
+        environment: impl FnMut(&str) -> Result<String, env::VarError>,
+    ) -> Result<String, ModelConfigurationError> {
+        let base_url = self.configured_base_url(environment)?;
+        checked_base_url(&base_url, has_key).map_err(|reason| {
+            ModelConfigurationError::InvalidBaseUrl {
+                name: self.provider.base_url_environment(),
+                reason,
+            }
+        })?;
+
+        Ok(base_url)
+    }
+
+    /// Returns the explicit base URL, else the provider's environment
+    /// variable, else its default, without surrounding whitespace.
+    fn configured_base_url(
         &mut self,
         mut environment: impl FnMut(&str) -> Result<String, env::VarError>,
     ) -> Result<String, ModelConfigurationError> {
         if let Some(base_url) = self.base_url.take() {
-            return Ok(base_url);
+            return Ok(base_url.trim().to_string());
         }
         let base_url_environment = self.provider.base_url_environment();
 
         match environment(base_url_environment) {
-            Ok(base_url) if !base_url.trim().is_empty() => Ok(self.provider.versioned(base_url)),
+            Ok(base_url) if !base_url.trim().is_empty() => {
+                Ok(self.provider.versioned(base_url.trim().to_string()))
+            }
             // A blank variable counts as unset, so it falls back to the
             // default like a missing one instead of failing validation.
             Ok(_) | Err(env::VarError::NotPresent) => {
@@ -923,6 +948,13 @@ enum Credential {
     /// Credential file of a stored "Sign in with `ChatGPT`" sign-in.
     #[cfg(feature = "providers-openai")]
     SignIn(PathBuf),
+}
+
+impl Credential {
+    /// Returns whether requests carry a key or a sign-in's token.
+    const fn sends_key(&self) -> bool {
+        !matches!(self, Self::ApiKey(None))
+    }
 }
 
 /// Failure returned while configuring a built-in model client.
@@ -955,6 +987,14 @@ pub enum ModelConfigurationError {
         name: &'static str,
         /// Environment lookup failure.
         source: env::VarError,
+    },
+    /// The base URL, explicit or from the provider's variable, is refused.
+    #[error("the base URL (explicit, or from {name}) is refused: {reason}")]
+    InvalidBaseUrl {
+        /// Provider base-URL environment variable.
+        name: &'static str,
+        /// Why [`checked_base_url`] refuses it.
+        reason: InvalidBaseUrl,
     },
     /// An on/off setting is none of `1`, `true`, `0`, and `false`.
     #[error("{name} must be `1`, `true`, `0`, or `false`, not `{value}`")]
@@ -1395,6 +1435,15 @@ const CATALOGED_MODELS: &[CatalogedModel] = &[
 ))]
 #[path = "catalog_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[cfg(all(
+    feature = "providers-anthropic",
+    feature = "providers-compat",
+    feature = "providers-openai"
+))]
+#[path = "catalog_base_url_test.rs"]
+mod base_url_tests;
 
 #[cfg(test)]
 #[cfg(not(all(

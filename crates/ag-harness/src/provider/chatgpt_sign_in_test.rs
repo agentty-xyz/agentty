@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 use std::{env, fs};
 
+use ag_router::InvalidBaseUrl;
 use ag_router::chatgpt::{ChatGptAuthError, ChatGptCredentials};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -238,5 +239,43 @@ async fn start_signs_in_with_openai_unless_the_issuer_is_replaced() {
         pending
             .authorize_url()
             .starts_with("https://auth.openai.com/api/accounts/authorize?")
+    );
+}
+
+#[tokio::test]
+async fn start_refuses_an_authorization_server_over_plain_http() {
+    // Arrange
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let sign_in = |issuer: &'static str| {
+        ChatGptSignIn::from_environment_with_auth_file(
+            move |name| match name {
+                "CHATGPT_AUTH_URL" => Ok(issuer.to_string()),
+                _ => Err(env::VarError::NotPresent),
+            },
+            directory.path().join("chatgpt.json"),
+        )
+        .with_port(0)
+    };
+
+    // Act
+    let refused = sign_in("http://auth.example").start().await;
+    let accepted = sign_in(" https://auth.example ").start().await;
+
+    // Assert
+    let error = refused.err().expect("plain http is refused");
+    assert!(matches!(
+        error,
+        ChatGptSignInError::AuthUrl {
+            reason: InvalidBaseUrl::CleartextKey
+        }
+    ));
+    let message = error.to_string();
+    assert!(message.contains("CHATGPT_AUTH_URL"), "{message}");
+    assert!(!message.contains("auth.example"), "{message}");
+    assert!(
+        accepted
+            .expect("https is accepted")
+            .authorize_url()
+            .starts_with("https://auth.example/api/accounts/authorize?")
     );
 }

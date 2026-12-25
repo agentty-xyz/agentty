@@ -1,15 +1,18 @@
 //! Terminal output formatting unit tests for exit reporting, text sanitizing,
 //! durations, and usage counts.
 
+use std::env;
 use std::process::ExitCode;
 
+use ag_harness::catalog::CatalogError;
+use ag_harness::provider::{ModelConfigurationError, ModelProvider};
 use ag_harness::{ModelError, RunError, TurnError, TurnRecord, Usage, UsageTotals};
 use serde_json::json;
 
 use crate::{
-    CliError, assistant_text, format_duration, format_request_usage, format_summed_tokens,
-    format_usd, framed_text, history_text, report_exit, single_line_terminal_text, terminal_text,
-    trim_line_ending, usage_totals_text,
+    CliError, assistant_text, error_chain, format_duration, format_request_usage,
+    format_summed_tokens, format_usd, framed_text, history_text, report_exit,
+    single_line_terminal_text, terminal_text, trim_line_ending, usage_totals_text,
 };
 
 #[test]
@@ -255,4 +258,26 @@ fn usage_format_marks_missing_counts() {
     // Assert
     assert_eq!(formatted, "tokens ? in, 4 out, ? total");
     assert_eq!(missing_output_formatted, "tokens 3 in, ? out, 7 total");
+}
+
+#[test]
+fn an_error_chain_says_each_source_once() {
+    // Arrange: the outer message leaves its source out, the inner one ends
+    // with its own.
+    let error = CatalogError::Configuration {
+        provider: ModelProvider::Kimi,
+        source: ModelConfigurationError::Environment {
+            name: "KIMI_BASE_URL",
+            source: env::VarError::NotPresent,
+        },
+    };
+
+    // Act
+    let text = error_chain(&error);
+
+    // Assert
+    assert_eq!(
+        text,
+        "cannot catalog kimi models: KIMI_BASE_URL is unavailable: environment variable not found"
+    );
 }

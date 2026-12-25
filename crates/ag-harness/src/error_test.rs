@@ -24,7 +24,7 @@ use crate::model::{
 ))]
 use crate::provider::ProviderSpecError;
 #[cfg(feature = "providers-openai")]
-use crate::provider::{AuthFileUnavailable, ChatGptAuthError, ChatGptSignInError};
+use crate::provider::{AuthFileUnavailable, ChatGptAuthError, ChatGptSignInError, InvalidBaseUrl};
 use crate::recovery::{HostRequest, HostTurnRecord, HostTurnStatus};
 use crate::sandbox::SandboxUnavailableReason;
 use crate::store::CheckpointError;
@@ -924,6 +924,18 @@ fn harness_error_classifies_chatgpt_sign_in_failures() {
                     .build()
                     .expect_err("an unusable TLS configuration cannot build a client"),
             )),
+            ErrorKind::Config,
+        ),
+        (
+            ChatGptSignInError::Auth(ChatGptAuthError::InvalidIssuer(
+                InvalidBaseUrl::CleartextKey,
+            )),
+            ErrorKind::Config,
+        ),
+        (
+            ChatGptSignInError::AuthUrl {
+                reason: InvalidBaseUrl::CleartextKey,
+            },
             ErrorKind::Config,
         ),
         (ChatGptSignInError::TimedOut, ErrorKind::Transport),

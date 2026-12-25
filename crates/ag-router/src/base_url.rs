@@ -1,5 +1,5 @@
-//! The checks of a model API's base URL: the one every request goes through,
-//! and the one a host applies before it sends a key there.
+//! The one check of a model API's base URL, which every request goes through
+//! and a host applies to its settings.
 
 use std::net::IpAddr;
 
@@ -9,6 +9,9 @@ use url::Url;
 /// What a base URL must be, as an error says it without quoting the URL.
 pub(crate) const BASE_URL_REQUIREMENT: &str =
     "base URL must be an absolute http(s) URL without credentials, query, or fragment";
+/// What a base URL must be when a key goes with it, as an error says it.
+pub(crate) const KEYED_BASE_URL_REQUIREMENT: &str =
+    "base URL must use https or a loopback address when a key goes with it";
 
 /// Why a base URL is refused. Neither reason quotes the URL, which may hold
 /// credentials.
@@ -23,8 +26,22 @@ pub enum InvalidBaseUrl {
     Malformed,
     /// It would send a key over plain `http` to an address that is not
     /// loopback.
-    #[error("a key would be sent over plain http: use an https URL, or a loopback address")]
+    #[error(
+        "a key is sent over plain http only to this machine: use an https URL, a loopback address \
+         such as the local end of an SSH tunnel, or no key"
+    )]
     CleartextKey,
+}
+
+impl InvalidBaseUrl {
+    /// Returns what the refused base URL must be, for an error about a
+    /// provider's configuration.
+    pub(crate) const fn requirement(self) -> &'static str {
+        match self {
+            Self::Malformed => BASE_URL_REQUIREMENT,
+            Self::CleartextKey => KEYED_BASE_URL_REQUIREMENT,
+        }
+    }
 }
 
 /// Returns `text` without a trailing slash when it is a base URL: an `http`
@@ -38,7 +55,27 @@ pub enum InvalidBaseUrl {
 ///
 /// Returns [`InvalidBaseUrl`] for a URL that is refused.
 pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUrl> {
-    let url = parsed_base_url(text).ok_or(InvalidBaseUrl::Malformed)?;
+    parsed_base_url(text, has_key)?;
+
+    Ok(text.trim_end_matches('/'))
+}
+
+/// Returns `text` parsed when [`checked_base_url`] accepts it.
+///
+/// # Errors
+///
+/// Returns [`InvalidBaseUrl`] for a URL that is refused.
+pub(crate) fn parsed_base_url(text: &str, has_key: bool) -> Result<Url, InvalidBaseUrl> {
+    let url = Url::parse(text)
+        .ok()
+        .filter(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+        .ok_or(InvalidBaseUrl::Malformed)?;
     let host = url.host_str().ok_or(InvalidBaseUrl::Malformed)?;
     let written_as_parsed = !text
         .chars()
@@ -53,26 +90,14 @@ pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUr
         return Err(InvalidBaseUrl::CleartextKey);
     }
 
-    Ok(text.trim_end_matches('/'))
+    Ok(url)
 }
 
-/// Returns `text` parsed when it is an absolute `http` or `https` URL without
-/// credentials, a query, or a fragment, since request paths are appended to
-/// it and keys are configured apart from it.
-pub(crate) fn parsed_base_url(text: &str) -> Option<Url> {
-    Url::parse(text).ok().filter(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-    })
-}
-
-/// Returns whether `host` names this machine: `localhost` or a loopback IP
-/// address, with or without the brackets of an IPv6 literal.
+/// Returns whether `host` names this machine: `localhost`, with or without a
+/// trailing dot, or a loopback IP address, with or without the brackets of an
+/// IPv6 literal.
 pub fn is_loopback_host(host: &str) -> bool {
-    host == "localhost"
+    matches!(host, "localhost" | "localhost.")
         || host
             .trim_matches(['[', ']'])
             .parse::<IpAddr>()

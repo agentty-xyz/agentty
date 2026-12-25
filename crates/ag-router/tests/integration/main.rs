@@ -11,6 +11,7 @@ mod conformance;
 #[path = "../support/delivery.rs"]
 mod delivery;
 mod exchange_recording;
+mod keyed_base_url;
 mod local_server;
 mod local_server_error;
 #[path = "../support/mock.rs"]

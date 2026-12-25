@@ -47,12 +47,15 @@ model; a model no specification serves fails with `ModelError::NoProviderSpec`. 
 duplicate specifications the router keeps the first in every build;
 `Router::with_override` replaces one. `ProviderSpec::validate` rejects a specification
 no request can be sent with, and every request runs it before any network access,
-failing with `ModelError::InvalidProviderConfig` naming the field. Header and query
-values, and credentials or a query in the base URL, are never printed by debug output or
-errors, and requests follow no redirect, so keys never reach another host.
-`Router::new`, `LocalServer::new`, and the `OpenAiEmbeddings` constructors build the
-HTTP client up front and fail instead of panicking when it cannot be built, such as when
-the system provides no CA certificates: `Router::new` and `LocalServer::new` with
+failing with `ModelError::InvalidProviderConfig` naming the field. With an `Auth` other
+than `Auth::None`, the base URL must be `https`, or plain `http` to a loopback address,
+as `checked_base_url` decides; `LocalServer` applies the same rule to its key, and the
+`ChatGPT` sign-in to its authorization server. Header and query values, and credentials
+or a query in the base URL, are never printed by debug output or errors, and all these
+requests follow no redirect, so keys never reach another host. `Router::new`,
+`LocalServer::new`, and the `OpenAiEmbeddings` constructors build the HTTP client up
+front and fail instead of panicking when it cannot be built, such as when the system
+provides no CA certificates: `Router::new` and `LocalServer::new` with
 `HttpClientError`, the embeddings with `ModelError::InvalidProviderConfig`.
 
 ## Responses

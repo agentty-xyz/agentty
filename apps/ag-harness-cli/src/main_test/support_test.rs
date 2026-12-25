@@ -2,10 +2,10 @@
 //! parsing helpers, and a test Git executable.
 
 use std::ffi::OsString;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{env, io};
 
 use ag_harness::catalog::{ModelCatalog, ModelId, ModelSpec, Pricing, Role};
 use ag_harness::provider::ModelProvider;
@@ -15,6 +15,14 @@ use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
 
 use crate::{Cli, Command, MODEL_PROFILE, ResumeArgs, RunArgs};
+
+/// An environment that configures the Muse provider alone, by its key.
+pub(super) fn muse_environment(name: &str) -> Result<String, env::VarError> {
+    match name {
+        "MODEL_API_KEY" => Ok("test-key".to_string()),
+        _ => Err(env::VarError::NotPresent),
+    }
+}
 
 /// Catalog of three models answering `from <model>`, listed in this order:
 /// `host/model`, which no built-in provider serves; `kimi/kimi-listed`,

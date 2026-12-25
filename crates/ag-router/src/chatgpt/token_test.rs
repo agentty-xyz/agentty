@@ -149,6 +149,33 @@ async fn reports_other_failures_with_a_bounded_body() {
 }
 
 #[tokio::test]
+async fn sends_no_grant_to_the_target_of_a_redirect() {
+    for status in [307, 308] {
+        // Arrange
+        let target = MockServer::start().await;
+        let server = token_server(
+            ResponseTemplate::new(status)
+                .insert_header("location", format!("{}{TOKEN_PATH}", target.uri()).as_str()),
+        )
+        .await;
+
+        // Act
+        let result = request(&server).await;
+
+        // Assert
+        assert!(
+            matches!(
+                result,
+                Err(ChatGptAuthError::TokenRequest { status: answered, .. }) if answered == status
+            ),
+            "{status}"
+        );
+        let requests = target.received_requests().await.expect("recorded requests");
+        assert!(requests.is_empty(), "{requests:?}");
+    }
+}
+
+#[tokio::test]
 async fn rejects_an_oversized_grant_without_reading_it_all() {
     // Arrange
     let server = token_server(
