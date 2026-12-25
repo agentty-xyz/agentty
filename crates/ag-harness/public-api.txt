@@ -1999,6 +1999,8 @@ pub fn ag_harness::provider::Auth::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 #[non_exhaustive] pub enum ag_harness::provider::ChatGptSignInError
 pub ag_harness::provider::ChatGptSignInError::Auth(ag_router::chatgpt::error::ChatGptAuthError)
 pub ag_harness::provider::ChatGptSignInError::AuthFile(ag_harness::provider::AuthFileUnavailable)
+pub ag_harness::provider::ChatGptSignInError::AuthUrl
+pub ag_harness::provider::ChatGptSignInError::AuthUrl::reason: ag_router::base_url::InvalidBaseUrl
 pub ag_harness::provider::ChatGptSignInError::Callback(core::io::error::Error)
 pub ag_harness::provider::ChatGptSignInError::TimedOut
 impl core::convert::From<ag_harness::provider::AuthFileUnavailable> for ag_harness::provider::ChatGptSignInError
@@ -2099,6 +2101,9 @@ pub ag_harness::provider::ModelConfigurationError::BaseUrl::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment
 pub ag_harness::provider::ModelConfigurationError::Environment::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::Environment::source: std::env::VarError
+pub ag_harness::provider::ModelConfigurationError::InvalidBaseUrl
+pub ag_harness::provider::ModelConfigurationError::InvalidBaseUrl::name: &'static str
+pub ag_harness::provider::ModelConfigurationError::InvalidBaseUrl::reason: ag_router::base_url::InvalidBaseUrl
 pub ag_harness::provider::ModelConfigurationError::InvalidSwitch
 pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::name: &'static str
 pub ag_harness::provider::ModelConfigurationError::InvalidSwitch::value: alloc::string::String

@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::base_url::InvalidBaseUrl;
+
 /// Failure to sign in with `ChatGPT` or to keep its credentials valid.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -38,6 +40,9 @@ pub enum ChatGptAuthError {
         /// What was wrong with the callback.
         reason: &'static str,
     },
+    /// The authorization server's base URL is refused, so nothing was sent.
+    #[error("the ChatGPT authorization server's base URL is refused: {0}")]
+    InvalidIssuer(#[source] InvalidBaseUrl),
     /// The token endpoint returned an unexpected body.
     #[error("invalid ChatGPT token response: {0}")]
     InvalidTokenResponse(#[source] serde_json::Error),

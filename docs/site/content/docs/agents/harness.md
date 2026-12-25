@@ -28,6 +28,20 @@ free local model server or a paid hosted provider. Its models are in
 | Tencent      | Paid | `TOKENHUB_API_KEY`                   | Optional `TOKENHUB_BASE_URL`          | `https://tokenhub-intl.tencentcloudmaas.com/v1`           |
 | Gemini       | Paid | `GEMINI_API_KEY`                     | Optional `GEMINI_BASE_URL`            | `https://generativelanguage.googleapis.com/v1beta/openai` |
 
+<a id="backends-harness-base-urls"></a> One rule covers every endpoint in the table and
+`ag-harness --base-url`: with a key or a sign-in, the URL must use `https`, or plain
+`http` to `localhost` or a loopback IP address. Without a key, plain `http` works to any
+address. A refused URL sends nothing, and the error names the variable or option to
+change. For a server on another machine that needs a key, do one of these:
+
+- Serve it over `https`.
+- Open an SSH tunnel and use its local end: `ssh -N -L 8000:127.0.0.1:8000 <host>`, then
+  `http://127.0.0.1:8000/v1`.
+- Run the server without a key, and leave the key unset.
+
+`CHATGPT_AUTH_URL`, which replaces OpenAI's authorization server for the sign-in in
+Agentty and for `ag-harness login chatgpt`, follows the same rule.
+
 Provider notes:
 
 - Kimi: the default is Moonshot AI's international endpoint; set `KIMI_BASE_URL` to
@@ -136,9 +150,11 @@ agentty
   for `llama-server`, `http://127.0.0.1:1234/v1` for LM Studio, and
   `http://127.0.0.1:8000/v1` for vLLM. The URL takes no user name, password, query, or
   fragment: set `OPENAI_COMPATIBLE_API_KEY` instead. With any of them, or without
-  `http://` or `https://`, the picker lists no models from the server and turns fail.
-  When reading the server's models or context window fails, the error names the server
-  by its scheme, host, and port.
+  `http://` or `https://`, the picker lists no models from the server and turns fail. A
+  server on another machine that needs a key follows
+  [the rule for endpoints](@/docs/agents/harness.md#backends-harness-base-urls). When
+  reading the server's models or context window fails, the error names the server by its
+  scheme, host, and port.
 - Ollama loads models with a 4,096-token window unless `OLLAMA_CONTEXT_LENGTH` or the
   app setting raises it, and silently drops the start of longer requests. Agentty reads
   the window an Ollama model runs with before each turn, fits requests to it, and stops

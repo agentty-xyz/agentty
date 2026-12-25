@@ -63,7 +63,9 @@ OPENAI_COMPATIBLE_CONTEXT_WINDOW=40960 ag-harness run qwen3:latest --provider op
 
 `--provider openai-compatible` works with any OpenAI-compatible server: set
 `OPENAI_COMPATIBLE_BASE_URL` (or `--base-url`) for llama.cpp, LM Studio, or vLLM, and
-`OPENAI_COMPATIBLE_API_KEY` when the server requires one.
+`OPENAI_COMPATIBLE_API_KEY` when the server requires one. For every provider, a base URL
+that a key or a sign-in goes to uses `https`, or plain `http` to this machine, such as
+the local end of an SSH tunnel.
 
 `login chatgpt` opens "Sign in with ChatGPT" in your browser, registers Agentty with
 OpenAI on first use, and stores the refreshing sign-in at `~/.agentty/auth/chatgpt.json`

@@ -524,10 +524,14 @@ pub(crate) async fn harness_models(
 /// Returns the served local models, with the configured model first when the
 /// server does not list it.
 async fn local_models(environment: &BTreeMap<String, String>) -> Vec<HarnessModelOption> {
-    let server = ModelProvider::OpenAiCompatible
-        .local_server(lookup(environment))
-        .ok()
-        .flatten();
+    let server = match ModelProvider::OpenAiCompatible.local_server(lookup(environment)) {
+        Ok(server) => server,
+        Err(error) => {
+            tracing::warn!(%error, "the local server's models are not listed");
+
+            None
+        }
+    };
     let inventory = async { server?.inventory().await.ok() }.await;
     let kind = inventory
         .as_ref()
@@ -718,10 +722,16 @@ pub(crate) async fn running_model(
     selection: &ModelSelection,
     environment: &BTreeMap<String, String>,
 ) -> Result<Option<RunningModel>, String> {
-    let Ok(Some(server)) = selection.provider.local_server(lookup(environment)) else {
-        return Ok(None);
-    };
     let model = &selection.model;
+    let server = match selection.provider.local_server(lookup(environment)) {
+        Ok(Some(server)) => server,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            tracing::warn!(%model, %error, "context window lookup failed; using the declared or default one");
+
+            return Ok(None);
+        }
+    };
     let provider = selection.provider;
     let base_url = nonblank(environment, provider.base_url_environment())
         .or(provider.default_base_url())
@@ -1199,7 +1209,9 @@ impl ModelSelection {
                 None => client,
             })
             .map_err(|error| {
-                let remedy = if let ModelConfigurationError::InvalidSwitch { name, .. } = &error {
+                let remedy = if let ModelConfigurationError::InvalidBaseUrl { name, .. }
+                | ModelConfigurationError::InvalidSwitch { name, .. } = &error
+                {
                     format!("Fix {name} before starting Agentty.")
                 } else if self.provider.requires_sign_in() {
                     format!("Run `{CHATGPT_SIGN_IN_COMMAND}`, then retry.")

@@ -9,6 +9,7 @@ pub ag_router::chatgpt::ChatGptAuthError::InvalidCallback::reason: &'static str
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCredentials
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCredentials::path: std::path::PathBuf
 pub ag_router::chatgpt::ChatGptAuthError::InvalidCredentials::source: serde_json::error::Error
+pub ag_router::chatgpt::ChatGptAuthError::InvalidIssuer(ag_router::InvalidBaseUrl)
 pub ag_router::chatgpt::ChatGptAuthError::InvalidTokenResponse(serde_json::error::Error)
 pub ag_router::chatgpt::ChatGptAuthError::Io
 pub ag_router::chatgpt::ChatGptAuthError::Io::path: std::path::PathBuf
@@ -262,6 +263,7 @@ impl core::fmt::Display for ag_router::LocalOnnxError
 pub fn ag_router::LocalOnnxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ag_router::LocalOnnxError
 #[non_exhaustive] pub enum ag_router::LocalServerError
+pub ag_router::LocalServerError::CleartextKey
 pub ag_router::LocalServerError::InvalidBaseUrl
 pub ag_router::LocalServerError::Request
 pub ag_router::LocalServerError::Request::source: alloc::boxed::Box<(dyn core::error::Error + core::marker::Send + core::marker::Sync)>

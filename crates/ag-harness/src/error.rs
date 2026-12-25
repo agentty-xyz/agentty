@@ -569,15 +569,18 @@ impl From<ProviderSpecError> for HarnessError {
 
 /// Classifies a rejected or unstorable sign-in as [`ErrorKind::Auth`], one
 /// the user did not finish in time as a retryable
-/// [`ErrorKind::Transport`], and an unknown credential location, a failed
-/// callback listener, or a token HTTP client that cannot be built as
-/// [`ErrorKind::Config`].
+/// [`ErrorKind::Transport`], and an unknown credential location, a refused
+/// authorization server, a failed callback listener, or a token HTTP client
+/// that cannot be built as [`ErrorKind::Config`].
 #[cfg(feature = "providers-openai")]
 impl From<ChatGptSignInError> for HarnessError {
     fn from(error: ChatGptSignInError) -> Self {
         let kind = match error {
-            ChatGptSignInError::Auth(ChatGptAuthError::HttpClient(_))
+            ChatGptSignInError::Auth(
+                ChatGptAuthError::HttpClient(_) | ChatGptAuthError::InvalidIssuer(_),
+            )
             | ChatGptSignInError::AuthFile(_)
+            | ChatGptSignInError::AuthUrl { .. }
             | ChatGptSignInError::Callback(_) => ErrorKind::Config,
             ChatGptSignInError::Auth(_) => ErrorKind::Auth,
             ChatGptSignInError::TimedOut => ErrorKind::Transport,

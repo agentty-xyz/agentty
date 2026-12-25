@@ -3,7 +3,7 @@
 
 use std::env;
 
-use ag_router::{LocalServer, RunningModel};
+use ag_router::{LocalServer, RunningModel, checked_base_url};
 
 use super::catalog::ModelConfigurationError;
 use crate::model::{HeuristicContextEstimator, ModelMetadataError, ModelProfile};
@@ -180,7 +180,17 @@ pub(crate) fn local_server(
         }
     };
 
-    LocalServer::new(base_url, environment(OPENAI_COMPATIBLE_API_KEY_ENV).ok())
+    let api_key = environment(OPENAI_COMPATIBLE_API_KEY_ENV)
+        .ok()
+        .filter(|api_key| !api_key.trim().is_empty());
+    checked_base_url(&base_url, api_key.is_some()).map_err(|reason| {
+        ModelConfigurationError::InvalidBaseUrl {
+            name: OPENAI_COMPATIBLE_BASE_URL_ENV,
+            reason,
+        }
+    })?;
+
+    LocalServer::new(base_url, api_key)
         .map_err(|error| ModelMetadataError::http_client(&error).into())
 }
 

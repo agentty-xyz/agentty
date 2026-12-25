@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::support::{parse_cli, provider_response};
+use super::support::{muse_environment, parse_cli, provider_response};
 use crate::{ChatMode, Cli, CliError, SharedWriter, execute_with_telemetry};
 
 /// Serializes tests that install an export: the tracer provider is
@@ -69,7 +69,7 @@ async fn traced_chat_exports_the_turn_span() {
     // Act
     let result = execute_with_telemetry(
         cli,
-        |_| Ok("test-key".to_string()),
+        muse_environment,
         BufReader::new(&b""[..]),
         &mut output,
         ChatMode::OneShot,
@@ -122,7 +122,7 @@ async fn rejected_export_warns_without_failing_the_chat() {
     // Act
     let result = execute_with_telemetry(
         cli,
-        |_| Ok("test-key".to_string()),
+        muse_environment,
         BufReader::new(&b""[..]),
         &mut output,
         ChatMode::OneShot,
@@ -204,7 +204,7 @@ async fn invalid_endpoint_fails_before_the_chat_starts() {
     // Act
     let result = execute_with_telemetry(
         cli,
-        |_| Ok("test-key".to_string()),
+        muse_environment,
         BufReader::new(&b""[..]),
         &mut output,
         ChatMode::OneShot,

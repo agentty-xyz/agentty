@@ -187,7 +187,7 @@ fn summary_model_falls_back_to_the_session_model() {
     // Arrange
     let environment = environment(&[
         ("DASHSCOPE_API_KEY", "key"),
-        ("DASHSCOPE_BASE_URL", "http://qwen"),
+        ("DASHSCOPE_BASE_URL", "https://qwen.example"),
         ("MODEL_API_KEY", "key"),
         ("OPENAI_API_KEY", "sk-key"),
         ("CHATGPT_AUTH_FILE", "/tmp/chatgpt.json"),
@@ -1771,11 +1771,11 @@ fn registrations_declare_revision_profiles_and_capabilities() {
     let (_directory, auth_file) = signed_in_auth_file();
     let environment = environment(&[
         ("DASHSCOPE_API_KEY", "key"),
-        ("DASHSCOPE_BASE_URL", "http://qwen"),
+        ("DASHSCOPE_BASE_URL", "https://qwen.example"),
         ("DEEPSEEK_API_KEY", "key"),
         ("ANTHROPIC_API_KEY", "key"),
         ("KIMI_API_KEY", "key"),
-        ("KIMI_BASE_URL", "http://kimi"),
+        ("KIMI_BASE_URL", "https://kimi.example"),
         ("MODEL_API_KEY", "key"),
         ("OPENAI_API_KEY", "sk-key"),
         ("CHATGPT_AUTH_FILE", &auth_file),
@@ -1952,7 +1952,7 @@ fn bash_environment_orders_essentials_and_drops_provider_variables() {
         ("GEMINI_API_KEY", "secret"),
         ("GEMINI_BASE_URL", "https://gemini.example/v1beta/openai"),
         ("HOME", "/home/test"),
-        ("KIMI_BASE_URL", "http://kimi"),
+        ("KIMI_BASE_URL", "https://kimi.example"),
         ("MINIMAX_API_KEY", "secret"),
         ("MINIMAX_BASE_URL", "https://minimax.example/anthropic"),
         ("MODEL_API_KEY", "secret"),
@@ -2783,7 +2783,10 @@ fn muse_registration_declares_its_identity_and_capabilities() {
 /// had no prices, which the current one carries without a new revision.
 async fn sessions_recorded_on_manual_registrations_resume_on_catalog_registrations() {
     // Arrange
-    let environment = environment(&[("KIMI_API_KEY", "key"), ("KIMI_BASE_URL", "http://kimi")]);
+    let environment = environment(&[
+        ("KIMI_API_KEY", "key"),
+        ("KIMI_BASE_URL", "https://kimi.example"),
+    ]);
     let selection = ModelSelection::resolve("kimi-k3", &environment).expect("served model");
     let registry = selection.registry(&environment, None).expect("registry");
     let current = registry.resolve("kimi/kimi-k3").expect("registration");

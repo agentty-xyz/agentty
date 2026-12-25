@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::error::ChatGptAuthError;
+use crate::base_url::checked_base_url;
 use crate::http::ERROR_BODY_LIMIT_BYTES;
 
 /// Deadline for one token request, including reading its response body.
@@ -64,27 +65,34 @@ pub(super) fn http_client_with_timeout(
     build_client(reqwest::Client::builder().timeout(timeout))
 }
 
-/// Builds the client `builder` describes.
+/// Builds the client `builder` describes, following no redirect: a grant is
+/// sent only to the checked issuer, and a `3xx` fails as
+/// [`ChatGptAuthError::TokenRequest`].
 ///
 /// # Errors
 /// Returns [`ChatGptAuthError::HttpClient`] when the client cannot be built.
 fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, ChatGptAuthError> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    builder.build().map_err(ChatGptAuthError::HttpClient)
+    builder
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(ChatGptAuthError::HttpClient)
 }
 
-/// Posts a form-encoded grant to the issuer's token endpoint.
+/// Posts a form-encoded grant to the issuer's token endpoint, or sends
+/// nothing when `issuer` is no base URL a key may go to.
 pub(super) async fn request_tokens(
     http: &reqwest::Client,
     issuer: &str,
     form: &[(&str, &str)],
 ) -> Result<TokenResponse, ChatGptAuthError> {
+    let issuer = checked_base_url(issuer, true).map_err(ChatGptAuthError::InvalidIssuer)?;
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(form)
         .finish();
     let mut response = http
-        .post(format!("{}{TOKEN_PATH}", issuer.trim_end_matches('/')))
+        .post(format!("{issuer}{TOKEN_PATH}"))
         .header(
             reqwest::header::CONTENT_TYPE,
             "application/x-www-form-urlencoded",

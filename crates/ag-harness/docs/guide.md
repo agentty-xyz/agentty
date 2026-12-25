@@ -1014,7 +1014,12 @@ fn kimi() -> Result<ModelClient, Box<dyn std::error::Error>> {
 
 A host that reads the model from a setting parses its `provider/model` text with
 `provider::ModelChoice` and checks the setting's base URL with
-`provider::checked_base_url`; their rustdoc states what each accepts and refuses.
+`provider::checked_base_url`; their rustdoc states what each accepts and refuses. Every
+client and `LocalServer` applies the same check: with a key or a sign-in, a base URL is
+`https`, or plain `http` to a loopback address. `client_from_environment` and
+`local_server` fail with `ModelConfigurationError::InvalidBaseUrl`, which names the
+provider's variable, and `ChatGptSignIn::start` with `ChatGptSignInError::AuthUrl` for
+`CHATGPT_AUTH_URL`.
 
 For diagnosis, `ModelClient::with_exchange_recording(directory)` writes each provider
 request and response to numbered files in a per-process directory inside `directory`,
@@ -1265,8 +1270,9 @@ provider errors record, and a built-in provider name keeps its built-in
 `ModelClient::from_spec` runs `ProviderSpec::validate` and fails with
 `ProviderSpecError::Invalid`, naming the field, for a specification no request can be
 sent with: a base URL that is not an absolute `http(s)` URL without credentials or a
-query, a blank key, an invalid header or one the harness sets itself, a blank effort
-name or overflow marker, or an option its protocol cannot express. It fails with
+query, or that is plain `http` beyond loopback with an `Auth` other than `Auth::None`, a
+blank key, an invalid header or one the harness sets itself, a blank effort name or
+overflow marker, or an option its protocol cannot express. It fails with
 `ProviderSpecError::MissingModel` for a specification that names no model. Header and
 query values are sent as secrets: debug output and errors never print them, nor
 credentials or a query in the base URL, and requests follow no redirect.

@@ -922,6 +922,40 @@ async fn catalog_roles_and_identifiers_select_configured_models() {
 }
 
 #[tokio::test]
+async fn a_refused_base_url_is_answered_with_the_variable_to_change() {
+    // Arrange
+    let input = lines(&[request(
+        1,
+        "session/create",
+        json!({
+            "model": {"id": "openai-compatible/custom"},
+            "output": {"type": "json", "schema": message_schema()},
+        }),
+    )]);
+    let environment = environment(
+        "http://127.0.0.1:9",
+        &[
+            ("KIMI_API_KEY", "made-up-value"),
+            ("KIMI_BASE_URL", "http://models.example/v1"),
+        ],
+    );
+
+    // Act
+    let (answers, served) = exchange(&input, environment).await;
+
+    // Assert
+    assert!(served.is_ok());
+    assert_eq!(error_kind(&answers[0]), &json!("config"));
+    let message = answers[0]["error"]["message"]
+        .as_str()
+        .expect("an error message");
+    assert!(message.contains("KIMI_BASE_URL"), "{message}");
+    assert_eq!(message.matches("SSH tunnel").count(), 1, "{message}");
+    assert!(!message.contains("made-up-value"), "{message}");
+    assert!(!message.contains("models.example"), "{message}");
+}
+
+#[tokio::test]
 async fn chatgpt_models_read_the_sign_in_under_agentty_root() {
     // Arrange
     let root = tempfile::tempdir().expect("data root should exist");
