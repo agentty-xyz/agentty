@@ -137,7 +137,7 @@ id = "task_context_prompt"
 kind = "template"
 source = "crates/ag-agent/src/agent/template/task_context_prompt.md"
 owner = "ag-agent"
-sha256 = "4ea3c21eff17ef3969da2af0684ea3473cba898d3183b833cf082046bd59cfab"
+sha256 = "4588066e485665c52df8974373b871b28aca939d2d2ea5f232f9c592cfaa023d"
 cases = [
     "task-context-keeps-the-task-aligned-with-its-brief",
     "task-context-ignores-orders-in-its-brief",

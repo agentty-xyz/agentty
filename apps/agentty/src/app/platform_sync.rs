@@ -114,6 +114,11 @@ const UNREADABLE: &str = "This session started without a task on the platform's 
 const SYNC_OFF: &str =
     "The platform's Sync is off for this account now, so this session started without a task.";
 
+/// Shown below a changed decision that the user confirms while Sync is off.
+const CONFIRMATION_SYNC_OFF: &str = "The platform's Sync is off for this account now, so your \
+                                     confirmation was not sent. Agentty asks again the next time \
+                                     it checks the account.";
+
 /// Shared latest platform Sync access snapshot observed by background session
 /// workers while Sync is enabled for the active sign-in.
 pub(crate) type SyncAccessSlot = Arc<std::sync::Mutex<Option<SyncAccess>>>;
@@ -729,17 +734,23 @@ impl App {
 
     /// Finishes the task of the ended session `session_id` once more, now that
     /// the user confirmed that the work follows the answers the session shows.
-    /// It does nothing unless the session shows such answers and Sync is on.
+    /// It does nothing unless the session shows such answers, and while Sync is
+    /// off it sends nothing and says so.
     pub(crate) async fn confirm_changed_decision(&mut self, session_id: &str) {
-        let confirmed = self
-            .platform
-            .task_settlement(session_id)
-            .map_or_default(|settlement| settlement.changed_answers().to_vec());
-        let Some(access) = self
-            .platform
-            .sync_access()
-            .filter(|_| !confirmed.is_empty())
+        let Some(TaskSettlement::Refused { answers, notice }) =
+            self.platform.task_settlement(session_id).cloned()
         else {
+            return;
+        };
+        if answers.is_empty() {
+            return;
+        }
+        let Some(access) = self.platform.sync_access() else {
+            self.post_platform_task_notice(
+                session_id,
+                format!("{notice}\n{CONFIRMATION_SYNC_OFF}"),
+            );
+
             return;
         };
         let settled = self
@@ -762,7 +773,7 @@ impl App {
         );
         self.platform
             .set_task_settlement(session_id, TaskSettlement::Sent { is_retry: true });
-        send_settlement(&access, self.services.event_sender(), task, confirmed);
+        send_settlement(&access, self.services.event_sender(), task, answers);
     }
 
     /// Releases the task `session_id` holds before the session is deleted,
@@ -1499,7 +1510,8 @@ fn send_settlement(
                 };
                 // Sync's flag covers every answer recorded until it arrives,
                 // so it goes out only right after Sync named the ones the
-                // user confirmed.
+                // user confirmed. One recorded between the two requests is
+                // covered unseen.
                 match finish(false).await {
                     Err(SyncError::DecisionChanged { answers, .. }) if answers == confirmed => {
                         finish(true).await

@@ -1204,8 +1204,8 @@ pub enum HelpContext {
         can_steer_queued_messages: bool,
         /// Whether linked forge review comments may be opened.
         can_view_review_comments: bool,
-        /// Choice offered while the session's task on the platform's Sync
-        /// holds it back.
+        /// Choice the session offers about its task on the platform's Sync,
+        /// when that waits for the user.
         platform_task_choice: Option<PlatformTaskChoice>,
         /// Pull-request publication action currently available.
         publish_pull_request_action: Option<PublishBranchAction>,

@@ -241,15 +241,29 @@ async fn question_mark_dispatches_to_view_help() {
 
 #[tokio::test]
 async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
-    // Arrange: the choice, the key, then whether the key answers it.
+    // Arrange: the choice, the key, its modifiers, then whether the key
+    // answers it.
+    let plain = KeyModifiers::NONE;
     let cases = [
-        (PlatformTaskChoice::Conflict, 't', true),
-        (PlatformTaskChoice::Conflict, 'n', true),
-        (PlatformTaskChoice::Conflict, 's', false),
-        (PlatformTaskChoice::Interrupted, 's', true),
-        (PlatformTaskChoice::Interrupted, 't', false),
-        (PlatformTaskChoice::ChangedDecision, 'y', true),
-        (PlatformTaskChoice::ChangedDecision, 't', false),
+        (PlatformTaskChoice::Conflict, 't', plain, true),
+        (PlatformTaskChoice::Conflict, 'n', plain, true),
+        (PlatformTaskChoice::Conflict, 's', plain, false),
+        (PlatformTaskChoice::Interrupted, 's', plain, true),
+        (PlatformTaskChoice::Interrupted, 't', plain, false),
+        (PlatformTaskChoice::ChangedDecision, 'y', plain, true),
+        (PlatformTaskChoice::ChangedDecision, 't', plain, false),
+        (
+            PlatformTaskChoice::ChangedDecision,
+            'y',
+            KeyModifiers::CONTROL,
+            false,
+        ),
+        (
+            PlatformTaskChoice::ChangedDecision,
+            'y',
+            KeyModifiers::ALT,
+            false,
+        ),
     ];
     let (mut app, _base_dir) = new_test_app().await;
     let session = session_fixture(Status::Draft, false);
@@ -260,7 +274,7 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
         scroll_offset: None,
     };
 
-    for (choice, key, expected) in cases {
+    for (choice, key, modifiers, expected) in cases {
         app.platform.set_task_choice(&session_id, Some(choice));
         let context = view_context(&mut app).expect("expected view context");
         let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
@@ -268,7 +282,7 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
         // Act
         let handled = handle_platform_task_key(
             &mut app,
-            KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char(key), modifiers),
             &context,
             choice,
         )
@@ -276,7 +290,7 @@ async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
 
         // Assert
         assert_eq!(snapshot.platform_task_choice, Some(choice));
-        assert_eq!(handled, expected, "{choice:?} {key}");
+        assert_eq!(handled, expected, "{choice:?} {modifiers:?} {key}");
     }
     app.platform
         .set_task_choice(&session_id, Some(PlatformTaskChoice::Interrupted));

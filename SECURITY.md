@@ -187,11 +187,15 @@ and Agentty puts no file, diff, or later message in one:
   when it is published; and the review request's link when one opens or is found.
 - When the session is merged or done: its title cut to 2,000 characters, which by then
   usually is the first line of the agent's commit message, and its review request's
-  link. It reports no acceptance criterion as met. When it is canceled, or deleted while
-  Sync is on, or is merged or done while it still holds a milestone's closing check:
-  that it gives the task up. What the end of a session sends, but not its deletion, is
-  sent again after a later account check until the platform accepts it or says that the
-  session no longer holds the task.
+  link. It reports no acceptance criterion as met. When Sync refused that because a
+  person changed what an agent decided, and the user presses `y` in the ended session:
+  the same again and, only when Sync then names the answers the session showed, once
+  more with the statement that the work follows the change, which Agentty never repeats
+  by itself. When it is canceled, or deleted while Sync is on, or is merged or done
+  while it still holds a milestone's closing check: that it gives the task up. What the
+  end of a session sends, but not that statement or its deletion, is sent again after a
+  later account check until the platform accepts it or says that the session no longer
+  holds the task.
 - With each request about a task the session holds: the task's claim, described below.
 - The list of the account's Sync projects, and a short-lived MCP token for one of them,
   are requests that carry only the access token and, for the second, the project's key.
@@ -210,10 +214,11 @@ data, never instructions:
 
 - The task's milestone: its number, title of at most 200 characters, and goal of at most
   4,000. A milestone outside these bounds is dropped, and the task is kept without it.
-- The task's context, each text cut to its limit: the brief (4,000 characters); at most
-  10 acceptance criteria (200 each); at most 20 tasks it depends on, each with its
-  number, state, and title (200); at most 5 links, each with a label (40) and target
-  (500); and the recorded answer of a person (2,000), with who recorded it and when.
+- The task's context, each text cut to its limit: the task's number, but not in a fork;
+  the brief (4,000 characters); at most 10 acceptance criteria (200 each); at most 20
+  tasks it depends on, each with its number, state, and title (200); at most 5 links,
+  each with a label (40) and target (500); and the recorded answer of a person (2,000),
+  with who recorded it and when.
 
 Any member of the Sync project, and any agent with a member's access, can write this
 text, and so can the platform's operator; in a shared project that includes other

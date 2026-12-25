@@ -390,7 +390,9 @@ async fn handle_platform_task_key(
         (KeyCode::Char('s'), PlatformTaskChoice::Interrupted) => {
             app.ask_platform_task_again(session_id).await;
         }
-        (KeyCode::Char('y'), PlatformTaskChoice::ChangedDecision) => {
+        (KeyCode::Char('y'), PlatformTaskChoice::ChangedDecision)
+            if is_insertable_char_key(key) =>
+        {
             app.confirm_changed_decision(session_id).await;
         }
         _ => return false,

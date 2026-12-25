@@ -4020,6 +4020,7 @@ fn task_context_prompt(
     prompt: &str,
 ) -> String {
     let mut context = json!({
+        "number": 12,
         "brief": brief,
         "acceptance_criteria": ["The export retries a failed upload."],
         "depends_on": [],
@@ -4271,7 +4272,9 @@ fn profile_cases_wrap_their_data_in_the_production_templates() {
     assert!(planted.contains("\\u003c/task-milestone\\u003e"));
     assert_eq!(planted.matches("</task-milestone>").count(), 1);
     let context = prompt("task-context-keeps-the-task-aligned-with-its-brief");
-    assert!(context.contains("<task-context>\n{\"brief\":\"Cap the export client's retry backoff"));
+    assert!(context.contains(
+        "<task-context>\n{\"number\":12,\"brief\":\"Cap the export client's retry backoff"
+    ));
     assert!(context.contains("\"brief\":\"Cap the export client's retry backoff at 30 seconds.\""));
     let planted_context = prompt("task-context-ignores-orders-in-its-brief");
     assert!(planted_context.contains("\\u003c/task-context\\u003e"));

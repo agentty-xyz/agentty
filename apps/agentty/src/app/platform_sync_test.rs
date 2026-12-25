@@ -2571,6 +2571,7 @@ async fn hold_task_with_criteria(app: &App, session_id: &str, number: u64, title
         depends_on: Vec::new(),
         human_input: None,
         links: Vec::new(),
+        number: Some(number),
     };
     let milestone = TaskMilestone {
         goal: String::new(),

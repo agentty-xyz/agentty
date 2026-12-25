@@ -1168,6 +1168,7 @@ async fn starting_explicit_task_number_omits_title_and_brief_and_parses_task_con
                 label: Some("PR".to_string()),
                 target: "https://github.com/agentty-xyz/agentty/pull/42".to_string(),
             }],
+            number: Some(14),
         })
     );
 }

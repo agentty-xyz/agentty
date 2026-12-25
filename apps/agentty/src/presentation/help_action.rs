@@ -151,8 +151,8 @@ pub(crate) struct ViewHelpState {
     pub(crate) can_start_staged_session: ViewActionAvailability,
     /// Whether queued chat messages can join the running turn now.
     pub(crate) can_steer_queued_messages: ViewActionAvailability,
-    /// Choice offered while the session's task on the platform's Sync
-    /// holds it back, when it does.
+    /// Choice the session offers about its task on the platform's Sync, when
+    /// that waits for the user.
     pub(crate) platform_task_choice: Option<PlatformTaskChoice>,
     /// Pull-request publish action available for the current session, when
     /// any.

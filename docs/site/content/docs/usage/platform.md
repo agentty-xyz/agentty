@@ -200,10 +200,11 @@ the task while the session works on it. When the platform's Sync then refuses th
 finish, the ended session lists each question with its new answer. Open the session in
 the terminal, check that the work follows every answer, and press `y`: Agentty finishes
 the task and tells Sync that you confirmed it. If the work does not follow them, delete
-the session, which gives the task back. Your `y` covers only the answers shown: when one
-changed again meanwhile, the session shows the new ones and waits for another `y`.
-Agentty never confirms by itself, also not when it asks again, and your agent cannot do
-it for you.
+the session, which gives the task back. Agentty asks Sync once more before it sends your
+`y`: when an answer changed again meanwhile, the session shows the new ones and waits
+for another `y`. Only a change that reaches Sync in the moment between those two
+requests is confirmed without being shown. Agentty never confirms by itself, also not
+when it asks again, and your agent cannot do it for you.
 
 A session only takes tasks and bugs. A
 [checkpoint](@/docs/sync/model.md#sync-model-checkpoints), a
@@ -282,9 +283,9 @@ agent these fields, also after a restart, a resumed conversation, or a compacted
 context:
 
 - **Milestone**: its number, title, and goal.
-- **Task context**: the brief; the acceptance criteria; the number, state, and title of
-  each task it depends on; the label and target of each link; and the recorded answer of
-  a person, with who recorded it and when.
+- **Task context**: the task's number; the brief; the acceptance criteria; the number,
+  state, and title of each task it depends on; the label and target of each link; and
+  the recorded answer of a person, with who recorded it and when.
 
 Every member of the Sync project can write this text, and so can their agents, so in a
 project shared with you it comes from other people too. It comes in two delimited

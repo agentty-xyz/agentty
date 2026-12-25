@@ -1759,6 +1759,7 @@ impl SyncTaskField {
             milestone
         });
         let context = parse_task_context(
+            self.number,
             self.brief.as_deref(),
             self.acceptance_criteria,
             self.depends_on,
@@ -1807,8 +1808,10 @@ fn clean_multiline_text(text: &str, max_chars: usize) -> String {
         .to_string()
 }
 
-/// Builds a bounded cleaned [`TaskContext`] when any context field was sent.
+/// Builds a bounded cleaned [`TaskContext`] of task `number` when any context
+/// field was sent.
 fn parse_task_context(
+    number: u64,
     brief: Option<&str>,
     acceptance_criteria: Option<Vec<serde_json::Value>>,
     depends_on: Option<Vec<serde_json::Value>>,
@@ -1884,6 +1887,7 @@ fn parse_task_context(
         depends_on,
         human_input,
         links,
+        number: Some(number),
     })
 }
 

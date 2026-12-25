@@ -156,19 +156,14 @@ async fn an_answer_that_changed_again_waits_for_another_confirmation() {
 }
 
 #[tokio::test]
-async fn a_confirmation_sends_nothing_without_a_changed_decision_a_claim_or_sync() {
-    // Arrange: a refusal for another reason, a claim that is gone, and Sync
-    // turned off.
+async fn a_confirmation_sends_nothing_without_a_changed_decision_or_a_claim() {
+    // Arrange: a refusal for another reason, and a claim that is gone.
     let other_reason = Err(SyncError::HumanInputRequired {
         message: None,
         task: Box::new(task()),
     });
 
-    for (refusal, is_claim_gone, is_sync_off) in [
-        (other_reason, false, false),
-        (changed(&["Remove it."]), true, false),
-        (changed(&["Remove it."]), false, true),
-    ] {
+    for (refusal, is_claim_gone) in [(other_reason, false), (changed(&["Remove it."]), true)] {
         let (mut app, _base_dir, platform, session_id) =
             Box::pin(refused_session(vec![refusal])).await;
         if is_claim_gone {
@@ -179,10 +174,6 @@ async fn a_confirmation_sends_nothing_without_a_changed_decision_a_claim_or_sync
                 .await
                 .expect("claim should be taken");
         }
-        if is_sync_off {
-            let ticket = ticket(&app);
-            app.platform.disable_sync(ticket);
-        }
         let shown = notice(&app, &session_id);
 
         // Act
@@ -192,4 +183,32 @@ async fn a_confirmation_sends_nothing_without_a_changed_decision_a_claim_or_sync
         assert_eq!(platform.calls(), [PLAIN]);
         assert_eq!(notice(&app, &session_id), shown);
     }
+}
+
+#[tokio::test]
+async fn a_confirmation_while_sync_is_off_says_that_it_was_not_sent() {
+    // Arrange
+    let (mut app, _base_dir, platform, session_id) =
+        Box::pin(refused_session(vec![changed(&["Remove it."])])).await;
+    let ticket = ticket(&app);
+    app.platform.disable_sync(ticket);
+    let refusal = notice(&app, &session_id).expect("refusal should show");
+
+    // Act: a second press says the same once.
+    app.confirm_changed_decision(&session_id).await;
+    app.confirm_changed_decision(&session_id).await;
+
+    // Assert
+    assert_eq!(platform.calls(), [PLAIN]);
+    assert_eq!(
+        notice(&app, &session_id),
+        Some(format!(
+            "{refusal}\nThe platform's Sync is off for this account now, so your confirmation was \
+             not sent. Agentty asks again the next time it checks the account."
+        ))
+    );
+    assert_eq!(
+        app.platform.task_choice(&session_id),
+        Some(PlatformTaskChoice::ChangedDecision)
+    );
 }
