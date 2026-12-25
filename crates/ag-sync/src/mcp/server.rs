@@ -22,12 +22,12 @@ use super::tool::{
     Closure, CreateArguments, CreateMilestoneArguments, CreateProjectArguments,
     CreateTasksArguments, EditArguments, EditDependenciesArguments, EditKindArguments,
     EditLinksArguments, EditMilestoneArguments, EditMilestoneDependenciesArguments,
-    EditRepositoriesArguments, FinishArguments, GetIdeaArguments, HumanInputArgument, KindArgument,
-    LinkArgument, MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument,
-    PlanGoalArguments, RecordDecisionArguments, RecordInputArguments, ReleaseArguments,
-    ReportUsageArguments, ReportWorkerArguments, RequestReviewArguments, ReviewArgument,
-    SearchArguments, SearchState, SetMilestoneArguments, SetRepositoryArguments, SpikeArgument,
-    SpikeEditArgument, SubmitIdeaArguments, TaskArguments, UnblockArguments, UsageRequest,
+    EditRepositoriesArguments, FinishArguments, HumanInputArgument, KindArgument, LinkArgument,
+    MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument, PlanGoalArguments,
+    RecordDecisionArguments, RecordInputArguments, ReleaseArguments, ReportUsageArguments,
+    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
+    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument, TaskArguments,
+    UnblockArguments, UsageRequest,
 };
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
@@ -349,18 +349,11 @@ impl SyncMcp {
         })
     }
 
-    /// Returns the tools the address of `caller` lists: the idea tools only
-    /// where ideas have a planner, that is where its project plans, or on the
-    /// address that names no project where a planner runs; `report_worker`
-    /// only to a caller that acts for its whole account; and
-    /// `create_project` only to such a caller where the server lets agents
-    /// create projects.
+    /// Returns the tools the address of `caller` lists: `report_worker` only to
+    /// a caller that acts for its whole account, and `create_project` only to
+    /// such a caller where the server lets agents create projects.
     pub(crate) fn listed_tools(&self, caller: &McpCaller) -> Vec<Tool> {
-        let plans = caller.project.as_ref().map_or_else(
-            || self.service.planner_runs(),
-            |project| self.service.plans(project),
-        );
-        let mut listed = tool::listed(self.service.planner_model(), plans);
+        let mut listed = tool::tools();
         let for_account = caller.project_scope.is_none();
         let creates = self.offers_creation(caller);
         listed.retain(|listed| match listed.name.as_ref() {
@@ -379,8 +372,8 @@ impl SyncMcp {
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`,
-    /// `request_review`, `plan_goal`, or an idea tool, to `arguments` for
-    /// `caller`, or `None` for an unknown tool.
+    /// `request_review`, or `plan_goal`, to `arguments` for `caller`, or
+    /// `None` for an unknown tool.
     async fn repository_reply_to(
         &self,
         caller: &McpCaller,
@@ -403,18 +396,6 @@ impl SyncMcp {
             tool::PLAN_GOAL => {
                 self.with(caller, name, arguments, |_, arguments| async move {
                     self.plan_goal(&arguments)
-                })
-                .await
-            }
-            tool::SUBMIT_IDEA => {
-                self.with(caller, name, arguments, |on, arguments| async move {
-                    self.submit_idea(&on, arguments).await
-                })
-                .await
-            }
-            tool::GET_IDEA => {
-                self.with(caller, name, arguments, |on, arguments| async move {
-                    self.get_idea(&on, arguments).await
                 })
                 .await
             }
@@ -1231,23 +1212,6 @@ impl SyncMcp {
             recorded
                 .map(|answered| render::input_recorded(&answered, &caller.account.github_login)),
         )
-    }
-
-    async fn submit_idea(&self, caller: &On, arguments: SubmitIdeaArguments) -> Reply {
-        let submitted = self
-            .service
-            .submit_idea(&caller.project, &arguments.text, &caller.account)
-            .await;
-
-        self.reply(
-            submitted.map(|idea| render::idea_submitted(&idea, self.service.planner_model())),
-        )
-    }
-
-    async fn get_idea(&self, caller: &On, arguments: GetIdeaArguments) -> Reply {
-        let read = self.service.idea(&caller.project, &arguments.id).await;
-
-        self.reply(read.map(|idea| render::idea(&idea, self.service.planner_model())))
     }
 
     async fn cancel_task(&self, caller: &On, arguments: CancelArguments) -> Reply {

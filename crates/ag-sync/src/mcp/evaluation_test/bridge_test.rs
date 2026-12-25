@@ -16,7 +16,6 @@ use crate::mcp::evaluation::workspace::{ADDRESS, Guide};
 use crate::mcp::evaluation::world::{Seed, World};
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::tool::tools as sync_tools;
-use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// Returns every string `value` holds, for a search of a request's texts.
 fn strings(value: &Value) -> Vec<String> {
@@ -79,7 +78,7 @@ async fn the_model_reads_the_instructions_the_reach_lines_and_every_tool_a_clien
         .iter()
         .filter_map(|tool| tool["function"]["name"].as_str())
         .collect();
-    let mut expected: Vec<String> = sync_tools(DEFAULT_PLANNER_MODEL)
+    let mut expected: Vec<String> = sync_tools()
         .iter()
         .filter(|tool| tool.name != "create_project")
         .map(|tool| tool.name.to_string())

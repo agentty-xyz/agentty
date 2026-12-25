@@ -8,7 +8,6 @@ use serde_json::json;
 use super::waits::member;
 use super::{Fixture, INSTRUCTIONS, MINUTE_MS, On, SyncMcp, TestResult, claim_id_of};
 use crate::mcp::{prompt, tool};
-use crate::service::DEFAULT_PLANNER_MODEL;
 use crate::service::test_support::{failing_service, hubot};
 
 /// What every list of other claims ends with.
@@ -261,7 +260,7 @@ fn the_instructions_and_the_work_prompt_settle_every_claim_before_the_end() {
 #[test]
 fn a_tool_states_each_rule_of_spikes_and_reviews_the_instructions_point_to() {
     // Arrange
-    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let tools = tool::tools();
     let rules = [
         (
             "create_task",

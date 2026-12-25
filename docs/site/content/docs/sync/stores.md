@@ -104,6 +104,6 @@ they run in another process.
 <a id="sync-stores-secrets"></a>
 
 A token, a claim id, and an API key are secrets. Sync keeps only the SHA-256 hash of a
-token and of a claim id, and never stores the key of an embedding or planner model: it
-is read from the flag or the environment and held in memory. No log line holds a token,
-a claim id, a key, a database URL, or the text of a task.
+token and of a claim id, and never stores the key of an embedding model: it is read from
+the flag or the environment and held in memory. No log line holds a token, a claim id, a
+key, a database URL, or the text of a task.

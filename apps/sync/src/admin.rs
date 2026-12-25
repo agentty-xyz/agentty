@@ -65,11 +65,7 @@ pub(crate) async fn run(
         Arc::new(OsEntropy),
         DEFAULT_STALE_AFTER_SECONDS * 1_000,
         Arc::new(Notify::new()),
-    )
-    // The operator decides the ideas that a running server's planner
-    // proposed, so its commands treat the project as one that plans; the
-    // server's own routes and tools decide that.
-    .with_planner_wake(Some(Arc::new(Notify::new())));
+    );
     let outcome = execute((&roster, &service), action, out, notes).await;
     if let Some(postgres) = opened.postgres {
         postgres.close().await;

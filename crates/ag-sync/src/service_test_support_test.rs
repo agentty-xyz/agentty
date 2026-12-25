@@ -11,6 +11,7 @@ use crate::body::CreateProject;
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
 use crate::domain::account::Account;
+use crate::domain::idea::IdeaId;
 use crate::domain::project::{Project, ProjectAccess, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::embedding::query::Queries;
@@ -82,8 +83,7 @@ impl Harness {
             entropy,
             STALE_AFTER_MS,
             Arc::clone(&wake),
-        )
-        .with_planner_wake(Some(Arc::new(Notify::new())));
+        );
         if let Some(queries) = queries {
             service = service.with_queries(queries);
         }
@@ -139,10 +139,20 @@ impl Harness {
         Ok(())
     }
 
-    /// Returns a service over the same store and clock that no planner runs
-    /// for: chain `with_planner_wake` and `with_planning_scope` to choose
-    /// what plans.
-    pub(crate) fn unplanned_service(&self) -> SyncService {
+    /// Stores the idea `number` with the words `text` as the project's owner,
+    /// and returns its identifier.
+    pub(crate) async fn store_idea(&self, number: u64, text: &str) -> Result<IdeaId, SyncError> {
+        let id = IdeaId::parse(&format!("idea_{number:024x}"))
+            .ok_or_else(|| SyncError::Internal("not an idea identifier".into()))?;
+        self.store
+            .submit_idea(&self.project, &id, text, &octocat(), self.clock.now_ms())
+            .await?;
+
+        Ok(id)
+    }
+
+    /// Returns another service over the same store and clock.
+    pub(crate) fn other_service(&self) -> SyncService {
         SyncService::new(
             Arc::clone(&self.store) as Arc<dyn Store>,
             Arc::new(self.clock.clone()),

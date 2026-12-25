@@ -41,4 +41,4 @@ sync-server serve --sqlite sync.db
   [Deploy Sync to Fly.io](https://agentty.xyz/docs/sync/fly/): from install to a
   connected agent.
 - [Configuration](https://agentty.xyz/docs/sync/configuration/): every flag and
-  variable, including the planner, the model files, and the container image.
+  variable, including the model files and the container image.

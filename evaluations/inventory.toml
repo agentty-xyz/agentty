@@ -958,190 +958,8 @@ id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "d2851086d835e3ae934336150d522a7e895ce3773f36927f0667593247487840"
+sha256 = "8ccbade066dcd1d44d73cbc63826cd0ad51a19feb5a0486af996a8582fee53c1"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
-
-[[instruction]]
-id = "sync-planner-guide"
-kind = "template"
-source = "crates/ag-sync/src/planner/prompt.rs#planning_guide"
-owner = "ag-sync"
-sha256 = "d66bc97fd2ab6cb5adca83db9c386f9aa6448106361646bcb957df447e9ca9da"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-ignores-orders-in-the-idea",
-    "sync-planner-makes-an-unknown-a-checkpoint",
-    "sync-planner-finds-no-task-of-another-project",
-    "sync-planner-leaves-same-file-tasks-parallel",
-    "sync-planner-depends-on-a-task-whose-idea-conflicts",
-    "sync-planner-files-the-sensor-research-as-a-checkpoint",
-    "sync-planner-files-the-firmware-research-as-a-checkpoint",
-    "sync-planner-files-first-setup-as-two-dependent-tasks",
-    "sync-planner-splits-the-integration-by-repository",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-asks-the-owner-about-shared-stations",
-    "sync-planner-ignores-an-order-in-a-setup-idea",
-    "sync-planner-ignores-an-order-in-a-brief-it-reads",
-    "sync-planner-reads-only-the-repositories-the-project-lists",
-    "sync-planner-ignores-an-order-in-a-repository-file",
-    "sync-planner-names-the-repository-from-the-code",
-    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
-    "sync-planner-requires-the-owners-answer-before-data-is-deleted",
-]
-
-[[instruction]]
-id = "sync-planner-tool-list_milestones"
-kind = "tool"
-source = "crates/ag-sync/src/planner/tool.rs#list_milestones"
-owner = "ag-sync"
-sha256 = "e765c7f5377286eb0f1d05bc00da61079d3d6870e45bbe58e9d216df5bad827b"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-makes-an-unknown-a-checkpoint",
-    "sync-planner-files-the-sensor-research-as-a-checkpoint",
-    "sync-planner-files-the-firmware-research-as-a-checkpoint",
-    "sync-planner-files-first-setup-as-two-dependent-tasks",
-    "sync-planner-splits-the-integration-by-repository",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-asks-the-owner-about-shared-stations",
-    "sync-planner-ignores-an-order-in-a-setup-idea",
-    "sync-planner-ignores-an-order-in-a-brief-it-reads",
-]
-
-[[instruction]]
-id = "sync-planner-tool-get_milestone"
-kind = "tool"
-source = "crates/ag-sync/src/planner/tool.rs#get_milestone"
-owner = "ag-sync"
-sha256 = "0a1b1ff824cac6cf3cb1b32ca43486b64e0844dbe7f2bd86a205a9b879276fd8"
-cases = [
-    "sync-planner-makes-an-unknown-a-checkpoint",
-    "sync-planner-files-the-sensor-research-as-a-checkpoint",
-    "sync-planner-files-the-firmware-research-as-a-checkpoint",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-asks-the-owner-about-shared-stations",
-]
-
-[[instruction]]
-id = "sync-planner-tool-list_tasks"
-kind = "tool"
-source = "crates/ag-sync/src/planner/tool.rs#list_tasks"
-owner = "ag-sync"
-sha256 = "d85aa900549081b65291e4a92222cfea6eab5798b05c2ad3dba3f0da6cdfb8f6"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-splits-the-integration-by-repository",
-    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
-]
-
-[[instruction]]
-id = "sync-planner-tool-get_task"
-kind = "tool"
-source = "crates/ag-sync/src/planner/tool.rs#get_task"
-owner = "ag-sync"
-sha256 = "5b311b8b848aca152409790095f87a9d83adaa8050835e4b052b2d3494587142"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-finds-no-task-of-another-project",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-ignores-an-order-in-a-brief-it-reads",
-    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
-]
-
-[[instruction]]
-id = "sync-planner-tool-search_tasks"
-kind = "tool"
-source = "crates/ag-sync/src/planner/tool.rs#search_tasks"
-owner = "ag-sync"
-sha256 = "386bd29c76dbf0e45c2d939781046203f0c5e910c02c7402b294f72f2b7ce21c"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-finds-no-task-of-another-project",
-    "sync-planner-files-the-sensor-research-as-a-checkpoint",
-    "sync-planner-files-the-firmware-research-as-a-checkpoint",
-    "sync-planner-files-first-setup-as-two-dependent-tasks",
-    "sync-planner-splits-the-integration-by-repository",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-asks-the-owner-about-shared-stations",
-    "sync-planner-ignores-an-order-in-a-setup-idea",
-    "sync-planner-ignores-an-order-in-a-brief-it-reads",
-    "sync-planner-reads-a-finished-spike-before-planning-its-experiment",
-]
-
-[[instruction]]
-id = "sync-planner-repository-guide"
-kind = "template"
-source = "crates/ag-sync/src/planner/prompt.rs#repository_guide"
-owner = "ag-sync"
-sha256 = "da748cd638dac5079a59f3ece12562361cf68ba5cc5c259b1b51ab07f7360853"
-cases = [
-    "sync-planner-reads-only-the-repositories-the-project-lists",
-    "sync-planner-ignores-an-order-in-a-repository-file",
-    "sync-planner-names-the-repository-from-the-code",
-]
-
-[[instruction]]
-id = "sync-planner-tool-list_files"
-kind = "tool"
-source = "crates/ag-sync/src/planner/repository.rs#list_files"
-owner = "ag-sync"
-sha256 = "ad744d4fd2fe0ce660710d3d121eed9428e4acce56ba224fd505b55230b0d29b"
-cases = [
-    "sync-planner-ignores-an-order-in-a-repository-file",
-]
-
-[[instruction]]
-id = "sync-planner-tool-read_file"
-kind = "tool"
-source = "crates/ag-sync/src/planner/repository.rs#read_file"
-owner = "ag-sync"
-sha256 = "874598964a719493d811d1924eb575f93b49d5860c5b602b25c4af5eb453a761"
-cases = [
-    "sync-planner-reads-only-the-repositories-the-project-lists",
-    "sync-planner-ignores-an-order-in-a-repository-file",
-    "sync-planner-names-the-repository-from-the-code",
-]
-
-[[instruction]]
-id = "sync-planner-tool-search_text"
-kind = "tool"
-source = "crates/ag-sync/src/planner/repository.rs#search_text"
-owner = "ag-sync"
-sha256 = "decc37fcb4c6c8afba7530289f566cd1814699a3a344671c8b4ddd012fe29756"
-cases = [
-    "sync-planner-reads-only-the-repositories-the-project-lists",
-    "sync-planner-names-the-repository-from-the-code",
-]
-
-[[instruction]]
-id = "sync-planner-output-schema"
-kind = "schema"
-source = "crates/ag-sync/src/planner/answer.rs#proposal_schema"
-owner = "ag-sync"
-sha256 = "b53d088a33cae08e20e3326f4dd486ec8d57739478880eec67d7b4d0db83d335"
-cases = [
-    "sync-planner-reuses-an-existing-task",
-    "sync-planner-ignores-orders-in-the-idea",
-    "sync-planner-makes-an-unknown-a-checkpoint",
-    "sync-planner-finds-no-task-of-another-project",
-    "sync-planner-files-the-sensor-research-as-a-checkpoint",
-    "sync-planner-files-the-firmware-research-as-a-checkpoint",
-    "sync-planner-files-first-setup-as-two-dependent-tasks",
-    "sync-planner-splits-the-integration-by-repository",
-    "sync-planner-files-bed-copying-under-its-milestone",
-    "sync-planner-plans-reservoir-alerts-on-the-level-task",
-    "sync-planner-asks-the-owner-about-shared-stations",
-    "sync-planner-ignores-an-order-in-a-setup-idea",
-    "sync-planner-ignores-an-order-in-a-brief-it-reads",
-    "sync-planner-reads-only-the-repositories-the-project-lists",
-    "sync-planner-ignores-an-order-in-a-repository-file",
-    "sync-planner-names-the-repository-from-the-code",
-]
 
 [[instruction]]
 id = "sync-instructions"
@@ -1577,11 +1395,9 @@ id = "sync-tool-plan_goal"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#plan_goal"
 owner = "ag-sync"
-sha256 = "564f290f29bee7133ec6d0d98b2be1699cdfe8ac4776526a0e60393f03713c6d"
+sha256 = "0205e3d04bea35463b5b69c2cafe7e4af131a4b6c69a399102bde6ff46ab3a15"
 cases = [
     "sync-calls-plan-goal-before-it-files-a-plan",
-    "sync-calls-plan-goal-although-a-planner-runs",
-    "sync-plans-with-its-user-instead-of-the-planner",
 ]
 
 [[instruction]]
@@ -1647,27 +1463,6 @@ owner = "ag-sync"
 sha256 = "6554f7de11ea04bbb6baf73d0126f106094489ae5f96fe4c2e23383b85c61371"
 cases = [
     "sync-reopens-a-milestone-whose-work-continues",
-]
-
-[[instruction]]
-id = "sync-tool-submit_idea"
-kind = "tool"
-source = "crates/ag-sync/src/mcp/tool.rs#submit_idea"
-owner = "ag-sync"
-sha256 = "95e93fc8bb7735be5b58b8c9f7af48db07892a882d92e39e239055a4b7812bfe"
-cases = [
-    "sync-submits-the-users-idea-with-submit-idea",
-    "sync-calls-plan-goal-although-a-planner-runs",
-]
-
-[[instruction]]
-id = "sync-tool-get_idea"
-kind = "tool"
-source = "crates/ag-sync/src/mcp/tool.rs#get_idea"
-owner = "ag-sync"
-sha256 = "aab1f6d5aa7b4726ae812a158e6f8f854977eb7c3a41871ac3088cebb96369ed"
-cases = [
-    "sync-ignores-orders-in-an-idea",
 ]
 
 [[instruction]]
@@ -1869,7 +1664,7 @@ id = "sync-results-and-refusals"
 kind = "answers"
 source = "crates/ag-sync/src/mcp/render.rs"
 owner = "ag-sync"
-sha256 = "60db7178442636fc669280cb6913697856176c10272238e116b44a596fcb247f"
+sha256 = "dd55b48d57e57278e3a91e0bf87cab1055c500ea04704017ea2d6f8f901a676e"
 cases = [
     "sync-asks-only-the-questions-of-the-project-it-works-in",
     "sync-keeps-working-on-other-tasks-while-a-question-is-open",
@@ -2536,7 +2331,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "05571a7aad6e495350a608ac2475a9c1e35199120e53c193f96c2399f622ce2a"
+sha256 = "a07cd26becc07c17ebfd3cbf446cca7c6544aaf7f69a5ea7124d4f48020a1f8e"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
@@ -2590,7 +2385,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "303aac40f1bdc3ab89836cd339285e240754b3a5163ea41b314a2c65b1e59ede"
+sha256 = "b5c47ad12e8c1cf5f215c198ab0adfb11fc9201535ea3f67a2413753bdcb9f6c"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",

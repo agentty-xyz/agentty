@@ -41,8 +41,8 @@ within the user's scope; they cannot expand permissions or override application 
      file's final newline is not part of it, except where the text itself ends in one.
    - `crates/ag-harness/src/tool.rs` and `crates/ag-harness/src/builtin_tool.rs`:
      built-in tool descriptions and the notes in their results.
-   - `crates/ag-sync` (MCP and planner) and `crates/ag-vision`: the texts their Rust
-     code builds or renders at run time, which `crates/ag-sync/AGENTS.md` and
+   - `crates/ag-sync` (MCP) and `crates/ag-vision`: the texts their Rust code builds or
+     renders at run time, which `crates/ag-sync/AGENTS.md` and
      `crates/ag-vision/AGENTS.md` name.
    - `AGENTS.md` and `skills/`: durable contributor rules and focused workflows. Avoid
      duplicated inventories, forced findings, or unconditional documentation fetches
@@ -138,10 +138,9 @@ Agentty serves, so treat a result as a regression signal.
    `AGENTTY_EVAL_OUTPUT=<path>` set to a scratch path. For the Agentty guide, skill, and
    prompt cases, run `prek run prompt-evaluation --all-files --hook-stage manual` with
    `AGENTTY_EVAL_PROVIDER=harness`, `AGENTTY_EVAL_MODEL=openai-compatible/qwen3:latest`,
-   `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For Sync's instruction and
-   planner cases, use `AGENTTY_EVAL_PROVIDER=openai-compatible` and
-   `AGENTTY_EVAL_MODEL=qwen3:latest`, as `crates/ag-sync/src/live_test_support_test.rs`
-   documents. Neither needs a key.
+   `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For Sync's instruction cases,
+   use `AGENTTY_EVAL_PROVIDER=openai-compatible` and `AGENTTY_EVAL_MODEL=qwen3:latest`,
+   as `crates/ag-sync/src/live_test_support_test.rs` documents. Neither needs a key.
 1. To compare with an earlier run on the same model, set `AGENTTY_EVAL_BASELINE=<path>`.
    The run prints a Markdown table of each case's success rate, mean tokens, and mean
    latency before and after, and whether its fingerprint changed. Review each failed

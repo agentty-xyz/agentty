@@ -1,15 +1,12 @@
 //! The `plan_goal` tool called as an agent calls it: the text of the prompt of
-//! the same name, no change to the project, and what its description says of
-//! the idea tools.
-
-use std::sync::Arc;
+//! the same name, no change to the project, and when its description says to
+//! call it.
 
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
 
 use super::super::{McpCaller, SyncMcp, prompt, tool};
 use super::{TestResult, answer};
-use crate::service::DEFAULT_PLANNER_MODEL;
 use crate::service::test_support::{Harness, PROJECT_KEY, octocat};
 
 /// Returns the arguments `value` as a call or a prompt request carries them.
@@ -122,80 +119,33 @@ async fn a_goal_that_is_blank_too_long_or_missing_is_refused() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
-async fn the_description_names_submit_idea_only_where_that_tool_is_listed() -> TestResult {
-    // Arrange
-    let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
-    let caller = owner(&harness);
-    let planning = SyncMcp::new(harness.service.clone(), true);
-    let without = SyncMcp::new(Arc::new(harness.unplanned_service()), true);
-
-    // Act
-    let described = [planning, without].map(|server| {
-        server
-            .listed_tools(&caller)
-            .into_iter()
-            .find(|tool| tool.name == "plan_goal")
-            .and_then(|tool| tool.description)
-            .unwrap_or_default()
-    });
-
-    // Assert
-    for text in &described {
-        assert!(
-            text.contains(
-                "Call it when your user wants something that is not planned work yet, however \
-                 they word it, and before you file a milestone with several tasks"
-            ),
-            "{text}"
-        );
-    }
-    assert!(
-        described[0].contains("call submit_idea instead and file nothing for it"),
-        "{}",
-        described[0]
-    );
-    assert!(!described[1].contains("submit_idea"), "{}", described[1]);
-
-    Ok(())
-}
-
 #[test]
-fn each_way_to_a_plan_says_when_the_other_one_fits() {
+fn the_description_says_when_to_call_the_tool_and_when_to_skip_it() {
     // Arrange
-    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
-    let described = |name: &str| {
-        tools
-            .iter()
-            .find(|tool| tool.name == name)
-            .and_then(|tool| tool.description.as_deref())
-            .unwrap_or_default()
-    };
+    let tools = tool::tools();
 
     // Act
-    let plan = described("plan_goal");
-    let submit = described("submit_idea");
+    let description = tools
+        .iter()
+        .find(|tool| tool.name == "plan_goal")
+        .and_then(|tool| tool.description.as_deref())
+        .unwrap_or_default();
 
     // Assert
-    assert!(
-        submit.contains(
-            "When they want to plan it with you, or only ask for a plan, call plan_goal instead."
-        ),
-        "{submit}"
-    );
-    assert!(
-        plan.contains(
-            "when a prompt your user started, such as plan_goal or import_issues, gave you the \
-             steps already"
-        ),
-        "{plan}"
-    );
+    for rule in [
+        "Call it when your user wants something that is not planned work yet, however they word \
+         it, and before you file a milestone with several tasks",
+        "when a prompt your user started, such as plan_goal or import_issues, gave you the steps \
+         already",
+    ] {
+        assert!(description.contains(rule), "{description}");
+    }
 }
 
 #[test]
 fn filing_a_milestone_points_to_the_planning_steps() {
     // Arrange
-    let tools = tool::tools(DEFAULT_PLANNER_MODEL);
+    let tools = tool::tools();
 
     // Act
     let description = tools

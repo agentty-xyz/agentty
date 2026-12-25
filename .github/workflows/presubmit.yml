@@ -84,7 +84,6 @@ jobs:
             apps/sync \
             container/sync-server.Containerfile \
             container/sync-server.containerignore \
-            crates/ag-harness \
             crates/ag-router \
             crates/ag-sqlite \
             crates/ag-sync \

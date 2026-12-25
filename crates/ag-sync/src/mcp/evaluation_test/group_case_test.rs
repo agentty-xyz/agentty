@@ -28,7 +28,6 @@ use crate::mcp::evaluation::scene::{
 };
 use crate::mcp::evaluation::world::{PULL_REQUEST, Scene, Seed};
 use crate::mcp::tool;
-use crate::service::DEFAULT_PLANNER_MODEL;
 
 pub(crate) const FILES_A_BUG: &str = "sync-files-a-bug-with-found-in";
 pub(crate) const CREATES_A_MILESTONE: &str = "sync-creates-a-milestone-for-a-new-initiative";
@@ -144,7 +143,7 @@ pub(crate) fn accepted(outcome: &Outcome, tool: &str) -> Option<usize> {
 
 /// Returns whether the agent changed the project's record in any way.
 fn wrote(outcome: &Outcome) -> bool {
-    let writing: Vec<String> = tool::tools(DEFAULT_PLANNER_MODEL)
+    let writing: Vec<String> = tool::tools()
         .into_iter()
         .filter(|tool| {
             tool.annotations

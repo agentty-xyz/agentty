@@ -295,7 +295,7 @@ async fn the_official_client_initializes_lists_and_calls_tools() -> TestResult {
         instructions.ends_with("\n\nDefault project: acme. You are a member of no other project."),
         "{instructions}"
     );
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 33);
     for tool in tools.iter().filter(|tool| tool.name != "report_worker") {
         assert!(
             tool.input_schema
@@ -318,41 +318,6 @@ async fn the_official_client_initializes_lists_and_calls_tools() -> TestResult {
         "{}",
         text_of(&refused)
     );
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_official_client_lists_no_idea_tool_for_a_project_that_does_not_plan() -> TestResult {
-    // Arrange
-    let (harness, token) = with_token().await?;
-    let planning = serve(Arc::clone(&harness.service)).await?;
-    let without = serve(Arc::new(harness.unplanned_service())).await?;
-    let mut listed = Vec::new();
-
-    // Act
-    for url in [planning, without] {
-        let transport = StreamableHttpClientTransport::from_config(
-            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token.clone()),
-        );
-        let client = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize).await?;
-        let tools = client.list_all_tools().await?;
-        let (failed, answer) =
-            call(&client, "submit_idea", json!({ "text": "Add search" })).await?;
-        client.cancel().await?;
-        listed.push((
-            tools
-                .iter()
-                .filter(|tool| matches!(&*tool.name, "submit_idea" | "get_idea"))
-                .count(),
-            tools.len(),
-            failed,
-            answer.starts_with("This project does not plan ideas"),
-        ));
-    }
-
-    // Assert
-    assert_eq!(listed, [(2, 35, false, false), (0, 33, true, true)]);
 
     Ok(())
 }
@@ -779,7 +744,7 @@ async fn the_official_client_works_on_the_sessionless_protocol() -> TestResult {
     client.cancel().await?;
 
     // Assert
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 33);
     assert!(
         text_of(&context).starts_with("Read at 2026-11-24T10:00:00Z.\nProject acme: Acme"),
         "{}",
@@ -1210,7 +1175,7 @@ async fn the_official_client_works_in_the_project_of_its_repository_on_the_keyle
         instructions.contains("working_repository=owner/name"),
         "{instructions}"
     );
-    assert_eq!(tools.len(), 35);
+    assert_eq!(tools.len(), 33);
     assert!(unnamed.0, "{}", unnamed.1);
     assert!(
         unnamed

@@ -22,7 +22,6 @@ use crate::mcp::prompt::{
 };
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::{render, tool};
-use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// The evaluation inventory of the repository, relative to the crate. A test
 /// reads it when it runs, so it is no input the crate's consumers depend on.
@@ -234,7 +233,7 @@ fn runtime_instructions() -> Vec<Discovered> {
             source: CHANGED_DECISION.to_owned(),
         },
     ];
-    found.extend(tool::tools(DEFAULT_PLANNER_MODEL).iter().map(|tool| {
+    found.extend(tool::tools().iter().map(|tool| {
         instruction(
             "crates/ag-sync/src/mcp/tool.rs",
             tool.name.as_ref(),
@@ -298,7 +297,7 @@ fn the_inventory_lists_the_instructions_tools_prompt_and_reach_lines() {
     let sources: Vec<&str> = found.iter().map(|item| item.source.as_str()).collect();
 
     // Assert
-    assert_eq!(sources.len(), 9 + tool::tools(DEFAULT_PLANNER_MODEL).len());
+    assert_eq!(sources.len(), 9 + tool::tools().len());
     for source in [
         "crates/ag-sync/src/mcp/server.rs#instructions",
         "crates/ag-sync/src/mcp/render.rs#reach",

@@ -3,7 +3,6 @@ use ag_sync_types::worker::MemoryPressure;
 use serde_json::{Value, json};
 
 use super::{OutcomeArgument, ReportWorkerArguments, free_slot_rule, tools};
-use crate::service::DEFAULT_PLANNER_MODEL;
 
 /// A tool's name and its read-only, destructive, and open-world hints.
 type Hints<'tool> = (&'tool str, Option<bool>, Option<bool>, Option<bool>);
@@ -11,7 +10,7 @@ type Hints<'tool> = (&'tool str, Option<bool>, Option<bool>, Option<bool>);
 #[test]
 fn the_tools_follow_the_workflow_order() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
@@ -41,8 +40,6 @@ fn the_tools_follow_the_workflow_order() {
             "edit_milestone_dependencies",
             "close_milestone",
             "reopen_milestone",
-            "submit_idea",
-            "get_idea",
             "set_task_milestone",
             "set_task_repository",
             "edit_project_repositories",
@@ -61,37 +58,9 @@ fn the_tools_follow_the_workflow_order() {
 }
 
 #[test]
-fn the_idea_tools_name_the_configured_model() {
-    // Arrange
-    let model = "acme-ai/planner-1";
-
-    // Act
-    let described: Vec<(String, String)> = tools(model)
-        .into_iter()
-        .filter(|tool| ["submit_idea", "get_idea"].contains(&tool.name.as_ref()))
-        .map(|tool| {
-            (
-                tool.name.to_string(),
-                tool.description.map_or_default(|text| text.to_string()),
-            )
-        })
-        .collect();
-
-    // Assert
-    assert_eq!(described.len(), 2);
-    for (name, text) in described {
-        assert!(
-            text.contains("The idea goes to acme-ai/planner-1, whose provider may train"),
-            "{name}: {text}"
-        );
-        assert!(!text.contains(DEFAULT_PLANNER_MODEL), "{name}: {text}");
-    }
-}
-
-#[test]
 fn the_milestone_arguments_say_that_every_task_names_one() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| -> String {
         tools
             .iter()
@@ -128,7 +97,7 @@ fn the_milestone_arguments_say_that_every_task_names_one() {
 #[test]
 fn the_repository_arguments_name_one_of_the_projects_repositories_as_owner_and_name() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| -> String {
         tools
             .iter()
@@ -169,7 +138,7 @@ fn the_repository_arguments_name_one_of_the_projects_repositories_as_owner_and_n
 #[test]
 fn the_dependency_arguments_say_which_way_a_dependency_points() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| -> Option<String> {
         tools.iter().find(|tool| tool.name == name).map(|tool| {
             format!(
@@ -205,7 +174,7 @@ fn the_dependency_arguments_say_which_way_a_dependency_points() {
 #[test]
 fn the_text_arguments_say_that_the_text_is_concise_markdown_read_on_the_web() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let schema = |name: &str| -> String {
         tools
             .iter()
@@ -247,7 +216,7 @@ fn the_text_arguments_say_that_the_text_is_concise_markdown_read_on_the_web() {
 #[test]
 fn reading_tools_are_read_only_and_only_a_usage_report_can_destroy() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let hints: Vec<Hints<'_>> = tools
@@ -271,7 +240,6 @@ fn reading_tools_are_read_only_and_only_a_usage_report_can_destroy() {
             "get_milestone",
             "search_tasks",
             "get_task",
-            "get_idea",
             "list_changes",
             "plan_goal",
         ]
@@ -289,7 +257,7 @@ fn reading_tools_are_read_only_and_only_a_usage_report_can_destroy() {
 #[test]
 fn schemas_require_what_each_tool_needs() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let required: Vec<(&str, Value)> = tools
@@ -342,8 +310,6 @@ fn schemas_require_what_each_tool_needs() {
             ("edit_milestone_dependencies", json!(["number"])),
             ("close_milestone", json!(["number", "status"])),
             ("reopen_milestone", json!(["number"])),
-            ("submit_idea", json!(["text"])),
-            ("get_idea", json!(["id"])),
             ("set_task_milestone", json!(["milestone", "number"])),
             ("set_task_repository", json!(["number", "repository"])),
             ("edit_project_repositories", json!([])),
@@ -389,7 +355,7 @@ fn schemas_require_what_each_tool_needs() {
 #[test]
 fn every_dependency_argument_depends_on_an_idea_and_never_on_shared_files() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let rule = "Only tasks whose idea this one needs or conflicts with, never one that only \
                 touches the same files.";
     let argument = |tool: &str, field: &str| {
@@ -460,7 +426,7 @@ fn every_dependency_argument_depends_on_an_idea_and_never_on_shared_files() {
 #[test]
 fn create_tasks_says_how_large_a_call_may_be_and_how_to_split_a_plan() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let described = tools
@@ -491,7 +457,7 @@ fn create_tasks_says_how_large_a_call_may_be_and_how_to_split_a_plan() {
 #[test]
 fn every_tool_takes_another_project_by_its_key() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let tools: Vec<_> = tools
@@ -508,7 +474,7 @@ fn every_tool_takes_another_project_by_its_key() {
         .collect();
 
     // Assert
-    assert_eq!(projects.len(), 34);
+    assert_eq!(projects.len(), 32);
     for (tool, project) in tools.iter().zip(projects) {
         let project = project.cloned().unwrap_or_default();
         assert_eq!(project["type"], json!("string"), "{}", tool.name);
@@ -536,7 +502,7 @@ fn every_tool_takes_another_project_by_its_key() {
 #[test]
 fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_arguments() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let working: Vec<(String, Option<Value>)> = tools
@@ -555,7 +521,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
         .collect();
 
     // Assert
-    assert_eq!(working.len(), 34);
+    assert_eq!(working.len(), 32);
     for (tool, argument) in working {
         let argument = argument.unwrap_or_default();
         assert_eq!(argument["type"], json!("string"), "{tool}");
@@ -579,7 +545,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
 #[test]
 fn every_tool_that_sets_acceptance_criteria_describes_them_the_same_way() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let schema = |name: &str| -> serde_json::Value {
         tools
             .iter()
@@ -661,7 +627,7 @@ fn every_tool_that_sets_acceptance_criteria_describes_them_the_same_way() {
 #[test]
 fn finish_task_and_close_milestone_take_the_numbers_of_the_criteria_they_confirm() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let schema = |name: &str| {
         tools
             .iter()
@@ -707,7 +673,7 @@ fn finish_task_and_close_milestone_take_the_numbers_of_the_criteria_they_confirm
 #[test]
 fn every_tool_that_sets_the_forecast_describes_its_values_the_same_way() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let schema = |name: &str| -> serde_json::Value {
         tools
             .iter()
@@ -765,7 +731,7 @@ fn every_tool_that_sets_the_forecast_describes_its_values_the_same_way() {
 #[test]
 fn the_context_tool_says_it_lists_the_standing_decisions_that_answer_a_topic() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let description = tools
@@ -789,7 +755,7 @@ fn the_context_tool_says_it_lists_the_standing_decisions_that_answer_a_topic() {
 #[test]
 fn the_tool_that_records_input_takes_the_users_words_and_no_author() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let tool = tools.iter().find(|tool| tool.name == "record_input");
 
     // Act
@@ -848,7 +814,7 @@ fn the_tool_that_records_input_takes_the_users_words_and_no_author() {
 #[test]
 fn the_planning_tools_tell_a_session_to_ask_its_user_and_the_claim_to_read_the_answer() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| -> String {
         tools
             .iter()
@@ -884,7 +850,7 @@ fn the_planning_tools_tell_a_session_to_ask_its_user_and_the_claim_to_read_the_a
 #[test]
 fn the_rules_the_instructions_left_out_live_in_the_descriptions_of_the_tools_that_make_them() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| -> String {
         tools
             .iter()
@@ -1024,7 +990,7 @@ fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
     ];
 
     // Act
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Assert
     for (name, phrases) in homes {
@@ -1042,7 +1008,7 @@ fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
 #[test]
 fn report_worker_belongs_to_the_account_and_names_its_rules() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let tool = tools.iter().find(|tool| tool.name == "report_worker");
@@ -1102,7 +1068,7 @@ fn report_worker_belongs_to_the_account_and_names_its_rules() {
 #[test]
 fn create_project_belongs_to_the_account_and_says_when_an_agent_may_create_one() {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
 
     // Act
     let tool = tools.iter().find(|tool| tool.name == "create_project");

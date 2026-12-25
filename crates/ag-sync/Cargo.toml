@@ -19,7 +19,6 @@ workspace = true
 test-utils = []
 
 [dependencies]
-ag-harness = { workspace = true, features = ["providers-anthropic", "providers-compat", "providers-openai"] }
 ag-router.workspace = true
 ag-sqlite.workspace = true
 ag-sync-types.workspace = true
@@ -27,7 +26,6 @@ async-trait.workspace = true
 axum.workspace = true
 getrandom.workspace = true
 hex.workspace = true
-regex.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -40,6 +38,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 ag-evaluation = { workspace = true, features = ["scripted-model"] }
+ag-harness = { workspace = true, features = ["providers-anthropic", "providers-compat", "providers-openai"] }
 ag-router = { workspace = true, features = ["test-utils"] }
 futures-util = { workspace = true, features = ["async-await-macro"] }
 reqwest.workspace = true

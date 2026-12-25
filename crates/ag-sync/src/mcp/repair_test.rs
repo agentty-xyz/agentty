@@ -10,7 +10,6 @@ use super::{Fixture, TestResult, claim_id_of};
 use crate::mcp::prompt;
 use crate::mcp::server::INSTRUCTIONS;
 use crate::mcp::tool::tools;
-use crate::service::DEFAULT_PLANNER_MODEL;
 use crate::service::test_support::STALE_AFTER_MS;
 
 /// The run that shows the suite's failures.
@@ -381,7 +380,7 @@ async fn the_second_report_of_a_failure_is_shown_the_first() -> TestResult {
 #[test]
 fn the_texts_that_order_work_name_the_repairs_first() -> TestResult {
     // Arrange
-    let tools = tools(DEFAULT_PLANNER_MODEL);
+    let tools = tools();
     let described = |name: &str| {
         tools
             .iter()

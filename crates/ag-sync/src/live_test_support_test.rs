@@ -1,7 +1,7 @@
 //! The settings of a live evaluation and the end of its run.
 //!
-//! The live evaluations of Sync's instructions and of its idea planner run
-//! the graded cases on a named model, and these variables describe the run:
+//! The live evaluation of Sync's instructions runs the graded cases on a named
+//! model, and these variables describe the run:
 //!
 //! - `AGENTTY_EVAL_PROVIDER`: a provider of this crate's `ag-harness` build,
 //!   such as `muse`, `deepseek`, `gemini`, `kimi`, `qwen`, `tencent`, `zai`, or
@@ -25,11 +25,9 @@
 //! repetitions of a case side by side; it defaults to 1. `AGENTTY_EVAL_CASES`,
 //! a comma-separated list of case names, limits a run to the cases a prompt
 //! change affects. `AGENTTY_EVAL_OUTPUT`, a file path, replaces the default
-//! `evaluations/results/<date>-<provider>-<model>-<effort>-<suite>.jsonl`,
-//! where the suite is `sync-instructions` or `sync-planner`, so the two
-//! evaluations of a day keep apart.
-//! `AGENTTY_EVAL_BASELINE`, the records of an earlier run, prints a Markdown
-//! table of the run against it on standard error.
+//! `evaluations/results/<date>-<provider>-<model>-<effort>-sync-instructions.
+//! jsonl`. `AGENTTY_EVAL_BASELINE`, the records of an earlier run, prints a
+//! Markdown table of the run against it on standard error.
 
 use std::env::VarError;
 use std::error::Error;
@@ -71,8 +69,8 @@ pub(crate) struct Settings {
 impl Settings {
     /// Reads the settings the module documentation lists from `environment`.
     /// `results` is the directory the default output file goes in, `date`
-    /// starts its name and `suite` ends it, and `known_cases` are the names
-    /// of the cases a run may name.
+    /// starts its name, and `known_cases` are the names of the cases a run may
+    /// name.
     ///
     /// # Errors
     /// Returns what is missing or invalid, or the baseline that cannot be
@@ -80,7 +78,7 @@ impl Settings {
     pub(crate) fn from_environment(
         environment: impl Fn(&str) -> Result<String, VarError>,
         results: &Path,
-        (date, suite): (&str, &str),
+        date: &str,
         known_cases: &[&str],
     ) -> Result<Self, String> {
         let value = |name: &str| {
@@ -142,7 +140,7 @@ impl Settings {
         let output = value("AGENTTY_EVAL_OUTPUT").map_or_else(
             || {
                 results.join(format!(
-                    "{date}-{provider}-{}-{effort}-{suite}.jsonl",
+                    "{date}-{provider}-{}-{effort}-sync-instructions.jsonl",
                     model.replace('/', "-"),
                     effort = effort.as_str()
                 ))
