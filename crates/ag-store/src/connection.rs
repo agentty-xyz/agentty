@@ -64,7 +64,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created, the database
-    /// cannot be opened, or migrations fail.
+    /// cannot be opened, its files cannot be kept private, or migrations fail.
     pub async fn open(db_path: &Path) -> Result<Self, DbError> {
         Self::open_with_timestamp_source(db_path, system_timestamp_source()).await
     }
@@ -74,7 +74,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created, the database
-    /// cannot be opened, or migrations fail.
+    /// cannot be opened, its files cannot be kept private, or migrations fail.
     pub async fn open_with_timestamp_source(
         db_path: &Path,
         timestamp_source: Arc<dyn TimestampSource>,
@@ -90,7 +90,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created, the database
-    /// cannot be opened, or migrations fail.
+    /// cannot be opened, its files cannot be kept private, or migrations fail.
     pub async fn open_with_busy_timeout(
         db_path: &Path,
         busy_timeout: Duration,
@@ -104,7 +104,7 @@ impl Database {
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created, the database
-    /// cannot be opened, or migrations fail.
+    /// cannot be opened, its files cannot be kept private, or migrations fail.
     #[cfg(any(test, feature = "test-utils"))]
     pub async fn open_with_busy_timeout_and_timestamp_source(
         db_path: &Path,

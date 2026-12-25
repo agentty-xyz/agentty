@@ -57,11 +57,7 @@ const DB_DIR_MODE: u32 = 0o700;
 pub async fn acquire_instance_lock(root: &Path) -> io::Result<File> {
     let directory = root.join(DB_DIR);
     tokio::fs::create_dir_all(&directory).await?;
-    let mut permissions = tokio::fs::metadata(&directory).await?.permissions();
-    if permissions.mode() & 0o777 != DB_DIR_MODE {
-        permissions.set_mode(DB_DIR_MODE);
-        tokio::fs::set_permissions(&directory, permissions).await?;
-    }
+    keep_directory_private(&directory).await?;
     let file = tokio::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -85,6 +81,34 @@ pub fn timestamp_source_from_environment() -> Arc<dyn TimestampSource> {
     let clock = clock::from_environment();
 
     Arc::new(move || clock::unix_timestamp_seconds(clock.as_ref()))
+}
+
+/// Keeps the directory at `path` private to its owner.
+///
+/// # Errors
+/// Returns an error that names the directory if its permissions cannot be read
+/// or set.
+async fn keep_directory_private(path: &Path) -> io::Result<()> {
+    let result: io::Result<()> = async {
+        let mut permissions = tokio::fs::metadata(path).await?.permissions();
+        if permissions.mode() & 0o777 != DB_DIR_MODE {
+            permissions.set_mode(DB_DIR_MODE);
+            tokio::fs::set_permissions(path, permissions).await?;
+        }
+
+        Ok(())
+    }
+    .await;
+
+    result.map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "cannot keep the database directory `{}` private to its owner: {error}",
+                path.display()
+            ),
+        )
+    })
 }
 
 #[cfg(test)]

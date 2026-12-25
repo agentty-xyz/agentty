@@ -231,18 +231,35 @@ async fn create_wal_database(path: &Path, options: &OpenOptions) -> Result<(), E
 /// the database's permissions, so one created meanwhile is private already.
 /// Only paths are used, because closing a second descriptor of an open
 /// database would drop this process's `SQLite` locks on it.
+///
+/// # Errors
+/// Returns an error that names the database if a permission cannot be read or
+/// set.
 #[cfg(unix)]
 async fn keep_files_private(path: &Path) -> io::Result<()> {
-    // `SQLite` resolves a linked database and keeps the companion files
-    // beside its target.
-    let database = tokio::fs::canonicalize(path).await?;
-    for suffix in ["", "-wal", "-shm"] {
-        let mut file = database.clone().into_os_string();
-        file.push(suffix);
-        keep_file_private(Path::new(&file)).await?;
-    }
+    let result: io::Result<()> = async {
+        // `SQLite` resolves a linked database and keeps the companion files
+        // beside its target.
+        let database = tokio::fs::canonicalize(path).await?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = database.clone().into_os_string();
+            file.push(suffix);
+            keep_file_private(Path::new(&file)).await?;
+        }
 
-    Ok(())
+        Ok(())
+    }
+    .await;
+
+    result.map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "cannot keep the files of the database `{}` private to their owner: {error}",
+                path.display()
+            ),
+        )
+    })
 }
 
 /// Leaves permissions alone where the platform has no Unix permissions.

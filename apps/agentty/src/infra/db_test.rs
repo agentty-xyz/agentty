@@ -3,7 +3,9 @@
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 
-use super::{DB_DIR, acquire_instance_lock, timestamp_source_from_environment};
+use super::{
+    DB_DIR, acquire_instance_lock, keep_directory_private, timestamp_source_from_environment,
+};
 
 #[tokio::test]
 async fn instance_lock_is_exclusive_per_root_and_reusable_after_drop() {
@@ -55,6 +57,28 @@ async fn instance_lock_keeps_the_database_directory_private() {
         let metadata = std::fs::metadata(root.path().join(DB_DIR)).expect("directory metadata");
         assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
     }
+}
+
+#[tokio::test]
+async fn failing_to_keep_the_directory_private_names_it() {
+    // Arrange
+    let root = tempfile::tempdir().expect("root");
+    let directory = root.path().join(DB_DIR);
+
+    // Act
+    let error = keep_directory_private(&directory)
+        .await
+        .expect_err("a missing directory should fail");
+
+    // Assert
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert!(
+        error.to_string().starts_with(&format!(
+            "cannot keep the database directory `{}` private to its owner: ",
+            directory.display()
+        )),
+        "unexpected error: {error}"
+    );
 }
 
 #[tokio::test]
