@@ -48,6 +48,12 @@
 //! sending it twice meanwhile. A refusal is shown in the session until the
 //! task is settled, and the next account answer sends the request again.
 //!
+//! A finish refused because a person changed what an agent decided also waits
+//! for the user, who confirms with a key that the work follows the answers
+//! shown. The confirmation belongs to that one key press: it is stored
+//! nowhere, no repeated request carries it, and it is sent only after Sync
+//! named the same answers again.
+//!
 //! Startup marks unanswered starts `interrupted` instead of repeating them, and
 //! moves the kept prompt of an answered start that never ran into a failed
 //! workspace preparation.
@@ -76,13 +82,15 @@ use crate::infra::db::{
     PlatformTaskState, SessionPreparationState, SettledPlatformTask,
 };
 use crate::infra::platform::{
-    AccessToken, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart, SyncTask, SyncTaskLink,
-    SyncTaskRef, SyncWork,
+    AccessToken, ChangedAnswer, ClaimId, PlatformClient, SyncError, SyncHolder, SyncStart,
+    SyncTask, SyncTaskLink, SyncTaskRef, SyncWork,
 };
 
 /// Shown while the start request runs.
 const CHECKING: &str =
     "Asking the platform's Sync whether another session already works on this...";
+/// Shown while a finish runs that the user confirmed after a changed decision.
+const FINISHING: &str = "Finishing the task on the platform's Sync...";
 /// Shown when Agentty quit before the start request was answered.
 const INTERRUPTED: &str = "Agentty quit before the platform's Sync answered whether another \
                            session already works on this, so this session has not started.\nPress \
@@ -156,7 +164,14 @@ pub(crate) enum TaskSettlement {
     Due,
     /// Sync did not accept it, so the session keeps its claim and shows the
     /// notice, which says why.
-    Refused(String),
+    Refused {
+        /// The answers that a person gave in place of an agent's decisions,
+        /// when Sync refused for them: the user can confirm that the work
+        /// follows them.
+        answers: Vec<ChangedAnswer>,
+        /// Text the session shows.
+        notice: String,
+    },
     /// It was sent and has no answer yet.
     Sent {
         /// Whether Sync refused it before, so the session may still show
@@ -166,12 +181,21 @@ pub(crate) enum TaskSettlement {
 }
 
 impl TaskSettlement {
+    /// Returns the answers the user can confirm that the work follows, none
+    /// unless Sync refused the finish for them.
+    pub(crate) fn changed_answers(&self) -> &[ChangedAnswer] {
+        match self {
+            Self::Refused { answers, .. } => answers,
+            Self::Deleted(_) | Self::Due | Self::Sent { .. } => &[],
+        }
+    }
+
     /// Returns whether the session may show a refusal that would be untrue
     /// once its task is settled or its claim is forgotten.
     fn may_show_refusal(&self) -> bool {
         matches!(
             self,
-            Self::Due | Self::Refused(_) | Self::Sent { is_retry: true }
+            Self::Due | Self::Refused { .. } | Self::Sent { is_retry: true }
         )
     }
 }
@@ -514,12 +538,21 @@ impl App {
             }
             Err(error) => {
                 let notice = refused_settlement_notice(kind, number, &error);
-                self.platform
-                    .set_task_settlement(session_id, TaskSettlement::Refused(notice.clone()));
-                self.post_platform_task_notice(session_id, notice);
                 if error == SyncError::SyncDisabled {
                     self.platform.disable_sync(ticket);
                 }
+                let answers = match error {
+                    SyncError::DecisionChanged { answers, .. } => answers,
+                    _ => Vec::new(),
+                };
+                self.platform.set_task_settlement(
+                    session_id,
+                    TaskSettlement::Refused {
+                        answers,
+                        notice: notice.clone(),
+                    },
+                );
+                self.post_platform_task_notice(session_id, notice);
             }
         }
     }
@@ -673,9 +706,9 @@ impl App {
                     let is_retry = settlement.is_some();
                     self.platform
                         .set_task_settlement(&task.session_id, TaskSettlement::Sent { is_retry });
-                    send_settlement(&access, self.services.event_sender(), task);
+                    send_settlement(&access, self.services.event_sender(), task, Vec::new());
                 }
-                Some(TaskSettlement::Refused(notice)) => {
+                Some(TaskSettlement::Refused { notice, .. }) => {
                     let is_unseen =
                         self.sessions
                             .session_for_id(&task.session_id)
@@ -692,6 +725,44 @@ impl App {
                 Some(TaskSettlement::Deleted(_) | TaskSettlement::Sent { .. }) => {}
             }
         }
+    }
+
+    /// Finishes the task of the ended session `session_id` once more, now that
+    /// the user confirmed that the work follows the answers the session shows.
+    /// It does nothing unless the session shows such answers and Sync is on.
+    pub(crate) async fn confirm_changed_decision(&mut self, session_id: &str) {
+        let confirmed = self
+            .platform
+            .task_settlement(session_id)
+            .map_or_default(|settlement| settlement.changed_answers().to_vec());
+        let Some(access) = self
+            .platform
+            .sync_access()
+            .filter(|_| !confirmed.is_empty())
+        else {
+            return;
+        };
+        let settled = self
+            .services
+            .db()
+            .platform_tasks()
+            .load_settled_platform_tasks(&access.platform_url)
+            .await
+            .unwrap_or_default();
+        let Some(task) = settled
+            .into_iter()
+            .find(|task| task.session_id == session_id)
+        else {
+            return;
+        };
+        self.show_platform_task_notice(
+            session_id,
+            TransientMessageBody::Loading(FINISHING.to_string()),
+            None,
+        );
+        self.platform
+            .set_task_settlement(session_id, TaskSettlement::Sent { is_retry: true });
+        send_settlement(&access, self.services.event_sender(), task, confirmed);
     }
 
     /// Releases the task `session_id` holds before the session is deleted,
@@ -1399,11 +1470,13 @@ impl SettlementKind {
 }
 
 /// Finishes or releases `task`, which an ended session holds, in the
-/// background and reports the answer.
+/// background and reports the answer. `confirmed` are the changed answers the
+/// user confirmed that the work follows, none unless the user just did.
 fn send_settlement(
     access: &SyncAccess,
     event_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     task: SettledPlatformTask,
+    confirmed: Vec<ChangedAnswer>,
 ) {
     let client = Arc::clone(&access.client);
     let ticket = access.ticket;
@@ -1414,15 +1487,25 @@ fn send_settlement(
         let result = match kind {
             SettlementKind::Finish => {
                 let summary = finish_summary(task.title.as_deref());
-                client
-                    .finish_sync_task(
+                let finish = |work_follows_change| {
+                    client.finish_sync_task(
                         &token,
                         &task_ref,
                         &claim_id,
                         &summary,
-                        task.review_request_url,
+                        task.review_request_url.clone(),
+                        work_follows_change,
                     )
-                    .await
+                };
+                // Sync's flag covers every answer recorded until it arrives,
+                // so it goes out only right after Sync named the ones the
+                // user confirmed.
+                match finish(false).await {
+                    Err(SyncError::DecisionChanged { answers, .. }) if answers == confirmed => {
+                        finish(true).await
+                    }
+                    answered => answered,
+                }
             }
             SettlementKind::Release | SettlementKind::ReleaseClosingCheck => {
                 client.release_sync_task(&token, &task_ref, &claim_id).await
@@ -1464,6 +1547,9 @@ fn send_release(
 /// question that is missing, what happens next, and how to give up a task that
 /// Sync never lets the session finish.
 fn refused_settlement_notice(kind: SettlementKind, number: u64, error: &SyncError) -> String {
+    if let SyncError::DecisionChanged { answers, task } = error {
+        return changed_decision_notice(number, answers, task.url.as_deref());
+    }
     let mut notice = format!(
         "Task #{number} could not be {} on the platform's Sync: {error}",
         kind.outcome()
@@ -1480,6 +1566,32 @@ fn refused_settlement_notice(kind: SettlementKind, number: u64, error: &SyncErro
     if kind == SettlementKind::Finish {
         notice.push_str(" To give the task back instead, delete the session.");
     }
+
+    notice
+}
+
+/// Returns the notice of an ended session whose task `number`, with the page
+/// `url`, waits until the user confirms that the work follows `answers`, which
+/// a person gave in place of an agent's decisions.
+fn changed_decision_notice(number: u64, answers: &[ChangedAnswer], url: Option<&str>) -> String {
+    let mut notice = format!(
+        "Task #{number} is not finished on the platform's Sync yet: a person changed what an \
+         agent decided on it."
+    );
+    for changed in answers {
+        let _ = write!(
+            notice,
+            "\n- {}\n  New answer: {}",
+            changed.question, changed.answer
+        );
+    }
+    if let Some(url) = url {
+        let _ = write!(notice, "\nRead it on Sync: {url}");
+    }
+    notice.push_str(
+        "\nIf this session's work follows every answer, press y to confirm that and finish the \
+         task. If it does not, delete the session, which gives the task back.",
+    );
 
     notice
 }

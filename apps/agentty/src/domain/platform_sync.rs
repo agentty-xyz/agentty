@@ -22,8 +22,8 @@ const SESSION_ID_CHARS: usize = 6;
 /// Summary sent for a session that has no title.
 pub(crate) const FALLBACK_SUMMARY: &str = "Finished in Agentty.";
 
-/// Choice a session offers while its task on the platform's Sync holds it
-/// back from starting.
+/// Choice a session offers about its task on the platform's Sync: while the
+/// task holds it back from starting, or keeps it from finishing the task.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PlatformTaskChoice {
     /// Another session holds the work: `t` takes the task over and `n`
@@ -31,6 +31,9 @@ pub enum PlatformTaskChoice {
     Conflict,
     /// Agentty quit before the start was answered: `s` asks again.
     Interrupted,
+    /// A person changed what an agent decided on the task of the ended
+    /// session: `y` confirms that the work follows the answers shown.
+    ChangedDecision,
 }
 
 /// Returns the first line of `message` that is not blank, trimmed and cut

@@ -699,11 +699,18 @@ fn coordinate_object(request: &mut Value, held: &HeldTask) -> Option<Value> {
             Some(tool_error_response(request_id, &message))
         }
         "cancel_task" | "claim_task" | "finish_task" | "release_task" => {
-            let message = format!(
+            let mut message = format!(
                 "Task #{} in project `{}` is already claimed and managed by this Agentty session; \
                  `{tool_name}` cannot be called on it from inside the session.",
                 held.number, held.project
             );
+            if arguments.contains_key("work_follows_change") {
+                message.push_str(
+                    " Agentty finishes the task when the session ends, and the user then confirms \
+                     that the work follows a changed decision: make the work follow the new \
+                     answer, and tell the user whether it does.",
+                );
+            }
             Some(tool_error_response(request_id, &message))
         }
         RECORD_DECISION_TOOL => {

@@ -1,5 +1,7 @@
 //! Platform client tests against a fake platform server.
 
+#[path = "platform_test/changed_decision_test.rs"]
+mod changed_decision;
 #[path = "platform_test/sync_test.rs"]
 mod sync;
 

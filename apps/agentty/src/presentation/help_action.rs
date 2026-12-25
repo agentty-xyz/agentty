@@ -510,6 +510,13 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
                 "Ask the platform's Sync again whether another session works on this",
             ));
         }
+        Some(PlatformTaskChoice::ChangedDecision) => {
+            actions.push(HelpAction::new(
+                "work follows",
+                "y",
+                "Confirm that the work follows the changed decisions, and finish the task",
+            ));
+        }
         None if state.can_start_staged_session.is_enabled()
             && state.session_state == ViewSessionState::NewSession =>
         {

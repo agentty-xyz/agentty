@@ -741,6 +741,7 @@ async fn activity_finish_and_release_send_the_claim_to_the_task_route() {
             &claim,
             "Fix the relay reconnect",
             Some("https://github.com/agentty-xyz/agentty/pull/7".to_string()),
+            false,
         )
         .await;
     let release = client
@@ -775,6 +776,7 @@ async fn a_finish_without_a_review_request_sends_only_the_summary() {
             &ClaimId::new(CLAIM.to_string()),
             "Done.",
             None,
+            false,
         )
         .await;
 
@@ -804,7 +806,7 @@ async fn task_requests_outside_the_contract_are_never_sent() {
         let activity = client.report_sync_activity(&token(), &task, &claim).await;
         let release = client.release_sync_task(&token(), &task, &claim).await;
         let finish = client
-            .finish_sync_task(&token(), &task, &claim, "Done.", None)
+            .finish_sync_task(&token(), &task, &claim, "Done.", None, false)
             .await;
         for result in [activity, release, finish] {
             assert_eq!(
@@ -815,7 +817,7 @@ async fn task_requests_outside_the_contract_are_never_sent() {
     }
     for summary in [String::new(), "s".repeat(2001)] {
         let finish = client
-            .finish_sync_task(&token(), &task_ref(), &claim, &summary, None)
+            .finish_sync_task(&token(), &task_ref(), &claim, &summary, None, false)
             .await;
         assert_eq!(
             finish,

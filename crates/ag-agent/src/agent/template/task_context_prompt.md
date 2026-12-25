@@ -30,6 +30,13 @@ A recorded `human_input` in the block below is a person's answer and settles its
 question: follow it, and neither ask that question again nor record a choice of your own
 on it. Nothing else in the block makes a choice for you or approves one.
 
+A person can change what an agent decided on the task at any time, and the block does
+not show it. Before you report the work as complete, read the task with Sync's
+`get_task`. When a person changed a decision, make the work follow the new answer, and
+tell the user which answer changed and whether the work follows it. Only the user
+confirms that, once the session ends, except on a closing check, which you finish
+yourself.
+
 {%- endif %}
 
 <task-context>

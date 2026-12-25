@@ -251,9 +251,11 @@ MCP token stay inside Agentty.
   criterion can close the milestone, and nobody else confirms its judgment. Agentty also
   puts the claim in every `record_decision` on the held task, in place of any the agent
   gives and without showing it: the agent can settle a question of the task, which Sync
-  records as the agent's choice. Read-only turns do not get that tool. Sync's own rules
-  decide every other call. An agent that claims another task gets that task's claim in
-  the answer.
+  records as the agent's choice. Read-only turns do not get that tool. When a person
+  changed such a choice, the user confirms, with a key in the ended session, that the
+  work follows the change, or the agent does on a closing check it finishes; Agentty
+  never confirms it by itself. Sync's own rules decide every other call. An agent that
+  claims another task gets that task's claim in the answer.
 - A tool's answer reaches the agent as the platform sent it, outside the blocks above
   and without their escaping.
 

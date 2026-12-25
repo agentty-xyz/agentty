@@ -180,6 +180,9 @@ State-specific differences:
 - **Waiting on the platform's Sync**: after a conflict, `t` takes the task over and `n`
   starts separate work; after a restart that interrupted the check, `s` asks again. See
   [Sync](@/docs/usage/platform.md#usage-platform-sync).
+- **Ended with a changed decision**: `y` confirms that the work follows the answers the
+  session shows, so its task on the platform's Sync finishes. See
+  [Sync](@/docs/usage/platform.md#usage-platform-sync-change).
 - **Question**: Answer through the question panel; `r` is hidden.
 - **Several graph items waiting for a reply**: `n` moves the reply the composer title
   names to the next waiting item, wrapping around; see

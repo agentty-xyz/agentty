@@ -36,6 +36,9 @@ const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_TEXT_CHARS: usize = 128;
 /// Longest Sync message shown in a session notice, in characters.
 const MAX_SYNC_MESSAGE_CHARS: usize = 300;
+/// Longest answer of a changed decision shown, in characters: the longest one
+/// that Sync records.
+const MAX_SYNC_ANSWER_CHARS: usize = 2000;
 /// Longest user code accepted, in characters.
 const MAX_USER_CODE_CHARS: usize = 32;
 /// Polling interval used when the platform names none, as RFC 8628 says.
@@ -187,10 +190,14 @@ pub trait PlatformClient: Send + Sync {
 
     /// Finishes `task` with `summary` and an optional review request
     /// `result_url`, leaving its acceptance criteria unconfirmed: Agentty
-    /// does not know whether anyone checked them.
+    /// does not know whether anyone checked them. `work_follows_change` tells
+    /// Sync that the user confirmed that the work follows what a person
+    /// changed of an agent's decisions; it is sent only when set.
     ///
     /// # Errors
-    /// Returns the errors of [`Self::report_sync_activity`].
+    /// Returns [`SyncError::DecisionChanged`] when a person changed a
+    /// decision and `work_follows_change` is not set, and the errors of
+    /// [`Self::report_sync_activity`].
     async fn finish_sync_task(
         &self,
         token: &AccessToken,
@@ -198,6 +205,7 @@ pub trait PlatformClient: Send + Sync {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
+        work_follows_change: bool,
     ) -> Result<(), SyncError>;
 
     /// Adds or removes reference links on a held `task`, verified by
@@ -729,9 +737,28 @@ pub enum SyncError {
         /// The gated task named in the refusal.
         task: Box<SyncTask>,
     },
+    /// A person changed what an agent decided on the task, so it is finished
+    /// only once the user confirms that the work follows the change.
+    #[error("A person changed what an agent decided on task #{}.", task.number)]
+    DecisionChanged {
+        /// The changed decisions, at least one.
+        answers: Vec<ChangedAnswer>,
+        /// The task, boxed to keep the error small.
+        task: Box<SyncTask>,
+    },
     /// Any other failure, a timeout included.
     #[error("{0}")]
     Failed(PlatformError),
+}
+
+/// A person's answer that replaced what an agent decided, each text fit for
+/// the terminal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChangedAnswer {
+    /// The person's latest answer, which the work has to follow.
+    pub answer: String,
+    /// The question it answers.
+    pub question: String,
 }
 
 impl SyncError {
@@ -1114,6 +1141,7 @@ impl PlatformClient for HttpPlatformClient {
         claim_id: &ClaimId,
         summary: &str,
         result_url: Option<String>,
+        work_follows_change: bool,
     ) -> Result<(), SyncError> {
         let summary_chars = summary.chars().count();
         if !(1..=platform_sync::MAX_SUMMARY_CHARS).contains(&summary_chars) {
@@ -1122,6 +1150,9 @@ impl PlatformClient for HttpPlatformClient {
         let mut body = serde_json::json!({ "claim_id": claim_id.expose(), "summary": summary });
         if let Some(result_url) = result_url {
             body["result_url"] = serde_json::json!(result_url);
+        }
+        if work_follows_change {
+            body["work_follows_change"] = serde_json::json!(true);
         }
         let request = self
             .authorized(Method::POST, &sync_task_path(task, "finish")?, token)
@@ -1286,6 +1317,9 @@ fn sync_error_for(
                 task: Box::new(task),
             }
         }
+        (StatusCode::CONFLICT, "decision_changed") => {
+            decision_changed_error(&answer.answers, answer.task, base_url)
+        }
         (StatusCode::CONFLICT, "milestone_required") => SyncError::MilestoneRequired {
             message: answer.message.as_deref().and_then(sync_message_text),
         },
@@ -1303,17 +1337,52 @@ fn sync_error_for(
     }
 }
 
+/// Returns the error of a finish refused because a person gave `answers` in
+/// place of an agent's decisions on `task`. An answer that cannot be shown
+/// makes the whole refusal one Agentty does not understand, since the user
+/// would otherwise confirm what the session never showed.
+fn decision_changed_error(
+    answers: &[ChangedAnswerField],
+    task: Option<SyncTaskField>,
+    base_url: &str,
+) -> SyncError {
+    let answers: Option<Vec<ChangedAnswer>> = answers
+        .iter()
+        .map(|changed| {
+            Some(ChangedAnswer {
+                answer: one_line_text(&changed.answer, MAX_SYNC_ANSWER_CHARS)?,
+                question: sync_message_text(&changed.question)?,
+            })
+        })
+        .collect();
+    let task = task.and_then(|task| task.validate(base_url).ok());
+
+    match (answers, task) {
+        (Some(answers), Some(task)) if !answers.is_empty() => SyncError::DecisionChanged {
+            answers,
+            task: Box::new(task),
+        },
+        _ => invalid_sync_response(),
+    }
+}
+
 /// Returns a Sync message from an answer fit for the terminal: one line,
 /// with no hidden characters, cut to [`MAX_SYNC_MESSAGE_CHARS`], or
 /// `None` when nothing printable is left.
 fn sync_message_text(message: &str) -> Option<String> {
+    one_line_text(message, MAX_SYNC_MESSAGE_CHARS)
+}
+
+/// Returns `message` as one line without hidden characters, cut to
+/// `max_chars`, or `None` when nothing printable is left.
+fn one_line_text(message: &str, max_chars: usize) -> Option<String> {
     let visible: String = message
         .chars()
         .filter(|character| character.is_whitespace() || !is_hidden_character(*character))
         .collect();
     let one_line = visible.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    display_text(&one_line, MAX_SYNC_MESSAGE_CHARS)
+    display_text(&one_line, max_chars)
 }
 
 /// Returns a session label from an answer fit for the terminal, or `None`
@@ -2159,6 +2228,8 @@ struct SyncInProgressField {
 #[derive(Default, Deserialize)]
 struct SyncErrorBody {
     #[serde(default)]
+    answers: Vec<ChangedAnswerField>,
+    #[serde(default)]
     error: String,
     #[serde(default)]
     holder: Option<SyncHolderField>,
@@ -2166,6 +2237,13 @@ struct SyncErrorBody {
     message: Option<String>,
     #[serde(default)]
     task: Option<SyncTaskField>,
+}
+
+/// One of the `answers` of a `decision_changed` answer.
+#[derive(Deserialize)]
+struct ChangedAnswerField {
+    answer: String,
+    question: String,
 }
 
 /// The `holder` object of a `task_in_progress` answer.

@@ -46,6 +46,8 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+#[path = "../support/changed_decision_cases.rs"]
+pub(crate) mod changed_decision_cases;
 #[path = "../support/decision_cases.rs"]
 pub(crate) mod decision_cases;
 #[path = "../support/forge_cases.rs"]
@@ -1264,6 +1266,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(task_milestone_cases());
     cases.extend(task_context_cases());
     cases.extend(decision_cases::cases());
+    cases.extend(changed_decision_cases::cases());
     cases.extend(bundled_agent_cases());
     cases.extend(session_note_cases());
     cases.extend(orchestrator_cases());

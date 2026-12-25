@@ -263,9 +263,17 @@ impl Platform {
         &mut self.sync.projects
     }
 
-    /// Returns the choice the session `session_id` offers while its
-    /// platform task holds it back.
+    /// Returns the choice the session `session_id` offers about its platform
+    /// task. The one of an ended session follows from the refusal it shows, so
+    /// it goes with that refusal.
     pub(crate) fn task_choice(&self, session_id: &str) -> Option<PlatformTaskChoice> {
+        if self
+            .task_settlement(session_id)
+            .is_some_and(|settlement| !settlement.changed_answers().is_empty())
+        {
+            return Some(PlatformTaskChoice::ChangedDecision);
+        }
+
         self.sync.choices.get(session_id).copied()
     }
 
@@ -801,7 +809,7 @@ impl App {
     /// while it did not, and those whose settlement was refused, again.
     async fn apply_platform_sync(&mut self, sync: bool) {
         for settlement in self.platform.sync.settlements.values_mut() {
-            if matches!(settlement, TaskSettlement::Refused(_)) {
+            if matches!(settlement, TaskSettlement::Refused { .. }) {
                 *settlement = TaskSettlement::Due;
             }
         }
