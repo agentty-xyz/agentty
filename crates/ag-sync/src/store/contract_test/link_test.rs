@@ -19,7 +19,8 @@ use crate::store::{NewTask, StatusLimits, Store};
 /// A pull request's address.
 const PULL: &str = "https://github.com/acme/web/pull/12";
 
-fn link(label: Option<&str>, target: &str) -> TaskLink {
+/// Returns the link to `target` labeled `label`.
+pub(crate) fn link(label: Option<&str>, target: &str) -> TaskLink {
     TaskLink {
         label: label.map(str::to_owned),
         target: target.to_owned(),
@@ -27,7 +28,7 @@ fn link(label: Option<&str>, target: &str) -> TaskLink {
 }
 
 /// Changes the links of task `number` as `admin` with the label `planner`.
-async fn change(
+pub(crate) async fn change(
     store: &dyn Store,
     number: u64,
     add: Vec<TaskLink>,

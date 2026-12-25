@@ -189,7 +189,8 @@ pub struct TaskEntry {
     /// The live claim, if any.
     pub hold: Option<Hold>,
     /// The task's latest link, which a store reads for the held tasks of a
-    /// board and of a status only.
+    /// list, such as a board, a status, or a milestone, and never for one
+    /// task read alone.
     pub link: Option<TaskLink>,
     /// The task.
     pub task: Task,

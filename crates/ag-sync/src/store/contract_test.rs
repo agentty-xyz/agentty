@@ -62,6 +62,8 @@ pub(crate) mod link_test;
 pub(crate) mod member_test;
 #[path = "contract_test/milestone_dependency_test.rs"]
 pub(crate) mod milestone_dependency_test;
+#[path = "contract_test/milestone_link_test.rs"]
+pub(crate) mod milestone_link_test;
 #[path = "contract_test/milestone_test.rs"]
 pub(crate) mod milestone_test;
 #[path = "contract_test/milestone_usage_test.rs"]
@@ -291,6 +293,7 @@ macro_rules! scenarios {
             link_test::a_held_task_answers_its_latest_link_on_the_board_and_the_status,
             link_test::a_task_created_with_links_appends_its_creation_alone,
             link_test::a_change_is_refused_whole_and_a_finish_keeps_to_the_pull_request,
+            milestone_link_test::a_milestones_held_tasks_answer_their_latest_link,
             milestone_test::milestones_are_numbered_from_one_logged_and_counted,
             milestone_test::milestones_go_last_or_before_or_after_an_open_milestone,
             milestone_test::move_milestone_places_before_or_after_and_skips_noops,

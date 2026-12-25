@@ -1936,8 +1936,9 @@ impl Store for PostgresStore {
             tasks.push(record::entry_of(row)?);
         }
         let total = usize::try_from(counts.total()).unwrap_or(usize::MAX);
-        let (tasks, more_tasks) =
+        let (mut tasks, more_tasks) =
             milestone::shown_tasks(tasks, limits.tasks, limits.closed_tasks, total);
+        record::attach_latest_links(&mut read, stored.id, &mut tasks).await?;
         let events = record::latest_events(
             &mut read,
             events!("WHERE project_id = $1 AND milestone_id = $2 ORDER BY seq DESC LIMIT $3"),

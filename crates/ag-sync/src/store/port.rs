@@ -1672,9 +1672,10 @@ pub trait Store: Send + Sync {
     async fn milestones(&self, project: &ProjectAccess) -> Result<Vec<Milestone>, SyncError>;
 
     /// Returns milestone `number` with the counts of all its tasks at
-    /// `staleness`, at most `task_limit` of its tasks, its open ones first,
-    /// with how many it left out, the milestones it depends on and those
-    /// that depend on it, and its latest `event_limit` events.
+    /// `staleness`, its tasks within `limits`, its open ones first and each
+    /// held one with its latest link, with how many it left out, the
+    /// milestones it depends on and those that depend on it, and its latest
+    /// `limits.events` events.
     ///
     /// # Errors
     ///

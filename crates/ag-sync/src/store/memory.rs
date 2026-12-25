@@ -1595,8 +1595,9 @@ impl Store for MemoryStore {
             .collect();
         let counts = counts_of(&tasks, staleness, ledger.project.agents_decide);
         let total = tasks.len();
-        let (tasks, more_tasks) =
+        let (mut tasks, more_tasks) =
             milestone::shown_tasks(tasks, limits.tasks, limits.closed_tasks, total);
+        ledger.attach_latest_links(&mut tasks);
         let events = ledger
             .events
             .iter()
