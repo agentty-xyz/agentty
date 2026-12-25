@@ -571,7 +571,10 @@ async fn settings_graph_resource_limits_select_values() {
                     .capture_labeled("writer_dropdown", "Choose the writer limit")
                     .press_key("j")
                     .press_key("Enter")
-                    .wait_for_stable_frame(200, 3000)
+                    .step(common::wait_for_frame_text(
+                        &["Graph Writers"],
+                        &["Select setting value"],
+                    ))
                     .capture_labeled("writers_selected", "One graph writer saved")
                     // `Free Disk Floor` is the row below `Graph Writers`.
                     .press_key("j")
@@ -660,6 +663,10 @@ async fn settings_model_without_fast_support_skips_speed() {
                     .press_key("Enter")
                     .wait_for_text("Select reasoning level", 3000)
                     .press_key("Enter")
+                    .step(common::wait_for_frame_text(
+                        &["Default Smart Model"],
+                        &["Select reasoning level"],
+                    ))
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled("saved", "Smart model saved without a speed step")
             },
@@ -702,12 +709,14 @@ async fn settings_model_selector_separates_model_and_reasoning() {
                         "Model setting rows with persisted reasoning levels",
                     )
                     .press_key("Enter")
+                    .wait_for_text("Select model", 3000)
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled(
                         "model_selector",
                         "Choose a model without repeated reasoning combinations",
                     )
                     .press_key("Enter")
+                    .wait_for_text("Select reasoning level", 3000)
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled("reasoning_selector", "Choose the default reasoning level")
             },
@@ -816,6 +825,7 @@ async fn settings_launch_configurations_list_editor() {
                         SettingsRow::LaunchConfigurations,
                     ))
                     .press_key("Enter")
+                    .wait_for_text("(no commands configured)", 3000)
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled(
                         "empty_editor",
@@ -824,7 +834,7 @@ async fn settings_launch_configurations_list_editor() {
                     .press_key("a")
                     .wait_for_text("Add command", 3000)
                     .write_text("nvim .")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("nvim .|", 3000)
                     .capture_labeled("add_input", "Adding a launch configuration")
                     .press_key("Enter")
                     .press_key("Enter")
@@ -836,23 +846,26 @@ async fn settings_launch_configurations_list_editor() {
                     .press_key("Backspace")
                     .press_key("Backspace")
                     .write_text("lazygit")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("lazygit|", 3000)
                     .capture_labeled("edit_input", "Editing a launch configuration")
                     .press_key("Enter")
                     .press_key("a")
                     .wait_for_text("Add command", 3000)
                     .write_text("npm run dev")
                     .press_key("Enter")
-                    .wait_for_stable_frame(200, 3000)
+                    .step(common::wait_for_frame_text(
+                        &["npm run dev"],
+                        &["Add command"],
+                    ))
                     .capture_labeled("two_commands", "Two configured launch configurations")
                     .write_text("K")
                     .wait_for_stable_frame(200, 3000)
                     .capture_labeled("reordered", "Selected command moved up")
                     .press_key("d")
-                    .wait_for_stable_frame(200, 3000)
+                    .step(common::wait_for_frame_text(&["lazygit"], &["npm run dev"]))
                     .capture_labeled("deleted", "Selected command deleted")
                     .press_key("Escape")
-                    .wait_for_stable_frame(200, 3000)
+                    .step(common::wait_for_frame_text(&["lazygit"], &["J/K: reorder"]))
                     .capture_labeled("summary", "Launch Configurations row summary after editing")
             },
             |frame, report| {
@@ -921,16 +934,16 @@ async fn test_input_undo_redo() {
                     .wait_for_text("(no commands configured)", 3000)
                     .press_key("a")
                     .write_text("hello brave world")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("hello brave world|", 3000)
                     .capture_labeled("typed", "Text before shared editing shortcuts")
                     .press_key("ctrl+w")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("hello brave|", 3000)
                     .capture_labeled("word_deleted", "Previous word deleted with Ctrl+w")
                     .press_key("ctrl+z")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("hello brave world|", 3000)
                     .capture_labeled("undone", "Deleted word restored with Ctrl+z")
                     .press_key("ctrl+y")
-                    .wait_for_stable_frame(200, 3000)
+                    .wait_for_text("hello brave|", 3000)
                     .capture_labeled("redone", "Word deletion restored with Ctrl+y")
             },
             |frame, report| {

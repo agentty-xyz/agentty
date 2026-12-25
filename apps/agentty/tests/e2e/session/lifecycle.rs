@@ -1370,11 +1370,13 @@ async fn session_open_and_return_to_list() -> E2eResult {
                     .compose(&common::wait_for_agentty_startup())
                     .compose(&common::switch_to_tab("Sessions"))
                     .compose(&common::create_session_and_return_to_list())
+                    // The stub agent's turn fails asynchronously, and its error
+                    // is shown before the turn ends. The list names the status,
+                    // so opening the session after `Review` never shows the
+                    // loader of a turn that is still finishing.
+                    .wait_for_text("Review", 10000)
                     .viewing_pause_ms(1500)
                     .compose(&common::open_selected_session_view())
-                    // The stub agent's failed turn settles asynchronously;
-                    // wait for its error and a settled frame so captures
-                    // never race it.
                     .wait_for_text("terminated before emitting a turn result", 10000)
                     .wait_for_stable_frame(300, 5000)
                     .viewing_pause_ms(2000)

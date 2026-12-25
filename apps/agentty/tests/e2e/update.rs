@@ -1,8 +1,11 @@
 //! Automatic Agentty update E2E tests.
 
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use agentty::infra::db::{DB_DIR, DB_FILE, Database, DbError, SessionPreparationState};
 use assert_cmd::cargo::cargo_bin;
 use testty::assertion;
 use testty::region::Region;
@@ -188,6 +191,64 @@ async fn order_sessions_by_creation(env: &BuilderEnv) -> E2eResult {
     Ok(())
 }
 
+/// Sets `is_ready` once `database` records `session_count` sessions whose
+/// workspaces are all set up.
+///
+/// A first prompt sent earlier is saved with the setup and opens the chat
+/// instead of staying in the composer, and the composer does not show which
+/// of the two a prompt would do. A failed read, such as of a busy database,
+/// counts as not ready and is tried again.
+async fn watch_ready_workspaces(
+    database: Database,
+    session_count: usize,
+    is_ready: Arc<AtomicBool>,
+) {
+    while !matches!(
+        has_ready_workspaces(&database, session_count).await,
+        Ok(true)
+    ) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    is_ready.store(true, Ordering::Release);
+}
+
+/// Returns whether `database` records exactly `session_count` sessions whose
+/// workspaces are all set up.
+///
+/// # Errors
+/// Returns an error when the sessions cannot be read.
+async fn has_ready_workspaces(database: &Database, session_count: usize) -> Result<bool, DbError> {
+    let sessions = database.sessions();
+    let rows = sessions.load_sessions().await?;
+    for row in &rows {
+        let preparation = sessions.load_session_preparation(&row.id).await?;
+        if preparation.is_some_and(|row| row.state != SessionPreparationState::Ready) {
+            return Ok(false);
+        }
+    }
+
+    Ok(rows.len() == session_count)
+}
+
+/// Waits until [`watch_ready_workspaces`] sets `is_ready`.
+fn wait_for_ready_workspaces(is_ready: Arc<AtomicBool>) -> Step {
+    Step::eventually(
+        Duration::from_secs(30),
+        Duration::from_millis(50),
+        move |frame| {
+            if is_ready.load(Ordering::Acquire) {
+                return Ok(());
+            }
+
+            assertion::match_text_in_region(
+                frame,
+                "every session's workspace is ready",
+                &Region::full(frame.cols(), frame.rows()),
+            )
+        },
+    )
+}
+
 /// Verify that `R` while a turn runs offers to restart once it ends, that
 /// the status bar then says what the restart waits for, that a new
 /// session's first prompt is refused and stays in the composer meanwhile,
@@ -201,6 +262,8 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
     let binary = restartable_binary()?;
     let turn = ReleaseGate::new()?;
     let hold = turn.shell_wait();
+    let is_ready = Arc::new(AtomicBool::new(false));
+    let setup_is_ready = Arc::clone(&is_ready);
 
     // Act, Assert
     FeatureTest::new("restart_once_the_running_turn_ends")
@@ -211,7 +274,14 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                 setup_periodic_agentty_update(env).await?;
                 install_held_claude_stub(env, &hold).await?;
 
-                order_sessions_by_creation(env).await
+                order_sessions_by_creation(env).await?;
+                // The watcher outlives the shared fixture pool, so it keeps its
+                // own.
+                let db_path = env.agentty_root.join(DB_DIR).join(DB_FILE);
+                let database = common::open_fixture_database(&db_path).await?;
+                tokio::spawn(watch_ready_workspaces(database, 2, setup_is_ready));
+
+                Ok(())
             })
         })
         .env(VERSION_CHECK_INTERVAL_MS_ENV_VAR, "1000")
@@ -238,6 +308,7 @@ async fn test_restart_once_the_running_turn_ends() -> E2eResult {
                     .step(common::wait_for_prompt_composer())
                     .write_text(HELD_FIRST_PROMPT)
                     .wait_for_text(HELD_FIRST_PROMPT, 3000)
+                    .step(wait_for_ready_workspaces(is_ready))
                     .press_key("Enter")
                     .wait_for_text("Agentty restarts into", 5000)
                     .capture_labeled(
@@ -427,7 +498,7 @@ async fn test_restart_into_installed_update() -> E2eResult {
                     .wait_for_text("Restart into new version", 5000)
                     .capture_labeled("help", "Help lists the restart key")
                     .press_key("q")
-                    .wait_for_stable_frame(300, 3000)
+                    .step(common::wait_for_frame_text(&["Agentty"], &["Keybindings"]))
                     .write_text("R")
                     .wait_for_text("Confirm Restart", 5000)
                     .capture_labeled("confirm", "Restart asks first")
