@@ -48,3 +48,6 @@ mod support;
 
 #[path = "connection_test/remote_test.rs"]
 mod remote;
+
+#[path = "connection_test/remote_control_data_test.rs"]
+mod remote_control_data;
