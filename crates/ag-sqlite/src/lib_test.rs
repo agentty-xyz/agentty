@@ -27,6 +27,7 @@ const OPTIONS: OpenOptions = OpenOptions {
         migrate: "migrate test database",
     },
     max_connections: 4,
+    private: false,
     synchronous: SqliteSynchronous::Full,
 };
 

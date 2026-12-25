@@ -2,6 +2,8 @@
 //! validation, and the message codec.
 
 use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -54,6 +56,24 @@ fn open_failures_keep_their_backend_error_as_the_store_source() {
             source,
         } if matches!(source.downcast_ref(), Some(MigrateError::VersionMissing(7)))
     ));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn open_keeps_the_permissions_of_an_existing_database() {
+    // Arrange
+    let directory = tempdir().expect("temp directory");
+    let path = directory.path().join("harness.db");
+    let created = Database::open(&path).await.expect("database");
+    created.pool.close().await;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).expect("permissions");
+
+    // Act
+    let _reopened = Database::open(&path).await.expect("reopened database");
+
+    // Assert
+    let metadata = std::fs::metadata(&path).expect("database metadata");
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o660);
 }
 
 #[tokio::test]

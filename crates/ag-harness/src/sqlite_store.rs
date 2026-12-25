@@ -52,8 +52,8 @@ pub const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 /// Harness connection policy: `FULL` durability, so a committed turn survives
-/// power loss, at most four pooled connections, and labels naming the
-/// persistent session database.
+/// power loss, at most four pooled connections, the file permissions the
+/// embedder chose, and labels naming the persistent session database.
 const OPEN_OPTIONS: OpenOptions = OpenOptions {
     busy_timeout: SQLITE_BUSY_TIMEOUT,
     labels: OperationLabels {
@@ -63,6 +63,7 @@ const OPEN_OPTIONS: OpenOptions = OpenOptions {
         migrate: "migrate persistent session database",
     },
     max_connections: 4,
+    private: false,
     synchronous: SqliteSynchronous::Full,
 };
 const TURN_SIZE_PAGE_SIZE: i64 = 64;

@@ -42,6 +42,8 @@ opening an existing file keeps what it holds.
 - Several processes can open one file, such as the server and an operator command. Their
   writes take turns, and a writer waits up to 30 seconds for the write lock.
 - Every commit is durable before it answers.
+- A new file is private to the account that creates it, and an existing file keeps the
+  permissions you gave it.
 - SQLite has no vector index, so a search compares the query's vector with the vectors
   of the project's tasks directly. That is exact, and it suits the thousands of tasks
   one project keeps.

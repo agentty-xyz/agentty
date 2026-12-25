@@ -86,6 +86,8 @@ const OPEN_OPTIONS: OpenOptions = OpenOptions {
         migrate: "sync.sqlite.migrate",
     },
     max_connections: 4,
+    // The operator chooses the file and its permissions.
+    private: false,
     synchronous: SqliteSynchronous::Full,
 };
 
@@ -98,9 +100,9 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// Opens the store in the file at `path`, creating the file and its
     /// directory when they are missing and migrating its tables. An existing
-    /// file keeps what it holds. Several stores, in this process or others,
-    /// may open one file: their writes take turns. A path of `:memory:` is a
-    /// store that lives with this one.
+    /// file keeps what it holds and its permissions. Several stores, in this
+    /// process or others, may open one file: their writes take turns. A path of
+    /// `:memory:` is a store that lives with this one.
     ///
     /// # Errors
     ///

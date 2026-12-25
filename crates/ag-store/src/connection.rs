@@ -58,7 +58,9 @@ impl Database {
     /// Other processes and pools may open the same file concurrently, even
     /// before it exists: a missing database is created already in WAL mode,
     /// and pending migrations are applied once under the write lock. An empty
-    /// path or `:memory:` opens a temporary database on one connection.
+    /// path or `:memory:` opens a temporary database on one connection. The
+    /// database and its `-wal` and `-shm` files are kept private to their
+    /// owner.
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created, the database
@@ -221,8 +223,8 @@ pub(crate) async fn open_in_memory_pool() -> Result<SqlitePool, DbError> {
 }
 
 /// Returns the store's connection policy: `NORMAL` durability, at most
-/// [`DB_POOL_MAX_CONNECTIONS`] pooled connections, `busy_timeout`, and labels
-/// naming the app database.
+/// [`DB_POOL_MAX_CONNECTIONS`] pooled connections, `busy_timeout`, files
+/// private to their owner, and labels naming the app database.
 pub(crate) fn open_options(busy_timeout: Duration) -> OpenOptions {
     OpenOptions {
         busy_timeout,
@@ -233,6 +235,7 @@ pub(crate) fn open_options(busy_timeout: Duration) -> OpenOptions {
             migrate: "migrate app database",
         },
         max_connections: DB_POOL_MAX_CONNECTIONS,
+        private: true,
         synchronous: SqliteSynchronous::Normal,
     }
 }
