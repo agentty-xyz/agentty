@@ -948,13 +948,10 @@ async fn an_interrupted_answer_is_requested_again_under_the_retry_budget() {
 
 #[tokio::test]
 async fn an_unreachable_server_fails_without_a_status() {
-    // Arrange
-    let address = TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("address");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
     let provider = OpenAiEmbeddings::compatible(
-        format!("http://{address}/v1"),
+        "http://127.0.0.1:0/v1".to_string(),
         None,
         "bge",
         nonzero(4),

@@ -829,11 +829,9 @@ async fn task_requests_outside_the_contract_are_never_sent() {
 
 #[tokio::test]
 async fn an_unreachable_platform_fails_a_sync_request_plainly() {
-    // Arrange: nothing listens on the platform address.
-    let unused = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-    let address = unused.local_addr().expect("address");
-    drop(unused);
-    let client = HttpPlatformClient::new(&format!("http://{address}")).expect("client");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
+    let client = HttpPlatformClient::new("http://127.0.0.1:0").expect("client");
 
     // Act
     let start = client.start_sync_work(&token(), &work()).await;

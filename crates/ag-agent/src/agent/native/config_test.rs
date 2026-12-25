@@ -461,13 +461,9 @@ fn served(name: &str) -> AgentModel {
     AgentModel::OpenAiCompatible(ServedModel::new(name).expect("served name"))
 }
 
-/// Returns a base URL on a port nothing listens on.
-fn unreachable_base_url() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
-    let address = listener.local_addr().expect("address");
-
-    format!("http://{address}/v1")
-}
+/// Base URL no server can answer: nothing can listen on port 0, whereas
+/// another test's server can take a port freed after binding.
+const UNREACHABLE_BASE_URL: &str = "http://127.0.0.1:0/v1";
 
 /// Writes a stored `ChatGPT` sign-in and returns its directory and file path.
 fn signed_in_auth_file() -> (tempfile::TempDir, String) {
@@ -642,7 +638,7 @@ async fn harness_models_with_muse_and_kimi_keys() -> Vec<HarnessModelOption> {
     let environment = environment(&[
         ("KIMI_API_KEY", "key"),
         ("MODEL_API_KEY", "key"),
-        ("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url()),
+        ("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL),
         ("OPENAI_COMPATIBLE_MODEL", " qwen3:latest "),
     ]);
 
@@ -656,7 +652,7 @@ async fn harness_models_report_the_chatgpt_sign_in() {
     // Arrange
     let environment = environment(&[
         ("CHATGPT_AUTH_FILE", "/credentials/chatgpt.json"),
-        ("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url()),
+        ("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL),
     ]);
     let plan_statuses = |options: Vec<HarnessModelOption>| {
         options
@@ -803,7 +799,7 @@ async fn running_model_checks_the_local_server() {
     let local = ModelSelection::resolve("openai-compatible/qwen3:latest", &environment(&[]))
         .expect("served model");
     let hosted = ModelSelection::resolve("kimi-k3", &environment(&[])).expect("kimi-k3");
-    let unreachable = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &unreachable_base_url())]);
+    let unreachable = environment(&[("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL)]);
 
     // Act
     let roomy_window = running_model(&local, &base_url(&roomy)).await;
@@ -1514,11 +1510,10 @@ fn deepseek_picks_resolve_to_the_deepseek_provider_and_catalog_entry() {
 /// asks for that key otherwise.
 async fn harness_models_gate_deepseek_on_its_api_key() {
     // Arrange
-    let base_url = unreachable_base_url();
-    let without_key = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+    let without_key = environment(&[("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL)]);
     let with_key = environment(&[
         ("DEEPSEEK_API_KEY", "key"),
-        ("OPENAI_COMPATIBLE_BASE_URL", &base_url),
+        ("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL),
     ]);
     let deepseek_statuses = |options: Vec<HarnessModelOption>| {
         options
@@ -1601,7 +1596,6 @@ fn glm_minimax_tencent_and_gemini_picks_resolve_to_their_provider_and_catalog_en
 /// on its own.
 async fn harness_models_gate_glm_minimax_tencent_and_gemini_on_their_api_keys() {
     // Arrange
-    let base_url = unreachable_base_url();
     let cases = [
         (
             "ZAI_API_KEY",
@@ -1627,11 +1621,14 @@ async fn harness_models_gate_glm_minimax_tencent_and_gemini_on_their_api_keys() 
             .map(|option| (option.model, option.status))
             .collect::<Vec<_>>()
     };
-    let without_keys = environment(&[("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+    let without_keys = environment(&[("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL)]);
     let missing_options = harness_models(&without_keys, |_| false).await;
 
     for (variable, provider, models) in cases {
-        let with_key = environment(&[(variable, "key"), ("OPENAI_COMPATIBLE_BASE_URL", &base_url)]);
+        let with_key = environment(&[
+            (variable, "key"),
+            ("OPENAI_COMPATIBLE_BASE_URL", UNREACHABLE_BASE_URL),
+        ]);
 
         // Act
         let missing = statuses_of(missing_options.clone(), &models);

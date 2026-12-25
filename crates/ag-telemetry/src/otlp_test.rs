@@ -227,7 +227,7 @@ fn observed_client_reads_only_the_count_of_a_partial_success() {
 }
 
 #[test]
-fn observed_client_tells_a_refused_connection_from_a_timeout() {
+fn observed_client_tells_a_failed_connection_from_a_timeout() {
     // Arrange
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // The host's proxy settings must not reroute the local requests.
@@ -236,15 +236,12 @@ fn observed_client_tells_a_refused_connection_from_a_timeout() {
         .timeout(Duration::from_millis(50))
         .build()
         .expect("client");
-    // A bound listener that never accepts leaves the request unanswered; a
-    // dropped one leaves its port refusing connections.
+    // A bound listener that never accepts leaves the request unanswered.
     let silent = TcpListener::bind("127.0.0.1:0").expect("silent listener");
     let silent_url = format!("http://{}/v1/logs", silent.local_addr().expect("address"));
-    let refused_url = {
-        let closed = TcpListener::bind("127.0.0.1:0").expect("closed listener");
-
-        format!("http://{}/v1/logs", closed.local_addr().expect("address"))
-    };
+    // Nothing can listen on port 0, whereas another test's server can take a
+    // port freed after binding.
+    let unreachable_url = "http://127.0.0.1:0/v1/logs";
     // This collector answers with headers and then withholds the body until
     // the test releases it.
     let stalling = TcpListener::bind("127.0.0.1:0").expect("stalling listener");
@@ -261,7 +258,7 @@ fn observed_client_tells_a_refused_connection_from_a_timeout() {
     });
 
     // Act
-    let refused = observed_outcome(Signal::Logs, client.clone(), &refused_url);
+    let unreachable = observed_outcome(Signal::Logs, client.clone(), unreachable_url);
     let unsupported = observed_outcome(Signal::Logs, client.clone(), "ftp://127.0.0.1/v1/logs");
     let stalled = observed_outcome(Signal::Logs, client.clone(), &stalling_url);
     let timed_out = observed_outcome(Signal::Logs, client, &silent_url);
@@ -269,7 +266,7 @@ fn observed_client_tells_a_refused_connection_from_a_timeout() {
     collector.join().expect("collector");
 
     // Assert
-    assert_eq!(refused, Some((FailureReason::Connection, 0)));
+    assert_eq!(unreachable, Some((FailureReason::Connection, 0)));
     assert_eq!(unsupported, Some((FailureReason::Other, 0)));
     assert_eq!(stalled, Some((FailureReason::Timeout, 0)));
     assert_eq!(timed_out, Some((FailureReason::Timeout, 0)));

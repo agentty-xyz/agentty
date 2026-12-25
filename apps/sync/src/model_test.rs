@@ -271,10 +271,9 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
     )
     .await;
     let answered = requests(&server).await;
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
-    let nowhere = Source::parse(&format!("http://{}", closed.local_addr().expect("address")))
-        .expect("a loopback address is a source");
-    drop(closed);
+    // Nothing can listen on port 0, whereas another test's server can take a
+    // port freed after binding.
+    let nowhere = Source::parse("http://127.0.0.1:0").expect("a loopback address is a source");
     let gone = fetch_files(&client, &nowhere, directory.path(), &checksums(), 1024, &[]).await;
 
     // Assert

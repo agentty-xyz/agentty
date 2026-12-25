@@ -708,14 +708,11 @@ async fn counts_connection_and_status_retries_on_separate_budgets() {
 
 #[tokio::test]
 async fn reports_a_connection_retry_without_a_status() {
-    // Arrange
-    let refused = TcpListener::bind("127.0.0.1:0")
-        .expect("listener should bind")
-        .local_addr()
-        .expect("listener should have an address");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
     let observer = Arc::new(RecordingObserver::default());
     let request = request_to(
-        format!("http://{refused}"),
+        "http://127.0.0.1:0".to_string(),
         RetryPolicy::default(),
         &observer,
     );
@@ -724,7 +721,7 @@ async fn reports_a_connection_retry_without_a_status() {
     let error = instant_transport()
         .post_json::<Value>(&request)
         .await
-        .expect_err("a refused connection should fail");
+        .expect_err("a failed connection should fail");
 
     // Assert
     assert!(matches!(error, TransportError::Transport(_)), "{error:?}");

@@ -697,11 +697,9 @@ async fn other_client_errors_are_refusals_that_are_not_transient() {
 
 #[tokio::test]
 async fn an_unreachable_github_is_transient() {
-    // Arrange
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
-    let address = listener.local_addr().expect("its address");
-    drop(listener);
-    let client = GithubClient::new(&format!("http://{address}"), TOKEN).expect("a valid API URL");
+    // Arrange: nothing can listen on port 0, whereas another test's server
+    // can take a port freed after binding.
+    let client = GithubClient::new("http://127.0.0.1:0", TOKEN).expect("a valid API URL");
 
     // Act
     let error = client.diff(&target()).await.expect_err("nothing listens");
