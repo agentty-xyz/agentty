@@ -721,6 +721,7 @@ delete with `d`, and reorder with `J` / `K`. When Agentty runs in `tmux`, sessio
 data root, normally `~/.agentty/`. Worktrees are removed when sessions finish, are
 canceled, or are deleted; if quitting or a crash interrupts that cleanup, the next
 startup removes what is left in the background. Set `AGENTTY_ROOT` to use another root;
-each root allows one running Agentty instance. Session state, including staged draft
-attachments, stays in the data root, so a project's `.agentty/` folder holds only
-configuration you can commit.
+each root allows one running Agentty instance. Agentty keeps the root's `db` directory
+and the database files in it private to your user account. Session state, including
+staged draft attachments, stays in the data root, so a project's `.agentty/` folder
+holds only configuration you can commit.

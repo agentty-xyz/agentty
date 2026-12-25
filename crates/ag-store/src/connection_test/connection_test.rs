@@ -2,6 +2,8 @@
 //!
 //! `ag-sqlite` tests directory creation, temporary paths, and open failures.
 
+use std::os::unix::fs::PermissionsExt as _;
+
 use tempfile::tempdir;
 
 use crate::connection::{DB_POOL_MAX_CONNECTIONS, Database, INTERACTIVE_BUSY_TIMEOUT};
@@ -73,6 +75,33 @@ async fn open_failures_name_the_app_database() {
         ),
         "unexpected error: {error:?}"
     );
+}
+
+#[tokio::test]
+async fn open_keeps_the_database_files_private() {
+    // Arrange
+    let temp = tempdir().expect("failed to create temp directory");
+    let db_path = temp.path().join("agentty.db");
+    Database::open(&db_path)
+        .await
+        .expect("failed to create database")
+        .pool()
+        .close()
+        .await;
+    std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644))
+        .expect("failed to set permissions");
+
+    // Act
+    let _database = Database::open(&db_path)
+        .await
+        .expect("failed to reopen database");
+
+    // Assert
+    for file in ["agentty.db", "agentty.db-wal", "agentty.db-shm"] {
+        let metadata = std::fs::metadata(temp.path().join(file))
+            .expect("failed to read database file metadata");
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600, "{file}");
+    }
 }
 
 #[tokio::test]

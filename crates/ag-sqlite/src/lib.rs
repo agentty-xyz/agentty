@@ -6,12 +6,18 @@
 //! internals, so an `SQLx` upgrade is rechecked in one place.
 
 use std::io::{self, ErrorKind};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
 use sqlx::migrate::{MigrateError, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use sqlx::{Connection as _, Sqlite, SqliteConnection, SqlitePool, Transaction};
+
+/// Permission bits of a private database file: its owner reads and writes it.
+#[cfg(unix)]
+const PRIVATE_FILE_MODE: u32 = 0o600;
 
 /// Connection policy for one store's database.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +29,12 @@ pub struct OpenOptions {
     pub labels: OperationLabels,
     /// Maximum pooled connections to an on-disk database.
     pub max_connections: u32,
+    /// Whether opening an on-disk database keeps it and its `-wal` and
+    /// `-shm` files private to their owner. Set it only where the store owns
+    /// the location: a path that a person or an embedder chose keeps the
+    /// permissions they gave it. It has no effect on platforms without Unix
+    /// permissions.
+    pub private: bool,
     /// Durability of commits in WAL mode.
     pub synchronous: SqliteSynchronous,
 }
@@ -90,11 +102,13 @@ pub enum Error {
 /// it exists: a missing database is created already in WAL mode, and pending
 /// migrations are applied once under the write lock. An empty path or
 /// `:memory:` opens a temporary database on one connection that the pool
-/// never closes.
+/// never closes. With [`OpenOptions::private`], the files of an on-disk
+/// database are private to their owner before migrations run.
 ///
 /// # Errors
 /// Returns an error if the parent directory cannot be created, the database
-/// cannot be created or connected, or a migration fails.
+/// cannot be created or connected, its files cannot be kept private, or a
+/// migration fails.
 pub async fn open(
     path: &Path,
     migrator: &Migrator,
@@ -124,6 +138,9 @@ pub async fn open(
         .connect_with(options.connect_options(path))
         .await
         .context(options.labels.connect)?;
+    if options.private && !temporary {
+        keep_files_private(path).await?;
+    }
 
     migrate(&pool, migrator, &options.labels).await?;
 
@@ -205,6 +222,67 @@ async fn create_wal_database(path: &Path, options: &OpenOptions) -> Result<(), E
         Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error.into()),
         _ => Ok(()),
     }
+}
+
+/// Keeps the open database at `path` and its `-wal` and `-shm` files private
+/// to their owner.
+///
+/// The database comes first: `SQLite` gives the companion files it creates
+/// the database's permissions, so one created meanwhile is private already.
+/// Only paths are used, because closing a second descriptor of an open
+/// database would drop this process's `SQLite` locks on it.
+///
+/// # Errors
+/// Returns an error that names the database if a permission cannot be read or
+/// set.
+#[cfg(unix)]
+async fn keep_files_private(path: &Path) -> io::Result<()> {
+    let result: io::Result<()> = async {
+        // `SQLite` resolves a linked database and keeps the companion files
+        // beside its target.
+        let database = tokio::fs::canonicalize(path).await?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = database.clone().into_os_string();
+            file.push(suffix);
+            keep_file_private(Path::new(&file)).await?;
+        }
+
+        Ok(())
+    }
+    .await;
+
+    result.map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "cannot keep the files of the database `{}` private to their owner: {error}",
+                path.display()
+            ),
+        )
+    })
+}
+
+/// Leaves permissions alone where the platform has no Unix permissions.
+#[cfg(not(unix))]
+async fn keep_files_private(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Keeps the file at `path` private to its owner; a missing file is left
+/// alone, and the owner gains no permission.
+#[cfg(unix)]
+async fn keep_file_private(path: &Path) -> io::Result<()> {
+    let mut permissions = match tokio::fs::metadata(path).await {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        result => result?.permissions(),
+    };
+    let private_mode = permissions.mode() & PRIVATE_FILE_MODE;
+    if permissions.mode() & 0o777 == private_mode {
+        return Ok(());
+    }
+    permissions.set_mode(private_mode);
+
+    tokio::fs::set_permissions(path, permissions).await
 }
 
 /// Applies `migrator`'s pending migrations while holding the database write

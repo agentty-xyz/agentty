@@ -3,6 +3,10 @@
 //! together, up-to-date databases open without the lock, and transactions
 //! take the lock their kind promises.
 
+#[cfg(unix)]
+use std::io::ErrorKind;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -13,6 +17,8 @@ use tempfile::tempdir;
 use tokio::task::JoinSet;
 
 use super::{create_wal_database, migrate};
+#[cfg(unix)]
+use super::{keep_file_private, keep_files_private};
 use crate::{Error, OpenOptions, OperationLabels, begin_read, begin_write, open};
 
 const CONCURRENT_OPENS: usize = 8;
@@ -27,6 +33,7 @@ const OPTIONS: OpenOptions = OpenOptions {
         migrate: "migrate test database",
     },
     max_connections: 4,
+    private: false,
     synchronous: SqliteSynchronous::Full,
 };
 
@@ -324,6 +331,65 @@ async fn temporary_paths_open_a_migrated_single_connection_database_without_a_fi
             .expect("the temporary database should be migrated");
     }
     assert!(!memory_path.exists(), "`:memory:` should not create a file");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keeping_a_missing_companion_private_leaves_it_missing() {
+    // Arrange
+    let temp_dir = tempdir().expect("temp directory should be created");
+    let path = temp_dir.path().join("store.db-wal");
+
+    // Act
+    keep_file_private(&path)
+        .await
+        .expect("a missing file should be left alone");
+
+    // Assert
+    assert_eq!(directory_entries(temp_dir.path()), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn keeping_a_file_private_adds_no_permission_for_its_owner() {
+    // Arrange
+    let temp_dir = tempdir().expect("temp directory should be created");
+    let path = temp_dir.path().join("store.db");
+    std::fs::write(&path, "").expect("file should be written");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444))
+        .expect("permissions should be set");
+
+    // Act
+    keep_file_private(&path)
+        .await
+        .expect("file should become private");
+
+    // Assert
+    let metadata = std::fs::metadata(&path).expect("metadata should load");
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o400);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn failing_to_keep_files_private_names_the_database() {
+    // Arrange
+    let temp_dir = tempdir().expect("temp directory should be created");
+    let path = temp_dir.path().join("store.db");
+
+    // Act
+    let error = keep_files_private(&path)
+        .await
+        .expect_err("a missing database should fail");
+
+    // Assert
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(
+        error.to_string().starts_with(&format!(
+            "cannot keep the files of the database `{}` private to their owner: ",
+            path.display()
+        )),
+        "unexpected error: {error}"
+    );
 }
 
 #[tokio::test]
