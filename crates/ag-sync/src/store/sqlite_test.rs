@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::activity;
 use crate::domain::notice::{
-    ClosureKey, Notice, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
+    ClosureKey, Notice, NoticeChange, NoticeEnding, NoticeKey, NoticeStatus, StaleKey, WaitKey,
 };
 use crate::domain::project::{Project, ProjectId, ProjectKey};
 use crate::domain::refusal::{Refusal, SyncError};
@@ -555,10 +555,9 @@ async fn the_stale_claim_notice_migration_applies_to_a_file_that_holds_rows_and_
         .insert_stale_notice(&key()?, reminder, 900, 100)
         .await?;
     reopened
-        .finish_stale_notice(
-            &key()?,
-            first,
-            NoticeEnding::Answered(NoticeOutcome::OptedOut),
+        .change_stale_notices(
+            &[(key()?.project, first)],
+            NoticeChange::End(NoticeEnding::Answered(NoticeOutcome::OptedOut)),
             800,
         )
         .await?;

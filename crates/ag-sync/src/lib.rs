@@ -5,9 +5,9 @@
 //! notices, embedding of text, and verification of extra credentials. It serves
 //! the MCP tools an agent calls over Streamable HTTP, behind the tokens it
 //! stores and the signed tokens a host verifies. Background workers fill the
-//! embeddings, file due reviews, send question notices and the digests of
-//! agents' decisions, act on the blocks whose date passed, and warn of and
-//! release abandoned claims.
+//! embeddings, file due reviews, send question notices, the notices of quiet
+//! claims, and the digests of agents' decisions, act on the blocks whose date
+//! passed, and warn of and release abandoned claims.
 //!
 //! The `test-utils` feature adds `store::test_support`, whose `FailingStore`
 //! fails every operation, so a program that embeds the crate can test what it
@@ -16,6 +16,7 @@
 pub mod access;
 pub mod body;
 pub mod clock;
+mod coming_due;
 mod decision_digests;
 pub mod domain;
 pub mod embedding;
@@ -26,6 +27,7 @@ pub mod mcp;
 pub mod notice;
 pub mod notifier;
 pub mod question_notices;
+mod quiet_claims;
 pub mod review_schedule;
 pub mod roster;
 pub mod service;

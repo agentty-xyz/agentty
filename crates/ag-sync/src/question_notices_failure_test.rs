@@ -1,5 +1,5 @@
 //! What the log says of each failed attempt to send a question,
-//! milestone-closed, or stale-claim notice.
+//! milestone-closed, or quiet-claims notice.
 
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use super::{
 };
 use crate::clock::Clock;
 use crate::domain::notice::{ClosureKey, NoticeKey, StaleKey};
+use crate::domain::quiet_notice;
 use crate::notifier::NotifyFailure;
 use crate::notifier::test_support::{RecordingNotifier, Warnings, failure_lines};
 use crate::question_notices::MAX_ATTEMPTS;
@@ -82,7 +83,7 @@ async fn each_failed_attempt_of_a_milestone_closed_notice_is_logged() -> TestRes
 }
 
 #[tokio::test]
-async fn each_failed_attempt_of_a_stale_claim_notice_is_logged() -> TestResult {
+async fn each_failed_attempt_of_a_quiet_claims_notice_is_logged() -> TestResult {
     // Arrange
     let harness = Harness::new().await?;
     let (task, _) = hold(&harness, "Pick model", &octocat()).await?;
@@ -97,11 +98,11 @@ async fn each_failed_attempt_of_a_stale_claim_notice_is_logged() -> TestResult {
     let warnings = warnings_of(&harness, NotifyFailure::TimedOut).await;
 
     // Assert
-    let notice_id = key.id(&harness.project.project.key);
+    let notice_id = quiet_notice::id(octocat().github_id, &harness.project.project, key);
     assert_eq!(
         warnings,
         failure_lines(
-            "stale_claim",
+            "quiet_claims",
             &notice_id,
             "the delivery did not answer in time"
         )

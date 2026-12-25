@@ -468,12 +468,19 @@ pub const WAIT_NOTICE_MIN_GAP_HOURS: u64 = 24;
 /// [`WAIT_NOTICE_MIN_GAP_HOURS`], in milliseconds.
 pub const WAIT_NOTICE_MIN_GAP_MS: u64 = WAIT_NOTICE_MIN_GAP_HOURS * 60 * 60 * 1_000;
 
-/// Hours after Sync finds a claim stale that its holder gets one
-/// reminder, when the claim is still held and still stale.
-pub const STALE_CLAIM_REMINDER_HOURS: u64 = 24;
+/// Fewest hours a claim is quiet, after its last activity or the date it was
+/// held until, before its holder is told of it.
+pub const QUIET_CLAIM_NOTICE_HOURS: u64 = 72;
 
-/// [`STALE_CLAIM_REMINDER_HOURS`], in milliseconds.
-pub const STALE_CLAIM_REMINDER_MS: u64 = STALE_CLAIM_REMINDER_HOURS * 60 * 60 * 1_000;
+/// [`QUIET_CLAIM_NOTICE_HOURS`], in milliseconds.
+pub const QUIET_CLAIM_NOTICE_MS: u64 = QUIET_CLAIM_NOTICE_HOURS * 60 * 60 * 1_000;
+
+/// Fewest hours between two notices that tell one account of its quiet
+/// claims, over every project.
+pub const QUIET_CLAIM_NOTICE_INTERVAL_HOURS: u64 = 24;
+
+/// [`QUIET_CLAIM_NOTICE_INTERVAL_HOURS`], in milliseconds.
+pub const QUIET_CLAIM_NOTICE_INTERVAL_MS: u64 = QUIET_CLAIM_NOTICE_INTERVAL_HOURS * 60 * 60 * 1_000;
 
 /// Hours an open milestone with criteria and no open task stays quiet before
 /// Sync files the closing check it misses.
@@ -489,14 +496,15 @@ pub const CLAIM_WARNING_HOURS: u64 = 24;
 /// [`CLAIM_WARNING_HOURS`], in milliseconds.
 pub const CLAIM_WARNING_MS: u64 = CLAIM_WARNING_HOURS * 60 * 60 * 1_000;
 
-/// Hours a claim stays stale before Sync releases it.
-pub const CLAIM_RELEASE_HOURS: u64 = 72;
+/// Hours a claim is quiet, after its last activity or the date it was held
+/// until, before Sync releases it.
+pub const CLAIM_RELEASE_HOURS: u64 = 120;
 
 /// [`CLAIM_RELEASE_HOURS`], in milliseconds.
 pub const CLAIM_RELEASE_MS: u64 = CLAIM_RELEASE_HOURS * 60 * 60 * 1_000;
 
-/// Fewest hours between the warning and the release, for a warning that came
-/// late.
+/// Fewest hours between the release and each word of it that came before, the
+/// warning on the task and the notice to the holder, when one came late.
 pub const CLAIM_WARNING_NOTICE_HOURS: u64 = 48;
 
 /// [`CLAIM_WARNING_NOTICE_HOURS`], in milliseconds.

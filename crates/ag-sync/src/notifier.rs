@@ -1,6 +1,6 @@
 //! The notifier boundary: the calls that tell a task's creator that an
 //! unanswered question is about to stop the work, a project's owner that Sync
-//! closed a milestone, the account that holds a claim that it went stale, a
+//! closed a milestone, an account which of its claims stayed quiet, a
 //! member that the date of a block that waits on them came, and a project's
 //! owner what agents decided. The program that
 //! embeds Sync chooses the adapter, and none is built when it configures no
@@ -14,7 +14,7 @@ use std::fmt::{self, Display, Formatter};
 use async_trait::async_trait;
 
 use crate::notice::{
-    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice,
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, QuietClaimsNotice,
     WaitNotice,
 };
 
@@ -41,18 +41,26 @@ pub trait Notifier: Send + Sync {
         notice: &MilestoneClosedNotice,
     ) -> Result<NoticeOutcome, NotifyFailure>;
 
-    /// Returns what the delivery did with `notice`, which tells the holder of
-    /// a claim that it went stale, or reminds the holder that it still is. It
-    /// ends the notice.
+    /// Returns what the delivery did with `notice`, which tells an account
+    /// which of its claims stayed quiet for days, in every project. It ends
+    /// the notice for all of them, and every outcome, sent or not, counts as
+    /// told: none of them is listed again in the same quiet. Only
+    /// [`NoticeOutcome::Sent`] puts the account's next notice off by a day. The
+    /// call can come again for a notice that was sent, after a failure, from
+    /// another process, or after a crash, so a delivery sends once per
+    /// [`QuietClaimsNotice::notice_id`]. One that does not send these answers
+    /// [`NoticeOutcome::Unconfigured`], as this default does.
     ///
     /// # Errors
     ///
     /// Returns [`NotifyFailure`] when the notice did not reach the delivery or
     /// was not answered with an outcome. Every failure is retried.
-    async fn send_stale_claim(
+    async fn send_quiet_claims(
         &self,
-        notice: &StaleClaimNotice,
-    ) -> Result<NoticeOutcome, NotifyFailure>;
+        _notice: &QuietClaimsNotice,
+    ) -> Result<NoticeOutcome, NotifyFailure> {
+        Ok(NoticeOutcome::Unconfigured)
+    }
 
     /// Returns what the delivery did with `notice`, which tells a member that
     /// the date of a block that waits on them came. It ends the notice. The

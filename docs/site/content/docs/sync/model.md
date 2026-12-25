@@ -498,18 +498,8 @@ A claim says one session holds one task.
   - The note's event records each change of the mark, in a line after the note.
   - A held claim's time box still ends when it did, and on a worker it still uses a
     slot.
-- When a claim turns stale, Sync queues one notice for the account that holds it through
-  the host's notifier, which a host without one never sends and which the host delivers
-  with its own settings and retries. If the claim is still held and still stale
-  24<!--=STALE_CLAIM_REMINDER_HOURS--> hours after Sync found it stale, one reminder
-  follows, and no more. Taking the claim over, a note added with `add_note`, finishing,
-  canceling, or releasing the task, or a held-until date in the future ends a notice
-  that has not gone out without a call, and a claim that goes stale again after activity
-  or after such a date sends its own notices. The notice goes to the holder alone: no
-  other account is told, and nothing is reassigned. It names the pull request the task
-  links when Sync [noted its merge](#sync-model-pull-requests) before the notice goes
-  out, so the holder knows that the task may only need finishing. A merge noted after
-  the first notice sends nothing extra; the reminder names it.
+- Sync tells the holder of [claims that stay quiet](#sync-model-quiet-claims) for three
+  days, in one notice for all of them.
 - A takeover ends the live claim and gives the caller a new one. It is always explicit
   and recorded, and it is allowed in two cases:
   - The caller's own account holds the claim, stale or not, which is how a session that
@@ -634,21 +624,60 @@ second bug with the same `follows_up` is refused, as the
 done, a recurrence follows up the repair. Only a creation is checked: a task that
 becomes a `bug` through `edit_task_kind` may be a second open repair of the same work.
 
+### The Notice of Quiet Claims
+
+<a id="sync-model-quiet-claims"></a>
+
+Sync tells an account about the claims it left alone, in one notice for all of them. It
+goes out through the notifier of the program that embeds Sync; `sync-server`
+[has none](@/docs/sync/configuration.md#sync-config-serve). The notice goes to the
+holder alone: no other account is told, and nothing is reassigned.
+
+- A claim is due for the notice after 72<!--=QUIET_CLAIM_NOTICE_HOURS--> hours without
+  activity, or that long after its [held-until date](#sync-model-claims), and never
+  before it is stale. The stale mark, takeover, and the claims an account settles first
+  do not wait for it.
+- One notice lists every due claim of the account, in every project, the longest quiet
+  first. Each names its project and task, since when it is quiet, the date before which
+  Sync does not [release](#sync-model-claim-release) it, and the pull request the task
+  links when Sync [noted its merge](#sync-model-pull-requests), so the holder knows that
+  the task may only need finishing.
+- An account gets at most one such notice in 24<!--=QUIET_CLAIM_NOTICE_INTERVAL_HOURS-->
+  hours. A claim that comes due sooner waits for the next one, and its release waits
+  with it.
+- Each quiet of a claim is listed once, and no reminder follows. A claim that has
+  activity, or whose held-until date passes, starts a new quiet.
+- Sync reads the claims again right before each attempt. One that ended, had activity,
+  is held until a later date, or whose holder left the project is left out, and a notice
+  with none left ends without a call.
+- A failed attempt is tried again, like every other notice, for the claims it listed; a
+  claim that comes due meanwhile waits for the next notice. One whose last attempt
+  failed counts as an [undelivered notice](#sync-model-health), and its claims are not
+  listed again.
+- Sync records an attempt before it makes it. So two processes on one database never
+  make the same attempt, and after a crash only the claims of that attempt are tried
+  again.
+
 ### Released Claims
 
 <a id="sync-model-claim-release"></a>
 
 Sync releases a claim whose work was abandoned, on a host that turns this on;
-`sync-server` does. It warns first, on the task itself, and counts from the moment the
-claim turned stale:
+`sync-server` does. It warns first, on the task itself:
 
-- After 24<!--=CLAIM_WARNING_HOURS--> hours it leaves one note on the task, which says
-  before which date the claim is not released and how to keep it. The note is not
-  activity.
-- After 72<!--=CLAIM_RELEASE_HOURS--> hours, and never sooner than
-  48<!--=CLAIM_WARNING_NOTICE_HOURS--> hours after that note, it releases the claim. No
-  claim is released without the note. The `claim_released` event names the holder, with
-  the session label `stale claim`, and says since when the claim was quiet.
+- 24<!--=CLAIM_WARNING_HOURS--> hours after the claim turned stale it leaves one note on
+  the task, which says before which date the claim is not released and how to keep it.
+  The note is not activity.
+- After 120<!--=CLAIM_RELEASE_HOURS--> hours without activity it releases the claim. It
+  never does so sooner than 48<!--=CLAIM_WARNING_NOTICE_HOURS--> hours after that note,
+  nor after the [notice](#sync-model-quiet-claims) that lists the claim was due and,
+  once sent, went out. No claim is released without the note. The `claim_released` event
+  names the holder, with the session label `stale claim`, and says since when the claim
+  was quiet.
+- The release does not wait for a notice that is overdue. When no attempt succeeds, or
+  the server was down while the notice was due, the claim may be released without it.
+  The note on the task still came at least 48<!--=CLAIM_WARNING_NOTICE_HOURS--> hours
+  before.
 - Any activity before then keeps the claim, and so does a held-until date, from which
   the hours count anew. After the release the old `claim_id` proves nothing.
 - While the task is blocked, the hours count at the earliest from the block's
@@ -659,7 +688,8 @@ claim turned stale:
 
 It is the same for every kind of task. `project_context` says "released not before" with
 the date next to each stale claim it lists as in progress or yours to resume, and the
-stale-claim notice carries the same date. A host that leaves the release off warns of
+[notice of quiet claims](#sync-model-quiet-claims) names one for each claim. The release
+may come later than a date named before it. A host that leaves the release off warns of
 nothing, releases nothing, and names no date.
 
 Released work is picked up before work nobody started. Sync stores nothing for this: a
@@ -893,14 +923,15 @@ A chain that passes an open checkpoint takes at least that many tasks, and a pro
 with more open tasks than a roadmap reads has no chain to judge.
 
 A notice is undelivered once the last attempt to send it failed. Every kind counts: a
-question to a person, a closed milestone, a stale claim or its reminder, a wait, and a
-digest of decisions. A notice that Sync will still try again does not count, nor does
-one it skipped, because the account has no address, opted out, or may not be told, or
-the host has no notifier, nor one that ended without a call. The next notice of any kind
-that Sync sends for the project shows that sending works again and clears the signal.
-`project_context` tells the agent to pass this on to its user, and to file a bug only
-when the project is the one that runs the server, since no other project can repair it.
-It names no address, title, or question, and Sync files no task for it.
+question to a person, a closed milestone, quiet claims, a wait, and a digest of
+decisions. A notice of quiet claims counts once for each claim it lists. A notice that
+Sync will still try again does not count, nor does one it skipped, because the account
+has no address, opted out, or may not be told, or the host has no notifier, nor one that
+ended without a call. The next notice of any kind that Sync sends for the project shows
+that sending works again and clears the signal. `project_context` tells the agent to
+pass this on to its user, and to file a bug only when the project is the one that runs
+the server, since no other project can repair it. It names no address, title, or
+question, and Sync files no task for it.
 
 A task is started once a session has claimed it. It stays started until it closes, and
 its age counts from that first claim, so releasing a claim lowers the stale claims and

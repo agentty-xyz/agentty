@@ -2,7 +2,7 @@
 //! `report_worker` offer it, what `claim_task` says of it, and what a session
 //! that comes back with the old `claim_id` is told.
 
-use ag_sync_types::limit::{CLAIM_WARNING_MS, CLAIM_WARNING_NOTICE_MS};
+use ag_sync_types::limit::{CLAIM_RELEASE_MS, CLAIM_WARNING_MS};
 use serde_json::{Value, json};
 
 use super::worker::report;
@@ -21,8 +21,11 @@ pub(super) const WIDGETS: &str = "octo/widgets";
 /// suite's start.
 const QUIET: &str = "(released by Sync: octocat's claim was quiet since 2026-11-24T10:00:00Z)";
 
+/// How long after it was taken a claim is warned of.
+const WARNED_MS: u64 = STALE_AFTER_MS + 1 + CLAIM_WARNING_MS;
+
 /// How the refusal of a call with the old `claim_id` of task 1 starts.
-const LOST: &str = "Sync released the claim on #1 by itself at 2026-11-27T14:00:00Z, because it \
+const LOST: &str = "Sync released the claim on #1 by itself at 2026-11-29T10:00:00Z, because it \
                     was quiet since 2026-11-24T10:00:00Z, so this call recorded nothing. ";
 
 impl Fixture {
@@ -57,13 +60,10 @@ impl Fixture {
     /// Sync has warned of and released each.
     pub(super) async fn abandon(&self, numbers: &[u64]) -> TestResult {
         for (passes_ms, step) in [
-            (STALE_AFTER_MS + CLAIM_WARNING_MS, ReleaseStep::Warn),
-            (CLAIM_WARNING_NOTICE_MS, ReleaseStep::Release),
+            (WARNED_MS, ReleaseStep::Warn),
+            (CLAIM_RELEASE_MS - WARNED_MS, ReleaseStep::Release),
         ] {
             self.clock.advance(passes_ms);
-            if step == ReleaseStep::Warn {
-                self.clock.advance(1);
-            }
             let staleness = Staleness {
                 now_ms: self.clock.now_ms(),
                 stale_after_ms: STALE_AFTER_MS,
@@ -206,7 +206,7 @@ async fn a_claim_of_released_work_says_to_find_out_why_it_stopped() -> TestResul
     assert!(
         claimed.starts_with(
             "You hold #1 Add search.\nThis is started work: Sync released octocat's claim on it \
-             at 2026-11-27T14:00:00Z, because it was quiet since 2026-11-24T10:00:00Z. Before you \
+             at 2026-11-29T10:00:00Z, because it was quiet since 2026-11-24T10:00:00Z. Before you \
              go on, read its notes with get_task, its branch, and its pull request, and find out \
              why the work stopped. If it was stopped on purpose, or needs money or access, ask \
              your user, or call block_task with the reason. Otherwise continue that work instead \

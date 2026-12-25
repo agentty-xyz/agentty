@@ -5,22 +5,20 @@
 //! reads it from the decisions again. The decisions are read once more before
 //! each call, so one that was replaced meanwhile is not told.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use ag_sync_types::limit::DECISION_DIGEST_LISTED;
 
 use crate::clock::Clock;
+use crate::coming_due::ComingDue;
 use crate::domain::decision_record::{DecidedTask, DigestQuery};
 use crate::domain::digest;
 use crate::domain::notice::{DigestKey, DueNotice, NoticeChange, NoticeEnding};
 use crate::domain::project::ProjectId;
 use crate::domain::refusal::SyncError;
-use crate::notice::{
-    DecisionDigestNotice, NoticeDecision, NoticeOutcome, NoticeProject, NoticeTask,
-};
+use crate::notice::{DecisionDigestNotice, NoticeDecision, NoticeProject, NoticeTask};
 use crate::notifier::Notifier;
-use crate::question_notices::{Round, Worker, log_failure, retry_at};
+use crate::question_notices::{Round, Worker, log_failure};
 use crate::store::Store;
 
 /// How many due digests one read takes.
@@ -29,10 +27,9 @@ const PAGE: usize = 32;
 /// Records and sends the digests of agents' decisions.
 pub(crate) struct Digests {
     clock: Arc<dyn Clock>,
-    /// When the next digest of each project comes due, by key, for the
-    /// projects with a decision that no digest covers. No write marks that
-    /// moment, so the worker reads the project again then.
-    coming: Mutex<BTreeMap<String, u64>>,
+    /// When the next digest of each project with a decision that no digest
+    /// covers comes due.
+    coming: ComingDue,
     notifier: Arc<dyn Notifier>,
     store: Arc<dyn Store>,
 }
@@ -47,7 +44,7 @@ impl Digests {
     ) -> Self {
         Self {
             clock,
-            coming: Mutex::new(BTreeMap::new()),
+            coming: ComingDue::default(),
             notifier,
             store,
         }
@@ -56,11 +53,7 @@ impl Digests {
     /// Returns whether the next digest of `project` came due since the project
     /// was last read.
     pub(crate) fn is_coming_due(&self, project: &ProjectId) -> bool {
-        self.coming
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(project.key.as_str())
-            .is_some_and(|at_ms| *at_ms <= self.clock.now_ms())
+        self.coming.is_due(project, self.clock.now_ms())
     }
 
     /// Returns when the next digest of any project comes due or is tried
@@ -71,19 +64,12 @@ impl Digests {
     /// Returns the store's failure.
     pub(crate) async fn next_at_ms(&self) -> Result<Option<u64>, SyncError> {
         let pending = self.store.due_decision_digests(u64::MAX, 1).await?;
-        let coming = self
-            .coming
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .min()
-            .copied();
 
         Ok(pending
             .first()
             .map(|next| next.notice.due_at_ms)
             .into_iter()
-            .chain(coming)
+            .chain(self.coming.earliest_ms())
             .min())
     }
 
@@ -106,13 +92,13 @@ impl Digests {
         let uncovered = self.store.digest_decisions(&access, query).await?;
         let next = uncovered.listed.first().zip(uncovered.last_seq);
         let Some((first, through_seq)) = next else {
-            self.note(project, None);
+            self.coming.note(project, None);
 
             return Ok(0);
         };
         let due_at_ms = digest::due_at_ms(&digests, first.decision.at_ms);
         if due_at_ms > now_ms {
-            self.note(project, Some(due_at_ms));
+            self.coming.note(project, Some(due_at_ms));
 
             return Ok(0);
         }
@@ -121,7 +107,7 @@ impl Digests {
             .store
             .insert_decision_digest(&access, key, due_at_ms, now_ms)
             .await?;
-        self.note(project, None);
+        self.coming.note(project, None);
 
         Ok(u64::from(new))
     }
@@ -186,27 +172,7 @@ impl Digests {
         let answer = self.notifier.send_decision_digest(&notice).await;
         log_failure("decision_digest", &notice.notice_id, attempt, answer);
 
-        Ok(match (answer, retry_at(attempt, self.clock.now_ms())) {
-            (Ok(outcome), _) => {
-                if outcome == NoticeOutcome::Sent {
-                    round.sent += 1;
-                } else {
-                    round.skipped += 1;
-                }
-
-                NoticeChange::End(NoticeEnding::Answered(outcome))
-            }
-            (Err(_), Some(due_at_ms)) => {
-                round.retried += 1;
-
-                NoticeChange::Retry { due_at_ms }
-            }
-            (Err(_), None) => {
-                round.failed += 1;
-
-                NoticeChange::End(NoticeEnding::Failed)
-            }
-        })
+        Ok(round.settle(answer, attempt, self.clock.now_ms()))
     }
 
     /// Returns the notice of the digest `due`, which lists the decisions after
@@ -247,16 +213,6 @@ impl Digests {
             },
             statement: DecisionDigestNotice::STATEMENT,
         }))
-    }
-
-    /// Keeps `due_at_ms` as when the next digest of `project` comes due, or
-    /// that none does.
-    fn note(&self, project: &ProjectId, due_at_ms: Option<u64>) {
-        let mut coming = self.coming.lock().unwrap_or_else(PoisonError::into_inner);
-        match due_at_ms {
-            Some(at_ms) => coming.insert(project.key.as_str().to_owned(), at_ms),
-            None => coming.remove(project.key.as_str()),
-        };
     }
 }
 

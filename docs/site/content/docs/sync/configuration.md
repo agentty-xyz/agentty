@@ -40,12 +40,14 @@ quotes a secret, a URL, or a key. `sync-server --help` and
 | `--agents-create-projects` | `SYNC_AGENTS_CREATE_PROJECTS` | off              | Lets agents create projects with the `create_project` tool, within the [limits](@/docs/sync/administration.md#sync-admin-agent-projects) per member. The variable takes `true` or `false`. |
 
 The server [releases a claim](@/docs/sync/model.md#sync-model-claim-release) that stays
-stale for days, after a warning on its task; `--stale-after` moves when that begins.
+quiet for days, after a warning on its task; `--stale-after` moves when it warns.
 
 The server sends no notices, and no setting turns them on: a program that embeds the
-Sync library supplies the notifier that delivers them. So the owner of a project on this
-server gets no [digest of decisions](@/docs/sync/human-input.md#sync-human-input-digest)
-and reads what agents decided in the answer of
+Sync library supplies the notifier that delivers them. So nobody on this server is told
+of [quiet claims](@/docs/sync/model.md#sync-model-quiet-claims), and the owner of a
+project gets no
+[digest of decisions](@/docs/sync/human-input.md#sync-human-input-digest) and reads what
+agents decided in the answer of
 [`project_context`](@/docs/sync/mcp.md#sync-mcp-agent-decisions).
 
 `sync-server serve` stops on `SIGINT` or `SIGTERM`: it lets the requests in flight

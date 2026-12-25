@@ -1,4 +1,4 @@
-//! When a question, milestone-closed, or stale-claim notice, or a digest of
+//! When a question, milestone-closed, or quiet-claims notice, or a digest of
 //! decisions, changed: once the delivery answered, so that the notices of every
 //! worker compare in time.
 
@@ -17,7 +17,7 @@ use super::{
 use crate::clock::Clock;
 use crate::clock::test_support::ManualClock;
 use crate::notice::{
-    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice,
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeOutcome, QuestionNotice, QuietClaimsNotice,
 };
 use crate::notifier::{Notifier, NotifyFailure};
 use crate::question_notices::Worker;
@@ -64,9 +64,9 @@ impl Notifier for SlowNotifier {
         self.answer()
     }
 
-    async fn send_stale_claim(
+    async fn send_quiet_claims(
         &self,
-        _notice: &StaleClaimNotice,
+        _notice: &QuietClaimsNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
         self.answer()
     }
@@ -150,7 +150,7 @@ async fn a_milestone_closed_notice_changes_when_the_delivery_answered() -> TestR
 }
 
 #[tokio::test]
-async fn a_stale_claim_notice_changes_when_the_delivery_answered() -> TestResult {
+async fn a_quiet_claims_notice_changes_when_the_delivery_answered() -> TestResult {
     for answer in ANSWERS {
         // Arrange
         let harness = Harness::new().await?;

@@ -105,7 +105,12 @@ async fn end(store: &dyn Store, kind: Kind, ending: NoticeEnding, offset_ms: u64
             store
                 .insert_stale_notice(&own, key, now_ms, TEST_NOW_MS)
                 .await?;
-            store.finish_stale_notice(&own, key, ending, now_ms).await?
+            let change = NoticeChange::End(ending);
+            let changed = store
+                .change_stale_notices(&[(own.project.clone(), key)], change, now_ms)
+                .await?;
+
+            changed == 1
         }
         Kind::Wait => {
             let key = notice(1, now_ms);

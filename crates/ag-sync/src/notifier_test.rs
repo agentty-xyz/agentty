@@ -1,11 +1,11 @@
 use async_trait::async_trait;
 
 use super::test_support::{
-    RecordingNotifier, sample_closure, sample_digest, sample_notice, sample_stale_claim,
+    RecordingNotifier, sample_closure, sample_digest, sample_notice, sample_quiet_claims,
     sample_wait,
 };
 use super::{Notifier, NotifyFailure};
-use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice, StaleClaimNotice};
+use crate::notice::{MilestoneClosedNotice, NoticeOutcome, QuestionNotice};
 
 /// A delivery that sends only the notices every delivery must.
 struct RequiredOnly;
@@ -19,13 +19,6 @@ impl Notifier for RequiredOnly {
     async fn send_milestone_closed(
         &self,
         _notice: &MilestoneClosedNotice,
-    ) -> Result<NoticeOutcome, NotifyFailure> {
-        Ok(NoticeOutcome::Sent)
-    }
-
-    async fn send_stale_claim(
-        &self,
-        _notice: &StaleClaimNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
         Ok(NoticeOutcome::Sent)
     }
@@ -101,36 +94,36 @@ async fn the_recording_notifier_keeps_each_closure_notice_apart_from_the_questio
 }
 
 #[tokio::test]
-async fn the_recording_notifier_keeps_each_stale_claim_notice_apart_from_the_others() {
+async fn the_recording_notifier_keeps_each_quiet_claims_notice_apart_from_the_others() {
     // Arrange
     let notifier = RecordingNotifier::answering(vec![Err(NotifyFailure::Unreachable)]);
-    let stale = sample_stale_claim();
+    let quiet = sample_quiet_claims();
 
     // Act
-    let first = notifier.send_stale_claim(&stale).await;
-    let second = notifier.send_stale_claim(&stale).await;
+    let first = notifier.send_quiet_claims(&quiet).await;
+    let second = notifier.send_quiet_claims(&quiet).await;
 
     // Assert
     assert_eq!(first, Err(NotifyFailure::Unreachable));
     assert_eq!(second, Ok(NoticeOutcome::Sent));
-    assert_eq!(notifier.stale_claims(), vec![stale.clone(), stale]);
+    assert_eq!(notifier.quiet_claims(), vec![quiet.clone(), quiet]);
     assert_eq!(notifier.sent(), vec![]);
     assert_eq!(notifier.closures(), vec![]);
 }
 
 #[tokio::test]
-async fn a_delivery_that_knows_no_wait_notice_and_no_digest_answers_unconfigured() {
+async fn a_delivery_that_knows_no_quiet_claims_wait_or_digest_notice_answers_unconfigured() {
     // Act
     let question = RequiredOnly.send(&sample_notice()).await;
     let closure = RequiredOnly.send_milestone_closed(&sample_closure()).await;
-    let stale = RequiredOnly.send_stale_claim(&sample_stale_claim()).await;
+    let quiet = RequiredOnly.send_quiet_claims(&sample_quiet_claims()).await;
     let wait = RequiredOnly.send_wait(&sample_wait()).await;
     let digest = RequiredOnly.send_decision_digest(&sample_digest()).await;
 
     // Assert
     assert_eq!(question, Ok(NoticeOutcome::Sent));
     assert_eq!(closure, Ok(NoticeOutcome::Sent));
-    assert_eq!(stale, Ok(NoticeOutcome::Sent));
+    assert_eq!(quiet, Ok(NoticeOutcome::Unconfigured));
     assert_eq!(wait, Ok(NoticeOutcome::Unconfigured));
     assert_eq!(digest, Ok(NoticeOutcome::Unconfigured));
 }

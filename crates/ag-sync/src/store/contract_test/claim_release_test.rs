@@ -12,13 +12,15 @@ use super::support_test::{
     new_task, owned, project, seed,
 };
 use crate::clock::test_support::TEST_NOW_MS;
-use crate::domain::claim::{HeldChange, NextRelease, Note, RELEASE_SESSION, ReleaseStep};
+use crate::domain::claim::{HeldChange, NextRelease, Note, RELEASE_SESSION, ReleaseStep, Told};
 use crate::domain::event::Event;
 use crate::domain::link::LinkChange;
+use crate::domain::notice::{Notice, NoticeChange, NoticeEnding, StaleKey};
 use crate::domain::project::ProjectAccess;
 use crate::domain::refusal::{Refusal, SyncError};
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, TaskStatus};
+use crate::notice::NoticeOutcome;
 use crate::service::test_support::{PROJECT_KEY, STALE_AFTER_MS, octocat};
 use crate::store::{Seed, Store};
 
@@ -29,7 +31,7 @@ const STALE_MS: u64 = STALE_AFTER_MS + 1;
 const WARNED_MS: u64 = STALE_MS + CLAIM_WARNING_MS;
 
 /// How long after [`TEST_NOW_MS`] a claim taken then is released.
-const RELEASED_MS: u64 = STALE_MS + CLAIM_RELEASE_MS;
+const RELEASED_MS: u64 = CLAIM_RELEASE_MS;
 
 /// The key of the second project the scenarios use, which sorts before
 /// [`PROJECT_KEY`].
@@ -103,7 +105,7 @@ pub(crate) async fn a_quiet_claim_is_warned_of_once_and_the_warning_is_no_activi
 
     // Act
     let early = step(store, 1, WARNED_MS - 1).await?;
-    let none_yet = store.claim_warnings(&key()?).await?;
+    let none_yet = store.told_claims(&key()?).await?;
     let warned = step(store, 1, WARNED_MS).await?;
     let again = step(store, 1, WARNED_MS + 1).await?;
 
@@ -114,8 +116,15 @@ pub(crate) async fn a_quiet_claim_is_warned_of_once_and_the_warning_is_no_activi
     );
     assert!(none_yet.is_empty());
     assert_eq!(
-        store.claim_warnings(&key()?).await?,
-        [(1, TEST_NOW_MS + WARNED_MS)].into()
+        store.told_claims(&key()?).await?,
+        [(
+            1,
+            Told {
+                notice: None,
+                warned_at_ms: Some(TEST_NOW_MS + WARNED_MS),
+            }
+        )]
+        .into()
     );
     let steps = steps(store).await?;
     assert_eq!(steps.len(), 1);
@@ -123,7 +132,7 @@ pub(crate) async fn a_quiet_claim_is_warned_of_once_and_the_warning_is_no_activi
     assert_eq!(steps[0].actor, octocat().github_login);
     assert_eq!(steps[0].at_ms, TEST_NOW_MS + WARNED_MS);
     let body = steps[0].body.as_deref().unwrap_or_default();
-    assert!(body.contains("not before 2026-11-27"), "{body}");
+    assert!(body.contains("not before 2026-11-29"), "{body}");
     let hold = store.task(&key()?, 1, None).await?.entry.hold;
     assert_eq!(
         hold.map(|hold| hold.last_activity_at_ms),
@@ -138,7 +147,7 @@ pub(crate) async fn a_warned_claim_is_released_and_its_task_keeps_all_but_the_cl
     store: &dyn Store,
 ) -> TestResult {
     // Arrange: a noted, linked, and blocked task whose block's date is long
-    // past, and a warning that came five hours late.
+    // past, and a warning that came three days late.
     hold_first_task(store).await?;
     note(store, HeldChange::Keep, 0).await?;
     let link = TaskLink {
@@ -153,12 +162,12 @@ pub(crate) async fn a_warned_claim_is_released_and_its_task_keeps_all_but_the_cl
         .change_task_links(&key()?, 1, change, &octocat(), None, TEST_NOW_MS)
         .await?;
     block(store, blocking(Wait::Outside, Some(1)), 0).await?;
-    let warned_ms = WARNED_MS + 5 * 60 * 60 * 1_000;
+    let warned_ms = WARNED_MS + 3 * CLAIM_WARNING_MS;
     let release_ms = warned_ms + CLAIM_WARNING_NOTICE_MS;
 
     // Act
     let warned = step(store, 1, warned_ms).await?;
-    let at_three_days = step(store, 1, RELEASED_MS).await?;
+    let at_five_days = step(store, 1, RELEASED_MS).await?;
     let early = step(store, 1, release_ms - 1).await?;
     let released = step(store, 1, release_ms).await?;
     let again = step(store, 1, release_ms + 1).await?;
@@ -171,7 +180,7 @@ pub(crate) async fn a_warned_claim_is_released_and_its_task_keeps_all_but_the_cl
     // Assert
     assert_eq!(warned, Some(ReleaseStep::Warn));
     assert_eq!(
-        (at_three_days, early),
+        (at_five_days, early),
         (None, None),
         "two days follow the warning"
     );
@@ -398,7 +407,76 @@ pub(crate) async fn the_next_releases_are_listed_across_projects_earliest_first(
         ]
     );
     assert_eq!(limited, [elsewhere]);
-    assert!(store.claim_warnings(&other).await?.is_empty());
+    assert!(store.told_claims(&other).await?.is_empty());
+
+    Ok(())
+}
+
+pub(crate) async fn a_notice_that_is_due_late_puts_the_release_off(
+    store: &dyn Store,
+) -> TestResult {
+    // Arrange: a warned claim, whose first quiet was told of long ago and
+    // whose latest is to be told of on the fourth day, and a free task with a
+    // notice of its former claim.
+    hold_first_task(store).await?;
+    note(store, HeldChange::Keep, 5).await?;
+    let quiet = |task, offset_ms, reminder| StaleKey {
+        quiet_since_ms: TEST_NOW_MS + offset_ms,
+        reminder,
+        task,
+    };
+    let late_ms = TEST_NOW_MS + 4 * CLAIM_WARNING_MS;
+    for (kept, due_at_ms) in [
+        (quiet(1, 0, false), TEST_NOW_MS),
+        (quiet(1, 5, false), late_ms),
+        (quiet(1, 5, true), 2 * late_ms),
+        (quiet(2, 0, false), late_ms),
+    ] {
+        store
+            .insert_stale_notice(&key()?, kept, due_at_ms, TEST_NOW_MS)
+            .await?;
+    }
+    let warned = step(store, 1, 5 + WARNED_MS).await?;
+    let next = async || -> TestResult<Vec<u64>> {
+        let releases = store.next_claim_releases(STALE_AFTER_MS, 10).await?;
+
+        Ok(releases.into_iter().map(|next| next.at_ms).collect())
+    };
+
+    // Act
+    let told = store.told_claims(&key()?).await?;
+    let while_pending = next().await?;
+    let sent_ms = late_ms + 7;
+    store
+        .change_stale_notices(
+            &[(key()?.project, quiet(1, 5, false))],
+            NoticeChange::End(NoticeEnding::Answered(NoticeOutcome::Sent)),
+            sent_ms,
+        )
+        .await?;
+    let once_sent = next().await?;
+    let release_ms = sent_ms + CLAIM_WARNING_NOTICE_MS - TEST_NOW_MS;
+    let early = step(store, 1, release_ms - 1).await?;
+    let released = step(store, 1, release_ms).await?;
+
+    // Assert
+    assert_eq!(warned, Some(ReleaseStep::Warn));
+    assert_eq!(
+        told,
+        [(
+            1,
+            Told {
+                notice: Some(Notice::new(quiet(1, 5, false), late_ms, TEST_NOW_MS)),
+                warned_at_ms: Some(TEST_NOW_MS + 5 + WARNED_MS),
+            }
+        )]
+        .into(),
+        "the latest quiet of a held task, and no reminder"
+    );
+    assert_eq!(while_pending, [late_ms + CLAIM_WARNING_NOTICE_MS]);
+    assert_eq!(once_sent, [sent_ms + CLAIM_WARNING_NOTICE_MS]);
+    assert_eq!(early, None);
+    assert_eq!(released, Some(ReleaseStep::Release));
 
     Ok(())
 }

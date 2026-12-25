@@ -60,37 +60,19 @@ impl ClosureKey {
     }
 }
 
-/// What names a stale-claim notice within its project: the task, since when
-/// the claim has been quiet, and whether it is the reminder. A claim that has
-/// activity or is marked held until a date after it went stale, and goes
-/// stale again, is a new quiet to notice, so it is a new key.
+/// What names a stale-claim notice within its project: the task and since when
+/// its claim has been quiet. A claim that has activity or is marked held until
+/// a date starts a new quiet, so it is a new key.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StaleKey {
-    /// The task whose claim is stale.
+    /// The task whose claim is quiet.
     pub task: u64,
-    /// Since when the claim was quiet when it went stale, as
+    /// Since when the claim is quiet, as
     /// [`crate::domain::task::Hold::quiet_since_ms`] reads it.
     pub quiet_since_ms: u64,
-    /// Whether it is the reminder that follows the first notice.
+    /// Whether it is a reminder that follows the notice. Sync records none,
+    /// and ends a pending one that a store holds without a call.
     pub reminder: bool,
-}
-
-impl StaleKey {
-    /// Returns the identifier of the notice in the project `project`: the hex
-    /// of a SHA-256 over the project, the task, the start of the quiet, and
-    /// which of the two notices it is, so it is unique per notice and a
-    /// delivery can send under it once.
-    pub fn id(&self, project: &ProjectKey) -> String {
-        let name = format!(
-            "sync/stale-claim-notice/v1/{}/{}/{}/{}",
-            project.as_str(),
-            self.task,
-            self.quiet_since_ms,
-            if self.reminder { "reminder" } else { "first" }
-        );
-
-        hex::encode(SecretHash::of(&name).as_bytes())
-    }
 }
 
 /// What names a wait notice within its project: the task, the `check_at` of
@@ -270,6 +252,21 @@ pub enum NoticeChange {
         /// When it is due again.
         due_at_ms: u64,
     },
+    /// It ends after a call that [`Notice::started`] counted already.
+    Settle(NoticeEnding),
+}
+
+impl NoticeChange {
+    /// Returns the change for a notice whose call [`Notice::started`] counted
+    /// before it was made, so that the call is not counted twice.
+    #[must_use]
+    pub fn of_started(self) -> Self {
+        match self {
+            Self::End(ending) => Self::Settle(ending),
+            Self::Retry { due_at_ms } => Self::Defer { due_at_ms },
+            Self::Defer { .. } | Self::Settle(_) => self,
+        }
+    }
 }
 
 /// A notice as the store keeps it, named by `Key`: a [`NoticeKey`] for a
@@ -349,7 +346,33 @@ impl<Key: Copy> Notice<Key> {
             NoticeChange::Defer { due_at_ms } => self.deferred(due_at_ms, now_ms),
             NoticeChange::End(ending) => self.ended(ending, now_ms),
             NoticeChange::Retry { due_at_ms } => self.rescheduled(due_at_ms, now_ms),
+            NoticeChange::Settle(ending) => self.settled(ending, now_ms),
         }
+    }
+
+    /// Returns the notice ended as `ending` at `now_ms` after a call that
+    /// [`Self::started`] counted, or `None` when it is no longer pending. It
+    /// was last due at `now_ms`: the time a start sets is no attempt.
+    fn settled(&self, ending: NoticeEnding, now_ms: u64) -> Option<Self> {
+        self.ended(ending, now_ms).map(|ended| Self {
+            attempts: self.attempts,
+            due_at_ms: now_ms,
+            ..ended
+        })
+    }
+}
+
+impl<Key: Copy + Eq> Notice<Key> {
+    /// Returns the pending notice as a call that starts at `now_ms` leaves it,
+    /// counted before it is made and due again at `due_at_ms` in case its end
+    /// is never recorded, or `None` when the notice changed since it was read
+    /// as `read`: another process has it.
+    pub fn started(&self, read: &Self, due_at_ms: u64, now_ms: u64) -> Option<Self> {
+        if self != read {
+            return None;
+        }
+
+        self.rescheduled(due_at_ms, now_ms)
     }
 }
 

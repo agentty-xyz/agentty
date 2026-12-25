@@ -375,8 +375,8 @@ async fn the_server_ends_a_block_whose_date_passed_and_warns_of_an_abandoned_cla
     for _ in 0..200 {
         let view = store.task(&access, 1, None).await.expect("the task");
         blocked = view.entry.task.blocked.is_some();
-        let warnings = store.claim_warnings(&access).await.expect("the warnings");
-        warned = warnings.contains_key(&2);
+        let told = store.told_claims(&access).await.expect("what Sync said");
+        warned = told.get(&2).is_some_and(|told| told.warned_at_ms.is_some());
         if !blocked && warned {
             break;
         }

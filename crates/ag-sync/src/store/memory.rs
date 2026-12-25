@@ -38,7 +38,7 @@ use crate::domain::automatic_release::{
 use crate::domain::block_wait::{self, KnownLogin};
 use crate::domain::claim::{
     self, ClaimDecision, ClaimRequest, HeldChange, NextRelease, Note, OtherClaims, QuietClaim,
-    ReleaseStep,
+    ReleaseStep, Told,
 };
 use crate::domain::decision_record::{
     self, DecisionQuery, DigestDecisions, DigestQuery, RecentDecisions, RecentQuery,
@@ -80,8 +80,8 @@ use crate::domain::wait::{self, AccountWaits, NextWait, PersonWait, SentWait};
 use crate::domain::work::{self, Start, Work};
 use crate::domain::worker::{self, Reported, WorkerClaim};
 use crate::domain::{
-    checkpoint, closing_check, decision, decision_change, guard, project, repository, review,
-    roadmap,
+    checkpoint, closing_check, decision, decision_change, guard, project, quiet_notice, repository,
+    review, roadmap,
 };
 use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::decided::KeptDecision;
@@ -2669,34 +2669,90 @@ impl Store for MemoryStore {
         ))
     }
 
-    async fn finish_stale_notice(
+    async fn change_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
-        ending: NoticeEnding,
+        keys: &[(ProjectId, StaleKey)],
+        change: NoticeChange,
         now_ms: u64,
-    ) -> Result<bool, SyncError> {
+    ) -> Result<u64, SyncError> {
         let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
+        let mut changed = 0;
+        for (project, key) in keys {
+            let ledger = state
+                .projects
+                .values_mut()
+                .find(|ledger| ledger.project.id.key == project.key);
+            changed += u64::from(ledger.is_some_and(|ledger| {
+                change_in(&mut ledger.stale_notices, *key, |notice| {
+                    notice.changed(change, now_ms)
+                })
+            }));
+        }
 
-        Ok(change_in(&mut ledger.stale_notices, key, |notice| {
-            notice.ended(ending, now_ms)
-        }))
+        Ok(changed)
     }
 
-    async fn reschedule_stale_notice(
+    async fn start_stale_notices(
         &self,
-        project: &ProjectAccess,
-        key: StaleKey,
+        read: &[DueNotice<StaleKey>],
         due_at_ms: u64,
         now_ms: u64,
     ) -> Result<bool, SyncError> {
         let mut state = self.state();
-        let ledger = state.ledger_mut(project)?;
+        let started: Option<Vec<_>> = read
+            .iter()
+            .map(|due| {
+                let stored = state
+                    .projects
+                    .values()
+                    .find(|ledger| ledger.project.id.key == due.project.key)?
+                    .stale_notices
+                    .get(&due.notice.key)?;
 
-        Ok(change_in(&mut ledger.stale_notices, key, |notice| {
-            notice.rescheduled(due_at_ms, now_ms)
-        }))
+                Some((
+                    &due.project.key,
+                    stored.started(&due.notice, due_at_ms, now_ms)?,
+                ))
+            })
+            .collect();
+        let Some(started) = started else {
+            return Ok(false);
+        };
+        for ledger in state.projects.values_mut() {
+            let own = started
+                .iter()
+                .filter(|(project, _)| **project == ledger.project.id.key)
+                .map(|(_, notice)| (notice.key, *notice));
+            ledger.stale_notices.extend(own);
+        }
+
+        Ok(true)
+    }
+
+    async fn stale_notice_sent_ms(
+        &self,
+        login: &str,
+        after_ms: u64,
+    ) -> Result<Option<u64>, SyncError> {
+        let state = self.state();
+
+        Ok(state
+            .projects
+            .values()
+            .flat_map(|ledger| {
+                ledger
+                    .stale_notices
+                    .values()
+                    .filter(|notice| {
+                        notice.status == NoticeStatus::Sent && notice.updated_at_ms > after_ms
+                    })
+                    .filter(|notice| {
+                        quiet_notice::holder_login(&ledger.events, notice.key)
+                            .is_some_and(|holder| roster::same_login(holder, login))
+                    })
+                    .map(|notice| notice.updated_at_ms)
+            })
+            .max())
     }
 
     async fn undelivered_notices(&self, project: &ProjectAccess) -> Result<u64, SyncError> {
@@ -2817,11 +2873,11 @@ impl Store for MemoryStore {
         let state = self.state();
         let mut releases = Vec::new();
         for (project, ledger) in &state.projects {
-            let warnings = ledger.claim_warnings();
+            let told = ledger.told_claims();
             for number in ledger.claims.keys().copied() {
                 let entry = ledger.entry(number)?;
-                let warned_at_ms = warnings.get(&number).copied();
-                let quiet = QuietClaim::of(&entry, warned_at_ms, stale_after_ms);
+                let said = told.get(&number).copied().unwrap_or_default();
+                let quiet = QuietClaim::of(&entry, said, stale_after_ms);
                 releases.extend(quiet.map(|quiet| NextRelease {
                     at_ms: quiet.next().0,
                     project: project.clone(),
@@ -2842,8 +2898,12 @@ impl Store for MemoryStore {
         let mut state = self.state();
         let ledger = state.ledger_mut(project)?;
         let entry = ledger.entry(number)?;
-        let warned_at_ms = ledger.claim_warnings().get(&number).copied();
-        let Some(event) = QuietClaim::of(&entry, warned_at_ms, staleness.stale_after_ms)
+        let told = ledger
+            .told_claims()
+            .get(&number)
+            .copied()
+            .unwrap_or_default();
+        let Some(event) = QuietClaim::of(&entry, told, staleness.stale_after_ms)
             .and_then(|quiet| quiet.due(staleness.now_ms))
         else {
             return Ok(None);
@@ -2862,13 +2922,10 @@ impl Store for MemoryStore {
         Ok(Some(event.step))
     }
 
-    async fn claim_warnings(
-        &self,
-        project: &ProjectAccess,
-    ) -> Result<BTreeMap<u64, u64>, SyncError> {
+    async fn told_claims(&self, project: &ProjectAccess) -> Result<BTreeMap<u64, Told>, SyncError> {
         let state = self.state();
 
-        Ok(state.ledger(project)?.claim_warnings())
+        Ok(state.ledger(project)?.told_claims())
     }
 
     async fn empty_milestones(
@@ -4580,18 +4637,31 @@ impl Ledger {
         Ok(Some(passed))
     }
 
-    /// Returns when Sync last warned that it releases a claim of each held
-    /// task, by task number, for the tasks it ever warned on.
-    fn claim_warnings(&self) -> BTreeMap<u64, u64> {
-        self.events
+    /// Returns what Sync said of the claims of each held task so far, by task
+    /// number, for the tasks it said anything of.
+    fn told_claims(&self) -> BTreeMap<u64, Told> {
+        let mut told: BTreeMap<u64, Told> = BTreeMap::new();
+        let warnings = self
+            .events
             .iter()
             .filter(|event| {
                 event.kind == EventKind::NoteAdded
                     && event.session.as_deref() == Some(claim::RELEASE_SESSION)
             })
-            .filter_map(|event| Some((event.task?, event.at_ms)))
-            .filter(|(task, _)| self.claims.contains_key(task))
-            .collect()
+            .filter_map(|event| Some((event.task?, event.at_ms)));
+        for (task, at_ms) in warnings {
+            told.entry(task).or_default().warned_at_ms = Some(at_ms);
+        }
+        for notice in self
+            .stale_notices
+            .values()
+            .filter(|kept| !kept.key.reminder)
+        {
+            told.entry(notice.key.task).or_default().notice = Some(*notice);
+        }
+        told.retain(|task, _| self.claims.contains_key(task));
+
+        told
     }
 
     /// Counts `at_ms` as the activity of task `number`'s live claim.

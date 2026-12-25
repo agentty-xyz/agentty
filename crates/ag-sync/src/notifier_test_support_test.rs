@@ -12,8 +12,9 @@ use tracing::subscriber::{DefaultGuard, NoSubscriber};
 
 use super::{Notifier, NotifyFailure};
 use crate::notice::{
-    DecisionDigestNotice, MilestoneClosedNotice, NoticeDecision, NoticeMilestone, NoticeOutcome,
-    NoticeProject, NoticeQuestion, NoticeTask, QuestionNotice, StaleClaimNotice, WaitNotice,
+    DecisionDigestNotice, MilestoneClosedNotice, NoticeClaim, NoticeDecision, NoticeMilestone,
+    NoticeOutcome, NoticeProject, NoticeQuestion, NoticeTask, QuestionNotice, QuietClaimsNotice,
+    WaitNotice,
 };
 
 /// Returns a notice about task 224 of the project `acme`.
@@ -62,26 +63,26 @@ pub(crate) fn sample_closure() -> MilestoneClosedNotice {
     }
 }
 
-/// Returns a notice that the claim on task 224 of the project `acme` went
-/// stale.
-pub(crate) fn sample_stale_claim() -> StaleClaimNotice {
-    StaleClaimNotice {
-        claimed_at_ms: 1_000,
+/// Returns a notice that the claim on task 224 of the project `acme` stayed
+/// quiet.
+pub(crate) fn sample_quiet_claims() -> QuietClaimsNotice {
+    QuietClaimsNotice {
+        claims: vec![NoticeClaim {
+            claimed_at_ms: 1_000,
+            merged_pull_request: None,
+            project: NoticeProject {
+                key: "acme".to_owned(),
+                name: "Acme".to_owned(),
+            },
+            quiet_since_ms: 2_000,
+            release_not_before_ms: None,
+            task: NoticeTask {
+                number: 224,
+                title: "Pick the model".to_owned(),
+            },
+        }],
         holder_github_id: 583_231,
-        last_activity_at_ms: 2_000,
-        merged_pull_request: None,
         notice_id: "9b2e7d5a-3333-4444-a555-b66677778888".to_owned(),
-        project: NoticeProject {
-            key: "acme".to_owned(),
-            name: "Acme".to_owned(),
-        },
-        release_not_before_ms: None,
-        reminder: false,
-        stale_after_ms: 14_400_000,
-        task: NoticeTask {
-            number: 224,
-            title: "Pick the model".to_owned(),
-        },
     }
 }
 
@@ -137,8 +138,8 @@ pub(crate) struct RecordingNotifier {
     answers: Mutex<VecDeque<Result<NoticeOutcome, NotifyFailure>>>,
     closures: Mutex<Vec<MilestoneClosedNotice>>,
     digests: Mutex<Vec<DecisionDigestNotice>>,
+    quiet_claims: Mutex<Vec<QuietClaimsNotice>>,
     sent: Mutex<Vec<QuestionNotice>>,
-    stale: Mutex<Vec<StaleClaimNotice>>,
     waits: Mutex<Vec<WaitNotice>>,
 }
 
@@ -149,8 +150,8 @@ impl RecordingNotifier {
             answers: Mutex::new(answers.into()),
             closures: Mutex::new(Vec::new()),
             digests: Mutex::new(Vec::new()),
+            quiet_claims: Mutex::new(Vec::new()),
             sent: Mutex::new(Vec::new()),
-            stale: Mutex::new(Vec::new()),
             waits: Mutex::new(Vec::new()),
         }
     }
@@ -179,9 +180,9 @@ impl RecordingNotifier {
             .clone()
     }
 
-    /// Returns every stale-claim notice sent so far, in order.
-    pub(crate) fn stale_claims(&self) -> Vec<StaleClaimNotice> {
-        self.stale
+    /// Returns every quiet-claims notice sent so far, in order.
+    pub(crate) fn quiet_claims(&self) -> Vec<QuietClaimsNotice> {
+        self.quiet_claims
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -227,11 +228,11 @@ impl Notifier for RecordingNotifier {
             .unwrap_or(Ok(NoticeOutcome::Sent))
     }
 
-    async fn send_stale_claim(
+    async fn send_quiet_claims(
         &self,
-        notice: &StaleClaimNotice,
+        notice: &QuietClaimsNotice,
     ) -> Result<NoticeOutcome, NotifyFailure> {
-        self.stale
+        self.quiet_claims
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(notice.clone());

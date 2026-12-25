@@ -15,11 +15,12 @@ use crate::clock::rfc3339;
 use crate::domain::account::Account;
 use crate::domain::automatic_release::{self, AutomaticRelease, LostClaim};
 use crate::domain::event::Event;
+use crate::domain::notice::{Notice, NoticeStatus, StaleKey};
 use crate::domain::project::{ProjectId, ProjectKey};
 use crate::domain::refusal::Refusal;
 use crate::domain::secret::SecretHash;
 use crate::domain::task::{self, Hold, Staleness, Task, TaskEntry};
-use crate::domain::{closing_check, decision_change, text};
+use crate::domain::{closing_check, decision_change, quiet_notice, text};
 
 /// A note a claim's holder adds to its task, and what it does to the time the
 /// claim is marked held until.
@@ -587,10 +588,23 @@ pub struct ReleaseEvent {
     pub step: ReleaseStep,
 }
 
-/// A live claim as the rule of its release reads it. Its hours count from the
-/// moment the claim turned stale, or from a later one while its task is
-/// blocked: the block's `check_at`, or [`CLAIM_RELEASE_BLOCK_MS`] after the
-/// block's start when it has none.
+/// What Sync said of a task's claims so far. Each may be of an earlier claim or
+/// quiet, which [`QuietClaim`] tells apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Told {
+    /// The notice to the holder of the latest quiet that has one, whatever its
+    /// status. A reminder is none.
+    pub notice: Option<Notice<StaleKey>>,
+    /// When Sync last warned on the task, in Unix epoch milliseconds, if it
+    /// ever did.
+    pub warned_at_ms: Option<u64>,
+}
+
+/// A live claim as the rule of its release reads it. The warning counts from
+/// the moment the claim turned stale and the release from the start of its
+/// quiet, or both from a later moment while its task is blocked: the block's
+/// `check_at`, or [`CLAIM_RELEASE_BLOCK_MS`] after the block's start when it
+/// has none.
 #[derive(Clone, Copy, Debug)]
 pub struct QuietClaim<'claim> {
     /// The task's block, if it has one.
@@ -599,37 +613,35 @@ pub struct QuietClaim<'claim> {
     pub hold: &'claim Hold,
     /// How long a claim may be silent before it is stale.
     pub stale_after_ms: u64,
-    /// When Sync last warned on the task, in Unix epoch milliseconds, if it
-    /// ever did.
-    pub warned_at_ms: Option<u64>,
+    /// What Sync said of the task's claims so far.
+    pub told: Told,
 }
 
 impl<'claim> QuietClaim<'claim> {
-    /// Returns the live claim of `entry`, if it has one, on whose task Sync
-    /// last warned at `warned_at_ms`.
-    pub fn of(
-        entry: &'claim TaskEntry,
-        warned_at_ms: Option<u64>,
-        stale_after_ms: u64,
-    ) -> Option<Self> {
+    /// Returns the live claim of `entry`, if it has one, of whose task Sync
+    /// said `told`.
+    pub fn of(entry: &'claim TaskEntry, told: Told, stale_after_ms: u64) -> Option<Self> {
         Some(Self {
             blocked: entry.task.blocked.as_ref(),
             hold: entry.hold.as_ref()?,
             stale_after_ms,
-            warned_at_ms,
+            told,
         })
     }
 
     /// Returns when Sync next acts on the claim, in Unix epoch milliseconds,
-    /// and what it does then: it warns [`CLAIM_WARNING_MS`] into the hours,
-    /// once per quiet, and releases [`CLAIM_RELEASE_MS`] into them, though
-    /// never sooner than [`CLAIM_WARNING_NOTICE_MS`] after the warning.
+    /// and what it does then: it warns [`CLAIM_WARNING_MS`] after the claim
+    /// turned stale, once per quiet, and releases it [`CLAIM_RELEASE_MS`] into
+    /// the quiet, though never sooner than [`CLAIM_WARNING_NOTICE_MS`] after
+    /// the warning and after the notice to its holder.
     pub fn next(&self) -> (u64, ReleaseStep) {
-        let from_ms = self.counts_from_ms();
-
         match self.warning_ms() {
-            None => (from_ms.saturating_add(CLAIM_WARNING_MS), ReleaseStep::Warn),
-            Some(warned_at_ms) => (released_at_ms(from_ms, warned_at_ms), ReleaseStep::Release),
+            None => {
+                let from_ms = self.stale_at_ms().max(self.blocked_until_ms());
+
+                (from_ms.saturating_add(CLAIM_WARNING_MS), ReleaseStep::Warn)
+            }
+            Some(warned_at_ms) => (self.released_at_ms(warned_at_ms), ReleaseStep::Release),
         }
     }
 
@@ -637,7 +649,15 @@ impl<'claim> QuietClaim<'claim> {
     /// Unix epoch milliseconds, as it stands at `now_ms`: for a claim that was
     /// not warned of, the warning can come at `now_ms` at the earliest.
     pub fn not_before_ms(&self, now_ms: u64) -> u64 {
-        released_at_ms(self.counts_from_ms(), self.warning_ms().unwrap_or(now_ms))
+        self.released_at_ms(self.warning_ms().unwrap_or(now_ms))
+    }
+
+    /// Returns the date that a notice sent to the holder at `now_ms` names: the
+    /// moment before which Sync does not release the claim once that notice
+    /// went out.
+    pub fn noticed_not_before_ms(&self, now_ms: u64) -> u64 {
+        self.not_before_ms(now_ms)
+            .max(now_ms.saturating_add(CLAIM_WARNING_NOTICE_MS))
     }
 
     /// Returns the event of the step that is due at `now_ms`, if one is.
@@ -673,27 +693,67 @@ impl<'claim> QuietClaim<'claim> {
         })
     }
 
-    /// Returns the moment the hours count from.
-    fn counts_from_ms(&self) -> u64 {
-        let stale_at_ms = ag_sync_types::claim::stale_at_ms(
+    /// Returns when the claim turned stale, or turns stale if nothing touches
+    /// it first.
+    fn stale_at_ms(&self) -> u64 {
+        ag_sync_types::claim::stale_at_ms(
             self.hold.last_activity_at_ms,
             self.hold.held_until_ms,
             self.stale_after_ms,
-        );
-        let blocked_until_ms = self.blocked.map(|blocked| {
+        )
+    }
+
+    /// Returns the moment until which the task's block puts the hours off, or
+    /// 0 without a block.
+    fn blocked_until_ms(&self) -> u64 {
+        self.blocked.map_or(0, |blocked| {
             blocked
                 .check_at_ms
                 .unwrap_or_else(|| blocked.since_ms.saturating_add(CLAIM_RELEASE_BLOCK_MS))
-        });
+        })
+    }
 
-        stale_at_ms.max(blocked_until_ms.unwrap_or(0))
+    /// Returns when the claim is released after a warning at `warned_at_ms`.
+    fn released_at_ms(&self, warned_at_ms: u64) -> u64 {
+        let told_at_ms = warned_at_ms.max(self.noticed_at_ms());
+
+        self.hold
+            .quiet_since_ms()
+            .max(self.blocked_until_ms())
+            .saturating_add(CLAIM_RELEASE_MS)
+            .max(told_at_ms.saturating_add(CLAIM_WARNING_NOTICE_MS))
+    }
+
+    /// Returns when the holder is told of the quiet that goes on: when its
+    /// notice is due, which is later for one that was put off, and no sooner
+    /// than it went out once it did. A notice that is overdue, because nothing
+    /// ran while it was due or no attempt succeeds, counts from its due time:
+    /// a host without a notifier records none, so waiting for one could keep a
+    /// claim forever. The warning on the task came in time all the same.
+    fn noticed_at_ms(&self) -> u64 {
+        let due_at_ms = quiet_notice::due_at_ms(self.hold, self.stale_after_ms);
+        let notice = self
+            .told
+            .notice
+            .filter(|notice| notice.key.quiet_since_ms == self.hold.quiet_since_ms());
+
+        notice.map_or(due_at_ms, |notice| {
+            let sent_at_ms = if notice.status == NoticeStatus::Sent {
+                notice.updated_at_ms
+            } else {
+                0
+            };
+
+            due_at_ms.max(notice.due_at_ms).max(sent_at_ms)
+        })
     }
 
     /// Returns when Sync warned within the quiet that goes on, if it did. A
     /// holder's own note never reads as a warning, whatever its session is
     /// called: it is activity, and the quiet begins with it.
     fn warning_ms(&self) -> Option<u64> {
-        self.warned_at_ms
+        self.told
+            .warned_at_ms
             .filter(|warned_at_ms| *warned_at_ms > self.hold.quiet_since_ms())
     }
 }
@@ -711,14 +771,6 @@ pub fn earliest_releases(mut releases: Vec<NextRelease>, limit: usize) -> Vec<Ne
     releases.truncate(limit);
 
     releases
-}
-
-/// Returns when a claim whose hours count from `from_ms` is released after a
-/// warning at `warned_at_ms`.
-fn released_at_ms(from_ms: u64, warned_at_ms: u64) -> u64 {
-    from_ms
-        .saturating_add(CLAIM_RELEASE_MS)
-        .max(warned_at_ms.saturating_add(CLAIM_WARNING_NOTICE_MS))
 }
 
 #[cfg(test)]
