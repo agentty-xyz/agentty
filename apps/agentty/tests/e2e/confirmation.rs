@@ -139,6 +139,8 @@ async fn quit_confirm_dismiss_returns() {
                     .viewing_pause_ms(2500)
                     .capture_labeled("dialog_n", "Quit dialog before n")
                     .press_key("n")
+                    // The dialog covers this text, so it shows only once closed.
+                    .wait_for_text("Active Projects", 5000)
                     .wait_for_stable_frame(300, 3000)
                     .viewing_pause_ms(2000)
                     .capture_labeled("after_n", "App restored after n")
@@ -146,6 +148,7 @@ async fn quit_confirm_dismiss_returns() {
                     .viewing_pause_ms(2500)
                     .capture_labeled("dialog_esc", "Quit dialog before Esc")
                     .press_key("Escape")
+                    .wait_for_text("Active Projects", 5000)
                     .wait_for_stable_frame(300, 3000)
                     .viewing_pause_ms(2000)
                     .capture_labeled("after_esc", "App restored after Esc")
@@ -155,6 +158,9 @@ async fn quit_confirm_dismiss_returns() {
                     let dialog_n_frame = common::frame_from_capture(&report.captures[0]);
                     let full = Region::full(dialog_n_frame.cols(), dialog_n_frame.rows());
                     assertion::assert_text_in_region(&dialog_n_frame, "Confirm Quit", &full);
+                    // The scenario waits for this text to know the dialog
+                    // closed.
+                    assertion::assert_not_visible(&dialog_n_frame, "Active Projects");
 
                     let dialog_esc_frame = common::frame_from_capture(&report.captures[2]);
                     let full_esc = Region::full(dialog_esc_frame.cols(), dialog_esc_frame.rows());

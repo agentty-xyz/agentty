@@ -49,7 +49,7 @@ async fn test_relative_agentty_root_excludes_managed_worktrees()
                     .wait_for_text("session worktrees", 5000)
                     .capture_labeled("rejected", "Managed worktree cannot be registered")
                     .press_key("Esc")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(&["Agentty"], &["Add project"]))
                     .press_key("d")
                     .wait_for_text("Discover projects in folder", 5000)
                     .write_text("~/test-project")
@@ -705,15 +705,18 @@ async fn confirming_the_origin_syncs_the_project_and_is_not_asked_again()
                 scenario
                     .compose(&common::wait_for_agentty_startup())
                     .press_key("s")
+                    .wait_for_text(REMOTE_PROMPT_TITLE, 5000)
                     .wait_for_stable_frame(300, 5000)
                     .capture_labeled(
                         "first_sync",
                         "The first sync asks about the project's origin",
                     )
                     .compose(&common::confirm_remote_before_publish())
-                    .wait_for_text("Synced test-project/main", 20_000)
+                    .wait_for_text("Synced test-project/main: 0 pulled, 1 pushed", 20_000)
                     .press_key("s")
-                    .wait_for_stable_frame(500, 5000)
+                    // Only a second sync that nothing asked about reports that
+                    // no commit was left to push.
+                    .wait_for_text("Synced test-project/main: 0 pulled, 0 pushed", 20_000)
             },
             move |frame, report| {
                 let forges = Arc::clone(&assert_forges);
@@ -764,6 +767,10 @@ async fn cancelling_the_origin_question_syncs_nothing() -> Result<(), Box<dyn st
                     .press_key("s")
                     .wait_for_text(REMOTE_PROMPT_TITLE, 5000)
                     .press_key("n")
+                    .step(common::wait_for_frame_text(
+                        &["Agentty"],
+                        &[REMOTE_PROMPT_TITLE],
+                    ))
                     .wait_for_stable_frame(500, 5000)
             },
             move |frame, _report| {
@@ -1021,6 +1028,10 @@ async fn test_project_discovery_startup_skip() -> Result<(), Box<dyn std::error:
                     .capture_labeled("invitation", "Home discovery requires consent")
                     .press_key("Right")
                     .press_key("Enter")
+                    .step(common::wait_for_frame_text(
+                        &["Agentty"],
+                        &["Discover repositories?"],
+                    ))
                     .wait_for_stable_frame(300, 5000)
             },
             |frame, report| {
@@ -1097,7 +1108,10 @@ async fn test_project_discovery_startup_short_viewport() -> Result<(), Box<dyn s
                         "Choices remain visible in a short terminal",
                     )
                     .press_key("Esc")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["Agentty"],
+                        &["Discover repositories?"],
+                    ))
             },
             |frame, report| {
                 Box::pin(async move {
@@ -1137,8 +1151,14 @@ async fn test_project_discovery_startup_accept_and_select() -> Result<(), Box<dy
                     .wait_for_text("Select repositories to add", 10000)
                     .capture_labeled("results", "No repositories are selected automatically")
                     .press_key("Space")
+                    .wait_for_text("[x]", 5000)
                     .press_key("Enter")
-                    .wait_for_stable_frame(300, 5000)
+                    // The dialog stays until the selection is saved, so a stable
+                    // frame can still show it.
+                    .step(common::wait_for_frame_text(
+                        &["discover-me"],
+                        &["Select repositories to add"],
+                    ))
             },
             |frame, report| {
                 Box::pin(async move {
@@ -1181,16 +1201,23 @@ async fn test_project_discovery_add_and_chosen_folder() -> Result<(), Box<dyn st
                     .wait_for_text("Add project", 5000)
                     .write_text("~/added-repo")
                     .press_key("Enter")
-                    .wait_for_stable_frame(300, 5000)
-                    .wait_for_text("added-repo", 5000)
+                    // The path typed into the dialog also names the repository.
+                    .step(common::wait_for_frame_text(
+                        &["added-repo"],
+                        &["Add project"],
+                    ))
                     .press_key("d")
                     .wait_for_text("Discover projects in folder", 5000)
                     .write_text("~/chosen")
                     .press_key("Enter")
                     .wait_for_text("Select repositories to add", 10000)
                     .press_key("Space")
+                    .wait_for_text("[x]", 5000)
                     .press_key("Enter")
-                    .wait_for_stable_frame(300, 5000)
+                    .step(common::wait_for_frame_text(
+                        &["found-repo"],
+                        &["Select repositories to add"],
+                    ))
             },
             |frame, _report| {
                 Box::pin(async move {

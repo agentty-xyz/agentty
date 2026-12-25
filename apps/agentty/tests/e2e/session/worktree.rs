@@ -117,9 +117,15 @@ async fn bare_repo_worktree_layout_supports_session_turn() -> E2eResult {
                     .wait_for_text("Summarize the bare worktree layout", 3000)
                     .press_key("Enter")
                     .wait_for_text(BARE_LAYOUT_ANSWER_TEXT, 30000)
-                    // The active-turn loader animates, so a stable frame
-                    // proves the turn and its auto-commit have finished.
-                    .wait_for_stable_frame(500, 10000)
+                    // The answer shows before the turn and its auto-commit
+                    // end, and the loader only changes color, so a stable
+                    // frame does not prove the end. The list names the status.
+                    .press_key("q")
+                    .wait_for_text("Projects | Sessions", 5000)
+                    .wait_for_text("Review", 10000)
+                    .press_key("Enter")
+                    .wait_for_text(BARE_LAYOUT_ANSWER_TEXT, 5000)
+                    .wait_for_stable_frame(300, 5000)
                     .capture_labeled(
                         "bare_layout_review",
                         "Session reaches review after one turn in a bare worktree layout",

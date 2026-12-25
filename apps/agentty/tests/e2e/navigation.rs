@@ -425,6 +425,8 @@ async fn help_overlay_toggle() -> E2eResult {
                     .viewing_pause_ms(2500)
                     .capture_labeled("help_open", "Help overlay visible")
                     .press_key("Escape")
+                    // The overlay covers this text, so it shows only once closed.
+                    .wait_for_text("Active Projects", 5000)
                     .wait_for_stable_frame(300, 3000)
                     .viewing_pause_ms(2000)
                     .capture_labeled("help_closed", "Help overlay dismissed")
@@ -434,6 +436,9 @@ async fn help_overlay_toggle() -> E2eResult {
                     let help_frame = common::frame_from_capture(&report.captures[1]);
                     let full = Region::full(help_frame.cols(), help_frame.rows());
                     assertion::assert_text_in_region(&help_frame, "Keybindings", &full);
+                    // The scenario waits for this text to know the overlay
+                    // closed.
+                    assertion::assert_not_visible(&help_frame, "Active Projects");
 
                     let restored_full = Region::full(frame.cols(), frame.rows());
                     assertion::assert_text_in_region(frame, "test-project", &restored_full);

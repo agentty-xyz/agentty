@@ -1006,6 +1006,8 @@ async fn review_request_sync_runs_in_background() -> E2eResult {
                         "Review session help overlay without a manual sync shortcut",
                     )
                     .press_key("Esc")
+                    // The overlay covers this text, so it shows only once closed.
+                    .wait_for_text(SESSION_COMPOSER_MARKER, 5000)
                     .wait_for_stable_frame(300, 3000)
                     .press_key("m")
                     .wait_for_stable_frame(300, 3000)
@@ -1027,6 +1029,9 @@ async fn review_request_sync_runs_in_background() -> E2eResult {
                         "manual sync help action should be absent"
                     );
                     assertion::assert_not_visible(&help_frame, "Add to merge queue");
+                    // The scenario waits for this text to know the overlay
+                    // closed.
+                    assertion::assert_not_visible(&help_frame, SESSION_COMPOSER_MARKER);
 
                     let full = Region::full(frame.cols(), frame.rows());
                     assertion::assert_text_in_region(frame, SESSION_COMPOSER_MARKER, &full);

@@ -1769,21 +1769,23 @@ pub(crate) fn move_to_settings_row(row: SettingsRow) -> Journey {
 
 /// Open the quit confirmation dialog by pressing `q`.
 ///
-/// Waits for the dialog to render with a stable frame.
+/// Waits for the dialog title, then for a stable frame.
 pub(crate) fn open_quit_dialog() -> Journey {
     Journey::new("open_quit_dialog")
         .with_description("Press q and wait for quit confirmation dialog")
         .step(Step::press_key("q"))
+        .step(Step::wait_for_text("Confirm Quit", 5000))
         .step(Step::wait_for_stable_frame(300, 3000))
 }
 
 /// Open the help overlay by pressing `?`.
 ///
-/// Waits for the overlay to render with a stable frame.
+/// Waits for the overlay title, then for a stable frame.
 pub(crate) fn open_help_overlay() -> Journey {
     Journey::new("open_help_overlay")
         .with_description("Press ? and wait for help overlay")
         .step(Step::press_key("?"))
+        .step(Step::wait_for_text("Keybindings", 5000))
         .step(Step::wait_for_stable_frame(300, 3000))
 }
 
