@@ -90,7 +90,8 @@ sign-in either one saved is the other's.
 | Shared session handles  | Live transcript, status, and queued work     |
 
 Workers and handles survive project switches; project reloads replace display snapshots,
-not execution ownership.
+not execution ownership. A reload keeps the staged prompt of every unstarted draft, open
+or not, so a saved first prompt starts once its workspace is ready.
 
 <a id="architecture-runtime-flow-active-project"></a> The host holds the session page of
 one project, the active one, which the terminal shows. New sessions start in that

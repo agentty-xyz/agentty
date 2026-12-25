@@ -131,7 +131,7 @@ async fn startup_traces_its_expensive_phases_beneath_the_callers_trace() {
 }
 
 #[tokio::test]
-async fn startup_loads_list_selection_without_session_detail() {
+async fn startup_loads_list_selection_with_its_staged_prompt_but_no_transcript() {
     // Arrange
     let root = tempdir().expect("worktrees");
     let project_path = root.path().to_string_lossy();
@@ -154,7 +154,7 @@ async fn startup_loads_list_selection_without_session_detail() {
         .expect("session");
     database
         .sessions()
-        .update_session_prompt("draft-session", "large persisted prompt")
+        .update_session_prompt("draft-session", "staged prompt")
         .await
         .expect("prompt");
     database
@@ -181,7 +181,7 @@ async fn startup_loads_list_selection_without_session_detail() {
     // Assert
     let selected = app.selected_session().expect("selected session");
     assert_eq!(selected.id, "draft-session");
-    assert_eq!(selected.prompt, "");
+    assert_eq!(selected.prompt, "staged prompt");
     assert!(selected.transcript.is_none());
 }
 
