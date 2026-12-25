@@ -29,6 +29,14 @@
 #   otherwise:
 [%- for job in publish_jobs %] `[= job.id =]`[% if !loop.last %],[% else %].[% endif %][% endfor %]
 [%- endif %]
+[%- if release_branch.is_some() %]
+#   `plan` requires the tagged commit to be on `workflow.release-branch`.
+[%- endif %]
+[%- if environment.is_some() %]
+#   `host` runs in the `workflow.environment` environment and starts once that
+#   environment's protection rules pass; a `publish` job names an environment in
+#   the reusable workflow it calls.
+[%- endif %]
 
 name: Release
 
@@ -70,8 +78,26 @@ jobs:
         uses: [= actions.checkout =]
         with:
           # A pull request's merge commit has the base branch as first parent.
+[%- if release_branch.is_some() %]
+          # A tag push fetches every branch with its history for the check below.
+          fetch-depth: ${{ github.event_name != 'push' && 2 || 0 }}
+[%- else %]
           fetch-depth: 2
+[%- endif %]
           persist-credentials: false
+[%- if let Some(branch) = release_branch %]
+
+      # A release is built from a commit that landed on the release branch.
+      - name: Check that the tagged commit is on the release branch
+        if: ${{ github.event_name == 'push' }}
+        env:
+          RELEASE_BRANCH: [= branch =]
+        run: |
+          if ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$RELEASE_BRANCH"; then
+            echo "::error::the tagged commit is not on the release branch $RELEASE_BRANCH"
+            exit 1
+          fi
+[%- endif %]
 [% include "release_workflow_tool.yml.j2" %]
 
       # A tag push fails here unless the tag names the apps' version. Other
@@ -421,6 +447,9 @@ jobs:
     needs: [plan, [% for job in check_jobs %][= job.id =], [% endfor %]build, assemble]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
+[%- if let Some(environment) = environment %]
+    environment: [= environment =]
+[%- endif %]
     permissions:
       attestations: write
       contents: write

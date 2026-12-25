@@ -209,8 +209,13 @@ npm-scope = "@agentty-xyz"
 
 # `ag-release workflow` generates `.github/workflows/release.yml` from these
 # settings; `ag-release` itself is built from this workspace.
+#
+# The publish workflows below name the same `environment` on their publishing
+# job, because a job that calls a reusable workflow cannot.
 [workspace.metadata.release.workflow]
+environment = "release"
 node-version = "24.x"
+release-branch = "main"
 smoke-paths = [".github/workflows/publish-npm-oidc.yml"]
 
 # The dry run's install test: "" must install and run; other values are text

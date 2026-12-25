@@ -7,8 +7,9 @@ description: Guide for bumping project versions, refreshing versioned site image
 
 Use this skill when preparing a version bump for the project. The repository's current
 release flow is defined in `AGENTS.md`; this skill only covers choosing the bump,
-updating version files, refreshing site images that show the version, and running the
-baseline validations that make the version-bump change ready for normal review.
+updating version files, refreshing site images that show the version, running the
+baseline validations that make the version-bump change ready for normal review, and the
+approvals the release waits for once its tag exists.
 
 ## Workflow
 
@@ -98,3 +99,23 @@ baseline validations that make the version-bump change ready for normal review.
      and the release tag runs them again before anything is published.
    - If validation fails, fix the underlying issue and rerun the failing hook before
      handoff.
+
+1. **Release Approval**
+
+   - Say at handoff that the release run of the tag waits for a maintainer's approval in
+     the `release` environment, twice for a stable release and once for a prerelease:
+     1. The `host` job waits after the release checks, every build, and `assemble`
+        passed. Its approval attests the files and publishes the GitHub release.
+     1. The publishing jobs of `publish-npm`, `publish-crates-io`, and
+        `publish-homebrew` then wait at the same time, and one approval starts all
+        three. Approve them without delay: until then the GitHub release is out and the
+        packages are not. A prerelease skips these jobs.
+   - The maintainer opens the tag's `Release` run on the repository's Actions page,
+     checks that its tag and commit are the intended ones, selects **Review
+     deployments**, ticks `release`, and selects **Approve and deploy**. For the second
+     approval, first wait until all three jobs show as waiting; one that starts to wait
+     later asks again.
+   - A job that is run again asks again. A rejected job, or one that waits for 30 days,
+     fails the run.
+   - Only the maintainer approves. Report a waiting run to them; never approve it for
+     them.

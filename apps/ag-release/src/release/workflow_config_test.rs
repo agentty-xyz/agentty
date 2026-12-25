@@ -62,7 +62,9 @@ fn parse_reads_every_workflow_key_in_configured_order() {
             },
             "publish-docs": {"stage": "publish", "uses": "$/.github/workflows/docs.yml"},
         },
+        "environment": "release",
         "node-version": "24.x",
+        "release-branch": "main",
         "smoke-paths": [".github/workflows/publish.yml", "docs/release notes.md"],
         "tool": {"git": "https://example.com/demo-org/ag-release", "rev": REV},
     });
@@ -93,6 +95,7 @@ fn parse_reads_every_workflow_key_in_configured_order() {
                     image: "demo-old:1".to_string(),
                 },
             ],
+            environment: Some("release".to_string()),
             jobs: vec![
                 CustomJob {
                     permissions: BTreeMap::from([("contents", "read")]),
@@ -120,6 +123,7 @@ fn parse_reads_every_workflow_key_in_configured_order() {
                 ),
             ],
             node_version: Some("24.x".to_string()),
+            release_branch: Some("main".to_string()),
             smoke_paths: vec![
                 ".github/workflows/publish.yml".to_string(),
                 "docs/release notes.md".to_string(),
@@ -139,8 +143,25 @@ fn parse_rejects_invalid_scalars_paths_and_images() {
     let cases = [
         (
             json!({"unknown": 1}),
-            "unknown key `~.unknown`; expected one of: distributions, jobs, node-version, \
-             smoke-paths, tool",
+            "unknown key `~.unknown`; expected one of: distributions, environment, jobs, \
+             node-version, release-branch, smoke-paths, tool",
+        ),
+        (
+            json!({"environment": ""}),
+            "`~.environment` must be a nonempty string",
+        ),
+        (
+            json!({"environment": "release\npermissions: write-all"}),
+            "`~.environment` must not contain control characters or line breaks, found \
+             \"release\\npermissions: write-all\"",
+        ),
+        (
+            json!({"release-branch": ["main"]}),
+            "`~.release-branch` must be a nonempty string",
+        ),
+        (
+            json!({"release-branch": "${{ github.ref_name }}"}),
+            &format!("`~.release-branch` {expression}, found `${{{{ github.ref_name }}}}`"),
         ),
         (
             json!({"node-version": ""}),

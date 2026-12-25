@@ -12,6 +12,8 @@ on:
         type: string
     secrets:
       HOMEBREW_TAP_DEPLOY_KEY:
+        # The `release` environment's secret of this name takes precedence over
+        # the value the caller passes.
         description: SSH deploy key with write access to the tap repository only.
         required: true
 
@@ -21,6 +23,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment: release
     env:
       PLAN: ${{ inputs.plan }}
     steps:

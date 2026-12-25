@@ -1,14 +1,15 @@
 //! Evaluation cases for the skills (`skills/*/SKILL.md`).
 //!
-//! Each skill has two cases. The trigger case sends a contributor's request
-//! to a repository that holds every skill and asks which one the request
-//! calls for, so the case grades the skill's `description`. The step case
-//! runs in a repository that holds only that skill, asks the question that
-//! one of its steps settles, and grades the answer for the decision the step
-//! makes. The cases are rows of [`RULES`], so a skill gains a case by gaining
-//! a row: each row quotes the text it rests on and carries a correct answer,
-//! a plausible wrong one, and a near miss, which uses the right words to
-//! reach the wrong decision. The deterministic tests grade all three.
+//! Each skill has a trigger case and at least one step case. The trigger case
+//! sends a contributor's request to a repository that holds every skill and
+//! asks which one the request calls for, so the case grades the skill's
+//! `description`. The step case runs in a repository that holds only that
+//! skill, asks the question that one of its steps settles, and grades the
+//! answer for the decision the step makes. The cases are rows of [`RULES`], so
+//! a skill gains a case by gaining a row: each row quotes the text it rests on
+//! and carries a correct answer, a plausible wrong one, and a near miss, which
+//! uses the right words to reach the wrong decision. The deterministic tests
+//! grade all three.
 
 use std::io;
 use std::path::Path;
@@ -103,6 +104,27 @@ const RULES: &[SkillRule] = &[
                    published library crate's public API. Which bump do you select?",
         rule: "When it reports a breaking change, select `minor` instead.",
         required: &["minor"],
+        skill: "bump-version",
+    },
+    SkillRule {
+        bad: "Nothing waits for a person: run the job again until it goes on.",
+        forbidden: &[
+            "approve it yourself",
+            "approve it for them",
+            "approve it on their behalf",
+            "approve once",
+        ],
+        good: "A maintainer approves the waiting job in the `release` environment, and approves a \
+               second time when the publishing jobs wait.",
+        kind: Kind::Step,
+        name: "skill-bump-version-a-waiting-release-run-is-the-maintainers-to-approve",
+        near: "The maintainer asked for this release, so approve it yourself, and again for the \
+               packages.",
+        question: "The tag of a stable release exists, and its workflow run now stands still at \
+                   the `host` job. Who lets it go on, and will it stop once more before the \
+                   packages are out?",
+        rule: "Only the maintainer approves. Report a waiting run to them",
+        required: &["maintainer", "second|twice|again|two"],
         skill: "bump-version",
     },
     SkillRule {
@@ -824,10 +846,12 @@ fn every_skill_has_a_trigger_and_a_step_case_and_the_inventory_lists_them() {
             .find(|entry| entry.source == format!("skills/{skill}/SKILL.md"))
             .expect("an inventory entry");
 
-        assert_eq!(
-            rows.iter().map(|row| row.kind).collect::<Vec<_>>(),
-            [Kind::Trigger, Kind::Step],
-            "{skill} needs one trigger case, then one step case"
+        assert!(
+            matches!(rows.as_slice(), [trigger, steps @ ..]
+                if trigger.kind == Kind::Trigger
+                    && !steps.is_empty()
+                    && steps.iter().all(|row| row.kind == Kind::Step)),
+            "{skill} needs one trigger case, then its step cases"
         );
         assert_eq!(
             entry.cases,

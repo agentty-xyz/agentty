@@ -19,6 +19,10 @@
 #   It first requires the `check` jobs: `release-checks`.
 #   Then it runs the `publish` jobs, which skip prereleases unless configured
 #   otherwise: `publish-npm`, `publish-crates-io`, `publish-homebrew`.
+#   `plan` requires the tagged commit to be on `workflow.release-branch`.
+#   `host` runs in the `workflow.environment` environment and starts once that
+#   environment's protection rules pass; a `publish` job names an environment in
+#   the reusable workflow it calls.
 
 name: Release
 
@@ -60,8 +64,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's merge commit has the base branch as first parent.
-          fetch-depth: 2
+          # A tag push fetches every branch with its history for the check below.
+          fetch-depth: ${{ github.event_name != 'push' && 2 || 0 }}
           persist-credentials: false
+
+      # A release is built from a commit that landed on the release branch.
+      - name: Check that the tagged commit is on the release branch
+        if: ${{ github.event_name == 'push' }}
+        env:
+          RELEASE_BRANCH: "main"
+        run: |
+          if ! git merge-base --is-ancestor HEAD "refs/remotes/origin/$RELEASE_BRANCH"; then
+            echo "::error::the tagged commit is not on the release branch $RELEASE_BRANCH"
+            exit 1
+          fi
 
       # Installs the toolchain that a `rust-toolchain.toml` pins; without one,
       # the runner's default toolchain builds.
@@ -459,6 +475,7 @@ jobs:
     needs: [plan, release-checks, build, assemble]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
+    environment: "release"
     permissions:
       attestations: write
       contents: write

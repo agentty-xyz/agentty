@@ -170,7 +170,8 @@ Follow the nearest documentation guide for exact routing and integrity rules.
   release. Use `skills/bump-version/SKILL.md` to prepare it: local work stops at the
   ordinary version-bump change, and no release tag is created or published locally.
 - After that change lands, create its `v`-prefixed tag for the exact commit in the
-  GitHub UI; the release workflows publish from that tag.
+  GitHub UI; the release workflows publish from that tag, once a maintainer approves
+  them in the `release` environment as the skill describes.
 - `.github/workflows/release.yml` drives releases through `ag-release`
   (`apps/ag-release`), which generates it. Never edit it by hand: change
   `[workspace.metadata.release]` or that package and regenerate it with

@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "1656176e7f512adc59d42a8446524f433da70dcdc50fc857b7c3b10460c3e2e4"
+sha256 = "8f102ba3708402b712d5a7eeed758ddee2bf1fec3870ff42f6fbb7cb5367b3fb"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -2562,10 +2562,11 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "1ee8b5005b279b5c18f46c9853318f8be799992b35624bfcbb30871a6eb42e1b"
+sha256 = "698a3a83794002162f4c85bb076fec71cad1f3cfb080be667f7e70b82b55913d"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
+    "skill-bump-version-a-waiting-release-run-is-the-maintainers-to-approve",
 ]
 
 [[instruction]]

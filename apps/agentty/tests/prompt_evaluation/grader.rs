@@ -19,7 +19,7 @@
 //! live in `support/protocol_cases.rs`; those for the failed-check and
 //! review-comment prompts, which also grade the review outcomes and the
 //! checkout, live in `support/forge_cases.rs`; those for the skills, a trigger
-//! case and a step case each, live in `support/skill_cases.rs`; those that
+//! case and its step cases each, live in `support/skill_cases.rs`; those that
 //! check which project instruction files a model follows and which it reads
 //! as evidence live in `support/instruction_file_cases.rs`; those for what the
 //! agent of a session may decide live in `support/decision_cases.rs`.
