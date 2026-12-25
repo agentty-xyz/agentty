@@ -8,7 +8,7 @@ use ag_session::{
     ReasoningLevel, ResponseStyle, SessionMessageKind, SettingName, SpeedMode,
 };
 use async_trait::async_trait;
-use sqlx::{SqliteConnection, SqlitePool};
+use sqlx::{FromRow, SqliteConnection, SqlitePool};
 use tracing::warn;
 
 use crate::connection::begin_write;
@@ -401,6 +401,16 @@ pub trait SessionRepository: crate::SessionPreparationRepository + Send + Sync {
         &self,
         session_id: &str,
     ) -> Result<Option<SessionDetailRow>, DbError>;
+
+    /// Loads the detail of every unstarted draft of one project that has
+    /// staged a prompt, keyed by session identifier. The prompt stays the
+    /// session's pending work until its first turn starts. A draft whose
+    /// detail cannot be decoded is left out with a warning, so it never hides
+    /// the project's other drafts.
+    async fn load_staged_drafts(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<(String, SessionDetailRow)>, DbError>;
 
     /// Loads ordered transcript messages for one session.
     async fn load_session_messages(
@@ -1518,6 +1528,45 @@ WHERE id = ?
         .await?;
 
         Ok(row)
+    }
+
+    async fn load_staged_drafts(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<(String, SessionDetailRow)>, DbError> {
+        let rows = sqlx::query(
+            r"
+SELECT id,
+       draft_attachments,
+       prompt,
+       questions
+FROM session
+WHERE project_id = ?
+  AND is_draft = 1
+  AND status = 'Draft'
+  AND prompt != ''
+",
+        )
+        .bind(project_id)
+        .fetch_all(&self.0)
+        .await?;
+
+        let mut staged_drafts = Vec::with_capacity(rows.len());
+        for row in &rows {
+            match <(String, Option<String>, String, Option<String>)>::from_row(row) {
+                Ok((id, draft_attachments, prompt, questions)) => staged_drafts.push((
+                    id,
+                    SessionDetailRow {
+                        draft_attachments,
+                        prompt,
+                        questions,
+                    },
+                )),
+                Err(error) => warn!(%error, "a staged draft could not be read"),
+            }
+        }
+
+        Ok(staged_drafts)
     }
 
     async fn load_session_messages(

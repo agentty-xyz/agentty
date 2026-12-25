@@ -644,3 +644,7 @@ fn serialize_preparation_prompt(prompt: &TurnPrompt) -> Result<String, AppError>
 #[cfg(test)]
 #[path = "session_creation_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "waiting_draft_test.rs"]
+mod waiting_draft_tests;

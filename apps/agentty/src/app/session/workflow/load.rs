@@ -84,6 +84,7 @@ struct LoadSessionContext<'a> {
     project_name: &'a str,
     session_worktree_availability: &'a mut HashMap<SessionId, bool>,
     sessions: &'a mut Vec<Session>,
+    staged_drafts: &'a mut HashMap<String, SessionDetailRow>,
 }
 
 /// Precomputed fields needed to assemble one loaded session snapshot.
@@ -211,6 +212,7 @@ impl SessionManager {
                     .unwrap_or_default(),
                 session_worktree_availability: &mut availability,
                 sessions: &mut sessions,
+                staged_drafts: &mut HashMap::new(),
             },
             row.into(),
         )
@@ -295,9 +297,11 @@ impl SessionManager {
     /// New handles are inserted for sessions that don't have entries yet.
     ///
     /// Transcript-scale fields are loaded only for `active_session_id`; other
-    /// rows receive empty detail fields until the session is opened. Saved
-    /// messages are read only while that session's handle is unhydrated,
-    /// because a hydrated handle's live transcript is authoritative.
+    /// rows receive empty detail fields until the session is opened, except
+    /// unstarted drafts, whose staged prompt is work that still has to start
+    /// whether or not the session is open. Saved messages are read only while
+    /// that session's handle is unhydrated, because a hydrated handle's live
+    /// transcript is authoritative.
     ///
     /// Returns loaded sessions, local-day activity counts aggregated from
     /// persisted session-creation activity history, cached worktree
@@ -322,7 +326,8 @@ impl SessionManager {
     /// the handle; consumed entries are removed from the map.
     ///
     /// # Errors
-    /// Returns an error when the project's session rows cannot be loaded.
+    /// Returns an error when the project's session rows, workspace
+    /// preparations, or staged drafts cannot be loaded.
     pub(crate) async fn try_load_sessions_with_fs_client(
         input: SessionLoadInput<'_>,
         handles: &mut HashMap<SessionId, SessionHandles>,
@@ -366,6 +371,12 @@ impl SessionManager {
             .into_iter()
             .map(|row| (row.session_id.clone(), row))
             .collect();
+        let mut staged_drafts = db
+            .sessions()
+            .load_staged_drafts(active_project_id)
+            .await?
+            .into_iter()
+            .collect();
         let mut load_context = LoadSessionContext {
             preparations: &preparations,
             previous_transcripts,
@@ -377,6 +388,7 @@ impl SessionManager {
             active_session_id,
             sessions: &mut sessions,
             session_worktree_availability: &mut session_worktree_availability,
+            staged_drafts: &mut staged_drafts,
         };
         for row in db_rows {
             Self::push_loaded_session_row(&mut load_context, row).await;
@@ -440,6 +452,7 @@ impl SessionManager {
             session_worktree_availability,
             preparations,
             previous_transcripts,
+            staged_drafts,
         } = load_context;
         let session_id = SessionId::from(row.id.clone());
         let folder = session_folder(base, &session_id);
@@ -475,6 +488,7 @@ impl SessionManager {
                 previous_transcripts.remove(&session_id),
             )
             .await;
+        let session_detail = session_detail.or_else(|| staged_drafts.remove(&row.id));
         let session_agent =
             migrate_session_off_retired_model(db, &row.id, &row.agent, &row.model, session_status)
                 .await;

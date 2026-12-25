@@ -14,3 +14,6 @@ mod model;
 
 #[path = "session_test/selection_test.rs"]
 mod selection;
+
+#[path = "session_test/staged_draft_test.rs"]
+mod staged_draft;

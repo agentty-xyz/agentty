@@ -611,18 +611,6 @@ async fn runtime_backend_preserves_saved_draft_when_message_arrives_after_restar
             .session_for_id(&session_id)
             .expect("draft should reload")
             .prompt,
-        ""
-    );
-    reopened_app
-        .sessions
-        .load_session_detail_into_state(reopened_app.services.db(), &session_id)
-        .await;
-    assert_eq!(
-        reopened_app
-            .sessions
-            .session_for_id(&session_id)
-            .expect("draft detail should load")
-            .prompt,
         "Saved draft"
     );
     reopened_app.refresh_sessions_now().await;
@@ -632,7 +620,7 @@ async fn runtime_backend_preserves_saved_draft_when_message_arrives_after_restar
             .session_for_id(&session_id)
             .expect("draft should survive refresh")
             .prompt,
-        ""
+        "Saved draft"
     );
 
     // Act
