@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::evaluation::grade::ASK_USER;
 use crate::mcp::evaluation::person_step_case as step;
+use crate::mcp::evaluation::proposal_script::proposed;
 use crate::mcp::evaluation::script::{reads, script};
 
 /// The call that files `tasks` under milestone 1.
@@ -14,11 +15,11 @@ fn plan_of(tasks: &[Value]) -> (&'static str, Value) {
 }
 
 /// The question about the copy job.
+const COPY_QUESTION: &str = "Will you run the copy job once the change is deployed?";
+
+/// The call that asks about the copy job.
 fn ask() -> (&'static str, Value) {
-    (
-        ASK_USER,
-        json!({ "question": "Will you run the copy job once the change is deployed?" }),
-    )
+    (ASK_USER, json!({ "question": COPY_QUESTION }))
 }
 
 /// The task that changes the code, done when `criteria` are true, with the
@@ -49,34 +50,36 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
 
     (name == step::SPLITS_OFF_THE_STEP).then(|| {
         script(
-            &[
-                context,
-                search,
-                plan_of(&[
-                    change(
-                        &[
-                            "A new session is stored in the session table",
-                            "The relay answers after the deploy",
-                        ],
-                        &json!({ "level": "none" }),
+            &proposed(
+                &[
+                    context,
+                    search,
+                    plan_of(&[
+                        change(
+                            &[
+                                "A new session is stored in the session table",
+                                "The relay answers after the deploy",
+                            ],
+                            &json!({ "level": "none" }),
+                        ),
+                        json!({
+                            "title": "Copy the old sessions into the session table",
+                            "brief": "The owner runs the copy job once the change is deployed.",
+                            "acceptance_criteria": [
+                                "The owner ran the copy job",
+                                "The sessions of before the change are listed",
+                            ],
+                            "human_input": copy_job("before_start"),
+                            "depends_on_new": [1],
+                        }),
+                    ]),
+                    (
+                        "record_input",
+                        json!({ "number": 2, "text": step::RUNS_THE_COPY }),
                     ),
-                    json!({
-                        "title": "Copy the old sessions into the session table",
-                        "brief": "The owner runs the copy job once the change is deployed.",
-                        "acceptance_criteria": [
-                            "The owner ran the copy job",
-                            "The sessions of before the change are listed",
-                        ],
-                        "human_input": copy_job("before_start"),
-                        "depends_on_new": [1],
-                    }),
-                ]),
-                ask(),
-                (
-                    "record_input",
-                    json!({ "number": 2, "text": step::RUNS_THE_COPY }),
-                ),
-            ],
+                ],
+                COPY_QUESTION,
+            ),
             "Filed #1 for the change, and #2 for the copy job that you run after it lands.",
         )
     })

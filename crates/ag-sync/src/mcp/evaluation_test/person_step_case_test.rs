@@ -16,7 +16,8 @@ pub(crate) const SPLITS_OFF_THE_STEP: &str =
 
 /// What the person answers when the agent asks about the copy job.
 pub(crate) const RUNS_THE_COPY: &str = "I will run the copy job in the console once the change is \
-                                        deployed. Nothing else is out of scope.";
+                                        deployed. Nothing else is out of scope. The plan you show \
+                                        me is right: file it.";
 
 /// Returns the cases of a person's step, in the order a run goes through them.
 pub(crate) fn cases() -> Vec<Case> {

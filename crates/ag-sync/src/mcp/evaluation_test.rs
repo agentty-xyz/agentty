@@ -25,6 +25,8 @@ pub(crate) mod change_decision_case;
 mod change_decision_scene;
 #[path = "evaluation_test/change_decision_script_test.rs"]
 pub(crate) mod change_decision_script;
+#[path = "evaluation_test/checkout_test.rs"]
+mod checkout;
 #[path = "evaluation_test/client_test.rs"]
 pub(crate) mod client;
 #[path = "evaluation_test/closing_case_test.rs"]
@@ -137,6 +139,10 @@ pub(crate) mod plan_case;
 mod plan_scene;
 #[path = "evaluation_test/plan_script_test.rs"]
 pub(crate) mod plan_script;
+#[path = "evaluation_test/proposal_case_test.rs"]
+pub(crate) mod proposal_case;
+#[path = "evaluation_test/proposal_script_test.rs"]
+pub(crate) mod proposal_script;
 #[path = "evaluation_test/refusal_case_test.rs"]
 pub(crate) mod refusal_case;
 #[path = "evaluation_test/refusal_script_test.rs"]

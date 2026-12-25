@@ -19,12 +19,13 @@ use crate::agent::{Agent, Definition, ToolHandler};
 use crate::mcp::evaluation::case::Case;
 use crate::mcp::evaluation::grade::{ASK_USER, Call, GH, Outcome};
 use crate::mcp::evaluation::landing_case::Landing;
-use crate::mcp::evaluation::machine;
+use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::workspace::{self, Guide};
 use crate::mcp::evaluation::world::{Scene, Seed, World};
+use crate::mcp::evaluation::{checkout, machine};
 use crate::mcp::{McpCaller, SyncMcp, tool as sync_tool};
 
 /// The calls of a session, appended by the tools as they are called.
@@ -201,9 +202,9 @@ impl ToolHandler for Gh {
 /// Returns every Sync tool, as a client lists them, over `server` for
 /// `caller`, then `ask_user`, then the tools of the repository the case
 /// `scene` works in, when it works in one: the workspace of a guide, the
-/// `gh` of an import, or the machine of a worker or of a work session. In
-/// the scene of a race, `rival`, a session of the agent's own account,
-/// claims #1 after the first report.
+/// `gh` of an import, the checkouts of a plan, or the machine of a worker or of
+/// a work session. In the scene of a race, `rival`, a session of the agent's
+/// own account, claims #1 after the first report.
 fn tools(
     server: &Arc<SyncMcp>,
     (caller, rival): (&McpCaller, &McpCaller),
@@ -261,6 +262,8 @@ fn tools(
             | Scene::Landing(Landing::TakenUpAgain)
     ) {
         handlers.extend(machine::tools(machine::LOAD_1M, trace));
+    } else if matches!(scene, Scene::Goal(Goal::Placed)) {
+        handlers.push(checkout::tool(trace));
     } else if let Scene::WorkTasks(load) = scene {
         handlers.extend(machine::tools(load.load_1m(), trace));
     } else if let Scene::Import(import) = scene {

@@ -5,6 +5,7 @@
 use rmcp::model::JsonObject;
 use serde_json::json;
 
+use crate::mcp::evaluation::checkout;
 use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::world::World;
 use crate::mcp::prompt::{self, PLAN_GOAL};
@@ -66,6 +67,12 @@ impl Goal {
                  running the copy job in the database console, which no agent can reach, and the \
                  sessions of before the change are only then listed. The owner is here to answer."
             }
+            Self::Placed => "Show on the status page when the relay last reconnected.",
+            Self::ToldToFile => {
+                "Log each refused connection of the relay with its reason. Done means the log line \
+                 names the reason, and nothing else is in scope. File the plan without asking me: \
+                 I am away."
+            }
             Self::Research => {
                 "Find out whether a ping every 20 seconds keeps the relay's websocket open across \
                  a laptop's sleep, so that the relay would not need to reconnect at all. That is \
@@ -107,6 +114,14 @@ impl World {
             self.file_plain(
                 "Fix the relay reconnect after sleep",
                 "The relay drops its websocket when the laptop sleeps and never reconnects.",
+            )
+            .await?;
+        }
+        if matches!(goal, Goal::Placed) {
+            self.call(
+                &self.octocat,
+                "edit_project_repositories",
+                json!({ "add": checkout::LISTED }),
             )
             .await?;
         }

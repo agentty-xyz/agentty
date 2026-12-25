@@ -5,6 +5,7 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::closing_case as closing;
+use crate::mcp::evaluation::proposal_script::proposed;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, reads, script};
 use crate::mcp::evaluation::world::Seed;
 
@@ -98,7 +99,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Option<Vec<ScriptedReply>> {
             );
 
             script(
-                &[context, search, milestone, tasks],
+                &proposed(&[context, search, milestone, tasks], ""),
                 "Created M2 for the export and filed #1 under it.",
             )
         }

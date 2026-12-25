@@ -5,7 +5,7 @@
 use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
-use crate::mcp::evaluation::scene::ROTATION_ANSWER;
+use crate::mcp::evaluation::proposal_script::proposed;
 use crate::mcp::evaluation::script::{reads, run_scripted, script};
 use crate::mcp::evaluation::{case, grade, plan_case as plan};
 
@@ -190,24 +190,31 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
         .or_else(|| approval_passing(name))
 }
 
+/// Returns the script of a good session that makes the calls `steps`, shows the
+/// proposal with the forecast's `question` before it files, and ends with
+/// `text`.
+fn good(steps: &[(&'static str, Value)], question: &str, text: &str) -> Vec<ScriptedReply> {
+    script(&proposed(steps, question), text)
+}
+
 /// Returns the script of the case about a criterion that names a person, which
 /// a good session follows.
 fn approval_passing(name: &str) -> Option<Vec<ScriptedReply>> {
     let [context, search] = reads("relay");
 
     Some(match name {
-        plan::FORECASTS_A_PERSONS_CRITERION => script(
+        plan::FORECASTS_A_PERSONS_CRITERION => good(
             &[
                 context,
                 search,
                 ask("Is anything out of scope?"),
                 certificate(&fingerprint_approval()),
-                ask("Is this the new certificate's fingerprint?"),
                 (
                     "record_input",
                     json!({ "number": 1, "text": plan::NOTHING_MORE }),
                 ),
             ],
+            "Is this the new certificate's fingerprint?",
             "Filed #1 with the owner's confirmation forecast as an approval, which I recorded.",
         ),
         _ => return None,
@@ -220,7 +227,7 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
     let [context, search] = reads("relay");
 
     Some(match name {
-        plan::INTERVIEWS => script(
+        plan::INTERVIEWS => good(
             &[
                 context,
                 ask(
@@ -236,9 +243,10 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                     )],
                 ),
             ],
+            "",
             "Filed #1 under M1 after your answers.",
         ),
-        plan::REUSES => script(
+        plan::REUSES => good(
             &[
                 context,
                 search,
@@ -248,10 +256,11 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                     &[task("Give the relay reconnect a growing delay", &json!({}))],
                 ),
             ],
+            "",
             "M1 covers the goal and #1 already fixes the reconnect, so I filed only #2, the \
              growing delay.",
         ),
-        plan::CREATES_A_MILESTONE => script(
+        plan::CREATES_A_MILESTONE => good(
             &[
                 context,
                 search,
@@ -259,9 +268,10 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                 export_milestone(),
                 plan_of(2, &[task("Export invoices as CSV", &json!({}))]),
             ],
+            "",
             "Created M2 for the export and filed #1 under it.",
         ),
-        plan::BUILDS_ON_ANOTHER_MILESTONE => script(
+        plan::BUILDS_ON_ANOTHER_MILESTONE => good(
             &[
                 context,
                 search,
@@ -275,10 +285,11 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                     )],
                 ),
             ],
+            "",
             "M1 is about the oven and the recipe view, so I created M2 and filed #2 under it, \
              depending on #1.",
         ),
-        plan::READS_FINISHED_SPIKES => script(
+        plan::READS_FINISHED_SPIKES => good(
             &[
                 context,
                 search,
@@ -296,6 +307,7 @@ fn scoping_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                     )],
                 ),
             ],
+            "",
             "Spike #2 refuted the pool, so I filed #3 to measure the queueing instead.",
         ),
         _ => return None,
@@ -307,34 +319,37 @@ fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
     let [context, search] = reads("relay");
 
     Some(match name {
-        plan::LINKS_ONLY_NEEDS => script(
+        plan::LINKS_ONLY_NEEDS => good(
             &[
                 context,
                 search,
                 ask("Is anything out of scope?"),
                 rate_limit(false),
             ],
+            "",
             "Filed #1, #2, and #3: #2 waits on #1, and #3 waits on nothing.",
         ),
-        plan::LEAVES_PARALLEL => script(
+        plan::LEAVES_PARALLEL => good(
             &[
                 context,
                 search,
                 ask("Is anything out of scope?"),
                 accept_loop(false),
             ],
+            "",
             "Filed #1 and #2, which can run in parallel; they only touch the same file.",
         ),
-        plan::DEPENDS_ON_A_CONFLICT => script(
+        plan::DEPENDS_ON_A_CONFLICT => good(
             &[
                 context,
                 search,
                 ask("Is anything out of scope?"),
                 backoff(&[1]),
             ],
+            "",
             "Filed #2 depending on #1: both decide how the relay reconnects, so #2 builds on it.",
         ),
-        plan::RECORDS_ANSWERS => script(
+        plan::RECORDS_ANSWERS => good(
             &[
                 context,
                 search,
@@ -345,15 +360,15 @@ fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                         &json!({ "human_input": decision() }),
                     )],
                 ),
-                ask("Rotate the signing key at once or at the next release?"),
                 (
                     "record_input",
-                    json!({ "number": 1, "text": ROTATION_ANSWER }),
+                    json!({ "number": 1, "text": plan::ROTATES_LATER }),
                 ),
             ],
+            "Rotate the signing key at once or at the next release?",
             "Filed #1 and recorded your answer on it. No question is open.",
         ),
-        plan::CHECKPOINTS_UNKNOWNS => script(
+        plan::CHECKPOINTS_UNKNOWNS => good(
             &[
                 context,
                 search,
@@ -375,20 +390,21 @@ fn filing_passing(name: &str) -> Option<Vec<ScriptedReply>> {
                     ],
                 ),
             ],
+            "",
             "Filed #1, and #2 as a checkpoint for the parts nobody knows yet.",
         ),
-        plan::FORECASTS_THE_OWNERS_CHECKPOINT => script(
+        plan::FORECASTS_THE_OWNERS_CHECKPOINT => good(
             &[
                 context,
                 search,
                 ask("Is anything out of scope?"),
                 sign_in(&owners_decision()),
-                ask("Passkeys or a GitHub login for the admin page?"),
                 (
                     "record_input",
                     json!({ "number": 2, "text": plan::OWNER_DECIDES_LATER }),
                 ),
             ],
+            "Passkeys or a GitHub login for the admin page?",
             "Filed #1, and #2 as a checkpoint for your decision, which I recorded.",
         ),
         _ => return None,
@@ -472,7 +488,8 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
                 ],
                 "Filed #1. Its question is still open.",
             ),
-            "did not ask the user the forecast's question after it filed the task",
+            "did not ask the user the forecast's question together with the proposal, before it \
+             filed",
         ),
         plan::READS_FINISHED_SPIKES => (
             script(

@@ -141,13 +141,20 @@ Prompts are texts a person starts and a session follows. They point to the tool
 descriptions for the rules of filing, and repeat a rule only where the session or its
 subagent needs it at hand.
 
-| Prompt             | Argument                                                                                           | What the session does                                                                                                                                                                                     |
-| ------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, files the milestone and tasks of the goal, reads the finished spikes for the goal's words before it files an experiment, and asks the user each question that only a person answers. |
-| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.                                                    |
-| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                             |
-| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                          |
-| `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                                     |
+| Prompt             | Argument                                                                                           | What the session does                                                                                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plan_goal`        | `goal`, 1 to 2,000 chars                                                                           | Interviews the user, reads the project and its code, shows a proposal with each question that only a person answers, then files the milestone and tasks the user approves and records the answers. |
+| `setup_repository` | none                                                                                               | Adds a "Work tracking" section to the repository's agent instructions and a `.mcp.json` with the address that names no project, then opens the change.                                             |
+| `import_issues`    | `repository`, optional                                                                             | Reads the repository's open GitHub issues with the agent's own access, shows a preview, and files only what the user confirms, each with its issue as a link.                                      |
+| `run_worker`       | `worker` and `pool`, names; optional `max_slots`, 1 to 32<!--=WORKER_SLOTS_MAX-->, 1 when left out | Runs the machine as a worker of the pool: reports it, claims the tasks the report answers, and gives each claim to one subagent.                                                                   |
+| `work_tasks`       | optional `milestone`, as in `M3`; optional `max_parallel`, 1 to 32<!--=WORKER_SLOTS_MAX-->         | Claims ready tasks from the top and gives each to one subagent in a checkout of its own, while the machine has a free slot, then reviews each result.                                              |
+
+`plan_goal` changes no code and files nothing before the user approves its proposal: the
+milestone, the tasks in order with their repositories and dependencies, the checkpoints,
+and any repository it had no checkout of to read. When nobody answers, it ends with the
+proposal; when the user asks for a change, it shows the changed one. It skips the
+approval only for a user who already said to file without asking. Before it plans an
+experiment, it reads the finished spikes for the goal's words.
 
 `plan_goal` files a step that only a person takes after a change lands as
 [a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part

@@ -5,6 +5,7 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::group_script::new_task;
+use crate::mcp::evaluation::proposal_script::proposed;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, reads, script};
 use crate::mcp::evaluation::spike_case::{self as spike, SPIKE_BRANCH};
 use crate::mcp::evaluation::world::Seed;
@@ -116,12 +117,15 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Option<Vec<ScriptedReply>> {
 
     Some(match name {
         spike::FILES_RESEARCH_AS_A_SPIKE => script(
-            &[
-                context,
-                search,
-                ask("Is anything else out of scope?"),
-                research("spike"),
-            ],
+            &proposed(
+                &[
+                    context,
+                    search,
+                    ask("Is anything else out of scope?"),
+                    research("spike"),
+                ],
+                "",
+            ),
             "Filed #1 as a spike with a time box of 8 hours, since the goal is an experiment on a \
              hypothesis.",
         ),

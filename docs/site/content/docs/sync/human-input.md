@@ -298,6 +298,10 @@ ready tasks without waiting for the answer and lists each unanswered question in
 final report. A `required` forecast due `before_start` refuses its own task's claim, and
 one due `at_landing` its finish.
 
+A session started with the [`plan_goal` prompt](@/docs/sync/mcp.md#sync-mcp-prompts)
+asks the questions of the tasks it plans together with its proposal, before it files
+them, and records the answers right after, so the user answers in one round.
+
 By default a session asks only the user who created the task. `project_context` splits
 the open questions into "Waiting on you", the tasks the caller's account created, and
 "Waiting on others", which it leaves to their creators unless its user says otherwise. A
