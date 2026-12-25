@@ -72,6 +72,14 @@ fn downloader_of(source: &Source) -> Downloader {
     Downloader::new(source).expect("the clients build")
 }
 
+/// Returns the downloader for `source` whose downloads each take at most
+/// `timeout`.
+fn downloader_within(source: &Source, timeout: Duration) -> Downloader {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    Downloader::with_builder(source, timeout, reqwest::Client::builder).expect("the clients build")
+}
+
 #[test]
 fn a_source_is_an_https_url_or_a_loopback_http_url_without_credentials() {
     // Arrange
@@ -521,12 +529,7 @@ async fn a_download_that_cannot_heal_or_used_up_its_time_is_not_tried_again() {
         .await;
     let refusing = serving().await;
     let default = downloader_of(&source(&looping));
-    let hasty = Downloader::with_builder(
-        &source(&stalling),
-        Duration::from_secs(1),
-        reqwest::Client::builder,
-    )
-    .expect("the clients build");
+    let hasty = downloader_within(&source(&stalling), Duration::from_secs(1));
     let secure = downloader_of(&Source::parse("https://models.example").expect("a source"));
     let directory = TempDir::new().expect("temporary directory");
     let checksums = checksums();
@@ -597,9 +600,7 @@ async fn a_download_and_its_redirects_share_one_time_limit() {
         .await;
     let source = source(&server);
     // Each answer alone is within the limit; both together are not.
-    let downloader =
-        Downloader::with_builder(&source, Duration::from_secs(2), reqwest::Client::builder)
-            .expect("the clients build");
+    let downloader = downloader_within(&source, Duration::from_secs(2));
     let directory = TempDir::new().expect("temporary directory");
 
     // Act
