@@ -130,8 +130,10 @@ loop a session follows, which the tool descriptions refine:
    the end of its time box as `finish_task` says, and keep a security finding out of
    public text.
 
-They also point the user to the `plan_goal` and `work_tasks` prompts. The instructions
-end with the keys of the projects the caller can reach.
+They also tell the agent to call the
+[`plan_goal` tool](@/docs/sync/mcp.md#sync-mcp-plan-goal) when its user wants a plan,
+and that the user can start the `work_tasks` prompt. The instructions end with the keys
+of the projects the caller can reach.
 
 ## Prompts
 
@@ -157,6 +159,9 @@ already said to file without asking, it files first and then asks the questions,
 that nobody answers stays open. A session that carries out a health review files its
 findings and finishes the review without an approval. Before it plans an experiment, it
 reads the finished spikes for the goal's words.
+
+The steps of `plan_goal` are also a [tool](@/docs/sync/mcp.md#sync-mcp-plan-goal) of the
+same name, which the agent calls by itself.
 
 `plan_goal` files a step that only a person takes after a change lands as
 [a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part
@@ -235,6 +240,18 @@ caller's account and no project, and are not repeated below.
 | `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `get_idea`        | One idea with its state and, once proposed, the proposal as text. Listed only where a planner runs for the project.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `plan_goal`       | The steps for planning a goal with the user, and nothing of the project; see [Planning a Goal](@/docs/sync/mcp.md#sync-mcp-plan-goal).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+<a id="sync-mcp-plan-goal"></a>
+
+`plan_goal` takes a `goal` of 1 to 2,000 characters and answers the text of the
+[prompt](@/docs/sync/mcp.md#sync-mcp-prompts) of the same name, so a user who says "plan
+this" gets the same steps without starting a prompt, also in a client that offers none.
+It files nothing and calls no model. The agent calls it when its user wants something
+that is not planned work yet, and before it files a milestone with several tasks, unless
+a prompt the user started, such as `import_issues`, already gave it the steps. Where a
+[planner](@/docs/sync/planner.md) runs, its description sends an idea the user only
+wants to hand over to `submit_idea`.
 
 <a id="sync-mcp-rules"></a>
 

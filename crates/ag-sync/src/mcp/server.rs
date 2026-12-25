@@ -24,10 +24,10 @@ use super::tool::{
     EditLinksArguments, EditMilestoneArguments, EditMilestoneDependenciesArguments,
     EditRepositoriesArguments, FinishArguments, GetIdeaArguments, HumanInputArgument, KindArgument,
     LinkArgument, MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument,
-    RecordDecisionArguments, RecordInputArguments, ReleaseArguments, ReportUsageArguments,
-    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
-    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument,
-    SubmitIdeaArguments, TaskArguments, UnblockArguments, UsageRequest,
+    PlanGoalArguments, RecordDecisionArguments, RecordInputArguments, ReleaseArguments,
+    ReportUsageArguments, ReportWorkerArguments, RequestReviewArguments, ReviewArgument,
+    SearchArguments, SearchState, SetMilestoneArguments, SetRepositoryArguments, SpikeArgument,
+    SpikeEditArgument, SubmitIdeaArguments, TaskArguments, UnblockArguments, UsageRequest,
 };
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
@@ -77,8 +77,8 @@ pub(crate) const INSTRUCTIONS: &str =
      accounts' questions, under \"Waiting on others\", alone unless your user says otherwise, \
      even though they are here. Name each forecast's topic: a standing decision of it, listed in \
      project_context, answers it. Read a task's recorded answer in get_task or claim_task, and \
-     follow it.\n7. The user can start the plan_goal prompt to plan a goal, and work_tasks to \
-     work the ready tasks with one subagent each.\n8. Research that tests a hypothesis is a \
+     follow it.\n7. When your user wants a plan, call plan_goal; they can start the work_tasks \
+     prompt to work ready tasks, one subagent each.\n8. Research that tests a hypothesis is a \
      spike, never a checkpoint: file and work it as create_task says, and finish it as \
      finish_task says.\n9. Sync files a task of kind review when a lens of the project's health \
      is due: claim it like any other. It lands nothing: read what changed since the lens's last \
@@ -379,8 +379,8 @@ impl SyncMcp {
     }
 
     /// Returns the reply of the repository tool `name`, or of `record_input`,
-    /// `request_review`, or an idea tool, to `arguments` for `caller`, or
-    /// `None` for an unknown tool.
+    /// `request_review`, `plan_goal`, or an idea tool, to `arguments` for
+    /// `caller`, or `None` for an unknown tool.
     async fn repository_reply_to(
         &self,
         caller: &McpCaller,
@@ -397,6 +397,12 @@ impl SyncMcp {
             tool::REQUEST_REVIEW => {
                 self.with(caller, name, arguments, |on, arguments| async move {
                     self.request_review(&on, arguments).await
+                })
+                .await
+            }
+            tool::PLAN_GOAL => {
+                self.with(caller, name, arguments, |_, arguments| async move {
+                    self.plan_goal(&arguments)
                 })
                 .await
             }
@@ -915,6 +921,12 @@ impl SyncMcp {
             .await;
 
         self.reply(read.map(|read| render::milestone(&read)))
+    }
+
+    /// Answers the text of the planning prompt for the goal of `arguments`,
+    /// which reads and changes nothing of the project.
+    fn plan_goal(&self, arguments: &PlanGoalArguments) -> Reply {
+        self.reply(prompt::planning_steps(&arguments.goal).map_err(SyncError::from))
     }
 
     async fn create_milestone(&self, caller: &On, arguments: CreateMilestoneArguments) -> Reply {

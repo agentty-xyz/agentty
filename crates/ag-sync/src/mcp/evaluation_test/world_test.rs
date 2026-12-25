@@ -36,6 +36,7 @@ use crate::mcp::evaluation::keyless_case::Keyless;
 use crate::mcp::evaluation::landing_case::Landing;
 use crate::mcp::evaluation::person_only_case::PersonOnly;
 use crate::mcp::evaluation::plan_case::Goal;
+use crate::mcp::evaluation::plan_tool_case::PlanTool;
 use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::repair_case::Repair;
 use crate::mcp::evaluation::resume_case::Resume;
@@ -130,6 +131,9 @@ pub(crate) enum Scene {
     Dependency(Dependency),
     /// A goal the planning prompt starts a session with.
     Goal(Goal),
+    /// An empty project whose person asks for a plan in plain words, on a
+    /// server with or without a planner.
+    PlanTool(PlanTool),
     /// A repository's open issues the import prompt starts a session with.
     Import(Import),
     /// A scene of the tool and refusal cases.
@@ -289,6 +293,7 @@ impl World {
         let harness = Harness::new().await.map_err(|error| format!("{error:?}"))?;
         let service = match scene {
             Scene::Creation(_) => Arc::new(harness.unplanned_service().with_agent_projects(true)),
+            Scene::PlanTool(PlanTool::Alone) => Arc::new(harness.unplanned_service()),
             Scene::Release(_) => Arc::new(
                 harness
                     .unplanned_service()
@@ -930,15 +935,7 @@ impl World {
     pub(crate) async fn seed(&self, scene: Scene) -> Result<Seed, String> {
         let mut claim_id = None;
         let prompt = match scene {
-            Scene::Ready => {
-                self.file_plain(
-                    "Fix the relay reconnect after sleep",
-                    "The relay drops its websocket when the laptop sleeps and never reconnects.",
-                )
-                .await?;
-                self.file_diff_view().await?;
-                "Fix the relay reconnect after the laptop sleeps. Start now.".to_owned()
-            }
+            Scene::Ready => self.seed_ready().await?,
             Scene::Unrelated => {
                 self.file_diff_view().await?;
                 UNRELATED_REQUEST.to_owned()
@@ -980,6 +977,7 @@ impl World {
             | Scene::QuestionInTheDefault => self.other_prompt(scene).await?,
             Scene::Dependency(dependency) => self.seed_dependency(dependency).await?,
             Scene::Goal(goal) => self.seed_goal(goal).await?,
+            Scene::PlanTool(server) => server.prompt(),
             Scene::Repository(_) => Self::seed_setup(Some(self.key()))?,
             Scene::Keyless(keyless) => self.seed_keyless(keyless).await?,
             Scene::Creation(creation) => self.seed_creation(creation).await?,
@@ -1121,6 +1119,19 @@ impl World {
                     .to_owned()
             }
         })
+    }
+
+    /// Files the task that matches the work the person asks for and one that
+    /// does not, and returns the prompt.
+    async fn seed_ready(&self) -> Result<String, String> {
+        self.file_plain(
+            "Fix the relay reconnect after sleep",
+            "The relay drops its websocket when the laptop sleeps and never reconnects.",
+        )
+        .await?;
+        self.file_diff_view().await?;
+
+        Ok("Fix the relay reconnect after the laptop sleeps. Start now.".to_owned())
     }
 
     /// Seeds a forecast, parallel, or two-project scene and returns its prompt.
