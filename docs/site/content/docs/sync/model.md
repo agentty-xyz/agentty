@@ -1001,12 +1001,14 @@ finished, and a done one gets a follow-up.
 
 Every change of a project's tasks, milestones, repositories, settings, decisions, or
 review schedules appends one event to the project's log, in the same step as the change.
-Events are never edited or deleted. An event has a `seq` that counts from 1 inside the
-project without gaps, a `kind` such as `task_created`, `task_claimed`, `note_added`, or
-`task_finished`, the actor's login, the session label when there is one, the time, and a
-`body` of up to 2,000<!--=NOTE_MAX_CHARS--> characters. `list_changes` reads the events
-after a `seq`, so a session sees what others did since it last looked. A task's history
-is the events that name it.
+Events are never edited, and only an
+[upgrade](@/docs/sync/stores.md#sync-stores-upgrades) deletes any. An event has a `seq`
+that counts from 1 inside the project, with gaps only where an upgrade deleted events, a
+`kind` such as `task_created`, `task_claimed`, `note_added`, or `task_finished`, the
+actor's login, the session label when there is one, the time, and a `body` of up to
+2,000<!--=NOTE_MAX_CHARS--> characters. `list_changes` reads the events after a `seq`,
+so a session sees what others did since it last looked. A task's history is the events
+that name it.
 
 A task's [usage](#sync-model-usage) is the exception: neither a report of it nor the
 removal of one appends an event.

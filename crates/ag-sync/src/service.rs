@@ -4983,7 +4983,9 @@ impl SyncService {
     }
 
     /// Returns at most `limit` of the project's events after `after`, and
-    /// the latest `seq`.
+    /// the latest `seq`: that of the last event returned exactly when no
+    /// event follows it, even where the store's latest `seq` names an event
+    /// that a migration deleted.
     ///
     /// # Errors
     ///
@@ -4996,11 +4998,17 @@ impl SyncService {
         limit: Option<u64>,
     ) -> Result<(Vec<model::Event>, u64), SyncError> {
         let limit = search::bounded_limit("limit", limit, DEFAULT_CHANGES, MAX_CHANGES)?;
-        let changes = self.store.changes(project, after, limit).await?;
+        let mut changes = self.store.changes(project, after, limit + 1).await?;
+        let more_follow = changes.events.len() > limit;
+        changes.events.truncate(limit);
+        let latest_seq = match changes.events.last() {
+            Some(last) if !more_follow => last.seq,
+            _ => changes.latest_seq,
+        };
 
         Ok((
             changes.events.iter().map(Event::to_api).collect(),
-            changes.latest_seq,
+            latest_seq,
         ))
     }
 

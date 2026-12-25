@@ -159,7 +159,8 @@ async fn the_migration_copies_the_current_answers_of_people_and_changes_nothing_
     connection.close().await?;
 
     // Assert
-    assert_eq!(migrations.len(), applied.len() + 1);
+    assert_eq!(migrations[..applied.len()], applied);
+    assert_eq!(migrations.get(applied.len()).map(|added| added.0), Some(14));
     assert_eq!(after, before, "no answer, event, or standing decision changes");
     assert_eq!(
         decisions,

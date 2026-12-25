@@ -16,8 +16,9 @@
 //! is exact, and it suits the thousands of tasks one project keeps.
 //!
 //! A file is created and migrated by [`SqliteStore::open`], and opening an
-//! existing one keeps what it holds. The store reads the whole of a project
-//! to change it, which a project of one machine's size can afford.
+//! existing one keeps what it holds, except for what a migration deletes. The
+//! store reads the whole of a project to change it, which a project of one
+//! machine's size can afford.
 //!
 //! The tables mirror what the in-memory store keeps. A new thing it keeps
 //! needs its column or table and a new migration here, because a row the
@@ -36,12 +37,12 @@ pub use store::SqliteStore;
 #[cfg(test)]
 #[path = "sqlite_decided_test.rs"]
 mod decided_tests;
+#[cfg(test)]
+#[path = "sqlite_dropped_idea_test.rs"]
+mod dropped_idea_tests;
 #[cfg(all(test, unix))]
 #[path = "sqlite_permission_test.rs"]
 mod permission_tests;
-#[cfg(test)]
-#[path = "sqlite_stored_idea_test.rs"]
-mod stored_idea_tests;
 #[cfg(test)]
 #[path = "sqlite_test.rs"]
 mod tests;

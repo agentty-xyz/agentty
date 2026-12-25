@@ -34,6 +34,8 @@ pub(crate) mod decision_test;
 pub(crate) mod dependency_test;
 #[path = "contract_test/digest_test.rs"]
 pub(crate) mod digest_test;
+#[path = "contract_test/dropped_idea_test.rs"]
+pub(crate) mod dropped_idea_test;
 #[path = "contract_test/earlier_decision_test.rs"]
 pub(crate) mod earlier_decision_test;
 #[path = "contract_test/edit_test.rs"]
@@ -108,8 +110,6 @@ pub(crate) mod spike_test;
 pub(crate) mod stale_notice_test;
 #[path = "contract_test/status_test.rs"]
 pub(crate) mod status_test;
-#[path = "contract_test/stored_idea_test.rs"]
-pub(crate) mod stored_idea_test;
 #[path = "contract_test/support_test.rs"]
 pub(crate) mod support_test;
 #[path = "contract_test/task_test.rs"]

@@ -1798,45 +1798,6 @@ fn a_task_carries_its_spike_and_outcome_only_when_it_has_them() -> TestResult {
 }
 
 #[test]
-fn the_events_of_ideas_serialize_as_their_names() -> TestResult {
-    // Arrange
-    let kinds = [
-        EventKind::IdeaSubmitted,
-        EventKind::IdeaProposed,
-        EventKind::IdeaFailed,
-        EventKind::IdeaAccepted,
-        EventKind::IdeaRejected,
-    ];
-
-    // Act
-    let json = serde_json::to_value(kinds)?;
-
-    // Assert
-    assert_eq!(
-        json,
-        serde_json::json!([
-            "idea_submitted",
-            "idea_proposed",
-            "idea_failed",
-            "idea_accepted",
-            "idea_rejected"
-        ])
-    );
-    assert_eq!(
-        kinds.map(EventKind::as_str),
-        [
-            "idea_submitted",
-            "idea_proposed",
-            "idea_failed",
-            "idea_accepted",
-            "idea_rejected"
-        ]
-    );
-
-    Ok(())
-}
-
-#[test]
 fn a_recorded_input_names_the_topic_of_a_decision_only_when_one_gave_it() -> TestResult {
     // Arrange
     let answer = |topic| HumanInputRecorded {

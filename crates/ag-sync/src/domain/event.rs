@@ -19,7 +19,8 @@ pub struct Event {
     pub kind: EventKind,
     /// The number of the milestone it names, if any.
     pub milestone: Option<u64>,
-    /// Counts from 1 inside the project without gaps.
+    /// Counts from 1 inside the project and only grows along its log. An
+    /// upgrade that deletes events leaves gaps, so it does not count them.
     pub seq: u64,
     /// The label of the session that acted, if it gave one.
     pub session: Option<String>,
