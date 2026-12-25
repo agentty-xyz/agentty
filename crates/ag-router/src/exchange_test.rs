@@ -64,9 +64,10 @@ fn recording_into(directory: &Path, run: &str) -> (HttpTransport, Reports) {
     (transport, reports)
 }
 
-/// Returns a request to `origin` whose endpoint and headers carry secrets,
+/// Returns a request to `origin` whose endpoint and headers carry made-up
+/// values a recording must withhold, each marked with the word `secret`,
 /// retried quickly.
-fn secret_request(origin: &str) -> ProviderRequest {
+fn marked_request(origin: &str) -> ProviderRequest {
     let mut authorization = HeaderValue::from_static("Bearer bearer-secret");
     authorization.set_sensitive(true);
     let mut headers = HeaderMap::new();
@@ -139,7 +140,7 @@ fn recorded_json(files: &BTreeMap<String, String>, name: &str) -> Value {
     serde_json::from_str(&files[name]).expect("recorded file should be JSON")
 }
 
-/// Asserts that no recorded file carries a secret of [`secret_request`].
+/// Asserts that no recorded file carries a marked value of [`marked_request`].
 fn assert_no_secret(files: &BTreeMap<String, String>) {
     for (name, text) in files {
         assert!(!text.contains("secret"), "{name}: {text}");
@@ -170,7 +171,7 @@ async fn records_an_unstreamed_exchange_without_secrets() {
     .await;
     let scratch = scratch();
     let (transport, reports) = recording_into(scratch.path(), RUN);
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
 
     // Act
     let body = exchange(&transport, &request)
@@ -228,7 +229,7 @@ async fn records_the_raw_events_of_a_streamed_response() {
     let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
-    let body = exchange(&transport, &secret_request(&server.uri()))
+    let body = exchange(&transport, &marked_request(&server.uri()))
         .await
         .expect("request should succeed");
     drop(transport);
@@ -261,7 +262,7 @@ async fn numbers_each_attempt_of_a_retried_request() {
     let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
-    exchange(&transport, &secret_request(&server.uri()))
+    exchange(&transport, &marked_request(&server.uri()))
         .await
         .expect("the retried request should succeed");
     drop(transport);
@@ -290,7 +291,7 @@ async fn records_the_failure_of_an_unanswered_request() {
     let (transport, _reports) = recording_into(scratch.path(), RUN);
 
     // Act
-    let result = exchange(&transport, &secret_request(&format!("http://{address}"))).await;
+    let result = exchange(&transport, &marked_request(&format!("http://{address}"))).await;
     drop(transport);
 
     // Assert
@@ -343,7 +344,7 @@ async fn creates_directories_and_files_for_the_user_alone() {
     let (transport, _reports) = recording_into(&directory, RUN);
 
     // Act
-    exchange(&transport, &secret_request(&server.uri()))
+    exchange(&transport, &marked_request(&server.uri()))
         .await
         .expect("request should succeed");
     drop(transport);
@@ -370,7 +371,7 @@ async fn refuses_a_directory_other_users_can_access() {
     let (transport, reports) = recording_into(scratch.path(), RUN);
 
     // Act
-    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    let body = exchange(&transport, &marked_request(&server.uri())).await;
     drop(transport);
 
     // Assert
@@ -392,7 +393,7 @@ async fn recorders_of_one_directory_write_apart() {
     let scratch = scratch();
     let (first, first_reports) = recording_into(scratch.path(), "100-1");
     let (second, second_reports) = recording_into(scratch.path(), "100-2");
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
 
     // Act
     exchange(&first, &request)
@@ -427,7 +428,7 @@ async fn refuses_a_run_directory_that_exists() {
     let (transport, reports) = recording_into(scratch.path(), RUN);
 
     // Act
-    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    let body = exchange(&transport, &marked_request(&server.uri())).await;
     drop(transport);
 
     // Assert
@@ -453,7 +454,7 @@ async fn never_follows_a_link_planted_at_the_next_file_name() {
     let target = scratch.path().join("target");
     fs::write(&target, "untouched").expect("target should write");
     let (transport, reports) = recording_into(&directory, RUN);
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
     exchange(&transport, &request)
         .await
         .expect("first request should succeed");
@@ -505,7 +506,7 @@ async fn reports_a_failure_to_write_once_and_keeps_answering() {
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::new(recorder));
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
 
     // Act
     let first = exchange(&transport, &request).await;
@@ -541,7 +542,7 @@ async fn ends_the_recording_when_writing_falls_behind_without_failing_the_reques
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::clone(&recorder));
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
 
     // Act
     let first = exchange(&transport, &request).await;
@@ -584,7 +585,7 @@ async fn flush_waits_for_the_records_queued_before_writing_fell_behind() {
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::clone(&recorder));
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
     exchange(&transport, &request)
         .await
         .expect("request should succeed");
@@ -627,7 +628,7 @@ async fn flush_returns_at_once_when_the_writer_ended() {
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::clone(&recorder));
-    exchange(&transport, &secret_request(&server.uri()))
+    exchange(&transport, &marked_request(&server.uri()))
         .await
         .expect("request should succeed");
     // The writer cannot write the first of the queued records, and ends
@@ -661,7 +662,7 @@ async fn flush_waits_until_the_last_exchange_is_written() {
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::clone(&recorder));
-    let request = secret_request(&server.uri());
+    let request = marked_request(&server.uri());
     exchange(&transport, &request)
         .await
         .expect("first request should succeed");
@@ -697,7 +698,7 @@ async fn flush_stops_waiting_for_a_writer_that_does_not_write() {
         HttpTransport::with_builder(reqwest::Client::builder(), Duration::from_secs(30))
             .expect("HTTP client builds")
             .recording(Arc::clone(&recorder));
-    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    let body = exchange(&transport, &marked_request(&server.uri())).await;
 
     // Act
     let is_flushed = recorder.flush(Duration::from_millis(50));
@@ -721,7 +722,7 @@ async fn refuses_a_directory_named_through_its_parent() {
     let (transport, reports) = recording_into(&directory, RUN);
 
     // Act
-    let body = exchange(&transport, &secret_request(&server.uri())).await;
+    let body = exchange(&transport, &marked_request(&server.uri())).await;
     drop(transport);
 
     // Assert

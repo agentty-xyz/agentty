@@ -221,7 +221,7 @@ pub(crate) async fn a_roadmap_scope_names_a_milestone_of_the_project(
             at(0),
         )
         .await;
-    let another_account = store
+    let for_stranger = store
         .roadmap(
             &owned(PROJECT_KEY, STRANGER)?,
             RoadmapScope::All,
@@ -249,10 +249,10 @@ pub(crate) async fn a_roadmap_scope_names_a_milestone_of_the_project(
     );
     assert!(
         matches!(
-            another_account,
+            for_stranger,
             Err(SyncError::Refused(Refusal::ProjectNotFound))
         ),
-        "{another_account:?}"
+        "{for_stranger:?}"
     );
 
     Ok(())
