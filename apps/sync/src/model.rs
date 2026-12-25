@@ -5,11 +5,12 @@
 //! checksums.
 
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ag_router::{LocalOnnxFiles, LocalOnnxProvider};
+use ag_router::{LocalOnnxFiles, LocalOnnxProvider, is_direct_url};
 use ag_sync::{BoxError, is_loopback_host};
 use axum::http::Uri;
+use reqwest::header::LOCATION;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -39,6 +40,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long one file's download may take.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The most redirects one download follows.
+const MAX_REDIRECTS: usize = 10;
 
 /// How long to wait before each further attempt at a file whose download
 /// failed in a way that may pass, so their number bounds the attempts.
@@ -194,10 +198,9 @@ impl FetchError {
     fn is_transient(&self) -> bool {
         match self {
             Self::Download { source, .. } => {
-                let refused = source.is_builder() || source.is_redirect();
                 let stalled = source.is_timeout() && !source.is_connect();
 
-                !refused && !stalled
+                !source.is_builder() && !stalled
             }
             Self::Status { status, .. } => *status == 429 || *status >= 500,
             _ => false,
@@ -214,6 +217,107 @@ pub(crate) struct Fetched {
     pub(crate) kept: Vec<String>,
 }
 
+/// The HTTP clients that download from one source, and the redirects between
+/// them.
+pub(crate) struct Downloader {
+    /// Client of every URL but those of `direct_client`, through the
+    /// configured proxy, if any.
+    client: reqwest::Client,
+    /// Client without a proxy, for the URLs [`is_direct_url`] accepts.
+    direct_client: reqwest::Client,
+    /// How long one download may take, its redirects included.
+    timeout: Duration,
+}
+
+impl Downloader {
+    /// Returns the downloader for `source`: over TLS only, unless the source
+    /// is a loopback address.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of building a client.
+    fn new(source: &Source) -> Result<Self, reqwest::Error> {
+        Self::with_builder(source, DOWNLOAD_TIMEOUT, reqwest::Client::builder)
+    }
+
+    /// Returns the downloader of [`Self::new`] whose downloads each take at
+    /// most `timeout` and whose clients `builder` starts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of building a client.
+    fn with_builder(
+        source: &Source,
+        timeout: Duration,
+        builder: impl Fn() -> reqwest::ClientBuilder,
+    ) -> Result<Self, reqwest::Error> {
+        // A client keeps its proxy across the redirects it follows, so `get`
+        // follows them.
+        let builder = || {
+            builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .https_only(!source.is_plain())
+                .redirect(reqwest::redirect::Policy::none())
+        };
+
+        Ok(Self {
+            client: builder().build()?,
+            direct_client: builder().no_proxy().build()?,
+            timeout,
+        })
+    }
+
+    /// Returns the answer at `url` after at most [`MAX_REDIRECTS`] redirects.
+    /// A further one is the answer itself. The failure of a redirect does not
+    /// name its target.
+    async fn get(&self, url: &str) -> Result<reqwest::Response, reqwest::Error> {
+        let started = Instant::now();
+        let mut response = self.send(url, started).await?;
+        for _ in 0..MAX_REDIRECTS {
+            let Some(target) = redirect_target(&response) else {
+                break;
+            };
+            // The target may carry a signature, so an error must not name it.
+            response = self
+                .send(target.as_str(), started)
+                .await
+                .map_err(reqwest::Error::without_url)?;
+        }
+
+        Ok(response)
+    }
+
+    /// Asks for `url` in what is left of the time of a download that
+    /// `started` then.
+    async fn send(&self, url: &str, started: Instant) -> Result<reqwest::Response, reqwest::Error> {
+        self.client_for(url)
+            .get(url)
+            .timeout(self.timeout.saturating_sub(started.elapsed()))
+            .send()
+            .await
+    }
+
+    /// Returns the client that asks for `url`. A source may redirect to
+    /// another host, so each request picks its client.
+    fn client_for(&self, url: &str) -> &reqwest::Client {
+        if is_direct_url(url) {
+            &self.direct_client
+        } else {
+            &self.client
+        }
+    }
+}
+
+/// Returns the URL that `response` redirects to, if it does.
+fn redirect_target(response: &reqwest::Response) -> Option<reqwest::Url> {
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response.headers().get(LOCATION)?.to_str().ok()?;
+
+    response.url().join(location).ok()
+}
+
 /// Runs `sync-server model fetch` against `checksums`, and logs each file.
 ///
 /// # Errors
@@ -223,9 +327,9 @@ pub(crate) struct Fetched {
 /// match its checksum.
 pub(crate) async fn run_fetch(fetch: &Fetch, checksums: &str) -> Result<(), BoxError> {
     let source = Source::parse(&fetch.source)?;
-    let client = client(&source)?;
+    let downloader = Downloader::new(&source)?;
     let fetched = fetch_files(
-        &client,
+        &downloader,
         &source,
         &fetch.files.directory,
         checksums,
@@ -243,20 +347,6 @@ pub(crate) async fn run_fetch(fetch: &Fetch, checksums: &str) -> Result<(), BoxE
     Ok(())
 }
 
-/// Returns the client that downloads from `source`: over TLS only, unless the
-/// source is a loopback address.
-///
-/// # Errors
-///
-/// Returns the failure of building it.
-fn client(source: &Source) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .https_only(!source.is_plain())
-        .timeout(DOWNLOAD_TIMEOUT)
-        .build()
-}
-
 /// Downloads every file `checksums` lists from `source` into `directory`,
 /// each at most `limit` bytes, and keeps a file only once its checksum
 /// matches: a changed or truncated file never reaches the directory. A file
@@ -267,7 +357,7 @@ fn client(source: &Source) -> Result<reqwest::Client, reqwest::Error> {
 ///
 /// Returns [`FetchError`] for the first file that fails.
 pub(crate) async fn fetch_files(
-    client: &reqwest::Client,
+    downloader: &Downloader,
     source: &Source,
     directory: &Path,
     checksums: &str,
@@ -292,7 +382,7 @@ pub(crate) async fn fetch_files(
             fetched.kept.push(file.to_owned());
             continue;
         }
-        let bytes = download(client, &source.url(file), file, limit, retry_delays).await?;
+        let bytes = download(downloader, &source.url(file), file, limit, retry_delays).await?;
         if hex::encode(Sha256::digest(&bytes)) != digest {
             return Err(FetchError::Mismatch {
                 file: file.to_owned(),
@@ -320,14 +410,14 @@ async fn matches(path: &Path, digest: &str) -> bool {
 /// Returns the body of the answer at `url`, at most `limit` bytes of it, and
 /// asks again after each of `retry_delays` while the failure may pass.
 async fn download(
-    client: &reqwest::Client,
+    downloader: &Downloader,
     url: &str,
     file: &str,
     limit: usize,
     retry_delays: &[Duration],
 ) -> Result<Vec<u8>, FetchError> {
     for delay in retry_delays {
-        match request(client, url, file, limit).await {
+        match request(downloader, url, file, limit).await {
             Err(error) if error.is_transient() => {
                 tracing::warn!(%error, wait_seconds = delay.as_secs(), "retrying the download");
                 tokio::time::sleep(*delay).await;
@@ -336,12 +426,12 @@ async fn download(
         }
     }
 
-    request(client, url, file, limit).await
+    request(downloader, url, file, limit).await
 }
 
 /// Returns the body of one answer at `url`, at most `limit` bytes of it.
 async fn request(
-    client: &reqwest::Client,
+    downloader: &Downloader,
     url: &str,
     file: &str,
     limit: usize,
@@ -350,7 +440,7 @@ async fn request(
         file: file.to_owned(),
         source,
     };
-    let mut response = client.get(url).send().await.map_err(failed)?;
+    let mut response = downloader.get(url).await.map_err(failed)?;
     if !response.status().is_success() {
         return Err(FetchError::Status {
             file: file.to_owned(),
@@ -382,6 +472,10 @@ async fn store(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
     tokio::fs::rename(&partial, path).await
 }
+
+#[cfg(test)]
+#[path = "model_proxy_test.rs"]
+mod proxy_tests;
 
 #[cfg(test)]
 #[path = "model_test.rs"]

@@ -157,7 +157,7 @@ mod zai;
 pub use ag_router::chatgpt::ChatGptAuthError;
 #[cfg(feature = "providers-openai")]
 pub use ag_router::chatgpt::{ChatGptAuth, ChatGptCredentials, ChatGptLogin};
-pub use ag_router::{InvalidBaseUrl, checked_base_url, is_loopback_host};
+pub use ag_router::{InvalidBaseUrl, checked_base_url, is_direct_url, is_loopback_host};
 #[cfg(any(
     feature = "providers-anthropic",
     feature = "providers-compat",

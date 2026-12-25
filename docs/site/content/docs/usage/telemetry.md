@@ -85,6 +85,10 @@ variables, including the per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`,
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, are
 ignored; only the header variables are read.
 
+A plain `http` loopback collector is reached directly when a proxy is configured, such
+as with `HTTP_PROXY`, and a redirect from it to another host is not followed; every
+other collector follows the proxy settings of the environment.
+
 At startup, `agentty run` states the routes once on standard error, leaving its standard
 output unchanged:
 

@@ -376,6 +376,7 @@ dependencies = [
 name = "ag-telemetry"
 version = "0.25.0"
 dependencies = [
+ "ag-router",
  "async-trait",
  "opentelemetry",
  "opentelemetry-http",

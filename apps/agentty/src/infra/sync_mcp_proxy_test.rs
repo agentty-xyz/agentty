@@ -17,13 +17,14 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[path = "sync_mcp_proxy_test/changed_decision_test.rs"]
 mod changed_decision;
+#[path = "sync_mcp_proxy_test/configured_proxy_test.rs"]
+mod configured_proxy;
 #[path = "sync_mcp_proxy_test/decision_test.rs"]
 mod decision;
 
 use super::{
     BearerSecret, HeldTask, HeldTaskSource, ProxyError, StoreHeldTaskSource, SyncMcpProxy,
-    SyncMcpProxyConfig, SyncMcpTokenCache, build_http_client, build_http_client_from_builder,
-    coordinate_tool_call, read_upstream_body,
+    SyncMcpProxyConfig, SyncMcpTokenCache, UpstreamHttp, coordinate_tool_call, read_upstream_body,
 };
 use crate::infra::clock::Clock;
 use crate::infra::db::{AppRepositories, Database, DbError, NewPlatformTask, PlatformTaskName};
@@ -980,7 +981,7 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
     assert_eq!(matching_source.held_task().await.expect("lookup"), None);
 
     // Secret entropy, redacted Debug, HTTP client builder, and bind errors.
-    let client = build_http_client().expect("http client");
+    let http = UpstreamHttp::new().expect("http clients");
     let secret = BearerSecret::generate().expect("secret");
     assert_eq!(secret.expose().len(), 64);
     assert_eq!(format!("{secret:?}"), "BearerSecret(<redacted>)");
@@ -989,7 +990,7 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
         Err(ProxyError::Entropy)
     ));
     assert!(matches!(
-        build_http_client_from_builder(Client::builder().user_agent("\n")),
+        UpstreamHttp::with_builder(|| Client::builder().user_agent("\n")),
         Err(ProxyError::HttpClient)
     ));
 
@@ -1006,7 +1007,7 @@ async fn store_held_task_source_and_startup_failures_match_contracts() {
             project: "agentty".to_string(),
         },
         secret,
-        client,
+        http,
         occupied_addr,
     )
     .await;

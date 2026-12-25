@@ -11,7 +11,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::config::{Cli, Command, Fetch, ModelCommand};
 use crate::model::{
-    FetchError, InvalidSource, RELEASED_CHECKSUMS, Source, client, fetch_files, files, load,
+    Downloader, FetchError, InvalidSource, RELEASED_CHECKSUMS, Source, fetch_files, files, load,
     run_fetch,
 };
 
@@ -65,11 +65,11 @@ fn source(server: &MockServer) -> Source {
     Source::parse(&server.uri()).expect("a loopback address is a source")
 }
 
-/// Returns the client that downloads from `source`.
-fn client_of(source: &Source) -> reqwest::Client {
+/// Returns the downloader for `source`.
+fn downloader_of(source: &Source) -> Downloader {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
-    client(source).expect("the client builds")
+    Downloader::new(source).expect("the clients build")
 }
 
 #[test]
@@ -164,13 +164,29 @@ async fn fetch_downloads_and_checks_every_file_and_keeps_those_already_there() {
     // Arrange
     let server = serving().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
 
     // Act
-    let first = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
+    let first = fetch_files(
+        &downloader,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await;
     let first_requests = requests(&server).await;
-    let second = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
+    let second = fetch_files(
+        &downloader,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await;
 
     // Assert
     let first = first.expect("the first fetch succeeds");
@@ -194,15 +210,22 @@ async fn fetch_replaces_a_file_that_differs_from_its_checksum() {
     // Arrange
     let server = serving().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     std::fs::create_dir_all(directory.path().join("onnx")).expect("directory");
     std::fs::write(directory.path().join("tokenizer.json"), "cut off").expect("stale file");
 
     // Act
-    let fetched = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[])
-        .await
-        .expect("fetch succeeds");
+    let fetched = fetch_files(
+        &downloader,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await
+    .expect("fetch succeeds");
 
     // Assert
     assert_eq!(fetched.downloaded.len(), 2);
@@ -217,12 +240,12 @@ async fn a_download_that_differs_from_its_checksum_never_reaches_the_directory()
     // Arrange
     let server = serving().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     let wrong = checksums().replace(&hex::encode(Sha256::digest(FILES[0].1)), &"0".repeat(64));
 
     // Act
-    let error = fetch_files(&client, &source, directory.path(), &wrong, 1024, &[])
+    let error = fetch_files(&downloader, &source, directory.path(), &wrong, 1024, &[])
         .await
         .err();
 
@@ -246,7 +269,7 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
     // Arrange
     let server = MockServer::start().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     Mock::given(method("GET"))
         .and(path(route(FILES[0].0)))
@@ -260,9 +283,17 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
         .await;
 
     // Act
-    let refused = fetch_files(&client, &source, directory.path(), &checksums(), 1024, &[]).await;
+    let refused = fetch_files(
+        &downloader,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await;
     let too_long = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &checksums().lines().skip(1).collect::<Vec<_>>().join("\n"),
@@ -274,7 +305,15 @@ async fn a_source_that_refuses_or_answers_too_much_or_is_gone_fails_naming_the_f
     // Nothing can listen on port 0, whereas another test's server can take a
     // port freed after binding.
     let nowhere = Source::parse("http://127.0.0.1:0").expect("a loopback address is a source");
-    let gone = fetch_files(&client, &nowhere, directory.path(), &checksums(), 1024, &[]).await;
+    let gone = fetch_files(
+        &downloader,
+        &nowhere,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await;
 
     // Assert
     assert_eq!(answered, 2, "neither file is asked for again");
@@ -312,12 +351,12 @@ async fn a_download_is_tried_again_after_an_answer_that_may_pass() {
             .await;
     }
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
 
     // Act
     let fetched = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &checksums(),
@@ -350,7 +389,7 @@ async fn a_download_gives_up_after_its_last_attempt_and_at_once_on_a_lasting_ref
             .await;
         let source = source(&server);
         let error = fetch_files(
-            &client_of(&source),
+            &downloader_of(&source),
             &source,
             directory.path(),
             &checksums(),
@@ -387,11 +426,11 @@ async fn a_download_is_tried_again_after_a_connection_that_broke_off() {
         .expect("a free port");
     let address = listener.local_addr().expect("address");
     let source = Source::parse(&format!("http://{address}")).expect("a loopback address");
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     let checksums = checksums();
     let fetch = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &checksums,
@@ -422,13 +461,13 @@ async fn a_download_that_breaks_off_midway_starts_over_and_succeeds() {
         .expect("a free port");
     let address = listener.local_addr().expect("address");
     let source = Source::parse(&format!("http://{address}")).expect("a loopback address");
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     let (name, content) = FILES[1];
     let digest = hex::encode(Sha256::digest(content.as_bytes()));
     let checksums = format!("{digest}  {name}\n");
     let fetch = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &checksums,
@@ -481,21 +520,20 @@ async fn a_download_that_cannot_heal_or_used_up_its_time_is_not_tried_again() {
         .mount(&stalling)
         .await;
     let refusing = serving().await;
-    let default = client_of(&source(&looping));
-    let hasty = reqwest::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .build()
-        .expect("the client builds");
-    let secure = reqwest::Client::builder()
-        .https_only(true)
-        .build()
-        .expect("the client builds");
+    let default = downloader_of(&source(&looping));
+    let hasty = Downloader::with_builder(
+        &source(&stalling),
+        Duration::from_secs(1),
+        reqwest::Client::builder,
+    )
+    .expect("the clients build");
+    let secure = downloader_of(&Source::parse("https://models.example").expect("a source"));
     let directory = TempDir::new().expect("temporary directory");
     let checksums = checksums();
     let mut outcomes = Vec::new();
 
     // Act
-    for (client, server) in [
+    for (downloader, server) in [
         (&default, &looping),
         (&hasty, &stalling),
         (&secure, &refusing),
@@ -504,7 +542,7 @@ async fn a_download_that_cannot_heal_or_used_up_its_time_is_not_tried_again() {
         let fetched = tokio::time::timeout(
             Duration::from_secs(30),
             fetch_files(
-                client,
+                downloader,
                 &source(server),
                 directory.path(),
                 &checksums,
@@ -514,24 +552,107 @@ async fn a_download_that_cannot_heal_or_used_up_its_time_is_not_tried_again() {
         )
         .await
         .expect("the fetch does not wait for another attempt");
-        if let Err(FetchError::Download { source, .. }) = fetched {
-            outcomes.push((
-                source.is_redirect(),
-                source.is_timeout(),
-                source.is_builder(),
-            ));
-        }
+        outcomes.push(match fetched {
+            Err(FetchError::Status { status, .. }) => (Some(status), false, false),
+            Err(FetchError::Download { source, .. }) => {
+                (None, source.is_timeout(), source.is_builder())
+            }
+            _ => (None, false, false),
+        });
     }
 
     // Assert
     assert_eq!(
         outcomes,
         [
-            (true, false, false),
-            (false, true, false),
-            (false, false, true),
+            (Some(302), false, false),
+            (None, true, false),
+            (None, false, true),
         ]
     );
+    // The first request and ten redirects.
+    assert_eq!(requests(&looping).await, 11);
+}
+
+#[tokio::test]
+async fn a_download_and_its_redirects_share_one_time_limit() {
+    // Arrange
+    let server = MockServer::start().await;
+    let part = Duration::from_millis(1200);
+    Mock::given(path(route(FILES[0].0)))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", "/moved")
+                .set_delay(part),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/moved"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(FILES[0].1)
+                .set_delay(part),
+        )
+        .mount(&server)
+        .await;
+    let source = source(&server);
+    // Each answer alone is within the limit; both together are not.
+    let downloader =
+        Downloader::with_builder(&source, Duration::from_secs(2), reqwest::Client::builder)
+            .expect("the clients build");
+    let directory = TempDir::new().expect("temporary directory");
+
+    // Act
+    let error = fetch_files(
+        &downloader,
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await
+    .err();
+
+    // Assert
+    assert!(
+        matches!(&error, Some(FetchError::Download { source, .. }) if source.is_timeout()),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_redirect_that_fails_is_reported_without_its_address() {
+    // Arrange
+    let server = MockServer::start().await;
+    // Nothing can listen on port 0.
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(302)
+                .insert_header("location", "http://127.0.0.1:0/moved?signature=sample"),
+        )
+        .mount(&server)
+        .await;
+    let source = source(&server);
+    let directory = TempDir::new().expect("temporary directory");
+
+    // Act
+    let error = fetch_files(
+        &downloader_of(&source),
+        &source,
+        directory.path(),
+        &checksums(),
+        1024,
+        &[],
+    )
+    .await
+    .expect_err("the redirect leads nowhere");
+
+    // Assert
+    let message = error.to_string();
+    assert!(message.contains(FILES[0].0), "{message}");
+    assert!(!message.contains("127.0.0.1:0"), "{message}");
+    assert!(!format!("{error:?}").contains("signature"), "{error:?}");
 }
 
 #[tokio::test]
@@ -539,13 +660,13 @@ async fn a_file_name_that_would_leave_the_directory_is_refused() {
     // Arrange
     let server = serving().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     let digest = "0".repeat(64);
 
     // Act
     let parent = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &format!("{digest}  ../escape\n"),
@@ -554,7 +675,7 @@ async fn a_file_name_that_would_leave_the_directory_is_refused() {
     )
     .await;
     let absolute = fetch_files(
-        &client,
+        &downloader,
         &source,
         directory.path(),
         &format!("{digest}  /etc/escape\n"),
@@ -578,13 +699,13 @@ async fn a_file_that_cannot_be_written_fails_naming_the_file() {
     // Arrange
     let server = serving().await;
     let source = source(&server);
-    let client = client_of(&source);
+    let downloader = downloader_of(&source);
     let directory = TempDir::new().expect("temporary directory");
     let blocked = directory.path().join("models");
     std::fs::write(&blocked, "a file where the directory should be").expect("blocking file");
 
     // Act
-    let error = fetch_files(&client, &source, &blocked, &checksums(), 1024, &[])
+    let error = fetch_files(&downloader, &source, &blocked, &checksums(), 1024, &[])
         .await
         .err();
 

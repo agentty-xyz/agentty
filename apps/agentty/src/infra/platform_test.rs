@@ -2,6 +2,8 @@
 
 #[path = "platform_test/changed_decision_test.rs"]
 mod changed_decision;
+#[path = "platform_test/proxy_test.rs"]
+mod proxy;
 #[path = "platform_test/sync_test.rs"]
 mod sync;
 

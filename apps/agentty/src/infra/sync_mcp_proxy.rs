@@ -21,14 +21,15 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
 use axum::{Json, Router};
-use reqwest::Client;
 use reqwest::header::ACCEPT;
+use reqwest::{Client, ClientBuilder};
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::domain::platform_sync::is_closing_check;
+use crate::domain::remote_url::is_direct_url;
 use crate::infra::clock::Clock;
 use crate::infra::db::{AppRepositories, DbError, PlatformTaskState};
 use crate::infra::platform::{
@@ -302,7 +303,7 @@ impl SyncMcpProxy {
     /// or binding the loopback TCP listener fails.
     pub async fn start(config: SyncMcpProxyConfig) -> Result<Self, ProxyError> {
         let bearer = BearerSecret::generate()?;
-        let http = build_http_client()?;
+        let http = UpstreamHttp::new()?;
 
         Self::start_with_parts(config, bearer, http, SocketAddr::from(([127, 0, 0, 1], 0))).await
     }
@@ -408,12 +409,12 @@ impl SyncMcpProxy {
     }
 
     /// Internal constructor accepting explicit listener address, secret, and
-    /// HTTP client so tests can exercise bind and failure paths
+    /// HTTP clients so tests can exercise bind and failure paths
     /// deterministically.
     async fn start_with_parts(
         config: SyncMcpProxyConfig,
         bearer: BearerSecret,
-        http: Client,
+        http: UpstreamHttp,
         bind_addr: SocketAddr,
     ) -> Result<Self, ProxyError> {
         let listener = TcpListener::bind(bind_addr)
@@ -775,11 +776,57 @@ impl fmt::Debug for BearerSecret {
     }
 }
 
+/// The HTTP clients of the upstream Sync endpoint. They follow no redirect, so
+/// `ags_` tokens never leave the validated endpoint.
+struct UpstreamHttp {
+    /// Client of every endpoint but those of `direct_client`, through the
+    /// configured proxy, if any.
+    client: Client,
+    /// Client without a proxy, for the endpoints [`is_direct_url`] accepts.
+    direct_client: Client,
+}
+
+impl UpstreamHttp {
+    /// Builds the clients.
+    fn new() -> Result<Self, ProxyError> {
+        Self::with_builder(Client::builder)
+    }
+
+    /// Builds the clients that `builder` starts.
+    fn with_builder(builder: impl Fn() -> ClientBuilder) -> Result<Self, ProxyError> {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        Ok(Self {
+            client: Self::build(builder())?,
+            direct_client: Self::build(builder().no_proxy())?,
+        })
+    }
+
+    /// Finalizes `builder` into a [`Client`].
+    fn build(builder: ClientBuilder) -> Result<Client, ProxyError> {
+        builder
+            .timeout(UPSTREAM_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| ProxyError::HttpClient)
+    }
+
+    /// Returns the client that sends to `mcp_url`. Each grant names its own
+    /// endpoint, so each request picks its client.
+    fn client_for(&self, mcp_url: &str) -> &Client {
+        if is_direct_url(mcp_url) {
+            &self.direct_client
+        } else {
+            &self.client
+        }
+    }
+}
+
 /// Shared state served by the loopback Axum router.
 struct ProxyState {
     bearer: BearerSecret,
     held_tasks: Arc<dyn HeldTaskSource>,
-    http: Client,
+    http: UpstreamHttp,
     project: String,
     readonly_bearer: BearerSecret,
     readonly_tools: RwLock<HashMap<String, bool>>,
@@ -874,6 +921,7 @@ impl ProxyState {
     ) -> Result<UpstreamResponse, ProxyError> {
         let mut builder = self
             .http
+            .client_for(&grant.mcp_url)
             .post(&grant.mcp_url)
             .bearer_auth(grant.token.expose())
             .header(ACCEPT, "application/json, text/event-stream")
@@ -1123,25 +1171,6 @@ fn batch_aborted_response(id: Option<Value>) -> Value {
         "id": id.unwrap_or(Value::Null),
         "jsonrpc": "2.0",
     })
-}
-
-/// Builds the upstream HTTP client with redirect following disabled so `ags_`
-/// tokens are never redirected off the validated Sync endpoint.
-fn build_http_client() -> Result<Client, ProxyError> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let builder = Client::builder()
-        .timeout(UPSTREAM_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-
-    build_http_client_from_builder(builder)
-}
-
-/// Finalizes `builder` into a [`Client`].
-fn build_http_client_from_builder(builder: reqwest::ClientBuilder) -> Result<Client, ProxyError> {
-    match builder.build() {
-        Ok(client) => Ok(client),
-        Err(_) => Err(ProxyError::HttpClient),
-    }
 }
 
 #[cfg(test)]

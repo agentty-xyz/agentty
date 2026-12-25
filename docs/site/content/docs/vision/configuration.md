@@ -39,6 +39,11 @@ reference.
 Each input's flag has the input's name, such as `--max-turns` for `max-turns`;
 `--approve` and `--dry-run` take no value.
 
+A model API or GitHub API over plain `http` at a loopback address is reached directly
+when a proxy is configured, such as with `HTTP_PROXY`; every other address follows the
+proxy settings of the environment. A redirect from such a GitHub API to another host is
+not followed, and the request fails with the redirect's status.
+
 ## Program Flags
 
 <a id="vision-config-program"></a>

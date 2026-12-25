@@ -50,7 +50,7 @@ mod tool;
 #[cfg(feature = "local-onnx")]
 mod wordpiece;
 
-pub use base_url::{InvalidBaseUrl, checked_base_url, is_loopback_host};
+pub use base_url::{InvalidBaseUrl, checked_base_url, is_direct_url, is_loopback_host};
 pub use credential::CredentialSource;
 pub use embedding::{
     EmbeddingError, EmbeddingModel, EmbeddingProvider, EmbeddingRequest, EmbeddingResponse,

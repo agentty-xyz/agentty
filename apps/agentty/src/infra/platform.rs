@@ -19,12 +19,12 @@ use ag_contracts::{
 use ag_protocol::is_hidden_character;
 use async_trait::async_trait;
 use reqwest::header::RETRY_AFTER;
-use reqwest::{Client, Method, RequestBuilder, Response, StatusCode};
+use reqwest::{Client, ClientBuilder, Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::platform_sync;
-use crate::domain::remote_url::{parse_page_url, parse_platform_url};
+use crate::domain::remote_url::{is_direct_url, parse_page_url, parse_platform_url};
 
 /// Platform origin used unless `--platform-url` names another.
 pub const DEFAULT_PLATFORM_URL: &str = "https://platform.agentty.xyz";
@@ -834,18 +834,27 @@ pub struct HttpPlatformClient {
 
 impl HttpPlatformClient {
     /// Builds a client for the platform at `base_url`, which
-    /// [`crate::domain::remote_url::parse_platform_url`] accepted.
+    /// [`crate::domain::remote_url::parse_platform_url`] accepted. A platform
+    /// over plain `http` on this machine is reached without a proxy.
     ///
     /// # Errors
     /// Returns [`PlatformError::Unreachable`] when no HTTP client can be
     /// built.
     pub fn new(base_url: &str) -> Result<Self, PlatformError> {
+        Self::with_builder(base_url, Client::builder())
+    }
+
+    /// Builds the client of [`Self::new`] from `builder`.
+    fn with_builder(base_url: &str, builder: ClientBuilder) -> Result<Self, PlatformError> {
         // Idempotent: TLS connections need a process-wide provider.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let builder = Client::builder()
+        let mut builder = builder
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("agentty/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none());
+        if is_direct_url(base_url) {
+            builder = builder.no_proxy();
+        }
         let http = builder.build().map_err(|_| PlatformError::Unreachable)?;
 
         Ok(Self {

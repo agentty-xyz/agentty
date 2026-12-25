@@ -1,6 +1,6 @@
 //! Web page and platform address validation tests.
 
-use super::{parse_page_url, parse_platform_url};
+use super::{is_direct_url, parse_page_url, parse_platform_url};
 
 #[test]
 fn page_url_needs_a_web_scheme_and_keeps_its_trailing_slash() {
@@ -91,5 +91,24 @@ fn platform_url_needs_https_except_on_this_computer() {
                     .to_string()
             )
         );
+    }
+}
+
+#[test]
+fn only_a_platform_over_plain_http_on_this_machine_is_direct() {
+    for (url, direct) in [
+        ("http://127.0.0.1:4100/mcp/agentty", true),
+        ("http://localhost:8080", true),
+        ("http://[::1]:8080", true),
+        ("https://127.0.0.1:8080", false),
+        ("https://platform.example", false),
+        ("http://platform.example", false),
+        ("http://localhost.example", false),
+    ] {
+        // Act
+        let answer = is_direct_url(url);
+
+        // Assert
+        assert_eq!(answer, direct, "{url}");
     }
 }
