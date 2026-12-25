@@ -60,7 +60,7 @@ struct SkillRule {
 }
 
 /// The cases of every skill, in path order of the skills, each skill's
-/// trigger case before its step case.
+/// trigger case before its step cases.
 const RULES: &[SkillRule] = &[
     SkillRule {
         bad: "Read `validate-changes`: a release needs every check to pass first.",
