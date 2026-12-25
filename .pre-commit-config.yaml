@@ -208,7 +208,7 @@ repos:
         description: Run workspace source and public API tests with `cargo-nextest`.
         entry: >-
           cargo nextest run --locked --timings --profile ci --workspace
-          --features ag-router/local-onnx,ag-remote/test-utils
+          --features ag-router/local-onnx
         language: system
         always_run: true
         pass_filenames: false
@@ -226,15 +226,14 @@ repos:
         name: cargo nextest focused
         description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES; Agentty PTY suites run only through `test-agentty-e2e`. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
         entry: >-
-          bash -eu -o pipefail -c 'package_args=(--workspace); feature_args=(--features ag-router/local-onnx,ag-remote/test-utils);
+          bash -eu -o pipefail -c 'package_args=(--workspace); feature_args=(--features ag-router/local-onnx);
           if [[ -n "${AGENTTY_TEST_PACKAGES:-}" ]]; then
           set -f; packages=($AGENTTY_TEST_PACKAGES); set +f;
           if [[ ${#packages[@]} -eq 0 ]]; then
           echo "AGENTTY_TEST_PACKAGES must contain package names" >&2; exit 1; fi;
           package_args=(); feature_args=();
           for package in "${packages[@]}"; do package_args+=(-p "$package");
-          if [[ "$package" == ag-router ]]; then feature_args+=(--features ag-router/local-onnx); fi;
-          if [[ "$package" == ag-remote ]]; then feature_args+=(--features ag-remote/test-utils); fi; done; fi;
+          if [[ "$package" == ag-router ]]; then feature_args+=(--features ag-router/local-onnx); fi; done; fi;
           profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
           echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
           cargo nextest run --locked --timings --profile "$profile" "${package_args[@]}" ${feature_args[@]+"${feature_args[@]}"}
@@ -343,30 +342,6 @@ repos:
         name: cargo nextest ag-layout src
         description: Source tests for `crates/ag-layout/src`.
         entry: cargo nextest run --locked --timings --profile ci -p ag-layout --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-noise-src
-        name: cargo nextest ag-noise src
-        description: Source tests for `crates/ag-noise/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-noise --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-remote
-        name: cargo nextest ag-remote
-        description: Remote control source tests and the public server contract.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-remote --features test-utils
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-relay
-        name: cargo nextest ag-relay
-        description: Relay source tests and the public relay contract.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-relay
         language: system
         always_run: true
         pass_filenames: false
@@ -500,7 +475,7 @@ repos:
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --timings --workspace
-          --features ag-router/local-onnx,ag-remote/test-utils
+          --features ag-router/local-onnx
           --lib --bins --examples --tests
           --locked --profile ci --lcov
           --no-default-ignore-filename-regex --ignore-filename-regex
@@ -521,8 +496,7 @@ repos:
           if [[ ${#packages[@]} -eq 0 ]]; then
           echo "Set AGENTTY_TEST_PACKAGES to whitespace-separated package names" >&2; exit 1; fi;
           package_args=(); feature_args=(); for package in "${packages[@]}"; do package_args+=(-p "$package");
-          if [[ "$package" == ag-router ]]; then feature_args+=(--features ag-router/local-onnx); fi;
-          if [[ "$package" == ag-remote ]]; then feature_args+=(--features ag-remote/test-utils); fi; done;
+          if [[ "$package" == ag-router ]]; then feature_args+=(--features ag-router/local-onnx); fi; done;
           filter_args=(); if [[ -n "${AGENTTY_TEST_FILTER:-}" ]]; then filter_args=(-E "$AGENTTY_TEST_FILTER"); fi;
           profile=local; if [[ -n "${AGENTTY_SANDBOX:-}" ]]; then profile=local-sandbox;
           echo "AGENTTY_SANDBOX is set: skipping the tests that cannot pass inside the command sandbox, which .config/nextest.toml lists with their reasons. nextest counts them below as skipped via profile.local-sandbox.default-filter." >&2; fi;
@@ -657,7 +631,7 @@ repos:
           LLVM_PROFILE_FILE_NAME=agentty-%9m.profraw
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --no-report --workspace
-          --features ag-router/local-onnx,ag-remote/test-utils
+          --features ag-router/local-onnx
           --lib --bins --examples --tests
           --locked --profile ci-rerun --test-threads 1'
         language: system

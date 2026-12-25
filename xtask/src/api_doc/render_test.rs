@@ -1,5 +1,5 @@
-//! Rendering of field, value, and request tables from JSON Schemas,
-//! including the committed schemas the reference pages read.
+//! Rendering of field and value tables from JSON Schemas, including the
+//! committed schemas the reference pages read.
 
 use serde_json::{Value, json};
 
@@ -23,8 +23,6 @@ const GRAPH_NODE_TURN: &str = include_str!(
 /// Graph proposal transport schema a Claude or native harness turn is given.
 const GRAPH_PROPOSAL: &str =
     include_str!("../../../crates/ag-protocol/schema/graph_proposal.minimum_protocol_keys.json");
-/// Remote-control frame schema.
-const REMOTE_PROTOCOL: &str = include_str!("../../../crates/ag-remote/schema/remote_protocol.json");
 
 /// Returns a schema with each encoding of a set of values.
 fn schema() -> Value {
@@ -119,22 +117,16 @@ fn render_rejects_unknown_renderers_definitions_shapes_and_empty_tables() {
 }
 
 #[test]
-fn committed_schemas_render_directive_proposal_and_remote_value_sets() {
+fn committed_schemas_render_directive_and_proposal_value_sets() {
     // Arrange
     let parse = |text: &str| serde_json::from_str::<Value>(text).expect("committed schema");
-    let (session_turn, proposal, remote) = (
-        parse(ORCHESTRATOR_TURN),
-        parse(GRAPH_PROPOSAL),
-        parse(REMOTE_PROTOCOL),
-    );
+    let (session_turn, proposal) = (parse(ORCHESTRATOR_TURN), parse(GRAPH_PROPOSAL));
 
     // Act
     let kinds = render("variants", &session_turn, Some("GraphDirectiveKind"))
         .expect("directive kinds render");
     let targets = render("variants", &proposal, Some("GraphProposalTargetKind"))
         .expect("proposal target kinds render");
-    let statuses = render("variants", &remote, Some("RemoteGraphStatus"))
-        .expect("remote graph statuses render");
 
     // Assert
     for kind in [
@@ -147,7 +139,6 @@ fn committed_schemas_render_directive_proposal_and_remote_value_sets() {
     }
     assert!(targets.contains("| `new_graph` |"), "{targets}");
     assert!(targets.contains("| `expansion` |"), "{targets}");
-    assert!(statuses.contains("| `completed`"), "{statuses}");
 }
 
 /// Returns a schema with one object of each property shape `fields` reads.
@@ -385,7 +376,8 @@ fn committed_schemas_render_directive_and_response_fields() {
     assert_eq!(row(&response, "notes")[2..4], ["array of string", "no"]);
 }
 
-/// Returns a schema with a tagged union and a union of requests.
+/// Returns a schema with a union tagged by `kind` and one tagged by
+/// `method`, a branch of which references a definition.
 fn union_schema() -> Value {
     json!({
         "$defs": {
@@ -422,13 +414,13 @@ fn union_schema() -> Value {
 }
 
 #[test]
-fn tagged_variants_name_their_fields_and_requests_split_them_by_presence() {
+fn tagged_variants_name_their_fields_and_those_of_a_referenced_definition() {
     // Arrange
     let schema = union_schema();
 
     // Act
     let gates = render("variants", &schema, Some("Gate"));
-    let requests = render("requests", &schema, Some("Request"));
+    let requests = render("variants", &schema, Some("Request"));
 
     // Assert
     assert_eq!(
@@ -442,9 +434,9 @@ fn tagged_variants_name_their_fields_and_requests_split_them_by_presence() {
     assert_eq!(
         requests.as_deref(),
         Ok(
-            "| Method | Required     | Optional | Description |\n| ------ | ------------ | \
-             -------- | ----------- |\n| `open` | `session_id` | `note`   | Opens.      |\n| \
-             `list` |              |          |             |"
+            "| Value  | Fields               | Description |\n| ------ | -------------------- | \
+             ----------- |\n| `open` | `session_id`, `note` | Opens.      |\n| `list` |                      \
+             |             |"
         )
     );
 }
@@ -456,8 +448,8 @@ fn omit_leaves_out_rows_and_rejects_rows_that_do_not_exist() {
     let omit = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
 
     // Act
-    let kept = render_omitting("requests", &schema, Some("Request"), &omit(&["list"]));
-    let unknown = render_omitting("requests", &schema, Some("Request"), &omit(&["close"]));
+    let kept = render_omitting("variants", &schema, Some("Request"), &omit(&["list"]));
+    let unknown = render_omitting("variants", &schema, Some("Request"), &omit(&["close"]));
     let everything = render_omitting(
         "variants",
         &schema,
@@ -480,44 +472,34 @@ fn omit_leaves_out_rows_and_rejects_rows_that_do_not_exist() {
 #[test]
 fn a_tag_or_field_no_code_span_can_show_fails() {
     // Arrange
-    let blank_method = json!({"oneOf": [{"properties": {"method": {"const": ""}}}]});
+    let blank_tag = json!({"oneOf": [{"properties": {"kind": {"const": ""}}}]});
     let blank_field = json!({"oneOf": [{"properties": {"kind": {"const": "a"}, "": {}}}]});
 
     // Act
-    let request = render("requests", &blank_method, None);
-    let variant = render("variants", &blank_field, None);
+    let tag = render("variants", &blank_tag, None);
+    let field = render("variants", &blank_field, None);
 
     // Assert
     let refused = Err("\"\" cannot be shown as code in a table cell".to_string());
-    assert_eq!((request, variant), (refused.clone(), refused));
+    assert_eq!((tag, field), (refused.clone(), refused));
 }
 
 #[test]
-fn committed_schemas_render_proposal_gates_and_remote_requests() {
+fn committed_schema_renders_proposal_gates_with_their_fields() {
     // Arrange
     let proposal = serde_json::from_str::<Value>(GRAPH_PROPOSAL).expect("committed schema");
-    let remote = serde_json::from_str::<Value>(REMOTE_PROTOCOL).expect("committed schema");
 
     // Act
     let gates =
         render("variants", &proposal, Some("GraphProposalGate")).expect("proposal gates render");
-    let requests =
-        render("requests", &remote, Some("RemoteRequest")).expect("remote requests render");
 
     // Assert
-    let row = |table: &str, key: &str| -> Vec<String> {
-        table
-            .lines()
-            .find(|line| line.starts_with(&format!("| `{key}`")))
-            .expect("the value is a row")
-            .split('|')
-            .map(|cell| cell.trim().to_string())
-            .collect()
-    };
-    assert_eq!(row(&gates, "result_validated")[2], "`output_name`");
-    assert!(
-        row(&requests, "act_on_session_graph")[2].contains("`session_id`"),
-        "{requests}"
+    let validated = gates
+        .lines()
+        .find(|line| line.starts_with("| `result_validated`"))
+        .expect("the gate is a row");
+    assert_eq!(
+        validated.split('|').nth(2).map(str::trim),
+        Some("`output_name`")
     );
-    assert!(row(&requests, "answer_questions")[3].contains("`graph_question_target`"));
 }

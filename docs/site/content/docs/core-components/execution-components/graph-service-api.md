@@ -1,6 +1,6 @@
 +++
 title = "Graph Service API"
-description = "Reference for the SessionService methods, store traits, and remote-control messages that create, drive, and read execution graphs."
+description = "Reference for the SessionService methods and store traits that create, drive, and read execution graphs."
 weight = 10
 [extra]
 api_reference = true
@@ -8,8 +8,7 @@ api_constants = [ "crates/ag-session/src/execution_graph/lifecycle.rs"]
 +++
 
 This page lists the public surface a caller uses to drive graphs: the `SessionService`
-methods of `ag-session`, the `ag-store` traits under them, and the remote-control
-messages.
+methods of `ag-session` and the `ag-store` traits under them.
 [Graph Chat API](@/docs/core-components/execution-components/graph-chat-api.md) and
 [Graph Node API](@/docs/core-components/execution-components/graph-node-api.md) cover
 the model-facing interfaces.
@@ -64,11 +63,21 @@ graph work: a message answers a waiting item first, in the order of
 send `Reply`, and `Answer` is the structured form a service caller may send.
 `RetryCommit` runs only the commit steps of an `Uncommitted` node on its saved turn, and
 the store refuses it for any other node; `Retry {node_id}` sends it for such a node.
-`SessionGraphAction` is `Accept {node_id, output_id}`, `Cancel`,
-`ExtendBudget {additional_calls, budget_id}`, `ExtendPool {additional_calls}`,
-`Reply {message, node_id}`, `Resume`, `Retry {node_id}`, `SetOrchestrator {is_enabled}`,
-or `Withdraw {node_id}`; the action table under
-[Remote Control Messages](#remote-control-messages) describes each.
+
+`SessionGraphAction` is one of the following; `additional_calls` is 1 to
+1000<!--=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS-->:
+
+| Action                                       | Effect                                                                            |
+| -------------------------------------------- | --------------------------------------------------------------------------------- |
+| `Accept {node_id, output_id}`                | Accept a validated output, releasing the nodes that wait for it.                  |
+| `Cancel`                                     | Cancel the graph for good.                                                        |
+| `ExtendBudget {additional_calls, budget_id}` | Add provider calls to the graph's spent budget.                                   |
+| `ExtendPool {additional_calls}`              | Add provider calls to the session's pool, which its orchestrator allots from.     |
+| `Reply {message, node_id}`                   | Send guidance that revises a settled node's output.                               |
+| `Resume`                                     | Restart a paused graph.                                                           |
+| `Retry {node_id}`                            | Run a failed or cancelled node again.                                             |
+| `SetOrchestrator {is_enabled}`               | Switch the session's orchestrator on or off.                                      |
+| `Withdraw {node_id}`                         | Withdraw a node that never started, with the nodes that could then no longer run. |
 
 ## Store Traits
 
@@ -80,48 +89,3 @@ Each trait's doc comments are its reference; the methods return `Result<_, DbErr
 | `GraphProposalRepository`        | Proposal versions, approval, publication, and replies                           | `execution_graph/proposal.rs`    |
 | `SessionDocumentRepository`      | The session document and its entries                                            | `session_document.rs`            |
 | `SessionOrchestrationRepository` | The orchestration row, directives, pool extensions, events, and automatic turns | `session_orchestration.rs`       |
-
-## Remote Control Messages
-
-Remote control serves these graph messages to paired devices; the schema is
-`crates/ag-remote/schema/remote_protocol.json`.
-
-<!-- api-docs:begin requests crates/ag-remote/schema/remote_protocol.json#RemoteRequest omit=cancel_session,create_session,get_host,get_session_diff,get_session,list_project_files,list_projects,list_session_files,list_sessions,merge_review_request,merge_session,publish_session,stop_turn,sync_project,sync_session,set_session_settings (generated: edit the source, not this table) -->
-
-| Method                    | Required                                       | Optional                                                                      | Description                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `act_on_session_graph`    | `action`, `graph_id`, `session_id`, `snapshot` | `additional_calls`, `budget_id`, `enabled`, `message`, `node_id`, `output_id` | Acts on a session's execution graph as the terminal's inspector does: accepts an output, retries or replies to a node, resumes or cancels the graph, or adds provider calls to its spent budget. Cancelling is permanent. Agentty refuses an action the graph's `snapshot` no longer matches or does not offer. Offered through the `graph_actions` capability.                                               |
-| `answer_questions`        | `answers`, `session_id`                        | `graph_question_target`                                                       | Answers the session's complete current question set: its turn's `questions`, or, with `graph_question_target`, its `graph_questions`, which go to the graph work that asked them.                                                                                                                                                                                                                             |
-| `generate_graph_proposal` | `message`, `session_id`                        |                                                                               | Starts model work that proposes an execution graph for the task in `message`, as the terminal's `/graph` does. The proposal appears in the session's `graph`; nothing launches until a chat reply approves it. Agentty refuses it unless the session is prepared and idle, so also for a draft that has not started, and refuses an empty or oversized task. Offered through the `graph_proposal` capability. |
-| `get_session_document`    | `session_id`                                   |                                                                               | Reads a session's shared notes document: the one text that its graph nodes, its main chat, and its user add notes to. A session that never wrote one reads as an empty document at version zero. Offered through the `session_document` capability.                                                                                                                                                           |
-| `get_session_graphs`      | `session_id`                                   | `graph_id`, `known`, `node_id`                                                | Reads a session's graph proposal and execution graphs as the terminal's inspector shows them, without acting on any. Offered through the `graphs` capability.                                                                                                                                                                                                                                                 |
-| `send_message`            | `message`, `session_id`                        | `images`                                                                      | Sends one chat message, starting, resuming, or queueing a turn.                                                                                                                                                                                                                                                                                                                                               |
-
-<!-- api-docs:end -->
-
-`additional_calls` of an `extend_budget` action is 1 to
-1000<!--=ExtendGraphBudgetRequest::MAX_ADDITIONAL_CALLS-->, and `images` of
-`send_message` is accepted only when the host offers the `images` capability.
-
-The `action` of `act_on_session_graph` is one of:
-
-<!-- api-docs:begin variants crates/ag-remote/schema/remote_protocol.json#RemoteGraphAction (generated: edit the source, not this table) -->
-
-| Value              | Description                                                                                                                         |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `accept`           | Accept a validated output, releasing the nodes that wait for it.                                                                    |
-| `cancel`           | Cancel the graph for good.                                                                                                          |
-| `extend_budget`    | Add provider calls to the graph's spent budget.                                                                                     |
-| `extend_pool`      | Add provider calls to the session's pool, which its orchestrator allots from. Offered with the `graph_node_actions` capability.     |
-| `reply`            | Send guidance that revises a settled node's output.                                                                                 |
-| `resume`           | Restart a paused graph.                                                                                                             |
-| `retry`            | Run a failed or cancelled node again.                                                                                               |
-| `set_orchestrator` | Switch the session's orchestrator on or off. Offered with the `graph_node_actions` capability.                                      |
-| `withdraw`         | Withdraw a node that never started, with the nodes that could then no longer run. Offered with the `graph_node_actions` capability. |
-
-<!-- api-docs:end -->
-
-The `graphs` response carries `graph`, `graphs`, `proposal`, `version`, and `unchanged`.
-A session snapshot carries `graph`, the graph summary; `graph_questions`; and
-`graph_question_target`, which `answer_questions` echoes. A device's message answers a
-waiting graph item first, as the session API does.

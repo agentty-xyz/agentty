@@ -28,11 +28,8 @@ the module docstrings directly.
 | `ag-harness-cli` | Companion harness CLI                                             |
 | `ag-instruction` | Instruction check: paths, links, aliases, hook names in guides    |
 | `ag-layout`      | Repository layout check: `apps/` binaries, `crates/` libraries    |
-| `ag-noise`       | Noise handshakes and encrypted sessions for remote control        |
 | `ag-protocol`    | Response schemas, parsing, prompt envelopes                       |
 | `ag-release`     | Release planning, packaging, workflow, and published-crate checks |
-| `ag-relay`       | Embeddable remote-control relay: device streams and admission     |
-| `ag-remote`      | Remote-control protocol, pairing, and the relay link              |
 | `ag-router`      | Structured chat routing and provider transports                   |
 | `ag-session`     | Session models, policies, catalog, lifecycle API                  |
 | `ag-sqlite`      | Shared SQLite open, locked migration, and transaction helpers     |

@@ -80,12 +80,12 @@ Text outside the blocks is never touched. A request starts at most
 
 ## Requests
 
-<!-- api-docs:begin requests crates/demo/schema/reference.json#Request omit=reset (generated: edit the source, not this table) -->
+<!-- api-docs:begin variants crates/demo/schema/reference.json#Request omit=reset (generated: edit the source, not this table) -->
 
-| Method  | Required     | Optional | Description       |
-| ------- | ------------ | -------- | ----------------- |
-| `open`  | `session_id` | `note`   | Opens a session.  |
-| `close` | `id`         | `force`  | Closes a session. |
+| Value   | Fields               | Description       |
+| ------- | -------------------- | ----------------- |
+| `open`  | `session_id`, `note` | Opens a session.  |
+| `close` | `force`, `id`        | Closes a session. |
 
 <!-- api-docs:end -->
 
