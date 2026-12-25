@@ -12,6 +12,7 @@ mod conformance;
 mod delivery;
 mod exchange_recording;
 mod local_server;
+mod local_server_error;
 #[path = "../support/mock.rs"]
 mod mock;
 mod openai_responses;

@@ -190,13 +190,19 @@ fn local_server_reads_the_endpoint_and_rejects_a_non_unicode_base_url() {
 
     // Assert
     assert!(configured.is_ok());
+    let error = invalid.err().expect("a non-Unicode base URL is rejected");
     assert!(matches!(
-        invalid,
-        Err(ModelConfigurationError::Environment {
+        error,
+        ModelConfigurationError::Environment {
             name: OPENAI_COMPATIBLE_BASE_URL_ENV,
             ..
-        })
+        }
     ));
+    assert_eq!(
+        error.to_string(),
+        "OPENAI_COMPATIBLE_BASE_URL is unavailable: environment variable was not valid unicode: \
+         \"<not shown>\""
+    );
 }
 
 #[test]

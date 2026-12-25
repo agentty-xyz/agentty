@@ -10,6 +10,7 @@ use std::sync::Arc;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use sha2::{Digest as _, Sha256};
 
+use crate::base_url::{BASE_URL_REQUIREMENT, parsed_base_url};
 use crate::credential::CredentialSource;
 use crate::input::TurnInput;
 use crate::model::{GenerationOptions, ModelError, ModelMessage, ReasoningEffort};
@@ -943,7 +944,9 @@ impl ProviderSpec {
         if self.id.trim().is_empty() || self.id.contains('/') {
             return Err(invalid("provider identifier must be nonblank without `/`"));
         }
-        validate_base_url(&self.base_url)?;
+        if parsed_base_url(&self.base_url).is_none() {
+            return Err(invalid(BASE_URL_REQUIREMENT));
+        }
         self.validate_auth()?;
         if let ReasoningMapping::Effort(names) = &self.reasoning
             && names.names.iter().any(|name| name.trim().is_empty())
@@ -1274,27 +1277,6 @@ impl ProviderSpec {
             None
         }
     }
-}
-
-/// Requires an absolute `http` or `https` URL without credentials, a query,
-/// or a fragment, since request paths and query parameters are appended to
-/// it and keys belong in [`Auth`]. The reason never quotes the URL, which a
-/// rejected one may carry a key in.
-fn validate_base_url(base_url: &str) -> Result<(), ModelError> {
-    let valid = url::Url::parse(base_url).is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-    });
-    if !valid {
-        return Err(invalid(
-            "base URL must be an absolute http(s) URL without credentials, query, or fragment",
-        ));
-    }
-
-    Ok(())
 }
 
 /// Returns `base_url` without credentials, query, or fragment, which may

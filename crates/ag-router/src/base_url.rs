@@ -1,10 +1,14 @@
-//! The check a host applies to a model API's base URL before it sends a key
-//! there.
+//! The checks of a model API's base URL: the one every request goes through,
+//! and the one a host applies before it sends a key there.
 
 use std::net::IpAddr;
 
 use thiserror::Error;
 use url::Url;
+
+/// What a base URL must be, as an error says it without quoting the URL.
+pub(crate) const BASE_URL_REQUIREMENT: &str =
+    "base URL must be an absolute http(s) URL without credentials, query, or fragment";
 
 /// Why a base URL is refused. Neither reason quotes the URL, which may hold
 /// credentials.
@@ -34,7 +38,7 @@ pub enum InvalidBaseUrl {
 ///
 /// Returns [`InvalidBaseUrl`] for a URL that is refused.
 pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUrl> {
-    let url = Url::parse(text).map_err(|_| InvalidBaseUrl::Malformed)?;
+    let url = parsed_base_url(text).ok_or(InvalidBaseUrl::Malformed)?;
     let host = url.host_str().ok_or(InvalidBaseUrl::Malformed)?;
     let written_as_parsed = !text
         .chars()
@@ -42,13 +46,7 @@ pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUr
         && text
             .split_once("://")
             .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(url.scheme()));
-    let valid = written_as_parsed
-        && matches!(url.scheme(), "http" | "https")
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.query().is_none()
-        && url.fragment().is_none();
-    if !valid {
+    if !written_as_parsed {
         return Err(InvalidBaseUrl::Malformed);
     }
     if url.scheme() == "http" && has_key && !is_loopback_host(host) {
@@ -56,6 +54,19 @@ pub fn checked_base_url(text: &str, has_key: bool) -> Result<&str, InvalidBaseUr
     }
 
     Ok(text.trim_end_matches('/'))
+}
+
+/// Returns `text` parsed when it is an absolute `http` or `https` URL without
+/// credentials, a query, or a fragment, since request paths are appended to
+/// it and keys are configured apart from it.
+pub(crate) fn parsed_base_url(text: &str) -> Option<Url> {
+    Url::parse(text).ok().filter(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
 }
 
 /// Returns whether `host` names this machine: `localhost` or a loopback IP

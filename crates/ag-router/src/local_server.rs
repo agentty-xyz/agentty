@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::base_url::{BASE_URL_REQUIREMENT, parsed_base_url};
 use crate::http::HttpClientError;
 
 /// Deadline for one inventory request, short so a stopped or hung server
@@ -166,22 +167,27 @@ pub struct LocalInventory {
     pub models: Vec<LocalModel>,
 }
 
-/// Failure while querying a local server.
+/// Failure while querying a local server. It names the server by its origin
+/// alone: scheme, host, and port.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum LocalServerError {
+    /// The base URL is not one a model request could be sent to, so nothing
+    /// was sent.
+    #[error("{BASE_URL_REQUIREMENT}")]
+    InvalidBaseUrl,
     /// The server could not be reached or its response body was invalid.
     #[error("request to {url} failed: {source}")]
     Request {
-        /// Requested URL.
+        /// Origin of the server, such as `http://127.0.0.1:11434`.
         url: String,
-        /// Transport or decoding failure.
+        /// Transport or decoding failure, without its URL.
         source: Box<dyn std::error::Error + Send + Sync>,
     },
     /// The server answered with a non-success status.
     #[error("{url} returned HTTP {status}")]
     Status {
-        /// Requested URL.
+        /// Origin of the server, such as `http://127.0.0.1:11434`.
         url: String,
         /// HTTP status code.
         status: u16,
@@ -199,6 +205,10 @@ impl LocalServer {
     /// Creates a client for `base_url`, the endpoint's OpenAI-compatible
     /// version path such as Ollama's `http://127.0.0.1:11434/v1`. A nonblank
     /// `api_key` is sent as a bearer token.
+    ///
+    /// The base URL is checked before the first request: each query fails
+    /// with [`LocalServerError::InvalidBaseUrl`] unless it is an absolute
+    /// `http` or `https` URL without credentials, a query, or a fragment.
     ///
     /// # Errors
     /// Returns [`HttpClientError`] when the HTTP client cannot be built,
@@ -232,8 +242,8 @@ impl LocalServer {
     /// context windows and tool support when the server reports them.
     ///
     /// # Errors
-    /// Returns an error when neither Ollama's native API nor the `OpenAI`
-    /// models API answers.
+    /// Returns an error when the base URL is invalid, or neither Ollama's
+    /// native API nor the `OpenAI` models API answers.
     pub async fn inventory(&self) -> Result<LocalInventory, LocalServerError> {
         match self.ollama_tags().await {
             Ok(tags) => Ok(LocalInventory {
@@ -252,8 +262,8 @@ impl LocalServer {
     /// [`Self::running_model`] reads it.
     ///
     /// # Errors
-    /// Returns an error when the server cannot be reached or Ollama cannot
-    /// load the model.
+    /// Returns an error when the base URL is invalid, the server cannot be
+    /// reached, or Ollama cannot load the model.
     pub async fn running_context_window(
         &self,
         model: &str,
@@ -279,8 +289,8 @@ impl LocalServer {
     /// ignored.
     ///
     /// # Errors
-    /// Returns an error when the server cannot be reached or Ollama cannot
-    /// load the model.
+    /// Returns an error when the base URL is invalid, the server cannot be
+    /// reached, or Ollama cannot load the model.
     pub async fn running_model(
         &self,
         model: &str,
@@ -299,10 +309,9 @@ impl LocalServer {
         let url = self.ollama_url("/api/generate");
         self.send::<Value>(
             self.client
-                .post(&url)
+                .post(url)
                 .json(&json!({"model": model}))
                 .timeout(LOAD_TIMEOUT),
-            url,
         )
         .await?;
 
@@ -318,7 +327,7 @@ impl LocalServer {
     async fn ollama_tags(&self) -> Result<Vec<OllamaTag>, LocalServerError> {
         let url = self.ollama_url("/api/tags");
         let tags: OllamaTags = self
-            .send(self.client.get(&url).timeout(PROBE_TIMEOUT), url)
+            .send(self.client.get(url).timeout(PROBE_TIMEOUT))
             .await?;
 
         Ok(tags.models)
@@ -368,10 +377,9 @@ impl LocalServer {
 
         self.send(
             self.client
-                .post(&url)
+                .post(url)
                 .json(&json!({"model": model}))
                 .timeout(PROBE_TIMEOUT),
-            url,
         )
         .await
     }
@@ -383,7 +391,7 @@ impl LocalServer {
     ) -> Result<HashMap<String, u64>, LocalServerError> {
         let url = self.ollama_url("/api/ps");
         let running: OllamaRunning = self
-            .send(self.client.get(&url).timeout(PROBE_TIMEOUT), url)
+            .send(self.client.get(url).timeout(PROBE_TIMEOUT))
             .await?;
 
         Ok(running
@@ -397,7 +405,7 @@ impl LocalServer {
     async fn openai_models(&self) -> Result<Vec<LocalModel>, LocalServerError> {
         let url = format!("{}/models", self.base_url);
         let models: OpenAiModels = self
-            .send(self.client.get(&url).timeout(PROBE_TIMEOUT), url)
+            .send(self.client.get(url).timeout(PROBE_TIMEOUT))
             .await?;
 
         Ok(models
@@ -427,44 +435,48 @@ impl LocalServer {
         format!("{root}{path}")
     }
 
-    /// Sends one authenticated request and decodes its JSON body.
+    /// Sends one authenticated request and decodes its JSON body, or refuses
+    /// an invalid base URL without sending it.
     async fn send<T: DeserializeOwned>(
         &self,
         builder: RequestBuilder,
-        url: String,
     ) -> Result<T, LocalServerError> {
+        let origin = parsed_base_url(&self.base_url)
+            .ok_or(LocalServerError::InvalidBaseUrl)?
+            .origin()
+            .ascii_serialization();
         let builder = match &self.api_key {
             Some(api_key) => builder.bearer_auth(api_key),
             None => builder,
         };
-        let response = builder.send().await.map_err(request_error(&url))?;
+        let response = builder.send().await.map_err(request_error(&origin))?;
 
-        decode(response, url).await
+        decode(response, origin).await
     }
 }
 
-/// Decodes a successful JSON response.
+/// Decodes a successful JSON response of the server at `origin`.
 async fn decode<T: DeserializeOwned>(
     response: Response,
-    url: String,
+    origin: String,
 ) -> Result<T, LocalServerError> {
     let status = response.status();
     if !status.is_success() {
         return Err(LocalServerError::Status {
             status: status.as_u16(),
-            url,
+            url: origin,
         });
     }
 
-    response.json().await.map_err(request_error(&url))
+    response.json().await.map_err(request_error(&origin))
 }
 
-/// Returns a mapper from a transport failure for `url`.
-fn request_error(url: &str) -> impl FnOnce(reqwest::Error) -> LocalServerError {
-    let url = url.to_string();
+/// Returns a mapper from a transport failure of the server at `origin`.
+fn request_error(origin: &str) -> impl FnOnce(reqwest::Error) -> LocalServerError {
+    let url = origin.to_string();
 
     move |source| LocalServerError::Request {
-        source: Box::new(source),
+        source: Box::new(source.without_url()),
         url,
     }
 }
