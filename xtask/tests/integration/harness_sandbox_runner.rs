@@ -84,6 +84,18 @@ impl Checkout {
         Ok(checkout)
     }
 
+    /// Merges a branch that adds a file at `path` into a base branch that moved
+    /// on by a sandbox input, as GitHub does for a pull request.
+    fn merge(&self, path: &str) -> Result<(), Box<dyn Error>> {
+        self.git(&["checkout", "--quiet", "-b", "change"])?;
+        self.commit(path)?;
+        self.git(&["checkout", "--quiet", "-b", "target", &self.base])?;
+        self.commit("mise.lock")?;
+        self.git(&["merge", "--quiet", "--no-ff", "--no-edit", "change"])?;
+
+        Ok(())
+    }
+
     /// Commits a new file at `path`.
     fn commit(&self, path: &str) -> Result<(), Box<dyn Error>> {
         let file = self.directory.path().join(path);
@@ -224,27 +236,6 @@ impl Retry {
 }
 
 #[test]
-fn decision_step_names_the_paths_of_the_pull_request_filter() -> Result<(), Box<dyn Error>> {
-    // Arrange
-    let workflow: Yaml = serde_yaml_ng::from_str(SANDBOX_WORKFLOW)?;
-    let filter = workflow["on"]["pull_request"]["paths"]
-        .as_sequence()
-        .ok_or("paths")?
-        .iter()
-        .map(|path| path.as_str().ok_or("path"))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // Act
-    let step = workflow_step(SANDBOX_WORKFLOW, "changes", "inputs")?;
-    let inputs = step["env"]["SANDBOX_INPUTS"].as_str().ok_or("inputs")?;
-
-    // Assert
-    assert_eq!(inputs.lines().collect::<Vec<_>>(), filter);
-
-    Ok(())
-}
-
-#[test]
 fn macos_job_runs_unless_the_decision_step_rules_it_out() -> Result<(), Box<dyn Error>> {
     // Arrange
     let workflow: Yaml = serde_yaml_ng::from_str(SANDBOX_WORKFLOW)?;
@@ -319,6 +310,26 @@ fn queue_and_main_ask_for_a_runner_only_when_an_input_changed() -> Result<(), Bo
             // Assert
             assert_eq!(native, expected, "{event}: {path}");
         }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn pull_request_asks_for_a_runner_only_when_it_changes_an_input() -> Result<(), Box<dyn Error>> {
+    for (path, expected) in [
+        ("docs/guide.md", "native=false\n"),
+        ("crates/ag-harness/src/lib.rs", "native=true\n"),
+    ] {
+        // Arrange
+        let checkout = Checkout::new()?;
+        checkout.merge(path)?;
+
+        // Act
+        let native = checkout.decide("pull_request", "")?;
+
+        // Assert
+        assert_eq!(native, expected, "{path}");
     }
 
     Ok(())

@@ -4,8 +4,8 @@ name: Native Harness Sandbox
 # Bubblewrap setup and runs every `ag-harness` sandbox suite and `ag-agent`'s
 # session sandbox suite, so this workflow only qualifies the macOS launcher and,
 # in the same coverage run, Agentty's grants under it. It also checks the
-# `ag-harness` build without default features, which shares the same path
-# filter.
+# `ag-harness` build without default features, whose inputs are among the
+# sandbox's.
 #
 # Hosted macOS runners are scarce, so the macOS job asks for one only when the
 # sandbox's inputs changed, and once a day. When GitHub finds no runner, the job
@@ -16,32 +16,9 @@ on:
   push:
     branches:
       - main
-  # Pull requests skip qualification unless they touch `ag-harness`, a crate it
-  # depends on, `ag-agent`, which owns Agentty's grants, or shared build and CI
-  # configuration. The `harness_sandbox_filter` test in `xtask` fails when
-  # the crate list drifts from Cargo's dependency graph, or when
-  # `SANDBOX_INPUTS` below names other paths. Other `ag-agent` dependencies
-  # rarely change the grants, so the daily run covers them.
+  # No path filter: a required check whose workflow never starts stays pending
+  # and blocks the merge, so the jobs below decide what to run.
   pull_request:
-    paths:
-      - .cargo/**
-      - .config/nextest.toml
-      - .github/actions/setup-rust-prek/**
-      - .github/actions/test-timing/**
-      - .github/actions/upload-test-results/**
-      - .github/workflows/harness-sandbox.yml
-      - .pre-commit-config.yaml
-      - Cargo.lock
-      - Cargo.toml
-      - crates/ag-agent/**
-      - crates/ag-evaluation/**
-      - crates/ag-harness/**
-      - crates/ag-router/**
-      - crates/ag-sqlite/**
-      - crates/ag-telemetry/**
-      - mise.lock
-      - mise.toml
-      - rust-toolchain.toml
   merge_group:
     types: [checks_requested]
   schedule:
@@ -69,12 +46,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 2
           persist-credentials: false
-      # Compares a merge queue candidate with its parent and a `main` push with
-      # the commit before it, which covers every commit of a batch. Pull
-      # requests passed the path filter above, and scheduled and manual runs
-      # always qualify. When the base cannot be read, the macOS job runs.
-      - name: Decide whether the macOS job runs
+      # Compares a pull request's merge commit with its first parent, the target
+      # branch, a merge queue candidate with its parent, and a `main` push with
+      # the commit before it, which covers every commit of a batch. Scheduled and
+      # manual runs always qualify, and so does a base that cannot be read.
+      #
+      # The inputs are `ag-harness`, every crate it depends on, `ag-agent`, which
+      # owns Agentty's grants, and shared build and CI configuration. The
+      # `harness_sandbox_filter` test in `xtask` fails when the crate list drifts
+      # from Cargo's dependency graph. Other `ag-agent` dependencies rarely change
+      # the grants, so the daily run covers them.
+      - name: Decide whether a sandbox input changed
         id: inputs
         shell: bash
         env:
@@ -101,13 +85,18 @@ jobs:
             rust-toolchain.toml
         run: |
           native=true
-          if [ "$EVENT" = merge_group ] || [ "$EVENT" = push ]; then
+          base=
+          if [ "$EVENT" = pull_request ]; then
+            base='HEAD^1'
+          elif [ "$EVENT" = merge_group ] || [ "$EVENT" = push ]; then
+            if git fetch --no-tags --depth=1 origin "$BASE"; then base=$BASE; fi
+          fi
+          if [ -n "$base" ]; then
             pathspecs=()
             while read -r input; do
               if [ -n "$input" ]; then pathspecs+=(":(glob)$input"); fi
             done <<<"$SANDBOX_INPUTS"
-            if git fetch --no-tags --depth=1 origin "$BASE" &&
-              git diff --quiet "$BASE" HEAD -- "${pathspecs[@]}"; then
+            if git diff --quiet "$base" HEAD -- "${pathspecs[@]}"; then
               native=false
             fi
           fi
@@ -157,26 +146,38 @@ jobs:
   # Builds without default features drop SQLite, the native sandbox,
   # OpenTelemetry, or a provider family, so their own tests must still cover
   # every line they compile. The workspace coverage job only builds the
-  # default features.
+  # default features. The job always runs on a pull request and in the merge
+  # queue, so its check can be required; a pull request that changes none of
+  # the inputs passes it without a build. The merge queue and `main` always
+  # build.
   minimal:
     name: ag-harness without default features
-    if: ${{ github.event_name != 'schedule' }}
+    needs: changes
+    # Without a status function, GitHub would skip this job when `changes`
+    # fails, and a skipped job satisfies a required check.
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RUN_CHECKS: ${{ github.event_name != 'pull_request' || needs.changes.outputs.native != 'false' }}
     steps:
       - name: Checkout
+        if: ${{ env.RUN_CHECKS == 'true' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Setup Rust and prek
+        if: ${{ env.RUN_CHECKS == 'true' }}
         id: rust-setup
         uses: $/.github/actions/setup-rust-prek
         with:
           cargo-llvm-cov: "true"
           llvm-tools-preview: "true"
       - name: Feature lint
+        if: ${{ env.RUN_CHECKS == 'true' }}
         run: prek run clippy-ag-harness-features --all-files --hook-stage manual
       - name: Prepare reduced-feature timing reports
+        if: ${{ env.RUN_CHECKS == 'true' }}
         uses: $/.github/actions/test-timing
         with:
           phase: prepare
@@ -184,10 +185,11 @@ jobs:
           build-directory: target/llvm-cov-target
           exact-cache-hit: ${{ steps.rust-setup.outputs.exact-cache-hit }}
       - name: Reduced-feature coverage
+        if: ${{ env.RUN_CHECKS == 'true' }}
         id: feature-tests
         run: prek run coverage-ag-harness-features --all-files --hook-stage manual
       - name: Retain reduced-feature test timings
-        if: ${{ always() }}
+        if: ${{ always() && env.RUN_CHECKS == 'true' }}
         uses: $/.github/actions/upload-test-results
         with:
           name: ag-harness-features-test-results-ubuntu

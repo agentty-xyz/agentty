@@ -57,17 +57,21 @@ prek run coverage-ag-harness-features --all-files --hook-stage manual
 member enables. Set `CARGO_RESOLVER_FEATURE_UNIFICATION=selected` for a manual check;
 both hooks do.
 
+CI runs both hooks in the `ag-harness without default features` job. It reports on every
+pull request, and builds on one only when it touches the inputs listed under
+[Native Sandbox Qualification](#native-sandbox-qualification); the merge queue and
+`main` always build.
+
 ## Native Sandbox Qualification
 
 Native Harness Sandbox qualifies only the macOS launcher and Agentty's grants under it.
 Pull requests, the merge queue, and `main` run its macOS job only when they touch
 `ag-harness`, its workspace dependencies, `ag-agent`, or shared build and CI
 configuration; a daily run covers everything else.
-`xtask/tests/integration/harness_sandbox_filter.rs` fails when the filter's crate list
-drifts from Cargo's dependency graph, and `harness_sandbox_runner.rs` beside it when
-`SANDBOX_INPUTS`, the list for the merge queue and `main`, differs from the filter. The
-coverage job installs Bubblewrap and runs every `ag-harness` sandbox suite, so it is the
-Linux qualification.
+`xtask/tests/integration/harness_sandbox_filter.rs` fails when the crate list of
+`SANDBOX_INPUTS` in the workflow drifts from Cargo's dependency graph. The coverage job
+installs Bubblewrap and runs every `ag-harness` sandbox suite, so it is the Linux
+qualification.
 
 ## SonarQube Issues
 

@@ -1,4 +1,4 @@
-//! The Native Harness Sandbox pull request path filter must name exactly the
+//! The input list of the Native Harness Sandbox workflow must name exactly the
 //! workspace crates that `ag-harness` builds from, plus `ag-agent`, which
 //! owns Agentty's sandbox grants, so a pull request that changes one of them
 //! still qualifies the macOS launcher and those grants.
@@ -17,7 +17,7 @@ const ROOT_PACKAGE: &str = "ag-harness";
 const GRANT_CRATE: &str = "crates/ag-agent";
 
 #[test]
-fn pull_request_filter_names_every_ag_harness_workspace_crate() -> Result<(), Box<dyn Error>> {
+fn sandbox_inputs_name_every_ag_harness_workspace_crate() -> Result<(), Box<dyn Error>> {
     // Arrange
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -25,13 +25,13 @@ fn pull_request_filter_names_every_ag_harness_workspace_crate() -> Result<(), Bo
     let workflow: Yaml = serde_yaml_ng::from_str(include_str!(
         "../../../.github/workflows/harness-sandbox.yml"
     ))?;
-    let filtered_crates = workflow["on"]["pull_request"]["paths"]
+    let input_crates = workflow["jobs"]["changes"]["steps"]
         .as_sequence()
-        .ok_or("pull_request paths")?
+        .ok_or("steps")?
         .iter()
-        .map(|path| path.as_str().ok_or("path filter entry"))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
+        .find_map(|step| step["env"]["SANDBOX_INPUTS"].as_str())
+        .ok_or("sandbox inputs")?
+        .lines()
         .filter(|path| path.starts_with("crates/"))
         .map(str::to_string)
         .collect::<BTreeSet<_>>();
@@ -45,9 +45,9 @@ fn pull_request_filter_names_every_ag_harness_workspace_crate() -> Result<(), Bo
 
     // Assert
     assert_eq!(
-        filtered_crates, built_crates,
-        "`.github/workflows/harness-sandbox.yml` must filter on every workspace crate \
-         `ag-harness` builds from and on `ag-agent`, and no others"
+        input_crates, built_crates,
+        "`.github/workflows/harness-sandbox.yml` must list every workspace crate `ag-harness` \
+         builds from and `ag-agent`, and no others"
     );
 
     Ok(())

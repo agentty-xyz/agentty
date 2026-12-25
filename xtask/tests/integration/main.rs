@@ -27,6 +27,7 @@ mod harness_sandbox_runner;
 mod own_feature;
 mod prepare_hooks;
 mod publish_order;
+mod reported_checks;
 mod rustc_wrapper;
 mod sandbox_profile;
 mod slow_test;
