@@ -1,13 +1,11 @@
 //! Platform tab E2E tests against a fake platform server: device sign-in,
-//! registration, remote control through the platform's relay, keep on, the
-//! waitlist, and sign-out.
+//! checking the account again, the waitlist, and sign-out.
 
-use ag_session::SettingName;
 use serde_json::json;
 use testty::assertion;
 use testty::region::Region;
-use wiremock::matchers::{header, method, path, path_regex};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::common;
 use crate::common::FeatureTest;
@@ -19,8 +17,8 @@ const USER_CODE: &str = "BCDF-GHJK";
 
 /// Starts a fake platform that issues a sign-in code, answers the first
 /// token poll as pending and the next with a token, and answers account
-/// requests with what `account` builds from the platform's address.
-async fn fake_platform(account: fn(&str) -> ResponseTemplate) -> MockServer {
+/// requests with an admitted account whose Sync is on.
+async fn fake_platform() -> MockServer {
     let server = MockServer::start().await;
     let uri = server.uri();
     Mock::given(method("POST"))
@@ -56,102 +54,53 @@ async fn fake_platform(account: fn(&str) -> ResponseTemplate) -> MockServer {
     Mock::given(method("GET"))
         .and(path("/api/v1/account"))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
-        .respond_with(account(&uri))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "account": { "login": "octocat" },
+            "services": { "sync": {} },
+        })))
         .mount(&server)
         .await;
 
     server
 }
 
-/// Answers the account with the platform's relay, where nothing listens,
-/// and its pairing page.
-fn account_with_relay(uri: &str) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "account": { "login": "octocat" },
-        "services": {
-            "remote_control": {
-                "relay_url": "ws://127.0.0.1:9",
-                "pairing_url": format!("{uri}/sessions?pair"),
-            },
-        },
-    }))
-}
-
-/// Launch arguments offering only the Platform tab, signed in to `server`.
+/// Launch arguments offering the platform at `server` in the Platform tab.
 fn platform_args(server: &MockServer) -> [String; 2] {
     ["--platform-url".to_string(), server.uri()]
 }
 
-/// Starts a fake platform with a relay that registers this Agentty once,
-/// as `Test machine`.
-async fn kept_on_platform() -> MockServer {
-    let server = fake_platform(account_with_relay).await;
-    Mock::given(method("PUT"))
-        .and(path_regex("^/api/v1/instances/[0-9a-f]{64}$"))
-        .respond_with(|request: &Request| {
-            let instance_id = request.url.path().rsplit('/').next().unwrap_or_default();
-
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "instance_id": instance_id, "name": "Test machine" }))
-        })
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    server
-}
-
-/// Builds the `name` scenario launched with a saved sign-in to `server`
-/// that keeps remote control on, so it connects through the platform's
-/// relay as soon as Agentty starts.
-fn kept_on_test(name: &str, server: &MockServer) -> FeatureTest {
-    let stored = json!({ "access_token": TOKEN, "keep_on": true, "platform_url": server.uri() });
-
-    FeatureTest::new(name)
-        .with_git()
-        .args(platform_args(server))
-        .setup(move |env| {
-            Box::pin(async move {
-                common::open_database(env)
-                    .await?
-                    .settings()
-                    .upsert_setting(SettingName::PlatformSignIn, &stored.to_string())
-                    .await?;
-
-                Ok(())
-            })
-        })
-}
-
-/// Verify a launch offers the Platform tab, where
-/// `Enter` signs in with a device code and the approved sign-in ends with
-/// remote control running through the platform's relay, with a pairing
-/// link on the platform's page; `Enter` stops it, and `l` signs out and
-/// tells the platform.
+/// Verify a launch offers the Platform tab, where `Enter` signs in with a
+/// device code and then checks the account again, here while the platform
+/// answers no more, and `l` signs out and only asks the platform to revoke
+/// the token.
 #[tokio::test]
 async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    let server = fake_platform(account_with_relay).await;
-    let pairing_page = format!("{}/sessions?pair#relay=", server.uri());
-    Mock::given(method("PUT"))
-        .and(path_regex("^/api/v1/instances/[0-9a-f]{64}$"))
-        .respond_with(|request: &Request| {
-            let instance_id = request.url.path().rsplit('/').next().unwrap_or_default();
-
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "instance_id": instance_id, "name": "Test machine" }))
-        })
-        .expect(1..)
+    let server = fake_platform().await;
+    // The account answers the sign-in's check, then fails the next one.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/account"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "account": { "login": "octocat" } })),
+        )
+        .up_to_n_times(1)
+        .with_priority(1)
         .mount(&server)
         .await;
-    for route in ["^/api/v1/instances/[0-9a-f]{64}$", "^/api/v1/token$"] {
-        Mock::given(method("DELETE"))
-            .and(path_regex(route))
-            .respond_with(ResponseTemplate::new(204))
-            .expect(1)
-            .mount(&server)
-            .await;
-    }
+    Mock::given(method("GET"))
+        .and(path("/api/v1/account"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/v1/token"))
+        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
 
     // Act, Assert
     FeatureTest::new("platform_tab_sign_in")
@@ -168,49 +117,40 @@ async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
                     .press_key("Enter")
                     .wait_for_text(USER_CODE, 5000)
                     .capture_labeled("code", "Enter shows the code and the page")
-                    .wait_for_text("Relay   Connecting", 10000)
-                    .capture_labeled("connected", "The approved sign-in connects")
+                    .wait_for_text("Enter: check again", 10000)
+                    .capture_labeled("signed_in", "The approved sign-in shows the account")
                     .press_key("Enter")
-                    .wait_for_text("Remote  Off", 5000)
-                    .capture_labeled("stopped", "Enter stops remote control")
+                    .wait_for_text("Press Enter to try again.", 5000)
+                    .capture_labeled("checked_again", "Enter checks the account again")
                     .press_key("l")
                     .wait_for_text("Signed out.", 5000)
                     .capture_labeled("signed_out_again", "l signs out")
             },
-            move |_frame, report| {
+            |_frame, report| {
                 Box::pin(async move {
                     let signed_out = common::frame_from_capture(&report.captures[0]);
                     let full = Region::full(signed_out.cols(), signed_out.rows());
                     assertion::assert_text_in_region(&signed_out, "Settings | Platform", &full);
                     assertion::assert_text_in_region(
                         &signed_out,
-                        "connects out to the platform's relay",
+                        "Sign in to use the platform's Sync",
                         &full,
                     );
-                    assertion::assert_text_in_region(
-                        &signed_out,
-                        "Enter: sign in and connect",
-                        &full,
-                    );
-                    assertion::assert_not_visible(&signed_out, "Remote ");
+                    assertion::assert_text_in_region(&signed_out, "Enter: sign in", &full);
 
                     let code = common::frame_from_capture(&report.captures[1]);
                     assertion::assert_text_in_region(&code, "/device?user_code=BCDF-GHJK", &full);
                     assertion::assert_text_in_region(&code, "o: open page", &full);
                     assertion::assert_text_in_region(&code, "c: copy link", &full);
 
-                    let connected = common::frame_from_capture(&report.captures[2]);
-                    assertion::assert_text_in_region(&connected, "Account octocat", &full);
-                    assertion::assert_text_in_region(&connected, "Name    Test machine", &full);
-                    assertion::assert_text_in_region(&connected, "Keep on Off", &full);
-                    assertion::assert_text_in_region(&connected, "Remote  On", &full);
-                    assertion::assert_text_in_region(&connected, &pairing_page, &full);
-                    assertion::assert_text_in_region(&connected, "Paired devices", &full);
+                    let signed_in = common::frame_from_capture(&report.captures[2]);
+                    assertion::assert_text_in_region(&signed_in, "Account octocat", &full);
+                    assertion::assert_text_in_region(&signed_in, "Sync    Off", &full);
+                    assertion::assert_text_in_region(&signed_in, "l: sign out", &full);
 
-                    let stopped = common::frame_from_capture(&report.captures[3]);
-                    assertion::assert_text_in_region(&stopped, "Enter: start", &full);
-                    assertion::assert_text_in_region(&stopped, "l: sign out", &full);
-                    assertion::assert_not_visible(&stopped, "Relay   Connecting");
+                    let checked_again = common::frame_from_capture(&report.captures[3]);
+                    assertion::assert_text_in_region(&checked_again, "Account octocat", &full);
+                    assertion::assert_text_in_region(&checked_again, "503", &full);
 
                     let signed_out_again = common::frame_from_capture(&report.captures[4]);
                     assertion::assert_text_in_region(
@@ -218,148 +158,30 @@ async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
                         "Account Signed out",
                         &full,
                     );
-                    assertion::assert_not_visible(&signed_out_again, "Relay   Connecting");
                 })
             },
         )
         .await?;
     server.verify().await;
+    let deleted = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|request| request.method.as_str() == "DELETE")
+        .map(|request| request.url.path().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(deleted, ["/api/v1/token"]);
 
     Ok(())
 }
 
-/// Verify keep on, saved with the sign-in, connects remote control through
-/// the platform's relay as soon as Agentty starts, and that `a` turns it
-/// off without stopping remote control.
-#[tokio::test]
-async fn platform_tab_keep_on() -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange
-    let server = kept_on_platform().await;
-
-    // Act, Assert
-    kept_on_test("platform_tab_keep_on", &server)
-        .with_terminal_size(160, 50)
-        .run(
-            |scenario| {
-                scenario
-                    .compose(&common::wait_for_agentty_startup())
-                    .compose(&common::switch_to_tab_reverse("Platform"))
-                    .wait_for_text("Relay   Connecting", 10000)
-                    .capture_labeled("connected", "Keep on connects at launch")
-                    .press_key("a")
-                    .wait_for_text("Keep on Off", 5000)
-                    .capture_labeled("kept_off", "a turns keep on off")
-            },
-            |_frame, report| {
-                Box::pin(async move {
-                    let connected = common::frame_from_capture(&report.captures[0]);
-                    let full = Region::full(connected.cols(), connected.rows());
-                    assertion::assert_text_in_region(&connected, "Keep on On", &full);
-                    assertion::assert_text_in_region(
-                        &connected,
-                        "starts whenever Agentty starts",
-                        &full,
-                    );
-                    assertion::assert_text_in_region(&connected, "a: keep on", &full);
-
-                    let kept_off = common::frame_from_capture(&report.captures[1]);
-                    assertion::assert_text_in_region(&kept_off, "Remote  On", &full);
-                })
-            },
-        )
-        .await?;
-    server.verify().await;
-
-    Ok(())
-}
-
-/// Top edge of a QR finder pattern, which every pairing link's code
-/// shows whatever its key.
-const QR_FINDER_TOP: &str = "█▀▀▀▀▀█";
-
-/// Verify a laptop-sized terminal shows the pairing link's QR code beside
-/// the account and relay details, with the scan hint.
-#[tokio::test]
-async fn platform_tab_qr_code() -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange
-    let server = kept_on_platform().await;
-
-    // Act, Assert
-    kept_on_test("platform_tab_qr_code", &server)
-        .with_terminal_size(130, 38)
-        .run(
-            |scenario| {
-                scenario
-                    .compose(&common::wait_for_agentty_startup())
-                    .compose(&common::switch_to_tab_reverse("Platform"))
-                    .wait_for_text("Relay   Connecting", 10000)
-                    .capture_labeled("qr_code", "The QR code fits beside the details")
-            },
-            |_frame, report| {
-                Box::pin(async move {
-                    let frame = common::frame_from_capture(&report.captures[0]);
-                    let full = Region::full(frame.cols(), frame.rows());
-                    assertion::assert_text_in_region(&frame, QR_FINDER_TOP, &full);
-                    assertion::assert_text_in_region(&frame, "Scan the code", &full);
-                    assertion::assert_text_in_region(&frame, "l: sign out", &full);
-                    assertion::assert_not_visible(&frame, "Enlarge the terminal");
-                })
-            },
-        )
-        .await?;
-    server.verify().await;
-
-    Ok(())
-}
-
-/// Verify a terminal too short for the pairing link's QR code leaves it
-/// out and says how to show it, while the link stays usable.
-#[tokio::test]
-async fn platform_tab_qr_code_too_short() -> Result<(), Box<dyn std::error::Error>> {
-    // Arrange
-    let server = kept_on_platform().await;
-
-    // Act, Assert
-    kept_on_test("platform_tab_qr_code_too_short", &server)
-        .with_terminal_size(130, 26)
-        .run(
-            |scenario| {
-                scenario
-                    .compose(&common::wait_for_agentty_startup())
-                    .compose(&common::switch_to_tab_reverse("Platform"))
-                    .wait_for_text("Relay   Connecting", 10000)
-                    .capture_labeled("no_qr_code", "A short terminal leaves the code out")
-            },
-            |_frame, report| {
-                Box::pin(async move {
-                    let frame = common::frame_from_capture(&report.captures[0]);
-                    let full = Region::full(frame.cols(), frame.rows());
-                    assertion::assert_text_in_region(&frame, "Open the link", &full);
-                    assertion::assert_text_in_region(
-                        &frame,
-                        "Enlarge the terminal to show the link as a QR code.",
-                        &full,
-                    );
-                    assertion::assert_not_visible(&frame, QR_FINDER_TOP);
-                })
-            },
-        )
-        .await?;
-    server.verify().await;
-
-    Ok(())
-}
-
-/// Verify a waitlisted account stays signed in without the platform's
-/// relay, says so in plain words, and checks again on `Enter`, here once
-/// the account is admitted to a platform that offers it no relay.
+/// Verify a waitlisted account stays signed in, says so in plain words, and
+/// checks again on `Enter`, here once the platform admits the account.
 #[tokio::test]
 async fn platform_tab_waitlist() -> Result<(), Box<dyn std::error::Error>> {
     // Arrange
-    let server = fake_platform(|_| {
-        ResponseTemplate::new(200).set_body_json(json!({ "account": { "login": "octocat" } }))
-    })
-    .await;
+    let server = fake_platform().await;
     Mock::given(method("GET"))
         .and(path("/api/v1/account"))
         .respond_with(ResponseTemplate::new(403).set_body_json(json!({
@@ -385,7 +207,7 @@ async fn platform_tab_waitlist() -> Result<(), Box<dyn std::error::Error>> {
                     .wait_for_text("waitlist", 10000)
                     .capture_labeled("waitlisted", "The account waits for access")
                     .press_key("Enter")
-                    .wait_for_text("offers this account no relay", 5000)
+                    .wait_for_text("Sync    On", 5000)
                     .capture_labeled("checked_again", "Enter checks again")
             },
             |_frame, report| {
@@ -396,10 +218,9 @@ async fn platform_tab_waitlist() -> Result<(), Box<dyn std::error::Error>> {
                     assertion::assert_text_in_region(&waitlisted, "has no access yet", &full);
                     assertion::assert_text_in_region(
                         &waitlisted,
-                        "Enter: check again | a: keep on | l: sign out",
+                        "Enter: check again | l: sign out",
                         &full,
                     );
-                    assertion::assert_not_visible(&waitlisted, "Remote  ");
 
                     let checked_again = common::frame_from_capture(&report.captures[1]);
                     assertion::assert_text_in_region(&checked_again, "Account octocat", &full);

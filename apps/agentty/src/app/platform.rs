@@ -1,16 +1,11 @@
 //! Sign-in to an Agentty Platform behind the Platform tab: the device
 //! sign-in, which `agentty auth login` shares through
-//! `app::platform_sign_in`, account checks, instance registration, and
-//! sign-out.
+//! `app::platform_sign_in`, account checks, and sign-out.
 //!
 //! Platform requests run in the background and report through
 //! [`AppEvent::PlatformUpdated`]; each carries the request it answers, so
-//! the result of a cancelled or replaced request is dropped. A registered
-//! Agentty hands the platform's relay to remote control. Remote control
-//! starts only after an account check the user asked to connect, by signing
-//! in, by `Enter`, or by turning keep on on; keep on, saved with the
-//! sign-in, also connects the check a launch runs. The access token goes
-//! only to the platform, never to the relay.
+//! the result of a cancelled or replaced request is dropped. The access
+//! token goes only to the platform.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,18 +15,16 @@ use tokio::task::JoinHandle;
 use crate::app::link_copy::LinkCopy;
 use crate::app::platform_sign_in::{
     forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
-    sign_in_with_device_code, sign_out_on_platform, sign_out_text,
+    sign_in_with_device_code, sign_out_text,
 };
 use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket, TaskSettlement};
-use crate::app::remote_control::{instance_key, saved_instance_id};
 use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
 use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::infra::browser::BrowserClient;
-use crate::infra::db::SettingRepository;
 use crate::infra::platform::{
-    AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError,
-    RemoteControlService, SignIn, SyncError, SyncProjects, SyncQueue, SyncStart,
+    AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError, SignIn,
+    SyncError, SyncProjects, SyncQueue, SyncStart,
 };
 use crate::infra::terminal_clipboard::TerminalClipboard;
 use crate::presentation::platform::{
@@ -50,9 +43,6 @@ const LINK_NOT_COPIED: &str = "Could not copy the link; select it instead.";
 /// Warns that a sign-out left the saved sign-in behind.
 const SAVED_SIGN_IN_KEPT: &str =
     "The saved sign-in could not be removed, so it returns when Agentty restarts.";
-/// Warns that a keep-on change lasts only for this launch.
-const KEEP_ON_NOT_SAVED: &str =
-    "Could not save keep on, so the change lasts only until Agentty quits.";
 
 /// Background platform progress delivered to the foreground reducer.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -71,23 +61,18 @@ pub(crate) enum PlatformUpdate {
         /// The token and login, or why the sign-in ended without one.
         result: Result<SignIn, PlatformError>,
     },
-    /// The account was read and this Agentty registered as far as it may.
+    /// The account check ended.
     Refreshed {
         /// Account request this answers.
         request_id: u64,
-        /// Account login, when the account could be read.
-        login: Option<String>,
-        /// What this Agentty may use, or why that is unknown.
-        result: Result<Access, PlatformError>,
-        /// Whether the account answer enables the platform's Sync; `false`
-        /// when the account could not be read.
-        sync: bool,
+        /// The account, or why it could not be read.
+        result: Result<PlatformAccount, PlatformError>,
     },
     /// The platform answered the sign-out.
     SignedOut {
         /// Sign-out request this answers.
         request_id: u64,
-        /// Whether the platform removed the registration and the token.
+        /// Whether the platform revoked the token.
         result: Result<(), PlatformError>,
     },
     /// The platform listed the account's Sync projects for a picker.
@@ -121,34 +106,11 @@ pub(crate) enum PlatformUpdate {
     },
 }
 
-/// What a checked account lets this Agentty use.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Access {
-    /// The platform offers no relay.
-    NoRelay,
-    /// The platform offers a relay, but this Agentty's instance key could
-    /// not be loaded or saved, so it did not register.
-    KeyUnavailable {
-        /// Why the key is unavailable.
-        message: String,
-    },
-    /// Registered as `name`; remote control may use `service`.
-    Registered {
-        /// Name the platform shows.
-        name: String,
-        /// The platform's relay and pairing page.
-        service: RemoteControlService,
-    },
-}
-
 /// Platform client, sign-in state, and the token while signed in.
 pub(crate) struct Platform {
     browser: Arc<dyn BrowserClient>,
     /// Client for the configured platform, once the launch enabled the tab.
     client: Option<Arc<dyn PlatformClient>>,
-    /// Whether the next account check `Enter` asks for connects, because it
-    /// is the first check of a sign-in that could not be saved.
-    connects_on_next_check: bool,
     /// Name this Agentty asks to be shown as.
     instance_name: String,
     /// Whether the last sign-out could not remove the saved sign-in, which
@@ -157,9 +119,6 @@ pub(crate) struct Platform {
     link_copy: LinkCopy,
     /// Identifies the latest background request.
     request_id: u64,
-    /// Whether remote control starts once the running account check
-    /// confirms the registration.
-    starts_remote_control_after_check: bool,
     /// The platform's Sync as this launch sees it.
     sync: SyncState,
     /// Shared snapshot published to session workers whenever Sync access
@@ -185,7 +144,6 @@ impl Platform {
         Self {
             browser,
             client: None,
-            connects_on_next_check: false,
             instance_name: String::new(),
             is_saved_sign_in_kept: false,
             link_copy: LinkCopy::new(clipboard, |request_id, is_copied| {
@@ -195,7 +153,6 @@ impl Platform {
                 }
             }),
             request_id: 0,
-            starts_remote_control_after_check: false,
             sync: SyncState::default(),
             sync_access,
             task: None,
@@ -335,8 +292,6 @@ impl Platform {
             task.abort();
         }
         self.link_copy.forget();
-        self.connects_on_next_check = false;
-        self.starts_remote_control_after_check = false;
         self.request_id += 1;
 
         self.request_id
@@ -413,8 +368,7 @@ impl App {
     /// Offers the Platform tab for the platform at
     /// `platform_url`, reached through `client`, naming this Agentty
     /// `instance_name` there. A sign-in saved for the same platform is
-    /// checked right away, and with keep on, remote control starts once the
-    /// check confirms the registration.
+    /// checked right away.
     pub async fn enable_platform(
         &mut self,
         client: Arc<dyn PlatformClient>,
@@ -427,8 +381,6 @@ impl App {
         self.platform.publish_sync_access();
         self.tabs.enable_platform();
         self.platform.sync.projects = load_saved_sync_projects(self.services.db()).await;
-        // The tab lists paired devices before remote control starts.
-        self.refresh_remote_devices().await;
         if let Some(stored) = load_sign_in(
             self.services.db().settings(),
             &self.platform.view.platform_url,
@@ -437,20 +389,17 @@ impl App {
         {
             self.platform.token = Some(AccessToken::new(stored.access_token));
             self.platform.publish_sync_access();
-            self.platform.view.state = PlatformState::SignedIn(PlatformAccountView {
-                keep_on: stored.keep_on,
-                ..PlatformAccountView::checking(None)
-            });
-            self.refresh_platform(stored.keep_on);
+            self.platform.view.state = PlatformState::SignedIn(PlatformAccountView::checking(None));
+            self.refresh_platform();
         }
     }
 
     /// Runs the Platform tab's `Enter` action: starts or cancels a sign-in,
-    /// starts or stops remote control through the platform's relay for this
-    /// launch, or checks the account again, which connects with keep on.
-    pub(crate) async fn activate_platform(&mut self) {
+    /// or checks the account again.
+    pub(crate) fn activate_platform(&mut self) {
         match &self.platform.view.state {
-            // Signing in again waits until the old registration is removed.
+            // Signing in again waits until the platform answered the
+            // sign-out.
             PlatformState::SigningOut { .. } => {}
             PlatformState::SignedOut { .. } => self.start_platform_sign_in(),
             PlatformState::Requesting | PlatformState::SigningIn(_) => {
@@ -461,52 +410,10 @@ impl App {
             }
             PlatformState::SignedIn(account) => match account.access {
                 PlatformAccess::Checking => {}
-                PlatformAccess::Registered { .. } if self.remote_control.view().relay.is_some() => {
-                    self.stop_remote_control().await;
-                }
-                // Checks the sign-in and the registration first, so a token
-                // revoked meanwhile signs out instead of dialling the relay.
-                PlatformAccess::Registered { .. } => self.refresh_platform(true),
-                PlatformAccess::NoRelay
+                PlatformAccess::Admitted
                 | PlatformAccess::Unavailable { .. }
-                | PlatformAccess::Waitlisted => {
-                    let starts_remote_control =
-                        account.keep_on || self.platform.connects_on_next_check;
-                    self.refresh_platform(starts_remote_control);
-                }
+                | PlatformAccess::Waitlisted => self.refresh_platform(),
             },
-        }
-    }
-
-    /// Runs the Platform tab's keep-on toggle while signed in and not
-    /// checking: saves whether remote control through the platform starts
-    /// whenever Agentty starts. Turning it on while registered with remote
-    /// control off also connects now, after an account check; turning it
-    /// off leaves running remote control alone.
-    pub(crate) async fn toggle_platform_keep_on(&mut self) {
-        let platform = &mut self.platform;
-        let (PlatformState::SignedIn(account), Some(token)) =
-            (&mut platform.view.state, platform.token.as_ref())
-        else {
-            return;
-        };
-        if !account.offers_keep_on() {
-            return;
-        }
-        account.keep_on = !account.keep_on;
-        let saved = save_sign_in(
-            self.services.db().settings(),
-            &platform.view.platform_url,
-            token,
-            account.keep_on,
-        )
-        .await;
-        account.keep_on_notice = saved.is_err().then(|| KEEP_ON_NOT_SAVED.to_string());
-        let connects = account.keep_on
-            && matches!(account.access, PlatformAccess::Registered { .. })
-            && self.remote_control.view().relay.is_none();
-        if connects {
-            self.refresh_platform(true);
         }
     }
 
@@ -537,10 +444,8 @@ impl App {
         }));
     }
 
-    /// Reads the account in the background and registers this Agentty
-    /// when the platform offers a relay. With `starts_remote_control`,
-    /// remote control starts once the check confirms the registration.
-    fn refresh_platform(&mut self, starts_remote_control: bool) {
+    /// Reads the account in the background.
+    fn refresh_platform(&mut self) {
         let (Some(client), Some(token)) =
             (self.platform.client.clone(), self.platform.token.clone())
         else {
@@ -548,45 +453,23 @@ impl App {
         };
         let request_id = self.platform.next_request();
         self.set_platform_access(PlatformAccess::Checking);
-        self.platform.starts_remote_control_after_check = starts_remote_control;
-        let instance_name = self.platform.instance_name.clone();
-        let repositories = self.services.db().clone();
         let event_tx = self.services.event_sender();
-        // Kept, so a sign-out or a later check stops it before it registers.
         self.platform.task = Some(spawn::spawn_detached(async move {
-            let (account, result) = check_account(
-                client.as_ref(),
-                &token,
-                instance_name,
-                repositories.settings(),
-            )
-            .await;
+            let result = client.account(&token).await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
-                update: PlatformUpdate::Refreshed {
-                    request_id,
-                    login: account.as_ref().map(|account| account.login.clone()),
-                    result,
-                    sync: account.is_some_and(|account| account.sync),
-                },
+                update: PlatformUpdate::Refreshed { request_id, result },
             });
         }));
     }
 
-    /// Signs out: forgets the token, stops the platform's relay, and asks
-    /// the platform in the background to remove the registration and
-    /// revoke the token.
+    /// Signs out: forgets the token, and asks the platform in the
+    /// background to revoke it.
     pub(crate) async fn sign_out_platform(&mut self) {
         let (Some(client), Some(token)) =
             (self.platform.client.clone(), self.platform.token.clone())
         else {
             return;
         };
-        // A running account check could register this Agentty again after
-        // the removal below, so it stops first.
-        let previous = self.platform.task.take();
-        if let Some(previous) = &previous {
-            previous.abort();
-        }
         let request_id = self.forget_platform_sign_in(None).await;
         self.platform.view.state = PlatformState::SigningOut {
             notice: self
@@ -594,23 +477,11 @@ impl App {
                 .is_saved_sign_in_kept
                 .then(|| SAVED_SIGN_IN_KEPT.to_string()),
         };
-        let repositories = self.services.db().clone();
         let event_tx = self.services.event_sender();
         spawn::spawn_detached(async move {
-            if let Some(previous) = previous {
-                let _ = previous.await;
-            }
-            // Only an Agentty that saved an instance key can have registered
-            // an instance, and the key is read once the check that creates it
-            // has stopped.
-            let instance_id = saved_instance_id(repositories.settings()).await;
-            let answer =
-                sign_out_on_platform(client.as_ref(), &token, instance_id.as_deref()).await;
+            let result = client.revoke_token(&token).await;
             let _ = event_tx.send(AppEvent::PlatformUpdated {
-                update: PlatformUpdate::SignedOut {
-                    request_id,
-                    result: answer.into_result(),
-                },
+                update: PlatformUpdate::SignedOut { request_id, result },
             });
         });
     }
@@ -668,15 +539,11 @@ impl App {
                     self.finish_platform_sign_in(result).await;
                 }
             }
-            PlatformUpdate::Refreshed {
-                request_id,
-                login,
-                result,
-                sync,
-            } => {
+            PlatformUpdate::Refreshed { request_id, result } => {
                 if request_id == self.platform.request_id {
+                    let sync = result.as_ref().is_ok_and(|account| account.sync);
                     self.apply_platform_sync(sync).await;
-                    self.apply_platform_refresh(login, result).await;
+                    self.apply_platform_refresh(result).await;
                 }
             }
             PlatformUpdate::SyncProjectsListed {
@@ -713,9 +580,8 @@ impl App {
         }
     }
 
-    /// Saves the token of a finished sign-in with keep on off and checks
-    /// the account, whose answer then starts remote control; or shows why
-    /// the sign-in ended without a token.
+    /// Saves the token of a finished sign-in and checks the account, or
+    /// shows why the sign-in ended without a token.
     async fn finish_platform_sign_in(&mut self, result: Result<SignIn, PlatformError>) {
         let sign_in = match result {
             Ok(sign_in) => sign_in,
@@ -735,7 +601,6 @@ impl App {
             self.services.db().settings(),
             &self.platform.view.platform_url,
             &sign_in.access_token,
-            false,
         )
         .await;
         self.platform.token = Some(sign_in.access_token);
@@ -749,35 +614,22 @@ impl App {
                           Enter to use it anyway."
                     .to_string(),
             });
-            // The `Enter` that uses it anyway runs the sign-in's check.
-            self.platform.connects_on_next_check = true;
 
             return;
         }
-        // Only `Enter` starts a sign-in, so it ends connected.
-        self.refresh_platform(true);
+        self.refresh_platform();
     }
 
-    /// Shows the checked account, hands its relay, if any, to remote
-    /// control, and starts remote control when the check was to connect,
-    /// this Agentty is registered, and remote control is off.
-    async fn apply_platform_refresh(
-        &mut self,
-        login: Option<String>,
-        result: Result<Access, PlatformError>,
-    ) {
-        if let (Some(login), PlatformState::SignedIn(account)) =
-            (login, &mut self.platform.view.state)
-        {
-            account.login = Some(login);
-        }
-        let (access, relay) = match result {
-            Ok(Access::NoRelay) => (PlatformAccess::NoRelay, None),
-            Ok(Access::KeyUnavailable { message }) => {
-                (PlatformAccess::Unavailable { message }, None)
-            }
-            Ok(Access::Registered { name, service }) => {
-                (PlatformAccess::Registered { name }, Some(service))
+    /// Shows the checked account, or why it could not be read. A token the
+    /// platform no longer accepts signs this Agentty out.
+    async fn apply_platform_refresh(&mut self, result: Result<PlatformAccount, PlatformError>) {
+        let access = match result {
+            Ok(checked) => {
+                if let PlatformState::SignedIn(account) = &mut self.platform.view.state {
+                    account.login = Some(checked.login);
+                }
+
+                PlatformAccess::Admitted
             }
             Err(PlatformError::InvalidToken) => {
                 self.forget_platform_sign_in(Some(SIGNED_OUT_BY_PLATFORM.to_string()))
@@ -785,23 +637,12 @@ impl App {
 
                 return;
             }
-            Err(PlatformError::Waitlisted) => (PlatformAccess::Waitlisted, None),
-            Err(error) => (
-                PlatformAccess::Unavailable {
-                    message: error.to_string(),
-                },
-                None,
-            ),
+            Err(PlatformError::Waitlisted) => PlatformAccess::Waitlisted,
+            Err(error) => PlatformAccess::Unavailable {
+                message: error.to_string(),
+            },
         };
-        let starts_remote_control =
-            std::mem::take(&mut self.platform.starts_remote_control_after_check);
-        let is_registered = relay.is_some();
         self.set_platform_access(access);
-        self.set_platform_relay(relay).await;
-        let is_running = self.remote_control.view().relay.is_some();
-        if starts_remote_control && is_registered && !is_running {
-            self.start_remote_control().await;
-        }
     }
 
     /// Applies whether the latest account answer enables the platform's
@@ -822,9 +663,8 @@ impl App {
         }
     }
 
-    /// Forgets the token, keep on, and every Sync claim this platform
-    /// issued here, stops remote control through the platform, and shows
-    /// `notice`. Returns the request a sign-out reports under.
+    /// Forgets the token and every Sync claim this platform issued here,
+    /// and shows `notice`. Returns the request a sign-out reports under.
     ///
     /// The claims are forgotten without a request, since the token they
     /// would be sent with is gone; the platform then reads their tasks as
@@ -848,7 +688,6 @@ impl App {
         self.platform.view.state = PlatformState::SignedOut {
             notice: notice.map(|notice| self.platform.with_kept_sign_in_warning(notice)),
         };
-        self.set_platform_relay(None).await;
 
         request_id
     }
@@ -866,36 +705,6 @@ impl App {
             sign_in.notice = notice;
         }
     }
-}
-
-/// Reads the account behind `token` and, when the platform offers a relay,
-/// registers this Agentty as `name` under the instance key in `settings`,
-/// which is created only then. Returns the account when it could be read.
-pub(crate) async fn check_account(
-    client: &dyn PlatformClient,
-    token: &AccessToken,
-    name: String,
-    settings: &dyn SettingRepository,
-) -> (Option<PlatformAccount>, Result<Access, PlatformError>) {
-    let account = match client.account(token).await {
-        Ok(account) => account,
-        Err(error) => return (None, Err(error)),
-    };
-    let result = match account.remote_control.clone() {
-        None => Ok(Access::NoRelay),
-        Some(service) => match instance_key(settings).await {
-            Ok(instance_key) => client
-                .register_instance(token, &instance_key.public().fingerprint(), &name)
-                .await
-                .map(|registered| Access::Registered {
-                    name: registered.name,
-                    service,
-                }),
-            Err(message) => Ok(Access::KeyUnavailable { message }),
-        },
-    };
-
-    (Some(account), result)
 }
 
 #[cfg(test)]

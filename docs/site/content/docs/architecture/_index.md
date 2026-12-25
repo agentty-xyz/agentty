@@ -23,5 +23,3 @@ boundaries, orchestration, and change paths.
   native model loop, durable sessions, tools, and provider transports.
 - [Execution Graphs](@/docs/architecture/execution-graphs.md) documents the design
   reasons behind graph snapshots, dispatch, exact result handoffs, and recovery.
-- [Remote Control Design](@/docs/architecture/remote-control-design.md) documents the
-  remote-control relay transport, keys, platform trust model, and design decisions.

@@ -26,8 +26,6 @@ pub mod project_catalog;
 pub mod prompt;
 /// Confirmation of the remote a project's sessions publish to.
 pub mod remote_confirmation;
-/// Remote-control relay link, pairing, and paired-device projection.
-pub mod remote_control;
 /// Stable selection projection for grouped review-comment snapshots.
 pub(crate) mod review_comment;
 /// Session notes panel, its clear confirmation, and the page it restores.

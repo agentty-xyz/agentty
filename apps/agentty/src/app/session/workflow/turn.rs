@@ -1156,9 +1156,9 @@ pub(super) fn turn_event_consumer(
 /// - [`TurnEvent::Failed`]: reserved; ignored here because completion is
 ///   signalled by `run_turn`'s return value.
 ///
-/// The session's progress text, which the loader and remote clients show,
-/// follows the timeline's current action, such as `Running cargo test`, and
-/// falls back to the latest thought.
+/// The session's progress text, which the loader shows, follows the
+/// timeline's current action, such as `Running cargo test`, and falls back to
+/// the latest thought.
 pub(super) async fn consume_turn_events(
     mut event_rx: mpsc::UnboundedReceiver<TurnEvent>,
     app_event_tx: mpsc::UnboundedSender<AppEvent>,

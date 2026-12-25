@@ -34,7 +34,6 @@ async fn keys_move_choose_and_close() {
     client.expect_account().returning(|_| {
         Ok(PlatformAccount {
             login: "octocat".to_string(),
-            remote_control: None,
             sync: true,
         })
     });

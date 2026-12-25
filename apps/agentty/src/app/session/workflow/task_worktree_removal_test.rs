@@ -1093,8 +1093,8 @@ fn each_reason_fits_only_the_record_state_it_was_decided_on() {
 
 #[tokio::test]
 async fn a_session_cancel_nobody_confirmed_keeps_worktrees_that_hold_work() {
-    // Arrange: a paired device canceled the session; `api` holds nothing
-    // and `ui` an uncommitted change.
+    // Arrange: a session-API caller canceled the session; `api` holds
+    // nothing and `ui` an uncommitted change.
     let fixture = Fixture::new(None).await;
     let api = ready(&fixture, "api").await;
     let ui = ready(&fixture, "ui").await;

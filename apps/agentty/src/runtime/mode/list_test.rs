@@ -1,5 +1,5 @@
 //! List mode key tests for tabs, session and project selection, settings,
-//! remote control, the platform, sync, and archive pagination.
+//! the platform, sync, and archive pagination.
 
 use std::sync::Arc;
 
@@ -2127,18 +2127,6 @@ async fn test_opening_unavailable_project_displays_error_without_switching() {
     ));
 }
 
-/// Stores paired devices directly in the app database.
-async fn pair_remote_devices(app: &App, ids: &[&str]) {
-    for id in ids {
-        app.services
-            .db()
-            .remote_devices()
-            .insert_device(id, id, &format!("hash-{id}"))
-            .await
-            .expect("device should be stored");
-    }
-}
-
 /// Sends one plain key press to list mode.
 async fn press(app: &mut App, code: KeyCode) {
     handle(app, KeyEvent::new(code, KeyModifiers::NONE))
@@ -2185,14 +2173,13 @@ async fn test_handle_tab_keys_reach_the_platform_tab_once_enabled() {
 }
 
 #[tokio::test]
-async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices() {
+async fn test_handle_platform_tab_keys_start_sign_in_and_open_help() {
     // Arrange
     let mut client = MockPlatformClient::new();
     client
         .expect_start_device_authorization()
         .returning(|_| Err(PlatformError::Unreachable));
     let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-    pair_remote_devices(&app, &["phone", "tablet"]).await;
     app.enable_platform(
         Arc::new(client),
         "https://platform.example".to_string(),
@@ -2205,7 +2192,6 @@ async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices(
     press(&mut app, KeyCode::Char('?')).await;
     let expected_help = platform_actions(PlatformTabView {
         platform: app.platform.view(),
-        remote_control: app.remote_control.view(),
         sync_project: app.sync_project_row(),
     });
     let shows_platform_help = matches!(
@@ -2218,15 +2204,12 @@ async fn test_handle_platform_tab_keys_start_sign_in_open_help_and_move_devices(
     app.mode = AppMode::List;
     press(&mut app, KeyCode::Char('j')).await;
     press(&mut app, KeyCode::Down).await;
-    let after_down = app.remote_control.view().selected_device_index;
     press(&mut app, KeyCode::Char('k')).await;
     press(&mut app, KeyCode::Up).await;
     press(&mut app, KeyCode::Enter).await;
 
     // Assert
     assert!(shows_platform_help);
-    assert_eq!(after_down, 1);
-    assert_eq!(app.remote_control.view().selected_device_index, 0);
     assert_eq!(app.platform.view().state, PlatformState::Requesting);
 }
 

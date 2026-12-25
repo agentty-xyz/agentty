@@ -194,7 +194,6 @@ async fn repository_parts_support_focused_adapter_injection() {
             pending_input: Arc::clone(&baseline.repositories.pending_input),
             platform_task: Arc::clone(&baseline.repositories.platform_task),
             project: Arc::clone(&baseline.repositories.project),
-            remote_device: Arc::clone(&baseline.repositories.remote_device),
             review: Arc::clone(&baseline.repositories.review),
             run: Arc::clone(&baseline.repositories.run),
             sandbox_escape: Arc::clone(&baseline.repositories.sandbox_escape),

@@ -610,25 +610,6 @@ async fn focused_review_graphs_take_only_cancellation_of_the_generic_actions() {
     assert_eq!(cancelled, Ok(()));
 }
 
-/// Sends `action` on `graph` of `sess` as a paired device does, through the
-/// remote-control service, bound to `snapshot`.
-async fn act_remotely(
-    app: &mut App,
-    action: SessionGraphAction,
-    snapshot: &str,
-) -> Result<(), SessionError> {
-    let service = app.remote_session_service();
-    let request = SessionGraphActionRequest {
-        action,
-        graph_id: "graph".to_string(),
-        session_id: SessionId::from("sess"),
-        snapshot: snapshot.to_string(),
-    };
-
-    app.drive_session_request(async move { service.act_on_session_graph(request).await })
-        .await
-}
-
 /// The call pool of `sess`: its limit, and whether its orchestrator is on.
 async fn pool_of(app: &App) -> (u64, bool) {
     let orchestration = app
@@ -904,7 +885,7 @@ async fn pool_and_orchestrator_actions_are_refused_where_the_terminal_offers_nei
 }
 
 #[tokio::test]
-async fn a_paired_device_reaches_the_node_actions_of_the_session_the_host_lists() {
+async fn the_session_api_withdraws_a_node_raises_the_pool_and_switches_the_orchestrator() {
     // Arrange
     let (mut app, _directory) = orchestrated_app(None).await;
     let (graph, progress) = graph_variant("chain");
@@ -927,16 +908,18 @@ async fn a_paired_device_reaches_the_node_actions_of_the_session_the_host_lists(
     let snapshot = read_graph(&mut app, "first").await.snapshot;
 
     // Act
-    let withdrawn = act_remotely(
+    let withdrawn = act(
         &mut app,
+        "graph",
         SessionGraphAction::Withdraw {
             node_id: "third".into(),
         },
         &snapshot,
     )
     .await;
-    let extended = act_remotely(
+    let extended = act(
         &mut app,
+        "graph",
         SessionGraphAction::ExtendPool {
             additional_calls: 10,
         },
@@ -945,8 +928,9 @@ async fn a_paired_device_reaches_the_node_actions_of_the_session_the_host_lists(
     .await;
     // Raising the pool changed what the snapshot covers.
     let snapshot = read_graph(&mut app, "first").await.snapshot;
-    let switched = act_remotely(
+    let switched = act(
         &mut app,
+        "graph",
         SessionGraphAction::SetOrchestrator { is_enabled: false },
         &snapshot,
     )

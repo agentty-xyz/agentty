@@ -172,15 +172,17 @@ async fn reply_during_a_pending_decision_keeps_the_composer_and_starts_no_decisi
 }
 
 #[tokio::test]
-async fn remote_message_replies_to_the_pending_proposal_instead_of_starting_a_turn() {
+async fn api_message_replies_to_the_pending_proposal_instead_of_starting_a_turn() {
     // Arrange
     let (mut app, _directory) = pending_app(clarification_state(), "cancel").await;
     let _consumer = app.sessions.foreground_consumer();
-    let remote = app.remote_session_service();
+    let service = app.session_service();
 
     // Act
     let result = app
-        .drive_session_request(remote.send_message(&SessionId::from("sess"), "Never mind, drop it"))
+        .drive_session_request(
+            service.send_message(&SessionId::from("sess"), "Never mind, drop it"),
+        )
         .await;
     apply_next_command(&mut app).await;
     wait_for_message(&app, "Graph proposal v1 cancelled.").await;

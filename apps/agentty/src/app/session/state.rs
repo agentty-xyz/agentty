@@ -141,12 +141,6 @@ impl SessionState {
         self.viewed.get(&project_id)
     }
 
-    /// Returns the projects of every loaded page: the active page's first,
-    /// then the viewed pages' in ascending order.
-    pub(crate) fn loaded_project_ids(&self) -> Vec<i64> {
-        self.pages().map(SessionPage::project_id).collect()
-    }
-
     /// Returns the projects whose viewed pages are loaded, in ascending
     /// order.
     pub(crate) fn viewed_project_ids(&self) -> Vec<i64> {
@@ -233,11 +227,6 @@ impl SessionState {
         for (_, project_id) in pages_by_lease.into_iter().take(excess_count) {
             self.viewed.remove(&project_id);
         }
-    }
-
-    /// Drops every viewed page.
-    pub(crate) fn clear_viewed_pages(&mut self) {
-        self.viewed.clear();
     }
 
     /// Makes `project_id`'s page the active one when the terminal switches

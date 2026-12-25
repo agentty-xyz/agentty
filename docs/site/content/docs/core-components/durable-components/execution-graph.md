@@ -94,7 +94,8 @@ stores it apart from them.
 `Uncommitted` fails no graph: the graph stays `Blocked` or `Paused`, and the node waits
 for a retry that runs only its follow-up steps on the saved turn, as the
 [graph executor](@/docs/core-components/execution-components/graph-executor.md#retrying-only-the-commit)
-describes. Remote clients see it as a failed node whose label says it is uncommitted.
+describes. A session snapshot shows it as a failed node whose label says it is
+uncommitted.
 
 ## Guarantees
 

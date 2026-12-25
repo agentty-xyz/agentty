@@ -141,10 +141,9 @@ recorded other addresses than the project's confirmed remote, the prompt shows b
 can keep the project's remote instead, unless the session already published. The keys
 are listed under [Remote Confirmation](@/docs/usage/keybindings.md#remote-confirmation).
 
-Only the terminal asks. `agentty run` and a
-[paired device](@/docs/usage/remote-control.md) never prompt: a request to publish,
-merge, or sync from either is refused with a message that names the confirmation, and
-node branches wait for it.
+Only the terminal asks. `agentty run` never prompts: a request to publish, merge, or
+sync is refused with a message that names the confirmation, and node branches wait for
+it.
 
 Every address must be HTTPS, SSH, or an absolute local path. A push goes to each push
 address in turn and stops at the first that fails, naming it and the addresses that

@@ -2066,7 +2066,7 @@ async fn a_message_sent_through_the_session_api_to_a_switched_off_session_reads_
         .register("sess", Arc::new(channel));
     let service = app.session_service();
 
-    // Act: a remote device or script sends a message the same way.
+    // Act: a session-API caller sends a message the same way.
     let sent = app
         .drive_session_request(async move {
             service

@@ -13,7 +13,6 @@ use crate::app::chatgpt_sign_in::ChatGptSignIn;
 use crate::app::graph_question::GraphQuestionState;
 use crate::app::platform::Platform;
 use crate::app::platform_sync::SyncAccessSlot;
-use crate::app::remote_control::RemoteControl;
 use crate::app::review_watch::ReviewWatchState;
 use crate::app::service::{AppServiceDeps, AppServices};
 use crate::app::session::{
@@ -161,9 +160,8 @@ impl App {
         let update_gate =
             Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
         let app = Self {
-            // Both borrow `clients` before its fields move into the struct.
+            // Borrows `clients` before its fields move into the struct.
             platform: Self::platform(&clients, services.sync_access_slot()),
-            remote_control: Self::remote_control(&clients, &repositories),
             mode: crate::presentation::app_mode::AppMode::List,
             project_catalog: Box::new(crate::app::project_catalog::ProjectCatalog::new(
                 clients.project_discovery_client,
@@ -260,17 +258,6 @@ impl App {
             Arc::clone(&clients.browser_client),
             Arc::clone(&clients.terminal_clipboard),
             sync_access,
-        )
-    }
-
-    /// Builds disabled remote control that shares the browser and terminal
-    /// clipboard clients with screen links and mouse selections.
-    fn remote_control(clients: &AppClients, repositories: &AppRepositories) -> RemoteControl {
-        RemoteControl::new(
-            Arc::clone(&clients.remote_control_launcher),
-            Arc::clone(&clients.browser_client),
-            Arc::clone(&clients.terminal_clipboard),
-            repositories,
         )
     }
 

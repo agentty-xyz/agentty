@@ -22,7 +22,7 @@ pub enum Tab {
     Sessions,
     /// Settings for the active project.
     Settings,
-    /// Sign-in to an Agentty Platform and remote control through its relay.
+    /// Sign-in to an Agentty Platform, the account, and its Sync.
     Platform,
 }
 
@@ -35,9 +35,7 @@ impl Tab {
         Self::Platform,
     ];
 
-    /// Returns the tab's name: its persisted value and its header label,
-    /// which the header extends for [`Tab::Platform`] while remote control
-    /// runs.
+    /// Returns the tab's name: its persisted value and its header label.
     pub fn title(self) -> &'static str {
         match self {
             Tab::Projects => "Projects",

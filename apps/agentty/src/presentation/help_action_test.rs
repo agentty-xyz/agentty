@@ -1,8 +1,6 @@
 //! Shortcut availability tests for list, settings, platform, session view,
 //! and diff help actions.
 
-use ag_remote::RelayStatus;
-
 use super::{
     DiffReviewCommentHelp, HelpAction, PROMPT_IMAGE_PASTE_SHORTCUT_LABEL, ViewActionAvailability,
     ViewHelpState, ViewSessionState, diff_actions, insert_restart_action, platform_actions,
@@ -16,9 +14,6 @@ use crate::domain::session::{
 use crate::presentation::platform::{
     PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformTabView,
     PlatformView, SyncProjectRow,
-};
-use crate::presentation::remote_control::{
-    RemoteControlView, RemoteDeviceView, RemotePairingRequestView, RemoteRelayView,
 };
 use crate::test_support::SessionFixtureBuilder;
 
@@ -70,90 +65,8 @@ fn test_settings_actions_exclude_new_session_shortcut() {
 }
 
 #[test]
-fn test_registered_platform_actions_follow_remote_control_pairings_and_devices() {
-    // Arrange
-    let platform = PlatformView {
-        state: PlatformState::SignedIn(PlatformAccountView {
-            access: PlatformAccess::Registered {
-                name: "Agentty on box".to_string(),
-            },
-            ..PlatformAccountView::checking(None)
-        }),
-        ..PlatformView::new("https://platform.example".to_string())
-    };
-    let stopped = RemoteControlView::default();
-    let running = RemoteControlView {
-        devices: vec![RemoteDeviceView {
-            id: "phone".to_string(),
-            is_connected: true,
-            name: "Phone".to_string(),
-        }],
-        pairing_requests: vec![RemotePairingRequestView {
-            confirmation: "K7QX".to_string(),
-            device_name: "Laptop".to_string(),
-            id: 1,
-        }],
-        relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions?pair".to_string(),
-            RelayStatus::Connected,
-        )),
-        ..RemoteControlView::default()
-    };
-    let keys = |remote_control: &RemoteControlView| -> Vec<&'static str> {
-        platform_actions(PlatformTabView {
-            platform: &platform,
-            remote_control,
-            sync_project: SyncProjectRow::default(),
-        })
-        .into_iter()
-        .map(|action| action.key)
-        .collect()
-    };
-    let stopped_actions = platform_tab_actions(PlatformTabView {
-        platform: &platform,
-        remote_control: &stopped,
-        sync_project: SyncProjectRow::default(),
-    });
-
-    // Act
-    let stopped_keys = keys(&stopped);
-    let running_keys = keys(&running);
-
-    // Assert
-    assert_eq!(
-        stopped_keys,
-        ["q", "s", "Enter", "a", "l", "Tab", "Shift+Tab", "?"]
-    );
-    assert_eq!(
-        running_keys,
-        [
-            "q",
-            "s",
-            "y",
-            "x",
-            "n",
-            "o",
-            "c",
-            "Enter",
-            "j/k",
-            "d",
-            "a",
-            "l",
-            "Tab",
-            "Shift+Tab",
-            "?"
-        ]
-    );
-    assert_eq!(
-        stopped_actions.first(),
-        Some(&HelpAction::new("start", "Enter", "Start remote control"))
-    );
-}
-
-#[test]
 fn test_platform_actions_follow_the_sign_in_state() {
     // Arrange
-    let remote_control = RemoteControlView::default();
     let signed_in = |access| {
         PlatformState::SignedIn(PlatformAccountView {
             access,
@@ -173,23 +86,15 @@ fn test_platform_actions_follow_the_sign_in_state() {
             vec!["o", "c", "Enter"],
         ),
         (signed_in(PlatformAccess::Checking), vec!["l"]),
-        (
-            signed_in(PlatformAccess::Waitlisted),
-            vec!["Enter", "a", "l"],
-        ),
-        (
-            signed_in(PlatformAccess::Registered {
-                name: "Agentty on box".to_string(),
-            }),
-            vec!["Enter", "a", "l"],
-        ),
+        (signed_in(PlatformAccess::Waitlisted), vec!["Enter", "l"]),
+        (signed_in(PlatformAccess::Admitted), vec!["Enter", "l"]),
         (
             PlatformState::SignedIn(PlatformAccountView {
                 access: PlatformAccess::Waitlisted,
                 sync: true,
                 ..PlatformAccountView::checking(None)
             }),
-            vec!["Enter", "a", "p", "l"],
+            vec!["Enter", "p", "l"],
         ),
     ];
 
@@ -200,7 +105,6 @@ fn test_platform_actions_follow_the_sign_in_state() {
         };
         let view = PlatformTabView {
             platform: &platform,
-            remote_control: &remote_control,
             sync_project: SyncProjectRow::default(),
         };
 

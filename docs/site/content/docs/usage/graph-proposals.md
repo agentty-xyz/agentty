@@ -99,10 +99,10 @@ and says so in the chat, such as `Publishing is off for this session's node bran
 after `n`. Press `P` in the graph view to be asked again while the nodes wait, or after
 `n`. Without a commit name and email in your Git configuration, the question cannot open
 and the chat says so. Not covered: remotes other than `origin`, forges other than GitHub
-and GitLab, sessions whose remote Agentty did not record or you did not confirm,
-`agentty run`, and paired devices, which never ask. On GitLab, each node's branch gets a
-draft merge request that keeps its source branch when it merges, so the merge requests
-built on it keep their base; see
+and GitLab, sessions whose remote Agentty did not record or you did not confirm, and
+`agentty run`, which never asks. On GitLab, each node's branch gets a draft merge
+request that keeps its source branch when it merges, so the merge requests built on it
+keep their base; see
 [Forge Authentication](@/docs/usage/forge-authentication.md#usage-forge-authentication-gitlab-nodes)
 for the token and versions it needs.
 
@@ -208,9 +208,9 @@ again, or delete the session.
 
 Canceling the session in the terminal removes its worktrees and their branches, and with
 them any work on them that was not published; its confirmation says how many it keeps. A
-cancel from anywhere else, such as a paired device or a closed pull request, removes
-only the worktrees that hold nothing and says in chat how many it kept; press `d` on
-their owners' nodes in the session's graph view (`w`) to discard them.
+cancel from anywhere else, such as a closed pull request, removes only the worktrees
+that hold nothing and says in chat how many it kept; press `d` on their owners' nodes in
+the session's graph view (`w`) to discard them.
 
 ## Replying to Proposals and Outputs
 
@@ -252,9 +252,7 @@ move to the next waiting item. In a session whose chat orchestrates its graphs, 
 message reaches the chat's model instead until `n` moves it to an item; see
 [Orchestrator](#orchestrator). A reply goes only to the item the composer named: if that
 item stopped waiting, or a new item started waiting before the title showed it, the
-reply is refused and keeps its draft so you can check the title and send it again.
-Messages from a [remote device](@/docs/usage/remote-control.md) answer only what the
-device shows, never what you chose with `n`; see
+reply is refused and keeps its draft so you can check the title and send it again. See
 [reply order](@/docs/core-components/execution-components/graph-proposals.md#reply-order)
 for the exact rule.
 

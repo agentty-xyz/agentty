@@ -1,9 +1,10 @@
-//! Remote-control classification of every session mutation and delivery.
+//! The orchestrator's classification of every session mutation, and refused
+//! deliveries.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use ag_protocol::{ProtocolRequestProfile, TurnPromptAttachment};
+use ag_protocol::ProtocolRequestProfile;
 use ag_session::{
     AcceptTaskPlanRequest, AgentKind, AgentModel, AgentSelection, AnswerQuestionsRequest,
     CancelGraphNodeRequest, ContinueGraphNodeRequest, CreateSessionMode, CreateSessionRequest,
@@ -17,94 +18,12 @@ use ag_session::{
 use tokio::sync::oneshot;
 
 use super::{
-    CommandDelivery, CommandInitiator, GraphProposalCommand, RemoteScope, SessionCommand,
-    SessionMutation,
+    CommandDelivery, CommandInitiator, GraphProposalCommand, SessionCommand, SessionMutation,
 };
 use crate::app::command_gateway::ReviewRequestCommand;
 use crate::app::execution_graph::tests::{graph, run_request};
 use crate::app::message_admission::MessageIntent;
 use crate::domain::turn_prompt::TurnPrompt;
-
-#[test]
-fn remote_control_is_served_exactly_the_mutations_the_owner_approved() {
-    // Arrange
-    let session_id = SessionId::from("sess");
-    let served = RemoteScope::Session(&session_id);
-    let rows = [
-        (generate_graph_proposal(), served),
-        (
-            generate_graph_proposal_with_attachment(),
-            RemoteScope::NotServed,
-        ),
-        (act_on_session_graph(), served),
-        (send_message(), served),
-        (answer_questions(), served),
-        (answer_questions_with_attachment(), RemoteScope::NotServed),
-        (cancel(), served),
-        (stop_turn(), served),
-        (rebase(), served),
-        (update_settings(), served),
-        (merge(), served),
-        (
-            SessionMutation::SyncProject {
-                scope: ProjectScope::Active,
-            },
-            RemoteScope::Project(ProjectScope::Active),
-        ),
-        // A sync reaches the project it names, which a paired device may
-        // name while the host lists it.
-        (
-            SessionMutation::SyncProject {
-                scope: ProjectScope::Project(7),
-            },
-            RemoteScope::Project(ProjectScope::Project(7)),
-        ),
-        (act_on_graph_proposal(), RemoteScope::NotServed),
-        (cancel_execution_graph(), RemoteScope::NotServed),
-        // Withdrawing and cancelling a node are terminal-only steps.
-        (withdraw_execution_graph_node(), RemoteScope::NotServed),
-        (cancel_execution_graph_node(), RemoteScope::NotServed),
-        (discard_task_worktree(), RemoteScope::NotServed),
-        (resume_execution_graph(), RemoteScope::NotServed),
-        (extend_execution_graph_budget(), RemoteScope::NotServed),
-        (extend_session_call_pool(), RemoteScope::NotServed),
-        (set_orchestration(), RemoteScope::NotServed),
-        (continue_execution_graph_node(), RemoteScope::NotServed),
-        (start_execution_graph(), RemoteScope::NotServed),
-        (accept_execution_graph_result(), RemoteScope::NotServed),
-        (submit_agent_task(), RemoteScope::NotServed),
-        (accept_agent_plan(), RemoteScope::NotServed),
-        (prompt(), RemoteScope::NotServed),
-        (start_staged(), RemoteScope::NotServed),
-        (submit_durable_message(), RemoteScope::NotServed),
-        (create_task(), RemoteScope::NotServed),
-        (submit_task(), RemoteScope::NotServed),
-        (complete_task(), RemoteScope::NotServed),
-    ];
-
-    // Act
-    let classified = rows
-        .iter()
-        .map(|(mutation, expected)| {
-            (
-                variant_number(mutation),
-                mutation.target().0,
-                mutation.remote_scope(),
-                expected,
-            )
-        })
-        .collect::<Vec<_>>();
-
-    // Assert
-    let covered = classified
-        .iter()
-        .map(|(number, ..)| *number)
-        .collect::<BTreeSet<_>>();
-    assert_eq!(covered, (0..MUTATION_VARIANTS).collect::<BTreeSet<_>>());
-    for (_, kind, scope, expected) in classified {
-        assert_eq!(scope, *expected, "{kind}");
-    }
-}
 
 #[test]
 fn the_orchestrator_may_admit_exactly_the_mutations_its_directives_apply() {
@@ -149,7 +68,7 @@ async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery(
             response_tx: None,
         })
         .chain([
-            create_delivery(None),
+            create_delivery(),
             CommandDelivery::Review {
                 request: ReviewRequestCommand::new("sess".into(), None),
                 response_tx: None,
@@ -175,28 +94,6 @@ async fn the_gateway_refuses_the_orchestrator_every_other_mutation_and_delivery(
     assert!(results.iter().all(|result| {
         matches!(result, Err(SessionError::Operation(message)) if message.contains("orchestrator"))
     }));
-}
-
-#[tokio::test]
-async fn a_paired_device_cannot_raise_a_sessions_call_pool() {
-    // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-    let command = SessionCommand::new(
-        CommandInitiator::Remote,
-        CommandDelivery::Admission {
-            request: extend_session_call_pool(),
-            response_tx: None,
-        },
-    );
-
-    // Act
-    let refused = app.admit_session_command(command).await;
-
-    // Assert
-    assert!(matches!(
-        refused,
-        Err(SessionError::Operation(message)) if message.contains("does not serve")
-    ));
 }
 
 /// One mutation of every shape [`variant_number`] tells apart.
@@ -242,8 +139,8 @@ const MUTATION_VARIANTS: usize = 30;
 
 /// Numbers each mutation shape. A new variant fails to compile here until
 /// it is numbered; keep [`MUTATION_VARIANTS`] one past the highest number,
-/// and the coverage check above then fails until the table has a row for
-/// it.
+/// and the coverage check above then fails until [`every_mutation`] holds one
+/// of it.
 fn variant_number(mutation: &SessionMutation) -> usize {
     match mutation {
         SessionMutation::GraphProposal {
@@ -283,47 +180,6 @@ fn variant_number(mutation: &SessionMutation) -> usize {
     }
 }
 
-#[test]
-fn remote_creation_reaches_the_project_and_publication_its_session() {
-    // Arrange
-    let session_id = SessionId::from("sess");
-    let creation = create_delivery(None);
-    let inheriting_creation = create_delivery(Some(session_id.clone()));
-    let publication = CommandDelivery::Review {
-        request: ReviewRequestCommand::new(session_id.clone(), None),
-        response_tx: None,
-    };
-    let named_branch_publication = CommandDelivery::Review {
-        request: ReviewRequestCommand::new(session_id.clone(), Some("wt/chosen".into())),
-        response_tx: None,
-    };
-    let admission = CommandDelivery::Admission {
-        request: cancel(),
-        response_tx: None,
-    };
-
-    // Act
-    let scopes = [
-        creation.remote_scope(),
-        inheriting_creation.remote_scope(),
-        publication.remote_scope(),
-        named_branch_publication.remote_scope(),
-        admission.remote_scope(),
-    ];
-
-    // Assert
-    assert_eq!(
-        scopes,
-        [
-            RemoteScope::Project(ProjectScope::Project(1)),
-            RemoteScope::Session(&session_id),
-            RemoteScope::Session(&session_id),
-            RemoteScope::NotServed,
-            RemoteScope::Session(&session_id),
-        ]
-    );
-}
-
 #[tokio::test]
 async fn refused_deliveries_answer_their_reply_or_return_the_refusal() {
     // Arrange
@@ -332,7 +188,7 @@ async fn refused_deliveries_answer_their_reply_or_return_the_refusal() {
     let (review_tx, review_rx) = oneshot::channel();
     let deliveries = [
         CommandDelivery::Create {
-            request: create_request(None),
+            request: create_request(),
             response_tx: Some(create_tx),
         },
         CommandDelivery::Admission {
@@ -388,20 +244,12 @@ async fn pull_request_merges_reach_their_session_and_answer_a_refusal_on_their_r
 
     // Act
     let target = answered.target();
-    let scope = answered.remote_scope();
-    let routing = (
-        target.0,
-        target.1.cloned(),
-        scope == RemoteScope::Session(&session_id),
-    );
+    let routing = (target.0, target.1.cloned());
     let answered = answered.refuse(SessionError::NotFound);
     let returned = unanswered.refuse(SessionError::NotFound);
 
     // Assert
-    assert_eq!(
-        routing,
-        ("merge_review_request", Some(session_id.clone()), true)
-    );
+    assert_eq!(routing, ("merge_review_request", Some(session_id.clone())));
     assert_eq!(answered, Ok(()));
     assert_eq!(
         merge_rx.await.expect("merge reply"),
@@ -410,16 +258,16 @@ async fn pull_request_merges_reach_their_session_and_answer_a_refusal_on_their_r
     assert_eq!(returned, Err(SessionError::NotFound));
 }
 
-fn create_delivery(inherit_from_session_id: Option<SessionId>) -> CommandDelivery {
+fn create_delivery() -> CommandDelivery {
     CommandDelivery::Create {
-        request: create_request(inherit_from_session_id),
+        request: create_request(),
         response_tx: None,
     }
 }
 
-fn create_request(inherit_from_session_id: Option<SessionId>) -> CreateSessionRequest {
+fn create_request() -> CreateSessionRequest {
     CreateSessionRequest {
-        inherit_from_session_id,
+        inherit_from_session_id: None,
         mode: CreateSessionMode::Regular,
         project_id: 1,
     }
@@ -432,24 +280,6 @@ fn generate_graph_proposal() -> SessionMutation {
             "sess".into(),
             "Plan it".into(),
         ))),
-    }
-}
-
-/// A proposal request that carries a file on this computer.
-fn generate_graph_proposal_with_attachment() -> SessionMutation {
-    let mut request =
-        GenerateGraphProposalRequest::from_text("proposal".into(), "sess".into(), "Plan it".into());
-    request.request.attachments.push(attachment());
-
-    SessionMutation::GraphProposal {
-        command: GraphProposalCommand::Generate(Box::new(request)),
-    }
-}
-
-fn attachment() -> TurnPromptAttachment {
-    TurnPromptAttachment {
-        local_image_path: "/tmp/sketch.png".into(),
-        placeholder: "[Image #1]".into(),
     }
 }
 
@@ -477,18 +307,6 @@ fn answer_questions() -> SessionMutation {
         request: AnswerQuestionsRequest {
             answers: Vec::new(),
             attachments: Vec::new(),
-            graph_question_target: None,
-        },
-        session_id: "sess".into(),
-    }
-}
-
-/// Question answers that carry a file on this computer.
-fn answer_questions_with_attachment() -> SessionMutation {
-    SessionMutation::AnswerQuestions {
-        request: AnswerQuestionsRequest {
-            answers: Vec::new(),
-            attachments: vec![attachment()],
             graph_question_target: None,
         },
         session_id: "sess".into(),

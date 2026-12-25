@@ -446,13 +446,11 @@ impl GraphNodeRunner for SessionStatusGraphRunner {
 /// What one live driver adds to its graph's persisted progress: the
 /// executions it still settles, the nodes whose shared budget it has spent,
 /// and the nodes it left waiting for a shared resource. Graph progress
-/// projects from it, and remote clients compare it.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct GraphDriverReport {
+/// projects from it.
+struct GraphDriverReport {
     /// Nodes whose shared provider-call budget has no calls left, with that
     /// budget, in definition order.
     exhausted_nodes: Vec<(String, String)>,
-    graph_id: String,
     /// Nodes the driver's last scans left unclaimed for a shared resource,
     /// such as the writer pool, with why, by node.
     resource_waits: Vec<(String, GraphBlockedReason)>,
@@ -461,9 +459,9 @@ pub(super) struct GraphDriverReport {
 }
 
 impl GraphDriverReport {
-    /// Reports `driver`, which runs `graph_id`, or nothing when it is not
-    /// live: a driver that is not live adds the same as no driver.
-    fn of(graph_id: &str, driver: &GraphDriver) -> Option<Self> {
+    /// Reports `driver`, or nothing when it is not live: a driver that is
+    /// not live adds the same as no driver.
+    fn of(driver: &GraphDriver) -> Option<Self> {
         if !driver.is_live() {
             return None;
         }
@@ -483,7 +481,6 @@ impl GraphDriverReport {
 
         Some(Self {
             exhausted_nodes,
-            graph_id: graph_id.to_string(),
             resource_waits: driver.executor.resource_waits(),
             unsettled_executions: driver.executor.unsettled_executions(),
         })
@@ -575,22 +572,6 @@ impl AppServices {
             .is_some_and(GraphDriver::is_live)
     }
 
-    /// Reports what each live driver adds to persisted graph progress, as
-    /// [`Self::execution_graph_progress`] projects it, ordered by graph.
-    pub(super) fn live_graph_driver_reports(&self) -> Vec<GraphDriverReport> {
-        let drivers = self
-            .graph_drivers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut reports = drivers
-            .iter()
-            .filter_map(|(graph_id, driver)| GraphDriverReport::of(graph_id, driver))
-            .collect::<Vec<_>>();
-        reports.sort_unstable_by(|left, right| left.graph_id.cmp(&right.graph_id));
-
-        reports
-    }
-
     /// The executions of `graph_id` whose settlement is not stored yet, by
     /// its retained executor, live or not: a paused driver's settlements
     /// still finish.
@@ -620,7 +601,7 @@ impl AppServices {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(graph_id)
-            .and_then(|driver| GraphDriverReport::of(graph_id, driver))
+            .and_then(GraphDriverReport::of)
     }
 
     /// Whether automatic review of `session_id` waits for a graph: a live
@@ -1683,8 +1664,8 @@ impl AppServices {
     /// its longest turn, and meanwhile follows the changes it cannot observe
     /// itself. A pass starts nodes as others settle until nothing more is
     /// ready, and its own update follows only its end, so the session's
-    /// views are refreshed whenever a graph node settles, or remote devices
-    /// would see none of the settlements before it. Each gate change on
+    /// views are refreshed whenever a graph node settles, or they would show
+    /// none of the settlements before it. Each gate change on
     /// `wake`, such as a freed worktree or an accepted output, and each tick
     /// of the disk rescan timer asks the running call for one scan. After
     /// each scan of the call, `disk` tells the session once of a disk wait

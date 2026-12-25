@@ -109,13 +109,13 @@ pub(super) struct TurnMetadata {
     pub(super) generated_turn: Option<GeneratedTurnLabels>,
     /// Whether the prompt is a chat message the user wrote: a new message,
     /// a queued one when it drains, answers to questions, or a shown
-    /// message from a device. Only message admission sets it; every prompt
+    /// durable message. Only message admission sets it; every prompt
     /// the host composes, such as `/apply`, an automatic fix, a hidden
     /// durable message, or a task's message, leaves it off.
     pub(super) is_user_message: bool,
     /// Whether the prompt is that message verbatim, which a forwarding
     /// answer may send to a graph node: a new or queued message, or a shown
-    /// message from a device, but not answers to questions.
+    /// durable message, but not answers to questions.
     pub(super) forwards_prompt: bool,
     /// What the turn's graph directives may name: set at turn start when a
     /// user chat turn of an orchestrated session carries a status brief,

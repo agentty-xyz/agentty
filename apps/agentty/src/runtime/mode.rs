@@ -16,7 +16,6 @@ pub(crate) mod project_catalog;
 pub(crate) mod prompt;
 pub(crate) mod question;
 pub(crate) mod remote_confirmation;
-pub(crate) mod remote_control;
 pub(crate) mod restart;
 pub(crate) mod review_comment;
 pub(crate) mod session_document;

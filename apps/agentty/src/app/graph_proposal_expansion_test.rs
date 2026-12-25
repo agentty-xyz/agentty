@@ -47,7 +47,7 @@ async fn expansion_proposals_append_nodes_to_a_completed_graph_and_run_them() {
     wait_for_status(&app, graph_id, ExecutionGraphStatus::Completed).await;
     let completed = progress(&app, graph_id).await;
 
-    // Act: the remote client sends no target; generation chooses the graph.
+    // Act: the request names no target; generation chooses the graph.
     let input = GenerateGraphProposalRequest::from_text(
         "expand".into(),
         "sess".into(),

@@ -64,9 +64,6 @@ pub enum SettingName {
     ProjectCatalogVisible,
     /// Records dismissal of the one-time project discovery suggestion.
     ProjectDiscoveryPromptSeen,
-    /// Persists the long-term key that identifies this installation to remote
-    /// devices paired through a relay. Replacing it unpairs those devices.
-    RemoteInstanceKey,
     /// Persists whether a project's sandboxed harness sessions use the
     /// host's own dependency caches instead of per-session copies.
     ShareHostCaches,
@@ -109,7 +106,6 @@ impl SettingName {
             Self::PlatformSignIn => "PlatformSignIn",
             Self::ProjectCatalogVisible => "ProjectCatalogVisible",
             Self::ProjectDiscoveryPromptSeen => "ProjectDiscoveryPromptSeen",
-            Self::RemoteInstanceKey => "RemoteInstanceKey",
             Self::ShareHostCaches => "ShareHostCaches",
             Self::SyncProject => "SyncProject",
             Self::TelemetryInstallationId => "TelemetryInstallationId",

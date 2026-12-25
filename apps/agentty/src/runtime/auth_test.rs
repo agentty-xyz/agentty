@@ -1,14 +1,12 @@
 //! `agentty auth login` flow tests against a scripted platform, a scripted
 //! browser, and an in-memory database.
 
-use ag_remote::StaticKeypair;
 use mockall::predicate::eq;
 
 use super::{EXIT_DENIED, EXIT_EXPIRED, EXIT_UNCONFIRMED, LoginRequest, login, logout};
 use crate::app::AppError;
 use crate::app::platform_sign_in::test_support::{PLATFORM_URL, TOKEN, authorization, signed_in};
 use crate::app::platform_sign_in::{load_sign_in, save_sign_in};
-use crate::domain::setting::SettingName;
 use crate::infra::browser::MockBrowserClient;
 use crate::infra::db::{AppRepositories, Database};
 use crate::infra::platform::{AccessToken, MockPlatformClient, PlatformAccount, PlatformError};
@@ -47,7 +45,6 @@ fn request(force: bool, open_browser: bool) -> LoginRequest<'static> {
 fn account() -> PlatformAccount {
     PlatformAccount {
         login: "octocat".to_string(),
-        remote_control: None,
         sync: false,
     }
 }
@@ -103,7 +100,6 @@ async fn signed_in_repositories() -> AppRepositories {
         repositories.settings(),
         PLATFORM_URL,
         &AccessToken::new(OLD_TOKEN.to_string()),
-        true,
     )
     .await
     .expect("sign-in should save");
@@ -162,7 +158,7 @@ async fn login_prints_the_page_and_code_waits_and_saves_the_sign_in_for_the_term
     )
     .await;
 
-    // Assert: the token reaches the database only, with keep on off.
+    // Assert: the token reaches the database only.
     assert_eq!(run.exit(), 0);
     assert!(run.out.contains(SIGN_IN_PAGE), "{}", run.out);
     assert!(run.out.contains("BCDF-GHJK"), "{}", run.out);
@@ -175,12 +171,6 @@ async fn login_prints_the_page_and_code_waits_and_saves_the_sign_in_for_the_term
     );
     assert!(!run.out.contains(TOKEN) && !run.err.contains(TOKEN));
     assert_eq!(saved_token(&run).await.as_deref(), Some(TOKEN));
-    assert!(
-        !load_sign_in(run.repositories.settings(), PLATFORM_URL)
-            .await
-            .expect("saved sign-in")
-            .keep_on
-    );
 }
 
 #[tokio::test]
@@ -396,15 +386,9 @@ async fn a_forced_login_signs_in_again_and_revokes_the_sign_in_it_replaces() {
     )
     .await;
 
-    // Assert: keep on of the replaced sign-in does not carry over.
+    // Assert.
     assert_eq!(run.exit(), 0);
     assert_eq!(saved_token(&run).await.as_deref(), Some(TOKEN));
-    assert!(
-        !load_sign_in(run.repositories.settings(), PLATFORM_URL)
-            .await
-            .expect("saved sign-in")
-            .keep_on
-    );
 }
 
 #[tokio::test]
@@ -508,24 +492,6 @@ async fn a_sign_in_that_cannot_be_saved_fails_and_revokes_its_token() {
     assert!(!String::from_utf8(out).expect("stdout text").contains(TOKEN));
 }
 
-/// Saves an instance key as the terminal UI would and returns the
-/// identifier the platform knows it by.
-async fn save_instance_key(repositories: &AppRepositories) -> String {
-    let instance_key = StaticKeypair::generate().expect("instance key");
-    let stored = format!(
-        "{}:{}",
-        hex::encode(instance_key.private_bytes()),
-        instance_key.public().to_hex()
-    );
-    repositories
-        .settings()
-        .upsert_setting(SettingName::RemoteInstanceKey, &stored)
-        .await
-        .expect("instance key should save");
-
-    instance_key.public().fingerprint()
-}
-
 /// Opens a database that holds a sign-in of `OLD_TOKEN` for this platform
 /// and refuses to change a setting afterwards, so the sign-in cannot be
 /// removed.
@@ -536,7 +502,6 @@ async fn unremovable_sign_in_repositories() -> AppRepositories {
         repositories.settings(),
         PLATFORM_URL,
         &AccessToken::new(OLD_TOKEN.to_string()),
-        true,
     )
     .await
     .expect("sign-in should save");
@@ -586,7 +551,6 @@ async fn logout_leaves_a_sign_in_saved_for_another_platform_alone() {
         repositories.settings(),
         "https://other.example",
         &AccessToken::new(OLD_TOKEN.to_string()),
-        true,
     )
     .await
     .expect("sign-in should save");
@@ -605,8 +569,8 @@ async fn logout_leaves_a_sign_in_saved_for_another_platform_alone() {
 }
 
 #[tokio::test]
-async fn logout_revokes_the_token_and_removes_the_sign_in_with_its_keep_on() {
-    // Arrange: no instance key was ever saved, so nothing is registered.
+async fn logout_revokes_the_token_and_removes_the_sign_in() {
+    // Arrange.
     let mut client = MockPlatformClient::new();
     expect_revoked(&mut client, OLD_TOKEN);
 
@@ -618,55 +582,6 @@ async fn logout_revokes_the_token_and_removes_the_sign_in_with_its_keep_on() {
     assert_eq!(run.out, "Signed out.\n");
     assert_eq!(run.err, "");
     assert_eq!(saved_token(&run).await, None);
-}
-
-#[tokio::test]
-async fn logout_removes_the_registration_before_revoking_the_token() {
-    // Arrange
-    let repositories = signed_in_repositories().await;
-    let instance_id = save_instance_key(&repositories).await;
-    let mut order = mockall::Sequence::new();
-    let mut client = MockPlatformClient::new();
-    client
-        .expect_remove_instance()
-        .withf(move |token, id| token.expose() == OLD_TOKEN && id == instance_id)
-        .times(1)
-        .in_sequence(&mut order)
-        .returning(|_, _| Ok(()));
-    client
-        .expect_revoke_token()
-        .withf(|token| token.expose() == OLD_TOKEN)
-        .times(1)
-        .in_sequence(&mut order)
-        .returning(|_| Ok(()));
-
-    // Act
-    let run = run_logout(client, repositories).await;
-
-    // Assert
-    assert_eq!(run.exit(), 0);
-    assert_eq!(run.out, "Signed out.\n");
-    assert_eq!(saved_token(&run).await, None);
-}
-
-#[tokio::test]
-async fn logout_with_an_unreadable_instance_key_only_revokes_the_token() {
-    // Arrange: no registration can be named, so none is removed.
-    let repositories = signed_in_repositories().await;
-    repositories
-        .settings()
-        .upsert_setting(SettingName::RemoteInstanceKey, "not a key")
-        .await
-        .expect("setting should save");
-    let mut client = MockPlatformClient::new();
-    expect_revoked(&mut client, OLD_TOKEN);
-
-    // Act
-    let run = run_logout(client, repositories).await;
-
-    // Assert
-    assert_eq!(run.exit(), 0);
-    assert_eq!(run.out, "Signed out.\n");
 }
 
 #[tokio::test]
@@ -690,26 +605,21 @@ async fn logout_treats_a_token_the_platform_no_longer_accepts_as_revoked() {
 #[tokio::test]
 async fn logout_signs_out_here_and_exits_3_when_the_platform_cannot_be_reached() {
     // Arrange
-    let repositories = signed_in_repositories().await;
-    save_instance_key(&repositories).await;
     let mut client = MockPlatformClient::new();
-    client
-        .expect_remove_instance()
-        .returning(|_, _| Err(PlatformError::Unreachable));
     client
         .expect_revoke_token()
         .times(1)
         .returning(|_| Err(PlatformError::Unreachable));
 
     // Act
-    let run = run_logout(client, repositories).await;
+    let run = run_logout(client, signed_in_repositories().await).await;
 
     // Assert: the credentials are gone, and the output says the token may
     // live on without printing it.
     assert_eq!(run.exit(), EXIT_UNCONFIRMED);
     assert_eq!(saved_token(&run).await, None);
     assert!(
-        run.err.starts_with(
+        run.err.ends_with(
             "Signed out on this computer, but the platform did not confirm it: Could not reach \
              the platform.\nThe token may stay valid on the platform until you revoke it from \
              your account page there.\n"
@@ -718,15 +628,6 @@ async fn logout_signs_out_here_and_exits_3_when_the_platform_cannot_be_reached()
         run.err
     );
     assert_eq!(run.out, "");
-    assert!(
-        run.err.ends_with(
-            "The platform did not confirm removing this computer's registration: Could not reach \
-             the platform.\nIt stays on your account until you remove it from your account page \
-             there.\n"
-        ),
-        "{}",
-        run.err
-    );
     assert!(!run.out.contains(OLD_TOKEN) && !run.err.contains(OLD_TOKEN));
 }
 
@@ -750,66 +651,6 @@ async fn logout_signs_out_here_and_exits_3_when_the_platform_refuses_the_revocat
     assert!(run.err.contains("(500)"), "{}", run.err);
     assert!(run.err.contains("may stay valid"), "{}", run.err);
     assert_eq!(run.out, "");
-}
-
-#[tokio::test]
-async fn logout_exits_3_for_a_registration_that_stays_but_not_for_one_a_waitlisted_account_never_had()
- {
-    // Arrange
-    let refused = |error: PlatformError| {
-        let mut client = MockPlatformClient::new();
-        client
-            .expect_remove_instance()
-            .returning(move |_, _| Err(error.clone()));
-        client.expect_revoke_token().returning(|_| Ok(()));
-
-        client
-    };
-
-    for (error, stays) in [
-        (PlatformError::Unreachable, true),
-        (PlatformError::Waitlisted, false),
-        (PlatformError::InvalidToken, false),
-    ] {
-        let repositories = signed_in_repositories().await;
-        save_instance_key(&repositories).await;
-
-        // Act
-        let run = run_logout(refused(error), repositories).await;
-
-        // Assert: the token is revoked and the sign-in gone either way.
-        assert_eq!(run.exit(), if stays { EXIT_UNCONFIRMED } else { 0 });
-        assert_eq!(run.out, "Signed out.\n");
-        assert_eq!(run.err.contains("registration"), stays, "{}", run.err);
-        assert_eq!(saved_token(&run).await, None);
-    }
-}
-
-#[tokio::test]
-async fn logout_that_cannot_remove_the_sign_in_reports_the_token_even_when_nothing_is_confirmed() {
-    // Arrange
-    let repositories = unremovable_sign_in_repositories().await;
-    save_instance_key(&repositories).await;
-    let mut client = MockPlatformClient::new();
-    client
-        .expect_remove_instance()
-        .returning(|_, _| Err(PlatformError::Unreachable));
-    client
-        .expect_revoke_token()
-        .times(1)
-        .returning(|_| Err(PlatformError::Unreachable));
-
-    // Act
-    let run = run_logout(client, repositories).await;
-
-    // Assert
-    let error = run.code.as_ref().expect_err("a sign-in that stays");
-    assert!(
-        error
-            .to_string()
-            .contains("The platform did not revoke the token."),
-        "{error}"
-    );
 }
 
 #[tokio::test]

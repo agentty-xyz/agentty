@@ -234,7 +234,7 @@ impl ReplyOptions {
             eligibility: ReplyEligibility::QuestionAnswer,
             orchestrator: None,
             generated_turn: None,
-            // The user wrote the answers, from the terminal or a device.
+            // The user wrote the answers, from the terminal or the session API.
             author: PromptAuthor::UserAnswers,
             operation_id: None,
             prompt_recording: PromptRecording::Host,
@@ -245,7 +245,7 @@ impl ReplyOptions {
     }
 
     /// Builds idempotent durable-turn behavior for one durable operation.
-    /// A shown message is one the user wrote, such as a device's message;
+    /// A shown message is one the user wrote, such as one the session API sent;
     /// a hidden one is the host's.
     fn durable(operation_id: String, persist_prompt: bool) -> Self {
         Self {

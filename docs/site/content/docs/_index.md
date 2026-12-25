@@ -15,5 +15,4 @@ sitemap_exclude = true
 +++
 
 <a id="docs-overview"></a> Browse setup, workflow, and reference guides for Agentty, the
-tools for agentic development: the terminal ADE, the harness, remote control, Sync, and
-Vision.
+tools for agentic development: the terminal ADE, the harness, Sync, and Vision.

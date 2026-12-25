@@ -13,9 +13,8 @@
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=agentty-xyz_agentty&metric=coverage)](https://sonarcloud.io/summary/new_code?id=agentty-xyz_agentty)
 
 Agentty is a set of open-source tools for agentic development, built with Rust: a
-terminal ADE for running AI coding agents, and the harness, router, remote control, and
-record of work behind it, which also compose in your own applications. Start with the
-product you need.
+terminal ADE for running AI coding agents, and the harness, router, and record of work
+behind it, which also compose in your own applications. Start with the product you need.
 
 [Products](#products) · [Documentation](#documentation) · [Contributing](#contributing)
 · [License](#license)
@@ -38,9 +37,6 @@ ______________________________________________________________________
   [workflow](https://agentty.xyz/docs/usage/workflow/),
   [supported agents](https://agentty.xyz/docs/agents/backends/), and
   [headless runs](https://agentty.xyz/docs/usage/headless-runs/).
-  - **[Agentty Remote](https://agentty.xyz/docs/usage/remote-control/)** (preview):
-    follow and steer sessions from a browser or phone, encrypted end to end, through an
-    Agentty Platform that offers a relay.
 - **[Agentty Harness](apps/ag-harness-cli/README.md)** (`ag-harness`): a terminal chat
   with a model over a repository, with an unstable `serve` protocol for clients.
 - **[Agentty Sync](apps/sync/README.md)** (`sync-server`): Sync's self-hosted server.
@@ -67,10 +63,6 @@ ______________________________________________________________________
   calls, and embeddings across model providers.
 - **[`ag-sync`](crates/ag-sync/README.md)**: Sync's core library: model, rules, MCP
   tools, and stores, for embedding in your own server.
-- **[`ag-remote`](https://agentty.xyz/docs/architecture/remote-control-design/)**: the
-  remote-control protocol, pairing, and encryption.
-- **[`ag-relay`](https://agentty.xyz/docs/architecture/remote-control-design/)**: joins
-  devices to Agentty instances, for a platform to embed.
 - **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
   read-only pull-request reviewer on any model, for embedding in your own program.
 
@@ -86,7 +78,7 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 - [Getting started](https://agentty.xyz/docs/getting-started/): installation and
   concepts.
 - [Usage](https://agentty.xyz/docs/usage/): workflow, keybindings, headless runs, and
-  remote control.
+  signing in to a platform.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
   authentication, and models, with the built-in
   [harness agent](https://agentty.xyz/docs/agents/harness/).

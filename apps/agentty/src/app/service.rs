@@ -780,8 +780,6 @@ impl AppServices {
             AppEvent::ReclaimOfferLoaded(..) => "ReclaimOfferLoaded",
             AppEvent::GitStatusUpdated { .. } => "GitStatusUpdated",
             AppEvent::VersionAvailabilityUpdated { .. } => "VersionAvailabilityUpdated",
-            AppEvent::RemoteControlStatusUpdated { .. } => "RemoteControlStatusUpdated",
-            AppEvent::RemoteLinkCopied { .. } => "RemoteLinkCopied",
             AppEvent::PlatformLinkCopied { .. } => "PlatformLinkCopied",
             AppEvent::PlatformUpdated { .. } => "PlatformUpdated",
             AppEvent::PlatformTaskUpdated { .. } => "PlatformTaskUpdated",

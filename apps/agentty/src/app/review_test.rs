@@ -18,7 +18,7 @@ use super::{
     hydrate_review_transient, hydrate_review_transients, normalize_review_agent,
     prune_review_cache, review_agent_kind_label, review_cache_from_rows, review_loading_message,
     review_progress_message, review_reasoning_label, review_view_text, session_review_agent,
-    shown_focused_review, shown_focused_review_id, start_review_assist, text_hash,
+    shown_focused_review, start_review_assist, text_hash,
 };
 use crate::app::AppEvent;
 use crate::app::service::{AppServiceDeps, AppServices};
@@ -984,7 +984,7 @@ fn review_cache_with(entry: ReviewCacheEntry) -> HashMap<SessionId, ReviewCacheE
 }
 
 #[test]
-fn shown_focused_review_reports_the_raw_ready_text_and_its_request() {
+fn shown_focused_review_reports_the_raw_ready_text() {
     // Arrange
     let request_id = uuid::Uuid::new_v4();
     let review_cache = review_cache_with(ReviewCacheEntry::Ready {
@@ -999,7 +999,6 @@ fn shown_focused_review_reports_the_raw_ready_text_and_its_request() {
 
     // Act
     let review = shown_focused_review(&review_cache, &session);
-    let review_id = shown_focused_review_id(&review_cache, &session);
 
     // Assert
     assert_eq!(
@@ -1008,7 +1007,6 @@ fn shown_focused_review_reports_the_raw_ready_text_and_its_request() {
             text: "### Suggestions\n- Add a test".to_string(),
         })
     );
-    assert_eq!(review_id, Some(request_id));
 }
 
 #[test]
@@ -1027,7 +1025,6 @@ fn shown_focused_review_reports_a_failure_as_the_terminal_message() {
 
     // Act
     let review = shown_focused_review(&review_cache, &session);
-    let review_id = shown_focused_review_id(&review_cache, &session);
 
     // Assert
     assert_eq!(
@@ -1036,7 +1033,6 @@ fn shown_focused_review_reports_a_failure_as_the_terminal_message() {
             message: "Review assist unavailable: timeout".to_string(),
         })
     );
-    assert_eq!(review_id, Some(request_id));
 }
 
 #[test]
@@ -1069,15 +1065,9 @@ fn shown_focused_review_is_absent_while_loading_suppressed_or_outside_review() {
         shown_focused_review(&suppressed, &reviewing),
         shown_focused_review(&ready, &done),
     ];
-    let shown_ids = [
-        shown_focused_review_id(&loading, &reviewing),
-        shown_focused_review_id(&suppressed, &reviewing),
-        shown_focused_review_id(&ready, &done),
-    ];
 
     // Assert
     assert_eq!(shown, [None, None, None]);
-    assert_eq!(shown_ids, [None, None, None]);
 }
 
 #[tokio::test]

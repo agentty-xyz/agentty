@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
-use ag_remote::RelayStatus;
 use ratatui::widgets::{Paragraph, TableState};
 
 use super::{
@@ -36,7 +35,6 @@ use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::GraphChatSnapshot;
 use crate::presentation::platform::{PlatformTabView, PlatformView, SyncProjectRow};
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
-use crate::presentation::remote_control::{RemoteControlView, RemoteDeviceView, RemoteRelayView};
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::{
     LaunchConfigurationListEditorMode, LaunchConfigurationListEditorSnapshot,
@@ -720,10 +718,8 @@ fn render_list_background_leaves_settings_tab_blank_without_snapshot() {
 fn render_list_background_renders_the_platform_tab_only_when_offered() {
     // Arrange
     let platform = PlatformView::new("https://platform.example".to_string());
-    let remote_control = RemoteControlView::default();
     let view = PlatformTabView {
         platform: &platform,
-        remote_control: &remote_control,
         sync_project: SyncProjectRow::default(),
     };
 
@@ -736,36 +732,6 @@ fn render_list_background_renders_the_platform_tab_only_when_offered() {
     assert!(offered.contains("Agentty Platform"));
     assert!(offered.contains("https://platform.example"));
     assert!(!hidden.contains("Platform"));
-}
-
-#[test]
-fn render_list_background_keeps_the_platform_label_plain_while_devices_connect() {
-    // Arrange
-    let platform = PlatformView::new("https://platform.example".to_string());
-    let remote_control = RemoteControlView {
-        devices: vec![RemoteDeviceView {
-            id: "phone".to_string(),
-            is_connected: true,
-            name: "Phone".to_string(),
-        }],
-        relay: Some(RemoteRelayView::new(
-            "https://platform.example/sessions?pair#code=ABCD".to_string(),
-            RelayStatus::Connected,
-        )),
-        ..RemoteControlView::default()
-    };
-    let view = PlatformTabView {
-        platform: &platform,
-        remote_control: &remote_control,
-        sync_project: SyncProjectRow::default(),
-    };
-
-    // Act
-    let (rendered, _) = render_list_tab_with_platform(Tab::Sessions, None, Some(view));
-
-    // Assert
-    assert!(rendered.contains(" Settings | Platform "));
-    assert!(!rendered.contains("online"));
 }
 
 #[test]

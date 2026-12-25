@@ -165,7 +165,7 @@ pub enum DurableMessageVisibility {
 }
 
 /// Operation a host may choose to serve to frontends that check
-/// [`SessionService::supports`] first, such as remote control.
+/// [`SessionService::supports`] first.
 ///
 /// A frontend offers an operation only when the host reports it, so adding a
 /// variant never exposes an operation that an existing host has not opted
@@ -1518,8 +1518,7 @@ impl SessionService {
     /// # Errors
     /// Returns an error when the host does not serve the document or cannot
     /// load it, and [`SessionError::NotFound`] when the caller's scope does
-    /// not reach the session, such as a paired device asking about a session
-    /// the host does not list.
+    /// not reach the session.
     pub async fn get_session_document(
         &self,
         session_id: &SessionId,

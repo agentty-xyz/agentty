@@ -30,7 +30,7 @@ use app::sync::{
     PROJECT_SYNC_STATUS_VISIBLE_DURATION, ProjectSyncContext, ProjectSyncPhase, ProjectSyncStatus,
     SyncMainCompletion, SyncMainRequest, SyncMainRunner,
 };
-use app::tab::{Tab, TabManager};
+use app::tab::TabManager;
 use app::{sync, task};
 use session::StatusTransition;
 use tokio::sync::mpsc;
@@ -64,7 +64,6 @@ use crate::infra::build_host::BuildHost;
 use crate::infra::cargo_cache::{CargoCacheClient, RealCargoCacheClient};
 use crate::infra::fs::{FsClient, RealFsClient};
 use crate::infra::project_discovery::{ProjectDiscoveryClient, RealProjectDiscoveryClient};
-use crate::infra::remote_control::{RealRemoteControlLauncher, RemoteControlLauncher};
 use crate::infra::resource::{RealResourceClient, ResourceClient};
 use crate::infra::terminal_clipboard::{TerminalClipboard, TmuxAwareClipboard};
 use crate::infra::tmux::{self, RealTmuxClient, TmuxClient};
@@ -173,10 +172,7 @@ pub(crate) struct AppClients {
     pub(super) agent_profile_catalog_client: Arc<dyn AgentCatalogClient>,
     pub(super) project_discovery_home: Option<PathBuf>,
     pub(super) project_discovery_client: Arc<dyn ProjectDiscoveryClient>,
-    /// Starts the remote-control server behind the Platform tab.
-    pub(super) remote_control_launcher: Arc<dyn RemoteControlLauncher>,
-    /// Copies remote-control pairing links and mouse selections through the
-    /// terminal.
+    /// Copies sign-in page links and mouse selections through the terminal.
     pub(super) terminal_clipboard: Arc<dyn TerminalClipboard>,
     /// Samples the host process table for the tab-bar resource stats.
     pub(super) resource_client: Arc<dyn ResourceClient>,
@@ -206,7 +202,6 @@ impl AppClients {
             agent_profile_catalog_client: Arc::new(RealAgentCatalogClient),
             project_discovery_home: RealProjectDiscoveryClient::home_directory(),
             project_discovery_client: Arc::new(RealProjectDiscoveryClient),
-            remote_control_launcher: Arc::new(RealRemoteControlLauncher),
             terminal_clipboard: Arc::new(TmuxAwareClipboard::stdout()),
             resource_client: Arc::new(RealResourceClient),
             review_request_client: Arc::new(RealReviewRequestClient::in_scratch_root(
@@ -383,8 +378,6 @@ pub struct App {
     /// `AppMode::View`, or once the panel opens, so a later legitimate
     /// transition reloads again.
     pub(crate) question_reconcile_reload_attempted: Option<SessionId>,
-    /// Owns the remote-control server and its paired-device view.
-    pub(crate) remote_control: crate::app::remote_control::RemoteControl,
     /// Why Agentty cancelled the pending restart itself, shown in the status
     /// bar until the user presses `R` again.
     pub(crate) restart_cancel_notice: Option<String>,
@@ -557,24 +550,11 @@ impl App {
     /// Cycles the active list tab forward.
     pub fn next_tab(&mut self) {
         self.tabs.next();
-        self.show_current_tab();
     }
 
     /// Cycles the active list tab backward.
     pub fn previous_tab(&mut self) {
         self.tabs.previous();
-        self.show_current_tab();
-    }
-
-    /// Prepares the tab that was just selected for display.
-    fn show_current_tab(&mut self) {
-        let shows_remote_control = match self.tabs.current() {
-            Tab::Platform => self.platform.view().is_registered(),
-            Tab::Projects | Tab::Sessions | Tab::Settings => false,
-        };
-        if shows_remote_control {
-            self.show_remote_control();
-        }
     }
 
     /// Persists the active list tab for startup restoration.
@@ -2374,9 +2354,6 @@ impl App {
         }
         let refreshed = active_refreshed || viewed_refreshed;
         if refreshed {
-            // A reload follows stored changes, which may include transcript
-            // rows that the foreground fingerprint does not hold.
-            self.publish_session_change();
             app::review::prune_review_cache(
                 &mut self.review_cache,
                 &self.pending_focused_review_persistence,
@@ -2395,7 +2372,6 @@ impl App {
             .refresh_sessions_now(&mut self.mode, &self.projects, &self.services)
             .await;
         self.refresh_viewed_pages().await;
-        self.publish_session_change();
         app::review::prune_review_cache(
             &mut self.review_cache,
             &self.pending_focused_review_persistence,

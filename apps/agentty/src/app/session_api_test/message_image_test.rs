@@ -1,4 +1,4 @@
-//! Session API tests for messages with images a remote device sent.
+//! Session API tests for messages with images.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

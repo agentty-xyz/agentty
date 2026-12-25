@@ -80,8 +80,8 @@ const CACHE_ENVIRONMENT: [(&str, &str); 6] = [
 ];
 /// Directories of Agentty's data directory hidden from commands: the stored
 /// provider API keys and sign-ins, the application database, with every
-/// session's transcript and the remote-control identity, and the pasted
-/// images of every session and the scratch directories the forge CLIs run in.
+/// session's transcript, and the pasted images of every session and the scratch
+/// directories the forge CLIs run in.
 const AGENTTY_PRIVATE_DIRECTORIES: [&str; 3] = ["auth", "db", "tmp"];
 /// Name the harness's user-facing remedies use for the host application.
 const APPLICATION: &str = "the application";
@@ -238,8 +238,8 @@ impl CommandSandbox {
     /// `data_root`, other than that directory, the `ChatGPT` sign-in
     /// `environment` names, the directory it asks provider exchanges to be
     /// recorded to, or Agentty's stored API keys, application database and
-    /// pasted images, which hold every provider key, every session's
-    /// transcript and the remote-control identity.
+    /// pasted images, which hold every provider key and every session's
+    /// transcript.
     pub(crate) fn new(
         data_root: &Path,
         temporary_directory: PathBuf,

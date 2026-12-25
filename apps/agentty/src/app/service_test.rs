@@ -206,36 +206,6 @@ fn app_event_label_names_chatgpt_sign_in_progress() {
 }
 
 #[test]
-fn app_event_label_names_remote_control_status() {
-    // Arrange
-    let event = AppEvent::RemoteControlStatusUpdated {
-        generation: 1,
-        status: ag_remote::RemoteServerStatus::default(),
-    };
-
-    // Act
-    let label = AppServices::app_event_label(&event);
-
-    // Assert
-    assert_eq!(label, "RemoteControlStatusUpdated");
-}
-
-#[test]
-fn app_event_label_names_remote_link_copies() {
-    // Arrange
-    let event = AppEvent::RemoteLinkCopied {
-        is_copied: true,
-        request_id: 1,
-    };
-
-    // Act
-    let label = AppServices::app_event_label(&event);
-
-    // Assert
-    assert_eq!(label, "RemoteLinkCopied");
-}
-
-#[test]
 fn app_event_label_names_platform_events() {
     // Arrange
     let copied = AppEvent::PlatformLinkCopied {

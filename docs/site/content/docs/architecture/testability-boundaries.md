@@ -42,9 +42,6 @@ integration tests exercise supported APIs without exposing private implementatio
 | Process sampling               | `ResourceClient`                |
 | Restart into an update         | `ProcessReplacer`               |
 | Trusted Cargo cache fetches    | `CargoCacheClient`              |
-| Remote-control relay link      | `RemoteControlLauncher`         |
-| Paired remote devices          | `DeviceStore`                   |
-| Relay host resolution, dials   | `NetworkClient`                 |
 | Agentty Platform API and Sync  | `PlatformClient`                |
 | Persistence                    | Repository traits in `ag-store` |
 | Storage timestamps             | `TimestampSource`               |

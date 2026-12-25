@@ -7,17 +7,15 @@
 //! lifetime, and saves the token where the tab keeps its own, so the
 //! terminal UI is signed in afterwards. The logout runs the tab's sign-out
 //! the same way: it forgets the saved sign-in and asks the platform to
-//! remove this Agentty's registration and revoke the token. Neither ever
-//! prints the token.
+//! revoke the token. Neither ever prints the token.
 
 use std::io::Write;
 
 use crate::app::AppError;
 use crate::app::platform_sign_in::{
-    SignOutAnswer, StoredSignIn, forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text,
-    sign_in_link, sign_in_with_device_code, sign_out_on_platform, sign_out_text,
+    StoredSignIn, forget_sign_in, is_token_revoked, load_sign_in, save_sign_in,
+    sign_in_failure_text, sign_in_link, sign_in_with_device_code, sign_out_text,
 };
-use crate::app::remote_control::saved_instance_id;
 use crate::infra::browser::BrowserClient;
 use crate::infra::db::{AppRepositories, SettingRepository};
 use crate::infra::platform::{AccessToken, PlatformClient, PlatformError};
@@ -27,14 +25,8 @@ pub const EXIT_DENIED: u8 = 3;
 /// Exit code of a sign-in whose code expired before it was approved.
 pub const EXIT_EXPIRED: u8 = 4;
 /// Exit code of a sign-out that removed the sign-in from this computer
-/// while the platform did not confirm revoking the token or removing this
-/// Agentty's registration.
+/// while the platform did not confirm revoking the token.
 pub const EXIT_UNCONFIRMED: u8 = 3;
-
-/// Said when the platform did not remove a registration that cannot be
-/// removed from here any more.
-const REGISTRATION_MAY_STAY: &str =
-    "It stays on your account until you remove it from your account page there.";
 
 /// Said when the platform did not revoke a token that was forgotten here.
 const TOKEN_MAY_STAY_VALID: &str =
@@ -105,7 +97,7 @@ pub async fn login(
         Ok(sign_in) => sign_in,
         Err(error) => return end_without_token(&error, err),
     };
-    if save_sign_in(settings, platform_url, &sign_in.access_token, false)
+    if save_sign_in(settings, platform_url, &sign_in.access_token)
         .await
         .is_err()
     {
@@ -140,11 +132,10 @@ pub async fn login(
 }
 
 /// Signs out of the platform at `platform_url`, as the Platform tab does:
-/// forgets the saved sign-in, then asks the platform to remove this
-/// Agentty's registration and revoke the token. The sign-in is forgotten
-/// first, so a platform that cannot be reached or refuses leaves this
-/// computer signed out all the same. Progress goes to `out`, and what the
-/// platform did not confirm to `err`.
+/// forgets the saved sign-in, then asks the platform to revoke the token.
+/// The sign-in is forgotten first, so a platform that cannot be reached or
+/// refuses leaves this computer signed out all the same. Progress goes to
+/// `out`, and what the platform did not confirm to `err`.
 ///
 /// No saved sign-in for the platform ends the command at once with
 /// success.
@@ -171,55 +162,44 @@ pub async fn logout(
         return Ok(0);
     };
     let token = AccessToken::new(saved.access_token);
-    let instance_id = saved_instance_id(settings).await;
     let forgotten = forget_sign_in(settings, repositories.platform_tasks(), platform_url).await;
-    let answer = sign_out_on_platform(client, &token, instance_id.as_deref()).await;
+    let revoked = client.revoke_token(&token).await;
     if forgotten.is_err() {
         return Err(AppError::Workflow(format!(
             "Could not remove the saved sign-in for {platform_url}, so this computer is still \
              signed in. {}",
-            revocation_text(&answer)
+            revocation_text(&revoked)
         )));
     }
 
-    Ok(report_sign_out(&answer, out, err))
+    Ok(report_sign_out(&revoked, out, err))
 }
 
 /// Says what the platform did with the token, as an addition to a failure
 /// on this computer.
-fn revocation_text(answer: &SignOutAnswer) -> String {
-    if answer.is_revoked() {
+fn revocation_text(revoked: &Result<(), PlatformError>) -> String {
+    if is_token_revoked(revoked) {
         "The platform revoked the token, so it no longer works.".to_string()
     } else {
         format!("The platform did not revoke the token. {TOKEN_MAY_STAY_VALID}")
     }
 }
 
-/// Reports what the platform answered to a sign-out and returns the exit
-/// code that says so: what the platform did not confirm goes to `err`.
-fn report_sign_out(answer: &SignOutAnswer, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let registration = answer.registration_error();
-    if answer.is_revoked() && registration.is_none() {
-        let _ = writeln!(out, "{}", sign_out_text(&answer.revoked));
+/// Reports whether the platform `revoked` the token of a sign-out and
+/// returns the exit code that says so. A token that may stay valid is
+/// reported on `err`.
+fn report_sign_out(
+    revoked: &Result<(), PlatformError>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let text = sign_out_text(revoked);
+    if is_token_revoked(revoked) {
+        let _ = writeln!(out, "{text}");
 
         return 0;
     }
-    if answer.is_revoked() {
-        let _ = writeln!(out, "{}", sign_out_text(&answer.revoked));
-    } else {
-        let _ = writeln!(
-            err,
-            "{}\n{TOKEN_MAY_STAY_VALID}",
-            sign_out_text(&answer.revoked)
-        );
-    }
-    if let Some(error) = registration {
-        let _ = writeln!(
-            err,
-            "The platform did not confirm removing this computer's registration: \
-             {error}\n{REGISTRATION_MAY_STAY}"
-        );
-    }
+    let _ = writeln!(err, "{text}\n{TOKEN_MAY_STAY_VALID}");
 
     EXIT_UNCONFIRMED
 }

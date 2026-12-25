@@ -153,11 +153,10 @@ async fn runtime_backend_reports_the_status_line_of_a_working_session() {
 }
 
 #[tokio::test]
-async fn runtime_backend_lists_loaded_sessions_and_signals_mutations() {
+async fn runtime_backend_lists_loaded_sessions() {
     // Arrange
     let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
     let project_id = app.active_project_id();
-    let revisions = app.remote_control.subscribe_revisions();
     let service = app.session_service();
 
     // Act
@@ -185,12 +184,6 @@ async fn runtime_backend_lists_loaded_sessions_and_signals_mutations() {
             title: None,
             updated_at: listed[0].updated_at,
         }]
-    );
-    assert!(
-        revisions
-            .has_changed()
-            .expect("revision sender should live"),
-        "the creation mutation should notify remote clients"
     );
 }
 

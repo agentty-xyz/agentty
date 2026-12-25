@@ -480,9 +480,9 @@ impl SessionManager {
     }
 
     /// Settles the task worktrees of `session_id` after a cancel the user
-    /// did not confirm in the terminal, such as one from a paired device:
-    /// worktrees that hold nothing go, the others stay with their records,
-    /// and the chat says how many stayed and how to discard them.
+    /// did not confirm in the terminal, such as one through the session
+    /// API: worktrees that hold nothing go, the others stay with their
+    /// records, and the chat says how many stayed and how to discard them.
     pub(crate) async fn keep_unconfirmed_task_worktrees(services: &AppServices, session_id: &str) {
         Self::reconcile_task_worktrees(services, session_id, true).await;
         let kept = services

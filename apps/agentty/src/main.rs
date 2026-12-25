@@ -59,8 +59,8 @@ struct Cli {
     /// Exports traces using OTLP HTTP/protobuf to this complete traces URL.
     #[arg(long, global = true, value_name = "URL")]
     otlp_endpoint: Option<String>,
-    /// Agentty Platform the Platform tab signs in to, which remote control
-    /// runs through. Plain `http://` is accepted only for this computer.
+    /// Agentty Platform the Platform tab signs in to. Plain `http://` is
+    /// accepted only for this computer.
     #[arg(
         long,
         global = true,
@@ -191,8 +191,7 @@ enum AuthCommand {
     /// 4 when its code expired before it was approved.
     Login(LoginArgs),
     /// Signs out of the platform, as the `Platform` tab does: forgets the
-    /// saved sign-in, then asks the platform to remove this Agentty's
-    /// registration and revoke the token.
+    /// saved sign-in, then asks the platform to revoke the token.
     ///
     /// The sign-in is removed from this computer first, so a platform that
     /// cannot be reached or refuses leaves it signed out all the same; the
@@ -204,8 +203,7 @@ enum AuthCommand {
     /// signed in, 1 when the saved sign-in could not be removed, the Agentty
     /// root is in use, or the platform address or database could not be
     /// opened, 2 when the arguments are invalid, and 3 when it is signed out
-    /// but the platform did not confirm revoking the token or removing this
-    /// Agentty's registration.
+    /// but the platform did not confirm revoking the token.
     Logout,
 }
 

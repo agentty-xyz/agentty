@@ -198,7 +198,7 @@ async fn persist_clipboard_image(
     })
 }
 
-/// Persists one image a remote device sent with a message under the
+/// Persists one image a session-API caller sent with a message under the
 /// session temp image directory inside `agentty_root`, where pasted images
 /// live, and returns its absolute path.
 ///
@@ -412,10 +412,10 @@ async fn canonicalize_persisted_image_path(
 }
 
 /// Image payload to persist: one extracted on the blocking clipboard
-/// thread, or one a remote device sent.
+/// thread, or one sent with a session-API message.
 enum ClipboardPayload {
     /// Encoded image bytes: a PNG copied from the clipboard or re-encoded
-    /// from decoded pixels, or a PNG or JPEG a remote device sent.
+    /// from decoded pixels, or a PNG or JPEG of a session-API message.
     Encoded(Vec<u8>),
     /// Existing PNG file path referenced by clipboard text.
     ExistingPngPath(PathBuf),

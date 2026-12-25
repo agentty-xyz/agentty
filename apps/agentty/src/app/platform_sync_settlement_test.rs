@@ -64,7 +64,7 @@ async fn a_finish_refused_for_a_missing_answer_is_shown_and_keeps_the_claim_unti
     app.settle_platform_tasks().await;
     app.report_platform_task_activity(&session_id).await;
     // The next account answer asks again.
-    app.activate_platform().await;
+    app.activate_platform();
     let calls = drive_until_calls(&mut app, &platform, "", 2).await;
     let shown_while_asked_again = notice(&app, &session_id);
     drive_until(&mut app, |app| {
@@ -268,7 +268,7 @@ async fn an_account_answer_does_not_send_a_settlement_again_while_its_answer_is_
     let before = ticket(&app);
 
     // Act
-    app.activate_platform().await;
+    app.activate_platform();
     drive_until(&mut app, |app| ticket(app) != before).await;
 
     // Assert

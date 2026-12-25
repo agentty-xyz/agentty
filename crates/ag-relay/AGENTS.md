@@ -29,8 +29,3 @@ to one that an Agentty instance dials out, so the instance needs no open port.
   versioned path instead. Embedders depend on `start`, `start_with_admission`, and the
   configuration, limit, handle, error, and admission types; change their signatures only
   as a breaking change.
-
-## Documentation
-
-Keep `docs/site/content/docs/usage/remote-control.md` aligned when relay behavior,
-limits, or what the relay can observe changes.

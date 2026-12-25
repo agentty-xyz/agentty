@@ -33,7 +33,7 @@ const MESSAGE: &str = "Fix the relay reconnect";
 const PROJECT: &str = "agentty";
 
 /// Starts a fake platform whose account answer enables Sync when `sync` is
-/// set, and offers no relay.
+/// set.
 async fn fake_platform(sync: bool) -> MockServer {
     let server = MockServer::start().await;
     let mut services = json!({});

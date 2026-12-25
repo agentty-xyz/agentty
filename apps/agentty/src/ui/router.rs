@@ -63,7 +63,7 @@ struct RouteSharedContext<'a> {
     is_archive_expanded: bool,
     /// Cached most-recently-opened ordering over `projects`.
     mru_project_order: &'a [usize],
-    /// Platform sign-in and remote-control state for the Platform tab,
+    /// Platform sign-in and account state for the Platform tab,
     /// when this launch offers it.
     platform: Option<PlatformTabView<'a>>,
     /// Latest Agentty process-tree totals shown in the tab header.
