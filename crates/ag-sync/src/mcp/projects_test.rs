@@ -177,6 +177,7 @@ fn every_tool() -> Vec<(&'static str, Value)> {
             json!({ "lens": "security", "reason": "A new crate" }),
         ),
         ("list_changes", json!({})),
+        ("plan_goal", json!({ "goal": "Add search" })),
         ("create_milestone", json!({ "title": "Next" })),
         ("edit_milestone", json!({ "number": 1, "title": "Renamed" })),
         ("move_milestone", json!({ "number": 1, "before": 2 })),
@@ -226,6 +227,11 @@ fn milestone_steps() -> Vec<(&'static str, Value, &'static str)> {
     vec![
         ("project_context", json!({}), "Project other: other\n"),
         ("get_milestone", json!({ "number": 1 }), "M1 Start"),
+        (
+            "plan_goal",
+            json!({ "goal": "Add search" }),
+            "Goal: Add search",
+        ),
         ("create_milestone", json!({ "title": "Next" }), "M2"),
         (
             "edit_milestone",

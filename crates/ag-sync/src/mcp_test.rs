@@ -286,8 +286,8 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Name each forecast's topic: a standing decision of it, listed in project_context, \
          answers it.",
         "Read a task's recorded answer in get_task or claim_task, and follow it",
-        "plan_goal prompt",
-        "work_tasks to work the ready tasks with one subagent each",
+        "When your user wants a plan, call plan_goal; they can start the work_tasks prompt to \
+         work ready tasks, one subagent each.",
         "Research that tests a hypothesis is a spike, never a checkpoint: file and work it as \
          create_task says, and finish it as finish_task says.",
         "Sync files a task of kind review when a lens of the project's health is due: claim it \
@@ -2178,6 +2178,8 @@ mod moved_question;
 mod other_claims;
 #[path = "mcp/person_step_test.rs"]
 mod person_step;
+#[path = "mcp/plan_goal_test.rs"]
+mod plan_goal;
 #[path = "mcp/projects_test.rs"]
 mod projects;
 #[path = "mcp/released_test.rs"]

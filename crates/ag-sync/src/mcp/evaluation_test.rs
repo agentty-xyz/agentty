@@ -145,6 +145,10 @@ pub(crate) mod plan_case;
 mod plan_scene;
 #[path = "evaluation_test/plan_script_test.rs"]
 pub(crate) mod plan_script;
+#[path = "evaluation_test/plan_tool_case_test.rs"]
+pub(crate) mod plan_tool_case;
+#[path = "evaluation_test/plan_tool_script_test.rs"]
+pub(crate) mod plan_tool_script;
 #[path = "evaluation_test/proposal_case_test.rs"]
 pub(crate) mod proposal_case;
 #[path = "evaluation_test/proposal_script_test.rs"]

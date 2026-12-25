@@ -34,6 +34,7 @@ fn the_tools_follow_the_workflow_order() {
             "report_usage",
             "request_review",
             "list_changes",
+            "plan_goal",
             "create_milestone",
             "edit_milestone",
             "move_milestone",
@@ -272,6 +273,7 @@ fn reading_tools_are_read_only_and_only_a_usage_report_can_destroy() {
             "get_task",
             "get_idea",
             "list_changes",
+            "plan_goal",
         ]
         .contains(&name);
         assert_eq!(read_only, Some(reads), "{name}");
@@ -333,6 +335,7 @@ fn schemas_require_what_each_tool_needs() {
             ("report_usage", json!(["number", "source"])),
             ("request_review", json!(["lens", "reason"])),
             ("list_changes", json!([])),
+            ("plan_goal", json!(["goal"])),
             ("create_milestone", json!(["title"])),
             ("edit_milestone", json!(["number"])),
             ("move_milestone", json!(["number"])),
@@ -370,7 +373,7 @@ fn schemas_require_what_each_tool_needs() {
             ("create_project", json!(["key", "name"])),
         ]
     );
-    let close = Value::Object((*tools[18].input_schema).clone());
+    let close = Value::Object((*tools[19].input_schema).clone());
     assert!(
         close.to_string().contains("\"done\"") && close.to_string().contains("\"canceled\""),
         "{close}"
@@ -505,7 +508,7 @@ fn every_tool_takes_another_project_by_its_key() {
         .collect();
 
     // Assert
-    assert_eq!(projects.len(), 33);
+    assert_eq!(projects.len(), 34);
     for (tool, project) in tools.iter().zip(projects) {
         let project = project.cloned().unwrap_or_default();
         assert_eq!(project["type"], json!("string"), "{}", tool.name);
@@ -552,7 +555,7 @@ fn every_tool_takes_the_repository_the_agent_works_in_beside_its_own_repository_
         .collect();
 
     // Assert
-    assert_eq!(working.len(), 33);
+    assert_eq!(working.len(), 34);
     for (tool, argument) in working {
         let argument = argument.unwrap_or_default();
         assert_eq!(argument["type"], json!("string"), "{tool}");

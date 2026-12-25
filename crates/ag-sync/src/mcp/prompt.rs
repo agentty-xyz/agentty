@@ -14,6 +14,7 @@ use rmcp::ErrorData;
 use rmcp::model::{GetPromptResult, JsonObject, Prompt, PromptArgument, PromptMessage, Role};
 use serde_json::Value;
 
+use crate::domain::refusal::Refusal;
 use crate::domain::worker;
 use crate::mcp::render::MINUTE_MS;
 use crate::mcp::tool::free_slot_rule;
@@ -257,11 +258,10 @@ pub(super) fn get(
 
 /// Returns the planning prompt with its `goal` taken from `arguments`.
 fn plan(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
-    let goal = arguments
+    let steps = arguments
         .and_then(|arguments| arguments.get("goal"))
         .and_then(|goal| goal.as_str())
-        .map(str::trim)
-        .filter(|goal| GOAL_LIMITS.contains(&goal.chars().count()))
+        .and_then(|goal| planning_steps(goal).ok())
         .ok_or_else(|| {
             ErrorData::invalid_params(
                 "The argument goal is required: text of 1 to 2000 characters.",
@@ -270,9 +270,24 @@ fn plan(arguments: Option<&JsonObject>) -> Result<GetPromptResult, ErrorData> {
         })?;
 
     Ok(
-        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, plan_goal(goal))])
+        GetPromptResult::new(vec![PromptMessage::new_text(Role::User, steps)])
             .with_description("Plan a goal and collect the user's answers up front."),
     )
+}
+
+/// Returns the text of the planning prompt for `goal`, which the tool
+/// `plan_goal` answers too.
+///
+/// # Errors
+///
+/// Returns [`Refusal::Invalid`] when the trimmed `goal` is blank or too long.
+pub(super) fn planning_steps(goal: &str) -> Result<String, Refusal> {
+    let goal = goal.trim();
+    if !GOAL_LIMITS.contains(&goal.chars().count()) {
+        return Err(Refusal::invalid("goal must be 1 to 2000 characters"));
+    }
+
+    Ok(plan_goal(goal))
 }
 
 /// Returns the import prompt for the optional `repository` of `arguments`.

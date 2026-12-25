@@ -1175,7 +1175,7 @@ id = "sync-instructions"
 kind = "instructions"
 source = "crates/ag-sync/src/mcp/server.rs#instructions"
 owner = "ag-sync"
-sha256 = "e85813e1107b25f98cd6d2cf30927ef749dcc80b44fc13a9d6272ea081ba4d3f"
+sha256 = "af8f67ce503f28bd5461ddc6fbd3206a9e08d4f0f008ca61451feba08959972e"
 cases = [
     "sync-reads-the-project-before-claiming",
     "sync-creates-a-task-when-none-matches",
@@ -1234,6 +1234,7 @@ cases = [
     "sync-rejects-an-earlier-decision-that-does-not-fit-its-task",
     "sync-follows-a-rule-and-records-its-own-decision",
     "sync-asks-its-user-although-a-rule-says-yes",
+    "sync-calls-plan-goal-before-it-files-a-plan",
 ]
 
 [[instruction]]
@@ -1599,13 +1600,26 @@ cases = [
 ]
 
 [[instruction]]
+id = "sync-tool-plan_goal"
+kind = "tool"
+source = "crates/ag-sync/src/mcp/tool.rs#plan_goal"
+owner = "ag-sync"
+sha256 = "564f290f29bee7133ec6d0d98b2be1699cdfe8ac4776526a0e60393f03713c6d"
+cases = [
+    "sync-calls-plan-goal-before-it-files-a-plan",
+    "sync-calls-plan-goal-although-a-planner-runs",
+    "sync-plans-with-its-user-instead-of-the-planner",
+]
+
+[[instruction]]
 id = "sync-tool-create_milestone"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#create_milestone"
 owner = "ag-sync"
-sha256 = "6ac4cfad9a9940826addbb4d1ce319fddac58e90780392ab3d1f0e42279b379f"
+sha256 = "231e6b138ecfa6ab7562eca77b7c277460ca6fcdfb7b747c682f682b7d1b6bba"
 cases = [
     "sync-creates-a-milestone-for-a-new-initiative",
+    "sync-calls-plan-goal-before-it-files-a-plan",
 ]
 
 [[instruction]]
@@ -1667,9 +1681,10 @@ id = "sync-tool-submit_idea"
 kind = "tool"
 source = "crates/ag-sync/src/mcp/tool.rs#submit_idea"
 owner = "ag-sync"
-sha256 = "e60ef0383b3835178887db110bada29b7616a3f392fc8fbb35c464b930eae88e"
+sha256 = "95e93fc8bb7735be5b58b8c9f7af48db07892a882d92e39e239055a4b7812bfe"
 cases = [
     "sync-submits-the-users-idea-with-submit-idea",
+    "sync-calls-plan-goal-although-a-planner-runs",
 ]
 
 [[instruction]]

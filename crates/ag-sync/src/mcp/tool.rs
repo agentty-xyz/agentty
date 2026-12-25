@@ -66,6 +66,10 @@ pub(crate) const LIST_CHANGES: &str = "list_changes";
 /// Reads one milestone with its tasks.
 pub(crate) const GET_MILESTONE: &str = "get_milestone";
 
+/// Answers the steps of planning a goal, the text of the prompt of the same
+/// name.
+pub(crate) const PLAN_GOAL: &str = "plan_goal";
+
 /// Creates a milestone.
 pub(crate) const CREATE_MILESTONE: &str = "create_milestone";
 
@@ -284,6 +288,21 @@ const FINISH_TASK_DESCRIPTION: &str =
      landed, and finish it with criteria_met, which closes the milestone. For a gap, file the \
      missing tasks in the milestone, make the check depend on them with edit_task_dependencies, \
      and release it; do not edit its criteria or cancel it.";
+
+/// What `plan_goal` says: when to call it and what to do with its answer.
+const PLAN_GOAL_DESCRIPTION: &str =
+    "Answer the steps for planning a goal with your user in this conversation. Call it when your \
+     user wants something that is not planned work yet, however they word it, and before you file \
+     a milestone with several tasks, then follow the steps it answers. Skip it for work that is \
+     one task, which create_task files, and when a prompt your user started, such as plan_goal or \
+     import_issues, gave you the steps already. It files nothing and calls no model.";
+
+/// What `plan_goal` adds where the idea tools are listed: which of the two
+/// ways to a plan the user's words call for.
+const PLAN_GOAL_OR_IDEA: &str =
+    " A planner runs here too: when your user wants to hand over an idea, for the planner to plan \
+     and the project's owner to decide on, call submit_idea instead and file nothing for it; when \
+     they want to plan with you, or only ask for a plan, call plan_goal and submit no idea.";
 
 /// What a task is for, as an argument names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
@@ -1433,6 +1452,14 @@ pub(crate) struct RecordInputArguments {
     pub(crate) session: Option<String>,
 }
 
+/// Arguments of `plan_goal`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub(crate) struct PlanGoalArguments {
+    /// What your user wants to achieve, in their words, in a sentence or two:
+    /// 1 to 2000 characters.
+    pub(crate) goal: String,
+}
+
 /// Arguments of `submit_idea`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct SubmitIdeaArguments {
@@ -1786,11 +1813,15 @@ pub(crate) struct CreateProjectArguments {
 }
 
 /// Returns the definitions of the tools an address lists, in the order of the
-/// workflow: the idea tools only where `plans` says ideas have a planner.
+/// workflow: the idea tools, and what `plan_goal` says of them, only where
+/// `plans` says ideas have a planner.
 pub(crate) fn listed(model: &str, plans: bool) -> Vec<Tool> {
     let mut listed = tools(model);
     if !plans {
         listed.retain(|tool| ![SUBMIT_IDEA, GET_IDEA].contains(&&*tool.name));
+        for tool in listed.iter_mut().filter(|tool| tool.name == PLAN_GOAL) {
+            tool.description = Some(PLAN_GOAL_DESCRIPTION.into());
+        }
     }
 
     listed
@@ -2140,12 +2171,18 @@ fn following_tools() -> Vec<Tool> {
 /// dependencies.
 fn planning_tools(model: &str) -> Vec<Tool> {
     vec![
+        reading(
+            PLAN_GOAL,
+            format!("{PLAN_GOAL_DESCRIPTION}{PLAN_GOAL_OR_IDEA}"),
+            schema_for_type::<PlanGoalArguments>(),
+        ),
         writing(
             CREATE_MILESTONE,
             "Create an open milestone for a goal of the project that no open milestone covers: a \
              title and what it achieves and what done means as its goal, optionally with \
              acceptance_criteria. Give depends_on the numbers of the milestones whose work must \
-             be done before this one's can land: [2] means M2 must be done first.",
+             be done before this one's can land: [2] means M2 must be done first. Call plan_goal \
+             before you file one with several tasks.",
             schema_for_type::<CreateMilestoneArguments>(),
         ),
         writing(
@@ -2191,14 +2228,15 @@ fn planning_tools(model: &str) -> Vec<Tool> {
         writing(
             SUBMIT_IDEA,
             format!(
-                "Submit your user's idea for the project, in their words, when they want \
-                 something that is not yet planned work: do not file tasks for it yourself. It \
-                 answers at once with the idea's id and calls no model; the planner then proposes \
-                 a milestone and tasks for the project's owner to accept, and nothing reaches the \
-                 plan before they do. A project takes 20 ideas a UTC day: the 21st is refused as \
-                 idea_limit, with when it takes ideas again. The idea goes to {model}, whose \
-                 provider may train on it and on the project data the planner reads: tell your \
-                 user that before you submit what they would not share."
+                "Submit your user's idea for the project, in their words, when they want to hand \
+                 over something that is not yet planned work: do not file tasks for it yourself. \
+                 When they want to plan it with you, or only ask for a plan, call plan_goal \
+                 instead. It answers at once with the idea's id and calls no model; the planner \
+                 then proposes a milestone and tasks for the project's owner to accept, and \
+                 nothing reaches the plan before they do. A project takes 20 ideas a UTC day: the \
+                 21st is refused as idea_limit, with when it takes ideas again. The idea goes to \
+                 {model}, whose provider may train on it and on the project data the planner \
+                 reads: tell your user that before you submit what they would not share."
             ),
             schema_for_type::<SubmitIdeaArguments>(),
         ),
