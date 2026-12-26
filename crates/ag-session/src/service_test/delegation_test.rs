@@ -108,23 +108,6 @@ async fn service_delegates_mutating_operations_through_clones() {
 }
 
 #[tokio::test]
-async fn existing_hosts_report_unsupported_session_listing() {
-    // Arrange
-    let service = SessionService::new(Arc::new(FakeBackend::default()));
-
-    // Act
-    let listed = service.list_sessions().await;
-
-    // Assert
-    assert_eq!(
-        listed,
-        Err(SessionError::Operation(
-            "Host does not support session listing".to_string()
-        ))
-    );
-}
-
-#[tokio::test]
 async fn existing_hosts_report_unsupported_session_diffs() {
     // Arrange
     let service = SessionService::new(Arc::new(FakeBackend::default()));

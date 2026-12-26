@@ -10,9 +10,9 @@ use ag_contracts::{
 use ag_protocol::QuestionItem;
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
-    DurableMessageVisibility, HostContext, HostSessionMode, QuestionAnswer, ReviewRequest,
-    ReviewRequestState, SessionBackend, SessionError as ApiSessionError, SessionId, SessionMessage,
-    SessionMessageKind, SessionService, SessionSettings, SessionSettingsChange, SessionStatus,
+    DurableMessageVisibility, HostContext, QuestionAnswer, ReviewRequest, ReviewRequestState,
+    SessionBackend, SessionError as ApiSessionError, SessionId, SessionMessage, SessionMessageKind,
+    SessionService, SessionSettings, SessionSettingsChange, SessionStatus,
     parse_persisted_session_agent_model,
 };
 use async_trait::async_trait;
@@ -21,15 +21,13 @@ use crate::app::graph_node_reply::QUESTIONS_NOT_PENDING;
 use crate::app::graph_question::GraphAnswerOutcome;
 use crate::app::message_admission::MessagePlan;
 use crate::app::prompt_intent::PromptModelChange;
-use crate::app::session::{
-    SessionCreationSettings, SessionPage, migrate_session_off_retired_model,
-};
+use crate::app::session::{SessionCreationSettings, migrate_session_off_retired_model};
 use crate::app::session_creation::PreparedSessionCreation;
 use crate::app::{
     App, AppError, AppEvent, LocalQuery, ProjectQuery, SessionError, SessionQuery,
     SessionRuntimeCommand, SessionRuntimeHandle, review,
 };
-use crate::domain::agent::{AgentKind, AgentModel, AgentSelection, HarnessModelStatus};
+use crate::domain::agent::{AgentKind, AgentSelection, HarnessModelStatus};
 use crate::domain::question::question_answer_message;
 use crate::domain::session::Session;
 use crate::domain::turn_prompt::TurnPrompt;
@@ -211,10 +209,6 @@ impl SessionBackend for SessionRuntimeHandle {
         SessionRuntimeHandle::get_session_diff(self, session_id).await
     }
 
-    async fn list_sessions(&self) -> Result<Vec<ag_session::SessionSummary>, ApiSessionError> {
-        SessionRuntimeHandle::list_sessions(self).await
-    }
-
     async fn send_message(
         &self,
         session_id: &SessionId,
@@ -309,7 +303,7 @@ impl App {
     /// Routes mutations to shared admission and keeps reads on the query path.
     pub(crate) async fn apply_session_runtime_command(&mut self, command: SessionRuntimeCommand) {
         match command {
-            SessionRuntimeCommand::Project(query) => self.answer_project_query(query).await,
+            SessionRuntimeCommand::Project(query) => self.answer_project_query(query),
             SessionRuntimeCommand::Session { query, session_id } => {
                 self.answer_session_query(session_id, query).await;
             }
@@ -330,14 +324,10 @@ impl App {
     }
 
     /// Answers one read of the active project.
-    async fn answer_project_query(&mut self, query: ProjectQuery) {
+    fn answer_project_query(&self, query: ProjectQuery) {
         match query {
             ProjectQuery::HostContext { response_tx } => {
-                let _ = response_tx.send(self.api_host_context().await);
-            }
-            ProjectQuery::ListSessions { response_tx } => {
-                let page = self.sessions.state().active_page();
-                let _ = response_tx.send(Ok(api_session_summaries(page)));
+                let _ = response_tx.send(Ok(self.api_host_context()));
             }
         }
     }
@@ -562,70 +552,12 @@ impl App {
         })
     }
 
-    /// Describes the active project, with its base branch and default model,
-    /// and the creation modes [`Self::validate_api_session_request`] accepts
-    /// now, each with the project's default settings.
-    async fn api_host_context(&mut self) -> Result<HostContext, ApiSessionError> {
-        let context = self.projects.active_context();
-        let project_id = context.id();
-        let base_branch = context
-            .git_branch()
-            .map(str::to_string)
-            .ok_or_else(git_branch_required)?;
-        let project_name = context.name().to_string();
-        let HostInputs {
-            harness_model,
-            has_agent_cli,
-            models,
-        } = self.api_host_inputs();
-        let settings = self
-            .sessions
-            .resolve_session_creation_settings(&self.services, project_id, None)
-            .await
-            .map_err(api_error_from_session)?;
-        let mut session_modes = Vec::new();
-        if has_agent_cli {
-            session_modes.push(HostSessionMode {
-                agent: settings.agent,
-                mode: CreateSessionMode::Regular,
-                reasoning_level: settings.reasoning_level,
-                response_style: settings.response_style,
-                speed_mode: settings.speed_mode,
-            });
-        }
-        // Harness sessions start at normal speed, as creation sets them.
-        if let Some(harness_model) = harness_model {
-            session_modes.push(HostSessionMode {
-                agent: AgentSelection::new(AgentKind::Harness, harness_model),
-                mode: CreateSessionMode::Harness,
-                reasoning_level: settings.reasoning_level,
-                response_style: settings.response_style,
-                speed_mode: SpeedMode::Normal,
-            });
-        }
-        // A host that offers only Harness sessions starts them on the harness
-        // model, not on the regular agent's default.
-        let default_model = session_modes
-            .first()
-            .map_or(settings.agent, |session_mode| session_mode.agent)
-            .model();
-
-        Ok(HostContext {
-            base_branch,
-            default_model,
-            models,
-            project_id,
-            project_name,
-            session_modes,
-        })
-    }
-
-    /// Collects what [`Self::api_host_context`] reads from host memory.
-    fn api_host_inputs(&self) -> HostInputs {
-        HostInputs {
-            harness_model: self.services.harness_availability().default_model(),
-            has_agent_cli: self.services.has_agent_cli(),
+    /// Describes the active project, which new sessions are created in, and
+    /// the agents and models they can switch to now.
+    fn api_host_context(&self) -> HostContext {
+        HostContext {
             models: self.api_session_models(),
+            project_id: self.projects.active_project_id(),
         }
     }
 
@@ -1410,37 +1342,13 @@ struct LiveSessionDetails {
     queued_messages: Vec<String>,
 }
 
-/// What the host context reads from host memory. Its creation defaults come
-/// from stored settings, and its branch and name from the project.
-struct HostInputs {
-    /// Model new Harness sessions start on, while one is available.
-    harness_model: Option<AgentModel>,
-    /// Whether any agent CLI can run regular sessions.
-    has_agent_cli: bool,
-    /// Agents and models a session can switch to.
-    models: Vec<AgentSelection>,
-}
-
 /// Launch settings loaded from one existing session.
 struct InheritedCreationSettings {
     base_branch: String,
     settings: SessionCreationSettings,
 }
 
-/// Summarizes the sessions of `page` in their display order.
-fn api_session_summaries(page: &SessionPage) -> Vec<ag_session::SessionSummary> {
-    page.sessions()
-        .iter()
-        .map(|session| ag_session::SessionSummary {
-            id: session.id.clone(),
-            status: session.status,
-            title: session.title.clone(),
-            updated_at: session.updated_at,
-        })
-        .collect()
-}
-
-/// Refuses to describe or create in a project whose branch is not detected.
+/// Refuses to create a session in a project whose branch is not detected.
 fn git_branch_required() -> ApiSessionError {
     ApiSessionError::Operation("Git branch is required to create a session".to_string())
 }

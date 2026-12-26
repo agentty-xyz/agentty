@@ -6,9 +6,8 @@ use std::sync::Arc;
 use ag_contracts::{ReasoningLevel, SpeedMode};
 use ag_session::{
     AgentKind, AgentModel, AgentSelection, CreateSessionMode, CreateSessionRequest,
-    DurableMessageRequest, DurableMessageVisibility, HostSessionMode,
-    SessionError as ApiSessionError, SessionId, SessionMessageKind, SessionStatus,
-    test_support as model_fixture,
+    DurableMessageRequest, DurableMessageVisibility, SessionError as ApiSessionError, SessionId,
+    SessionMessageKind, SessionStatus, test_support as model_fixture,
 };
 use ag_worker::test_support::{AppServerTurnResponse, MockAppServerClient};
 
@@ -25,8 +24,6 @@ async fn runtime_backend_describes_the_project_new_sessions_join() {
     // Arrange
     let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
     let project_id = app.active_project_id();
-    let base_branch = app.git_branch().map(str::to_string);
-    let project_name = app.projects.project_name().to_string();
 
     // Act
     let host = request_host_context(&mut app)
@@ -42,26 +39,9 @@ async fn runtime_backend_describes_the_project_new_sessions_join() {
     )
     .await
     .expect("a regular session should be created in the described project");
-    let session = request_session(&mut app, session_id.clone())
-        .await
-        .expect("the regular session should load")
-        .expect("the regular session should exist");
 
     // Assert
-    assert_eq!(Some(host.base_branch), base_branch);
     assert_eq!(host.project_id, project_id);
-    assert_eq!(host.project_name, project_name);
-    assert_eq!(
-        host.session_modes,
-        [HostSessionMode {
-            agent: session.settings.agent,
-            mode: CreateSessionMode::Regular,
-            reasoning_level: session.settings.reasoning_level,
-            response_style: session.settings.response_style,
-            speed_mode: session.settings.speed_mode,
-        }]
-    );
-    assert_eq!(host.default_model, app.sessions.default_session_model());
     assert!(
         app.sessions
             .sessions()
@@ -151,41 +131,6 @@ async fn runtime_backend_reports_the_status_line_of_a_working_session() {
 }
 
 #[tokio::test]
-async fn runtime_backend_lists_loaded_sessions() {
-    // Arrange
-    let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
-    let project_id = app.active_project_id();
-    let service = app.session_service();
-
-    // Act
-    let session_id = request_session_creation(
-        &mut app,
-        CreateSessionRequest {
-            inherit_from_session_id: None,
-            mode: CreateSessionMode::Draft,
-            project_id,
-        },
-    )
-    .await
-    .expect("draft session should be created");
-    let listed = app
-        .drive_session_request(async move { service.list_sessions().await })
-        .await
-        .expect("sessions should list");
-
-    // Assert
-    assert_eq!(
-        listed,
-        vec![ag_session::SessionSummary {
-            id: session_id,
-            status: SessionStatus::Draft,
-            title: None,
-            updated_at: listed[0].updated_at,
-        }]
-    );
-}
-
-#[tokio::test]
 async fn runtime_backend_refuses_creation_outside_the_active_project() {
     // Arrange
     let (mut app, directory) = crate::test_support::new_git_test_app().await;
@@ -223,9 +168,6 @@ async fn runtime_backend_creates_harness_sessions_only_when_available() {
         .await
         .expect_err("a harness without a runnable model should reject creation");
     crate::test_support::set_test_harness_models(&mut app.services, Some(AgentModel::KimiK3));
-    let host = request_host_context(&mut app)
-        .await
-        .expect("host context should load");
     let session_id = request_session_creation(&mut app, request)
         .await
         .expect("available harness should create a session");
@@ -242,32 +184,11 @@ async fn runtime_backend_creates_harness_sessions_only_when_available() {
     ));
     assert_eq!(session.settings.agent.kind(), AgentKind::Harness);
     assert_eq!(session.settings.agent.model(), AgentModel::KimiK3);
-    assert_eq!(
-        host.session_modes
-            .iter()
-            .map(|session_mode| session_mode.mode.clone())
-            .collect::<Vec<_>>(),
-        [CreateSessionMode::Regular, CreateSessionMode::Harness]
-    );
-    assert_eq!(
-        host.session_modes[1].agent,
-        AgentSelection::new(AgentKind::Harness, AgentModel::KimiK3)
-    );
     assert_eq!(session.settings.speed_mode, SpeedMode::Normal);
-    assert_eq!(
-        host.session_modes[1],
-        HostSessionMode {
-            agent: session.settings.agent,
-            mode: CreateSessionMode::Harness,
-            reasoning_level: session.settings.reasoning_level,
-            response_style: session.settings.response_style,
-            speed_mode: session.settings.speed_mode,
-        }
-    );
 }
 
 #[tokio::test]
-async fn runtime_backend_offers_no_harness_mode_without_a_ready_model() {
+async fn runtime_backend_refuses_harness_sessions_without_a_ready_model() {
     // Arrange
     let (mut app, _temp_dir) = crate::test_support::new_git_test_app().await;
     let project_id = app.active_project_id();
@@ -282,9 +203,6 @@ async fn runtime_backend_offers_no_harness_mode_without_a_ready_model() {
     );
 
     // Act
-    let host = request_host_context(&mut app)
-        .await
-        .expect("host context should load");
     let creation_error = request_session_creation(
         &mut app,
         CreateSessionRequest {
@@ -297,14 +215,6 @@ async fn runtime_backend_offers_no_harness_mode_without_a_ready_model() {
     .expect_err("models that need a key or a sign-in should not start harness sessions");
 
     // Assert
-    assert_eq!(
-        host.session_modes
-            .iter()
-            .map(|session_mode| session_mode.mode.clone())
-            .collect::<Vec<_>>(),
-        [CreateSessionMode::Regular]
-    );
-    assert_ne!(host.session_modes[0].agent.kind(), AgentKind::Harness);
     assert!(matches!(
         creation_error,
         ApiSessionError::Operation(message)
@@ -346,10 +256,11 @@ async fn runtime_backend_starts_regular_sessions_on_harness_without_agent_cli() 
         .await
         .expect("the harness session should load")
         .expect("the harness session should exist");
-    let host = request_host_context(&mut app)
-        .await
-        .expect("host context should load");
-    let default_harness_model = app.services.harness_availability().default_model();
+    let default_harness_model = app
+        .services
+        .harness_availability()
+        .default_model()
+        .expect("the harness should have a default model");
     crate::test_support::set_test_harness_models(&mut app.services, None);
     let unavailable_error = request_session_creation(&mut app, request(CreateSessionMode::Draft))
         .await
@@ -358,24 +269,15 @@ async fn runtime_backend_starts_regular_sessions_on_harness_without_agent_cli() 
     // Assert
     assert_eq!(
         regular_session.settings.agent,
-        AgentSelection::new(AgentKind::Harness, host.default_model)
+        AgentSelection::new(AgentKind::Harness, default_harness_model)
     );
     assert!(matches!(
         unavailable_error,
         ApiSessionError::Operation(message) if message.contains("No supported backend CLI")
     ));
-    assert_eq!(
-        host.session_modes,
-        [HostSessionMode {
-            agent: AgentSelection::new(AgentKind::Harness, host.default_model),
-            mode: CreateSessionMode::Harness,
-            reasoning_level: session.settings.reasoning_level,
-            response_style: session.settings.response_style,
-            speed_mode: SpeedMode::Normal,
-        }]
-    );
-    assert_eq!(Some(host.default_model), default_harness_model);
-    assert_ne!(host.default_model, app.sessions.default_session_model());
+    assert_eq!(session.settings.agent, regular_session.settings.agent);
+    assert_eq!(session.settings.speed_mode, SpeedMode::Normal);
+    assert_ne!(default_harness_model, app.sessions.default_session_model());
 }
 
 #[tokio::test]

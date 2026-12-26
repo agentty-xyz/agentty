@@ -15,7 +15,7 @@ use std::task::Poll;
 
 use ag_session::{
     AnswerQuestionsRequest, CreateSessionRequest, DurableMessageRequest, HostContext, Session,
-    SessionDiffFile, SessionError, SessionId, SessionSummary,
+    SessionDiffFile, SessionError, SessionId,
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -63,10 +63,6 @@ pub(crate) enum ProjectQuery {
     /// Describes the project new sessions are created in.
     HostContext {
         response_tx: oneshot::Sender<Result<HostContext, SessionError>>,
-    },
-    /// Lists the loaded sessions.
-    ListSessions {
-        response_tx: oneshot::Sender<Result<Vec<SessionSummary>, SessionError>>,
     },
 }
 
@@ -426,13 +422,6 @@ impl SessionRuntimeHandle {
     /// through the runtime actor.
     pub(crate) async fn host_context(&self) -> Result<HostContext, SessionError> {
         self.request_project(|response_tx| ProjectQuery::HostContext { response_tx })
-            .await
-    }
-
-    /// Lists the active project's loaded sessions in display order through
-    /// the runtime actor.
-    pub(crate) async fn list_sessions(&self) -> Result<Vec<SessionSummary>, SessionError> {
-        self.request_project(|response_tx| ProjectQuery::ListSessions { response_tx })
             .await
     }
 
