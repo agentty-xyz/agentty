@@ -126,11 +126,6 @@ impl ProjectManager {
         ordered_project_items(&self.project_items, &self.mru_project_order)
     }
 
-    /// Returns the context of the active project.
-    pub(crate) fn active_context(&self) -> &ProjectContext {
-        &self.active
-    }
-
     /// Returns the selected project in the project list, when present.
     pub(crate) fn selected_project(&self) -> Option<&ProjectListItem> {
         let selected_index = self.table_state.selected()?;
@@ -249,7 +244,7 @@ impl ProjectManager {
 }
 
 /// The active project's identity, checkout, and Git state.
-pub(crate) struct ProjectContext {
+struct ProjectContext {
     /// Current local branch name, when one is detected.
     git_branch: Option<String>,
     /// Latest ahead/behind counts of `git_branch` from the background fetch.
@@ -266,7 +261,7 @@ pub(crate) struct ProjectContext {
 
 impl ProjectContext {
     /// Creates a context with no ahead/behind counts until the next fetch.
-    pub(crate) fn new(
+    fn new(
         id: i64,
         name: String,
         git_branch: Option<String>,
@@ -281,21 +276,6 @@ impl ProjectContext {
             name,
             working_dir,
         }
-    }
-
-    /// Returns the detected local branch, when one is known.
-    pub(crate) fn git_branch(&self) -> Option<&str> {
-        self.git_branch.as_deref()
-    }
-
-    /// Returns the persisted project identifier.
-    pub(crate) fn id(&self) -> i64 {
-        self.id
-    }
-
-    /// Returns the display name.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
     }
 }
 

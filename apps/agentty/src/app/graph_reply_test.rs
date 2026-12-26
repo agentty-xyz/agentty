@@ -47,7 +47,7 @@ async fn send_api_message(app: &mut App, text: &str) -> Result<(), ag_session::S
 }
 
 /// The graph work whose questions the session snapshot of `sess` reports.
-async fn remote_question_target(app: &mut App) -> Option<String> {
+async fn api_question_target(app: &mut App) -> Option<String> {
     let service = app.session_service();
 
     app.drive_session_request(async move {
@@ -256,7 +256,7 @@ async fn a_waiting_restart_refuses_graph_replies_from_the_terminal_and_the_api()
 
     // Act
     let terminal = reply(&mut app, GraphReplyBinding::Next).await;
-    let remote = send_api_message(&mut app, "Docs only").await;
+    let api = send_api_message(&mut app, "Docs only").await;
 
     // Assert: nothing reaches a graph, and the reply stays to send later.
     assert_eq!(
@@ -267,7 +267,7 @@ async fn a_waiting_restart_refuses_graph_replies_from_the_terminal_and_the_api()
             )
         ))
     );
-    assert!(remote.is_err());
+    assert!(api.is_err());
     assert_eq!(received(&counts), [0, 0]);
 }
 
@@ -437,7 +437,7 @@ async fn failed_label_and_proposal_time_reads_are_reported() {
 }
 
 #[tokio::test]
-async fn remote_replies_answer_the_questions_the_snapshot_shows_whatever_the_terminal_chose() {
+async fn api_replies_answer_the_questions_the_snapshot_shows_whatever_the_terminal_chose() {
     // Arrange: `research` asked at second 3 and `build` at second 5. The
     // snapshot reports the question asked last, and the terminal then moves
     // its own next reply with `n`, which publishes no session update.
@@ -449,13 +449,13 @@ async fn remote_replies_answer_the_questions_the_snapshot_shows_whatever_the_ter
         .update_session_questions("sess", "")
         .await
         .expect("questions should clear");
-    let shown = remote_question_target(&mut app).await;
+    let shown = api_question_target(&mut app).await;
     show_replies(&mut app).await;
     let moved = app.graph_chat.choose_next_reply("sess");
 
     // Act
     let sent = send_api_message(&mut app, "Docs only").await;
-    let shown_after = remote_question_target(&mut app).await;
+    let shown_after = api_question_target(&mut app).await;
 
     // Assert
     assert!(moved);
@@ -469,10 +469,10 @@ async fn remote_replies_answer_the_questions_the_snapshot_shows_whatever_the_ter
 }
 
 #[tokio::test]
-async fn remote_replies_reach_the_pending_proposal_before_an_older_output() {
+async fn api_replies_reach_the_pending_proposal_before_an_older_output() {
     // Arrange: an output of graph `graph` waits for acceptance since second
-    // 5, and a newer proposal is pending. A remote reply answers the
-    // proposal, as before several graphs.
+    // 5, and a newer proposal is pending. A reply over the session API
+    // answers the proposal.
     let (mut app, _directory) = crate::app::graph_proposal_reply::tests::pending_app(
         crate::app::graph_proposal_reply::tests::clarification_state(),
         "cancel",
@@ -500,7 +500,7 @@ async fn remote_replies_reach_the_pending_proposal_before_an_older_output() {
 }
 
 #[tokio::test]
-async fn remote_replies_never_reach_outputs_of_graphs_the_latest_proposal_did_not_launch() {
+async fn api_replies_never_reach_outputs_of_graphs_the_latest_proposal_did_not_launch() {
     // Arrange: only an output of graph `graph` waits; the session has no
     // proposal that launched it.
     let (mut app, _directory) = app_with(awaiting_output_repository()).await;
@@ -691,7 +691,7 @@ async fn a_failed_progress_read_fails_the_graph_snapshot() {
 }
 
 #[tokio::test]
-async fn remote_replies_fail_while_the_proposals_before_a_canceled_one_cannot_be_read() {
+async fn api_replies_fail_while_the_proposals_before_a_canceled_one_cannot_be_read() {
     // Arrange: an output waits, and the latest proposal was canceled, so
     // only the earlier proposals tell whether the output is in reach. The
     // proposals list once, to name the graphs, and then no more.
@@ -723,7 +723,7 @@ async fn remote_replies_fail_while_the_proposals_before_a_canceled_one_cannot_be
 }
 
 #[tokio::test]
-async fn a_failed_proposal_read_refuses_remote_replies_and_reports_it() {
+async fn a_failed_proposal_read_refuses_api_replies_and_reports_it() {
     // Arrange: the latest proposal reads once for the waiting items, then
     // fails when the graph in reach is read.
     let (repository, counts, _) = two_questions();

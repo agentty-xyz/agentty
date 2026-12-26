@@ -136,9 +136,8 @@ pub use review::{
 };
 pub use service::{
     AnswerQuestionsRequest, CreateSessionMode, CreateSessionRequest, DurableMessageRequest,
-    DurableMessageVisibility, HostContext, HostSessionMode, QuestionAnswer, SessionBackend,
-    SessionDiffFile, SessionDiffFileStatus, SessionService, SessionSettingsChange,
-    StartExecutionGraphRequest,
+    DurableMessageVisibility, HostContext, QuestionAnswer, SessionBackend, SessionDiffFile,
+    SessionDiffFileStatus, SessionService, SessionSettingsChange, StartExecutionGraphRequest,
 };
 pub use session_document::{
     SESSION_DOCUMENT_BODY_MAX_BYTES, SESSION_DOCUMENT_NOTE_MAX_BYTES,

@@ -23,8 +23,8 @@ pub mod fs;
 pub mod home;
 /// Shell-installer receipt interpretation for analytics and updates.
 pub(crate) mod install_receipt;
-/// Agentty Platform HTTP boundary: device sign-in, account discovery, and
-/// instance registration.
+/// Agentty Platform HTTP boundary: device sign-in, account and service
+/// discovery, and the tasks of the platform's Sync.
 pub mod platform;
 /// Restart boundary that replaces the running process with the installed
 /// binary.

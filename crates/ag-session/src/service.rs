@@ -6,7 +6,7 @@ use ag_protocol::{TurnPrompt, TurnPromptAttachment};
 use async_trait::async_trait;
 
 use crate::error::SessionError;
-use crate::model::{Session, SessionId, SessionSummary};
+use crate::model::{Session, SessionId};
 use crate::{
     AcceptTaskPlanRequest, AgentKind, AgentModel, AgentSelection, CreateTaskRequest,
     ReasoningLevel, ResponseStyle, SpeedMode, SubmitTaskRequest, Task,
@@ -132,41 +132,15 @@ pub enum SessionDiffFileStatus {
     Renamed,
 }
 
-/// The project a host creates new sessions in, and how it creates them.
+/// The project a host creates new sessions in, and the models it offers them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostContext {
-    /// Branch new sessions start from.
-    pub base_branch: String,
-    /// Model a new session in the first of `session_modes` starts with: the
-    /// harness model when only Harness sessions are offered, otherwise the
-    /// regular agent's default.
-    pub default_model: AgentModel,
     /// Agents and models a session can switch to now, in display order, as
     /// the terminal's `/model` offers them; each gives the model's id and
     /// name.
     pub models: Vec<AgentSelection>,
     /// Identifier of the active project, which new sessions are created in.
     pub project_id: i64,
-    /// Display name of the active project.
-    pub project_name: String,
-    /// Creation modes the host can serve now, in display order, each with
-    /// the agent and model its new sessions start with.
-    pub session_modes: Vec<HostSessionMode>,
-}
-
-/// One creation mode a host serves, and how its new sessions start.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HostSessionMode {
-    /// Agent and model a new session in this mode starts with.
-    pub agent: AgentSelection,
-    /// Creation mode.
-    pub mode: CreateSessionMode,
-    /// Reasoning level a new session in this mode starts with.
-    pub reasoning_level: ReasoningLevel,
-    /// Response style a new session in this mode starts with.
-    pub response_style: ResponseStyle,
-    /// Response-speed preference a new session in this mode starts with.
-    pub speed_mode: SpeedMode,
 }
 
 /// Host implementation boundary for session persistence and workflows.
@@ -430,14 +404,6 @@ pub trait SessionBackend: Send + Sync {
 
         Err(SessionError::Operation(
             "Host does not serve session diffs".to_string(),
-        ))
-    }
-
-    /// Lists the host's loaded sessions in its display order. Older hosts
-    /// may omit listing support.
-    async fn list_sessions(&self) -> Result<Vec<SessionSummary>, SessionError> {
-        Err(SessionError::Operation(
-            "Host does not support session listing".to_string(),
         ))
     }
 
@@ -817,8 +783,7 @@ impl SessionService {
     /// Describes the active project new sessions are created in.
     ///
     /// # Errors
-    /// Returns an error when the host does not describe its project or
-    /// cannot load its defaults.
+    /// Returns an error when the host does not describe its project.
     pub async fn host_context(&self) -> Result<HostContext, SessionError> {
         self.backend.host_context().await
     }
@@ -856,14 +821,6 @@ impl SessionService {
         session_id: &SessionId,
     ) -> Result<Option<Vec<SessionDiffFile>>, SessionError> {
         self.backend.get_session_diff(session_id).await
-    }
-
-    /// Lists the host's loaded sessions in its display order.
-    ///
-    /// # Errors
-    /// Returns an error when the host cannot list sessions.
-    pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>, SessionError> {
-        self.backend.list_sessions().await
     }
 
     /// Sends a text message to one session.
