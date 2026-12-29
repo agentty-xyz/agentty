@@ -16,14 +16,14 @@ minimum_release_age = "7d"
 
 [tools]
 # Check runner and the hooks' JavaScript runtime.
-prek = "0.6.1"
-uv = "0.13.15"
-bun = "1.4.5"
+prek = "0.6.2"
+uv = "0.14.0"
+bun = "1.5.0"
 ast-grep = "0.51.4"
 
 # Rust tooling. A release supports a range of rustdoc JSON formats, so bump
 # `cargo-semver-checks` and `cargo-public-api` together with the pinned nightly.
-"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.154"
 "aqua:taiki-e/cargo-llvm-cov" = "0.9.4"
 # The workspace hosts several crates; its release tags name the one built, as
 # `cargo-audit/v0.23.0`, so the prefix keeps the version bare for Renovate and `mise`.
@@ -35,4 +35,4 @@ ast-grep = "0.51.4"
 
 # Documentation site and shared build cache.
 zola = "0.23.6"
-sccache = "0.21.0"
+sccache = "0.22.0"
