@@ -87,7 +87,7 @@ pub use message::{
 pub use model::{
     ForgeKind, PermissionMode, ResponseStyle, ReviewRequest, ReviewRequestState,
     ReviewRequestSummary, Session, SessionFocusedReview, SessionId, SessionSettings, SessionStatus,
-    SessionSummary, SpeedMode, activity_day_key_with_offset, session_branch,
+    SpeedMode, activity_day_key_with_offset, session_branch,
 };
 pub use node_publish::{
     NodePredecessor, NodePublishProblem, NodePublishStep, NodePullRequestChoice,
