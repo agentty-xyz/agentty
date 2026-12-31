@@ -337,7 +337,7 @@ async fn repository_verification_rejects_root_outside_selected_worktree() {
     let unrelated_root = root
         .parent()
         .expect("crate directory should have a parent")
-        .join("ag-agent");
+        .join("ag-router");
     let output = command_output(0, format!("{}\n", unrelated_root.display()));
 
     // Act

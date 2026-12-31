@@ -1,6 +1,6 @@
 //! `ag-release build` and `ag-release assemble` command-line contract,
 //! exercised for real against a temporary workspace and Git repository, and
-//! `build` against this repository with a `cargo` that compiles nothing.
+//! `build` with a `cargo` that compiles nothing.
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -13,7 +13,8 @@ use serde_json::Value;
 use tempfile::tempdir;
 
 use crate::support::{
-    HOST_TARGET, ag_release, committed_demo_workspace, isolate_git, write_executable,
+    HOST_TARGET, ag_release, committed_demo_workspace, demo_workspace, isolate_git,
+    write_executable,
 };
 
 /// Members of the demo workspace, each a released app.
@@ -199,10 +200,11 @@ fn build_then_assemble_publishes_a_verified_release() -> Result<(), Box<dyn Erro
 }
 
 #[test]
-fn build_takes_this_repository_readme_of_each_app_from_its_package_first()
--> Result<(), Box<dyn Error>> {
+fn build_takes_the_readme_of_each_app_from_its_package_first() -> Result<(), Box<dyn Error>> {
     // Arrange
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workspace = demo_workspace(&demo_manifest(), &DEMO_APPS)?;
+    let root = workspace.path();
+    fs::write(root.join("demo-tool/README.md"), DEMO_TOOL_README)?;
     let output = tempdir()?;
     let target_dir = output.path().join("target");
     let artifacts = output.path().join("artifacts");
@@ -217,14 +219,10 @@ fn build_takes_this_repository_readme_of_each_app_from_its_package_first()
             env!("CARGO")
         ),
     )?;
-    let plan: Value = serde_json::from_str(&stdout(ag_release(&root, &["plan"]).output()?)?)?;
     let binary_dir = target_dir.join(HOST_TARGET).join("stub");
     fs::create_dir_all(&binary_dir)?;
-    for app in plan["apps"].as_array().ok_or("plan apps")? {
-        for binary in app["binaries"].as_array().ok_or("app binaries")? {
-            let binary = binary.as_str().ok_or("binary name")?;
-            fs::write(binary_dir.join(binary), "placeholder binary")?;
-        }
+    for app in DEMO_APPS {
+        fs::write(binary_dir.join(app), "placeholder binary")?;
     }
     let build_args = [
         "build",
@@ -237,7 +235,7 @@ fn build_takes_this_repository_readme_of_each_app_from_its_package_first()
     ];
 
     // Act
-    let built = ag_release(&root, &build_args)
+    let built = ag_release(root, &build_args)
         .env("CARGO", &cargo)
         .env("CARGO_TARGET_DIR", &target_dir)
         .output()?;
@@ -250,11 +248,8 @@ fn build_takes_this_repository_readme_of_each_app_from_its_package_first()
             &format!("{app}-{HOST_TARGET}/README.md"),
         )
     };
-    let package_readme = fs::read(root.join("apps/testty/README.md"))?;
-    let root_readme = fs::read(root.join("README.md"))?;
-    assert_ne!(package_readme, root_readme);
-    assert_eq!(readme("testty")?, package_readme);
-    assert_eq!(readme("agentty")?, root_readme);
+    assert_eq!(readme("demo-tool")?, DEMO_TOOL_README.as_bytes());
+    assert_eq!(readme("demo-app")?, fs::read(root.join("README.md"))?);
 
     Ok(())
 }
