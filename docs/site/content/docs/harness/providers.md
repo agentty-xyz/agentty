@@ -88,8 +88,9 @@ OPENAI_API_KEY=sk-... ag-harness run gpt-6.1-sol --provider openai
 ```
 
 Each request resends the session history, billed at OpenAI's cached-input rate where
-cached. On the GPT-6.2 models, a prompt over 272,000 tokens costs twice the input and
-one and a half times the output rate, which long sessions can reach.
+cached. A prompt over 272,000 tokens, which long sessions can reach, costs twice the
+input rate, and on the GPT-6.2 models also one and a half times the output rate.
+Reported costs include this only for the GPT-6.2 models.
 
 ### ChatGPT Plan
 
@@ -105,8 +106,8 @@ ag-harness run gpt-6.1-sol --provider chatgpt
 `login` opens "Sign in with ChatGPT" in your browser, registers Agentty with OpenAI on
 first use, and stores the sign-in, which refreshes itself, at
 `~/.agentty/auth/chatgpt.json`, readable only by you. `AGENTTY_ROOT` replaces
-`~/.agentty`, and `CHATGPT_AUTH_FILE` names another file. A Rust host of the library
-names the file itself.
+`~/.agentty`, and `CHATGPT_AUTH_FILE` names another file. The library reads only
+`CHATGPT_AUTH_FILE`, or the file its host names.
 
 Requests count against the plan's usage limits. When a limit is reached, they fail until
 it resets; they never fall back to an API key.

@@ -23,9 +23,14 @@ its own when you want model calls without an agent loop, tools, or sessions.
 ## Install
 
 ```sh
-cargo add ag-router serde_json
+cargo add --git https://github.com/agentty-xyz/agentty ag-router
+cargo add serde_json
 cargo add tokio --features macros,rt-multi-thread
 ```
+
+This takes the crate from `main`, which this page describes. `cargo add ag-router`
+installs the latest release instead; its own examples are in its README on
+[crates.io](https://crates.io/crates/ag-router).
 
 ## Ask a Model
 

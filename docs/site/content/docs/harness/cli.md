@@ -95,7 +95,8 @@ bytes can start a session but cannot be switched to.
 <a id="harness-cli-cost"></a> After each answer, `usage:` shows the turn's tokens and
 its cost from the model's list prices. These report `cost unavailable`: turns after a
 `/model` switch, sessions created before costs were reported, and models without prices,
-such as ChatGPT-plan, local, and uncataloged models.
+such as ChatGPT-plan and uncataloged models. A local model has a cost only when its
+[endpoint reports one](@/docs/harness/providers.md#harness-providers-local).
 
 If a provider's credentials are set but unusable, such as an unreadable ChatGPT sign-in,
 the chat warns and continues without the catalog: `/model` lists no models and no turn
@@ -113,8 +114,10 @@ reports a cost.
 - The first valid Git in `PATH` is used; `--git-executable <FILE>` overrides it.
 - Reasoning effort is `low`, to reduce latency; `--reasoning-effort <LEVEL>` selects
   `medium`, `high`, `xhigh`, or `max`.
-- Cataloged models use their documented context windows. Uncataloged models, and Qwen
-  models other than the flash ones, are assumed to have a 128,000-token window. Each
+- Cataloged models use their documented context windows. Uncataloged hosted models, and
+  Qwen models other than the flash ones, are assumed to have a 128,000-token window. For
+  a local model,
+  [you declare the window](@/docs/harness/providers.md#harness-providers-local). Each
   request replays the most recent turns that fit, and a turn fails once its own tool
   traffic no longer fits.
 

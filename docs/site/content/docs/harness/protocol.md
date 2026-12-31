@@ -81,13 +81,14 @@ that version. Until it is sent, every other request except `shutdown` fails with
 | `session/usage`      | Returns the session's summed tokens and cost.                                |
 | `shutdown`           | Cancels runs in flight, writes their last events, and exits.                 |
 
-- **Models.** Select one by catalog role (`{"role": "smart"}`), or by catalog ID or
+- **Models.** Select one by catalog role, `{"role": "smart"}`, or by ID,
   `{"id": "provider/model"}`. Credentials come from the
   [environment](@/docs/harness/providers.md#harness-providers-table).
 - **Output.** `{"type": "text"}` asks for plain text, and
   `{"type": "json", "schema": {...}}` for JSON that matches the schema.
-- **Storage.** Sessions live in the server's memory unless `store` names a SQLite file.
-  `session/resume` reads the model from that file when `model` is omitted.
+- **Storage.** Sessions live in the server's memory unless `store` names a SQLite file,
+  as `{"type": "sqlite", "path": "sessions.db"}`. `session/resume` reads the model from
+  that file when `model` is omitted.
 - **Events.** A run's events follow as `run/event` notifications and end with a
   `completed` event, which carries its usage, cost, and any failure.
 - **Errors.** Failures are JSON-RPC errors; harness failures carry `data.kind` and

@@ -16,9 +16,14 @@ crate runs the loop.
 and an async runtime:
 
 ```sh
-cargo add ag-harness serde_json
+cargo add --git https://github.com/agentty-xyz/agentty ag-harness
+cargo add serde_json
 cargo add tokio --features macros,rt-multi-thread
 ```
+
+This takes the crate from `main`, which this page describes. `cargo add ag-harness`
+installs the latest release instead; its own examples are in its README on
+[crates.io](https://crates.io/crates/ag-harness).
 
 Ask a model one question and get JSON that matches your schema:
 
@@ -87,7 +92,8 @@ async fn review(
 ```
 
 `git_executable` is the absolute path of a Git outside the repository: the library never
-searches `PATH`. A model that declares no context window, such as one of your own, also
+searches `PATH` by itself, and `Repository::from_path_variable` finds one in a `PATH`
+value you pass. A model that declares no context window, such as one of your own, also
 needs `HarnessBuilder::context_budget`.
 
 ## Offer Tools
