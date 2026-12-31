@@ -28,42 +28,28 @@ fail-fast = true
 # and nextest reports how many it skipped. List a test here only for
 # something the sandbox denies, one filter line per reason, in this order:
 #
-# 1. The real-sandbox suite of `ag-agent` starts the native sandbox, which
+# 1. The real-sandbox suites of `ag-harness` start the native sandbox, which
 #    cannot start inside another sandbox.
-# 2. The real-sandbox suites of `ag-harness`, for the same reason.
-# 3. The launcher tests that start a sandbox; the ones that only see the
+# 2. The launcher tests that start a sandbox; the ones that only see the
 #    launcher refuse its input still run.
-# 4. Copies from the project Cargo cache are published with a hard link,
-#    which the sandbox denies.
-# 5. The same copy, through a session's sandbox preparation.
-# 6. The fixture hard-links a Cargo lock file.
-# 7. The fixture binds a Unix-domain socket, which the sandbox denies.
-# 8. The test reads a process state with `ps`, a setuid program the sandbox
-#    does not start.
-# 9. The fixtures bind Unix-domain sockets.
-# 10. The fixture binds a Unix-domain socket.
-# 11. The fixture hard-links a cache lock file.
-# 12. The fixture hard-links an installed program.
-# 13. The smoke test connects to the throwaway test Postgres, which the sandbox
+# 3. The fixtures bind Unix-domain sockets, which the sandbox denies.
+# 4. The fixture binds a Unix-domain socket.
+# 5. The fixture hard-links a cache lock file, which the sandbox denies.
+# 6. The fixture hard-links an installed program.
+# 7. The smoke test connects to the throwaway test Postgres, which the sandbox
 #    cannot start or reach.
-# 14. The Postgres adapter tests of `ag-sync` connect to the same server.
-# 15. The Postgres store runs the store contract against the same server.
-# 16. The Postgres migration tests connect to the same server.
-# 17. The test that recorded migrations are applied nothing connects to it too.
-# 18. The process tests of `sync-server` start the built binary, and one of
+# 8. The Postgres adapter tests of `ag-sync` connect to the same server.
+# 9. The Postgres store runs the store contract against the same server.
+# 10. The Postgres migration tests connect to the same server.
+# 11. The test that recorded migrations are applied nothing connects to it too.
+# 12. The process tests of `sync-server` start the built binary, and one of
 #    them keeps its record in the same Postgres server.
 [profile.local-sandbox]
 inherits = "local"
 default-filter = '''
 not (
-  (package(=ag-agent) and binary(=native_sandbox))
-  or (package(=ag-harness) and binary(=sandbox) and test(/^(access|coding|development|lifecycle|persistence)::/))
+  (package(=ag-harness) and binary(=sandbox) and test(/^(access|coding|development|lifecycle|persistence)::/))
   or (package(=ag-harness) and binary(=sandbox) and test(/^launcher::(private_channel_cancellation_requires_host_process_group_cleanup|namespace_completion_waits_for_surviving_descendants_and_persists_inner_profiles|namespace_rejects_write_grants_whose_identity_changed|namespace_cancellation_instruction_settles_the_namespace)$/))
-  or (package(=ag-agent) and test(/^agent::native::cargo_cache::tests::(copies_stay_private_and_verified|copy_into_copies_verified_archives_without_clobbering|copy_into_ignores_held_cargo_locks|copy_into_never_blocks_on_a_planted_fifo|copy_into_never_follows_planted_links)$/))
-  or (package(=ag-agent) and test(=agent::native::config::tests::session_sandbox_copies_from_the_project_cargo_cache))
-  or (package(=ag-agent) and test(=agent::native::sandbox::tests::sharing_keeps_caches_the_sandbox_would_refuse_per_session))
-  or (package(=ag-agent) and test(=agent::native::sandbox::tests::grant_adds_the_coding_agent_grant_set))
-  or (package(=ag-agent) and test(=channel::cli::tests::cancellation::cancellation_and_future_drop_terminate_tool_descendants))
   or (package(=ag-harness) and test(/^bash::tests::(coding_grant_limits_reject_the_next_entry|coding_grants_validate_and_record_only_what_they_set)$/))
   or (package(=ag-harness) and test(=sandbox::tests::socket_grants_without_path_confinement_warn_inside_the_sandbox_or_refuse))
   or (package(=ag-harness) and test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))
@@ -82,7 +68,6 @@ not (
 path = "../local/junit.xml"
 
 [test-groups]
-agentty-e2e = { max-threads = 4 }
 harness-sandbox = { max-threads = 1 }
 
 # Keep shared overrides at the root: older nextest versions do not apply
@@ -90,19 +75,3 @@ harness-sandbox = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = 'package(=ag-harness) and binary(=sandbox)'
 test-group = 'harness-sandbox'
-
-# Agentty's grants under the real sandbox start the same launchers, so they
-# never run beside the `ag-harness` sandbox suites.
-[[profile.default.overrides]]
-filter = 'package(=ag-agent) and binary(=native_sandbox)'
-test-group = 'harness-sandbox'
-
-[[profile.default.overrides]]
-filter = 'package(agentty) and kind(test) and binary(e2e)'
-slow-timeout = { period = "120s", terminate-after = 5 }
-test-group = 'agentty-e2e'
-
-[[profile.default.overrides]]
-filter = 'package(agentty) and kind(test) and binary(protocol_compliance_e2e)'
-slow-timeout = { period = "120s", terminate-after = 5 }
-test-group = 'agentty-e2e'

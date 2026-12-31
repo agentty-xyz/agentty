@@ -15,11 +15,6 @@ jobs:
       llvm-tools-preview: true
       workspace-tests: true
 
-  e2e:
-    name: Release E2E
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
-    uses: $/.github/workflows/e2e.yml
-
   published-crates:
     name: Release crates
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}

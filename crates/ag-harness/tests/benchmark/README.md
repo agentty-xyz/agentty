@@ -10,10 +10,6 @@ with `AG_HARNESS_BENCHMARK_PROVIDER`: `kimi` (`KIMI_API_KEY`, `KIMI_BASE_URL`, a
 `AG_HARNESS_GIT_EXECUTABLE` to be an absolute path to a host-controlled Git executable
 outside the worktree.
 
-The end-to-end compatibility benchmark, which runs real sessions on every provider
-through `agentty run`, is the `agentty` crate's
-[live benchmark](../../../../apps/agentty/tests/live_benchmark/README.md).
-
 ## Context suite
 
 The context suite measures context management at a forced small `ContextBudget` or at
@@ -51,15 +47,15 @@ when the output schema is rendered into the prompt (for example `225,44,339,0,42
 Muse Spark 1.3, as declared in `crates/ag-harness/src/provider/muse.rs`).
 `AG_HARNESS_CONTEXT_WINDOW` (default `32000`) and `AG_HARNESS_CONTEXT_RESERVED_OUTPUT`
 (default `16384`) set the budget. `AG_HARNESS_CONTEXT_WINDOW=declared` instead uses the
-model's profile as Agentty declares it: its window, its maximum output plus estimate
-margin as the reservation, and its fitted estimator unless `AG_HARNESS_CONTEXT_ESTIMATE`
-overrides it. `AG_HARNESS_CONTEXT_TIMEOUT_SECS` (default `900`) bounds each run; a run
-that exceeds it is recorded as failed. `AG_HARNESS_CONTEXT_HISTORY_BYTES` sets the
-session's retained history byte limit (default 256 KiB), which `session_reads` outgrows
-at the declared window only when it is lowered, for example to `32768`.
-`AG_HARNESS_CONTEXT_SUMMARIES=1` enables `ContextSummaryPolicy::Enabled`, so outgrown
-requests summarize earlier tool rounds. Kimi is not paced in this suite, so its
-three-request-per-minute limit makes it unsuitable without a higher quota.
+model's declared profile: its window, its maximum output plus estimate margin as the
+reservation, and its fitted estimator unless `AG_HARNESS_CONTEXT_ESTIMATE` overrides it.
+`AG_HARNESS_CONTEXT_TIMEOUT_SECS` (default `900`) bounds each run; a run that exceeds it
+is recorded as failed. `AG_HARNESS_CONTEXT_HISTORY_BYTES` sets the session's retained
+history byte limit (default 256 KiB), which `session_reads` outgrows at the declared
+window only when it is lowered, for example to `32768`. `AG_HARNESS_CONTEXT_SUMMARIES=1`
+enables `ContextSummaryPolicy::Enabled`, so outgrown requests summarize earlier tool
+rounds. Kimi is not paced in this suite, so its three-request-per-minute limit makes it
+unsuitable without a higher quota.
 
 Run both regimes when a change can affect context fitting or prompt caching. The forced
 budget makes every reduction tier fire within a few rounds; the declared window shows

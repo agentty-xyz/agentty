@@ -80,7 +80,7 @@ exception in the check's configuration as that page describes, never at the call
 Follow `xtask/AGENTS.md`: one module per check, a mockable boundary for filesystem,
 process, and Git access, 100% coverage, and registration in `.pre-commit-config.yaml`
 with a `files` filter that fires when any input changes. Extend an existing check when
-the rule shares its inputs, as dependency rules do with `check-execution-boundary`.
+the rule shares its inputs, as dependency rules do with `check-manifests`.
 
 ## Moving a Rule Later
 

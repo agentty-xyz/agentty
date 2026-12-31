@@ -58,7 +58,6 @@ truth for the member and module inventory.
 
 - Choose each test's level and fixture with `skills/test-pyramid/SKILL.md`; the Tests
   and Boundaries rules above govern how test files are written.
-- Put Agentty PTY workflows in `apps/agentty/tests/e2e/`.
 
 ## Tokio
 

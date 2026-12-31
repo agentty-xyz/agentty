@@ -9,35 +9,6 @@ use crate::{case, contributor_guide, skill};
 /// Crates whose instruction files the cases of this binary grade.
 const CRATES: [&str; 2] = ["crates/ag-harness/", "crates/ag-router/"];
 
-/// Guides and skills of the terminal app, whose cases are in
-/// `apps/agentty/tests/support/`, in path order. Every other one has its cases
-/// here.
-const APP_SOURCES: [&str; 23] = [
-    "apps/agentty/AGENTS.md",
-    "apps/agentty/src/AGENTS.md",
-    "apps/agentty/src/app/AGENTS.md",
-    "apps/agentty/src/domain/AGENTS.md",
-    "apps/agentty/src/infra/AGENTS.md",
-    "apps/agentty/src/runtime/AGENTS.md",
-    "apps/agentty/src/ui/AGENTS.md",
-    "apps/agentty/tests/e2e/AGENTS.md",
-    "crates/ag-agent/AGENTS.md",
-    "crates/ag-clipboard/AGENTS.md",
-    "crates/ag-contracts/AGENTS.md",
-    "crates/ag-forge/AGENTS.md",
-    "crates/ag-git/AGENTS.md",
-    "crates/ag-protocol/AGENTS.md",
-    "crates/ag-runtime/AGENTS.md",
-    "crates/ag-session/AGENTS.md",
-    "crates/ag-store/AGENTS.md",
-    "crates/ag-tui-text/AGENTS.md",
-    "crates/ag-worker/AGENTS.md",
-    "skills/maintain-e2e-image/SKILL.md",
-    "skills/refresh-feature-recordings/SKILL.md",
-    "skills/verify-forge-text/SKILL.md",
-    "skills/write-feature-tests/SKILL.md",
-];
-
 /// Returns every listed instruction.
 fn entries() -> Vec<Entry> {
     let text = case::repository_text("evaluations/inventory.toml").expect("the inventory");
@@ -100,7 +71,7 @@ fn every_text_the_harness_or_the_router_sends_has_a_case_here() {
 }
 
 #[test]
-fn every_guide_and_skill_outside_the_app_has_a_case_here() {
+fn every_guide_and_skill_has_a_case_here() {
     // Arrange
     let covered = guide_and_skill_cases();
 
@@ -112,11 +83,7 @@ fn every_guide_and_skill_outside_the_app_has_a_case_here() {
         .collect();
 
     // Assert
-    assert!(
-        uncovered.iter().eq(APP_SOURCES),
-        "give each of these a case, unless the app grades it, and keep `APP_SOURCES` current: \
-         {uncovered:#?}"
-    );
+    assert_eq!(uncovered, BTreeSet::new(), "give each of these a case");
 }
 
 #[test]

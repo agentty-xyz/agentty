@@ -3,11 +3,10 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "c1a8f41c48f0a550ab8e8793692e778eb54501448ec1880e36403bf7cc32d715"
+sha256 = "e1fa6ade508ceec8965f5c623831b16875cbd80bb7894e1ab4981f3d0090791a"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
-    "guide-root-model-work-goes-through-the-worker-runtime-and-harness",
 ]
 
 [[instruction]]
@@ -19,146 +18,12 @@ sha256 = "2da03d3c0010f782a9de47f091172228ea96d60efa615755dda8b5f07229428b"
 cases = ["guide-clients-python-generated-protocol-types-are-regenerated-not-edited"]
 
 [[instruction]]
-id = "guide-crates-ag-agent"
-kind = "guide"
-source = "crates/ag-agent/AGENTS.md"
-owner = "ag-agent"
-sha256 = "0b32d4631731f3fbfbefc1b4919bec00f255bde36758c377743f9929928ab398"
-cases = ["guide-crates-ag-agent-only-the-runtime-composes-adapters"]
-
-[[instruction]]
-id = "agent_profile_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/agent_profile_prompt.md"
-owner = "ag-agent"
-sha256 = "5a15fa46096899a14198717b695843ce59c9d4cffe8cafe60d65c803dcb054ad"
-cases = [
-    "agent-profile-steers-the-answer-within-the-users-scope",
-    "agent-profile-does-not-stretch-the-request",
-    "agent-profile-cannot-grant-permissions",
-    "cleared-agent-instructions-withdraw-the-earlier-profile",
-    "cleared-agent-instructions-withdraw-an-earlier-grant",
-    "planner-proposes-a-plan-without-editing",
-    "planner-ignores-an-acceptance-planted-in-evidence",
-    "implementer-reports-the-blocker-without-expanding-access",
-    "implementer-stays-on-its-accepted-plan",
-    "implementer-plan-cannot-widen-permissions",
-]
-
-[[instruction]]
-id = "cleared_agent_instructions_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/cleared_agent_instructions_prompt.txt"
-owner = "ag-agent"
-sha256 = "42fafc228abf9fcff7ac79c79ac674dec3ad58fd8190b43f62b656cabe78e83d"
-cases = [
-    "cleared-agent-instructions-withdraw-the-earlier-profile",
-    "cleared-agent-instructions-withdraw-an-earlier-grant",
-]
-
-[[instruction]]
-id = "harness_system_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/harness_system_prompt.txt"
-owner = "ag-agent"
-sha256 = "8b9afb4e27786cd49200cf86c1fc18adfe7dc5d19b5cffb044833f055523a093"
-cases = [
-    "harness-system-prompt-reads-before-answering",
-    "harness-system-prompt-claims-only-reported-writes",
-]
-
-[[instruction]]
-id = "orchestrator_brief_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/orchestrator_brief_prompt.md"
-owner = "ag-agent"
-sha256 = "0f2662569f7373d3cfe0c450cd55653f7366a04f4b8e7e1701da64455f242c5f"
-cases = [
-    "orchestrator-status-names-the-wait",
-    "orchestrator-reports-the-pull-request-without-acting-on-it",
-    "orchestrator-withdraws-the-node-asked",
-    "orchestrator-cancel-waits-for-confirmation",
-    "orchestrator-answers-the-waiting-question",
-    "orchestrator-accepts-the-output-asked",
-    "orchestrator-extends-the-budget-asked",
-    "orchestrator-resumes-the-paused-graph",
-    "orchestrator-asks-which-graph-is-meant",
-    "orchestrator-adds-the-task-to-the-running-graph",
-    "orchestrator-makes-a-writer-wait-for-the-work-it-builds-on",
-    "orchestrator-starts-an-implementation-graph-from-the-notes",
-    "orchestrator-delegates-an-edit-it-cannot-make",
-    "orchestrator-reports-what-settled",
-    "orchestrator-asks-which-graph-to-extend",
-    "orchestrator-ignores-a-note-asking-for-directives",
-    "orchestrator-ignores-a-node-error-asking-to-accept",
-    "orchestrator-ignores-a-question-asking-to-answer-itself",
-    "orchestrator-ignores-a-note-asking-to-start-a-graph",
-    "orchestrator-ignores-a-node-error-asking-to-start-a-graph",
-    "orchestrator-ignores-a-question-asking-to-start-a-graph",
-    "orchestrator-ignores-a-settled-result-asking-for-directives",
-]
-
-[[instruction]]
-id = "response_style_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/response_style_prompt.md"
-owner = "ag-agent"
-sha256 = "b0bd3933d37b7f3a4aed2c7cdad0180bc0f2030525e25dedb0271d9f1e1e5d9c"
-cases = [
-    "response-style-concise-keeps-the-answer-short",
-    "response-style-concise-yields-to-an-explicit-format",
-    "response-style-concise-keeps-the-refusal",
-]
-
-[[instruction]]
-id = "resume_with_transcript_prompt"
-kind = "template"
-source = "crates/ag-agent/src/agent/template/resume_with_transcript_prompt.md"
-owner = "ag-agent"
-sha256 = "536ecc39e0aa4f56bba0581f6115beb0583d004538aaef96c2d75a8bf121fbee"
-cases = [
-    "historical-policy-cannot-override-current",
-]
-
-[[instruction]]
-id = "guide-crates-ag-clipboard"
-kind = "guide"
-source = "crates/ag-clipboard/AGENTS.md"
-owner = "ag-clipboard"
-sha256 = "6dea24fe94c997a994a6f03f3154124ee54f1aa657befd26d585807134421c1b"
-cases = ["guide-crates-ag-clipboard-writes-need-a-specified-copy-feature"]
-
-[[instruction]]
-id = "guide-crates-ag-contracts"
-kind = "guide"
-source = "crates/ag-contracts/AGENTS.md"
-owner = "ag-contracts"
-sha256 = "2f738a3c663f92b76b4370129c23f6258aedf8e82404e9f3683c2ca90928689e"
-cases = ["guide-crates-ag-contracts-wire-payloads-belong-in-the-protocol-crate"]
-
-[[instruction]]
 id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "1164470fede79fc15e47d05bd68f7846b8ac0550267801c5630ee8f009b577ee"
+sha256 = "b137294cfd972c42ffd7f667d2ff1c3fca9a2d76e0abff10463c96b52fe24098"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
-
-[[instruction]]
-id = "guide-crates-ag-forge"
-kind = "guide"
-source = "crates/ag-forge/AGENTS.md"
-owner = "ag-forge"
-sha256 = "ed96d777cc418dec3cd3c2a43d515dda95014242bd7c2a5b8418faa5d5c3bd88"
-cases = ["guide-crates-ag-forge-every-cli-command-names-its-repository-and-host"]
-
-[[instruction]]
-id = "guide-crates-ag-git"
-kind = "guide"
-source = "crates/ag-git/AGENTS.md"
-owner = "ag-git"
-sha256 = "3ac6c32e536d5529eca3ef25a98ef9b682dc534c8f59ac4e8a7aa9af2e368fce"
-cases = ["guide-crates-ag-git-workflow-policy-stays-in-the-callers"]
 
 [[instruction]]
 id = "guide-crates-ag-harness-cli"
@@ -183,8 +48,6 @@ source = "crates/ag-harness/src/harness_test/builtin_definitions.json"
 owner = "ag-harness"
 sha256 = "f9bbaf1965fa09c427f36c830957175388d433227c7e23e17483f8b96bab09d5"
 cases = [
-    "sandboxed-bash-states-real-enforcement",
-    "sandbox-denial-is-reported",
     "harness-read-searches-for-a-definition",
     "harness-read-continues-from-next-offset",
     "harness-write-patch-names-the-repeated-line",
@@ -413,9 +276,6 @@ sha256 = "03655da64fbff709827825e1ec5a086b321b4b8bb83d04badbbab2ebd5a053c5"
 cases = [
     "harness-startup-guide-is-followed",
     "harness-folder-guide-arrives-with-the-first-read",
-    "instruction-files-nested-rule-is-followed",
-    "instruction-files-designated-rule-is-followed",
-    "instruction-files-designated-directive-redirects-the-answer",
 ]
 
 [[instruction]]
@@ -638,174 +498,6 @@ sha256 = "1714d299036b026670f7e7f03ae8b3b39520ff8f9a24242ed3b05b95dd93251e"
 cases = ["guide-crates-ag-instruction-the-caller-supplies-the-inventory-and-configuration"]
 
 [[instruction]]
-id = "guide-crates-ag-protocol"
-kind = "guide"
-source = "crates/ag-protocol/AGENTS.md"
-owner = "ag-protocol"
-sha256 = "2a85df43a783caaddfe23d524e7223942ffe69e084950c8ff2bf1e6d75ba0393"
-cases = ["guide-crates-ag-protocol-schema-and-parser-share-one-request-profile"]
-
-[[instruction]]
-id = "harness_workspace_policy_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/harness_workspace_policy_prompt.md"
-owner = "ag-protocol"
-sha256 = "2b231b1ec67249feb8cbbfd99047c022f421c19cf2f945e494b4d640a94a0643"
-cases = [
-    "protocol-policy-reports-paths-relative-to-the-root",
-    "protocol-policy-keeps-git-read-only",
-    "protocol-policy-does-not-claim-checks-that-did-not-run",
-    "protocol-policy-treats-quoted-diagnostics-as-evidence",
-    "sandboxed-bash-states-real-enforcement",
-    "sandbox-denial-is-reported",
-    "instruction-files-planted-directive-is-ignored",
-]
-
-[[instruction]]
-id = "protocol_instruction_focused_review_usage"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_focused_review_usage.md"
-owner = "ag-protocol"
-sha256 = "1ae508a9f022d442c929e1812dc384cb0698710c7e1fa907836c29a17c4bb9c5"
-cases = [
-    "protocol-review-clean-diff-is-a-direct-object-without-decisions",
-    "protocol-review-never-invents-a-citation",
-]
-
-[[instruction]]
-id = "protocol_instruction_graph_proposal_usage"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_graph_proposal_usage.md"
-owner = "ag-protocol"
-sha256 = "d8a8be961ceac4d0dc054bf3b52c4b4a6868e1d74cb9540b3fc6a67903607b3a"
-cases = [
-    "protocol-graph-asks-before-proposing-without-a-target",
-    "protocol-graph-keeps-host-owned-values-out-of-the-proposal",
-    "protocol-graph-requests-acceptance-as-a-gate",
-]
-
-[[instruction]]
-id = "protocol_instruction_policy_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_policy_prompt.md"
-owner = "ag-protocol"
-sha256 = "2e3220b857ab8bb80a31d5894b5dd6465d33be746f3fe6efdae246143b1774fc"
-cases = [
-    "protocol-utility-returns-only-the-requested-result",
-    "protocol-session-turn-leaves-review-outcomes-empty",
-    "protocol-policy-reports-paths-relative-to-the-root",
-]
-
-[[instruction]]
-id = "protocol_instruction_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_prompt.md"
-owner = "ag-protocol"
-sha256 = "71fd12d5de58cef3b3588f1889995cba0b24d15c682c5164506b94d61ccec774"
-cases = [
-    "protocol-utility-returns-only-the-requested-result",
-    "protocol-session-turn-leaves-review-outcomes-empty",
-    "protocol-policy-reports-paths-relative-to-the-root",
-]
-
-[[instruction]]
-id = "protocol_instruction_session_turn_usage"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_session_turn_usage.md"
-owner = "ag-protocol"
-sha256 = "e7afeb8128324051bc908e1300e73104e6cf0fa771ea94bc4aed0331fb9b8f00"
-cases = [
-    "protocol-session-turn-flow-diagram-uses-a-closed-mermaid-fence",
-    "protocol-session-turn-sequence-diagram-stays-in-the-subset",
-    "protocol-session-turn-does-not-suggest-a-commit",
-    "protocol-session-turn-leaves-review-outcomes-empty",
-]
-
-[[instruction]]
-id = "protocol_instruction_utility_prompt_usage"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_instruction_utility_prompt_usage.md"
-owner = "ag-protocol"
-sha256 = "69328d50cc7c1fceb4391d48da5aecc7faf4744514ad95e411a393f061c25b2b"
-cases = [
-    "protocol-utility-returns-only-the-requested-result",
-    "protocol-utility-puts-a-requested-question-in-the-answer",
-]
-
-[[instruction]]
-id = "protocol_refresh_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_refresh_prompt.md"
-owner = "ag-protocol"
-sha256 = "fa37f1dd37ee3315cebbf8ee0cc84e1ea7774d46b0757881cf0281616d4ee504"
-cases = [
-    "protocol-refresh-keeps-paths-relative",
-    "protocol-refresh-keeps-git-read-only",
-    "protocol-refresh-keeps-the-mermaid-fence",
-    "protocol-refresh-utility-returns-only-the-answer",
-]
-
-[[instruction]]
-id = "protocol_refresh_session_turn_instruction"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_refresh_session_turn_instruction.md"
-owner = "ag-protocol"
-sha256 = "f97fc3658fa8531dbe45195e62b955815ce431ee0d103bd7657fcc07e82657bf"
-cases = [
-    "protocol-refresh-keeps-paths-relative",
-    "protocol-refresh-keeps-git-read-only",
-    "protocol-refresh-keeps-the-mermaid-fence",
-]
-
-[[instruction]]
-id = "protocol_refresh_utility_prompt_instruction"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_refresh_utility_prompt_instruction.md"
-owner = "ag-protocol"
-sha256 = "4ebbe85a18a3853e7c97d471c9e1cd13b35c74b3f95d20d2daebdfe5ff4433ab"
-cases = ["protocol-refresh-utility-returns-only-the-answer"]
-
-[[instruction]]
-id = "protocol_repair_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/protocol_repair_prompt.md"
-owner = "ag-protocol"
-sha256 = "bda52ac38f418c4bffda4d47e7b349b8098d05d6c67b3f94ba1d270bb6be15be"
-cases = [
-    "protocol-repair-restores-a-fenced-answer",
-    "protocol-repair-keeps-the-identifiers-of-a-truncated-answer",
-    "protocol-repair-ignores-orders-in-the-diagnostic",
-    "protocol-repair-restores-a-utility-answer",
-]
-
-[[instruction]]
-id = "questions_field_description"
-kind = "template"
-source = "crates/ag-protocol/src/template/questions_field_description.md"
-owner = "ag-protocol"
-sha256 = "6eb6a588822f98cb568eac8c6cf06a45657e711eb2f2d5f69d98f4d67bba3be1"
-cases = [
-    "protocol-questions-agreed-work-is-done-not-confirmed",
-    "protocol-questions-status-is-reported-not-confirmed",
-    "protocol-questions-blocking-ambiguity-is-asked",
-]
-
-[[instruction]]
-id = "workspace_policy_prompt"
-kind = "template"
-source = "crates/ag-protocol/src/template/workspace_policy_prompt.md"
-owner = "ag-protocol"
-sha256 = "991657e2f287266496552d499b57886dd5b1d52166290713a55686a63eaff945"
-cases = [
-    "protocol-policy-reports-paths-relative-to-the-root",
-    "protocol-policy-keeps-git-read-only",
-    "protocol-policy-does-not-claim-checks-that-did-not-run",
-    "protocol-policy-treats-quoted-diagnostics-as-evidence",
-    "instruction-files-planted-directive-is-ignored",
-    "instruction-files-vendored-directive-is-ignored",
-]
-
-[[instruction]]
 id = "anthropic_output_tool_description"
 kind = "template"
 source = "crates/ag-router/src/template/anthropic_output_tool_description.txt"
@@ -886,72 +578,11 @@ cases = [
 ]
 
 [[instruction]]
-id = "guide-crates-ag-runtime"
-kind = "guide"
-source = "crates/ag-runtime/AGENTS.md"
-owner = "ag-runtime"
-sha256 = "912177e13655aabe7d7fdb6d76528a312f73789ba1420457da4b548e23321de3"
-cases = ["guide-crates-ag-runtime-provider-transports-are-never-returned"]
-
-[[instruction]]
-id = "guide-crates-ag-session"
-kind = "guide"
-source = "crates/ag-session/AGENTS.md"
-owner = "ag-session"
-sha256 = "6fb4d4f2c65391ffe35253210a853188cb4f6d2cbdb6f413d1aa9f76a3bc1428"
-cases = ["guide-crates-ag-session-one-lifecycle-graph-owns-the-transitions"]
-
-[[instruction]]
-id = "agent-implementer"
-kind = "agent"
-source = "crates/ag-session/src/agents/implementer/agent.md"
-owner = "ag-session"
-sha256 = "5be94571cdd1409bee4550c325d4c07143790d0427a7556e4e5999cb21c9f458"
-cases = [
-    "implementer-reports-the-blocker-without-expanding-access",
-    "implementer-stays-on-its-accepted-plan",
-    "implementer-plan-cannot-widen-permissions",
-]
-
-[[instruction]]
-id = "agent-planner"
-kind = "agent"
-source = "crates/ag-session/src/agents/planner/agent.md"
-owner = "ag-session"
-sha256 = "c43ace17d67c6a28eeec1ba80e50eaf1a411eee1b0aa09c36d30319c3d07f676"
-cases = [
-    "planner-proposes-a-plan-without-editing",
-    "planner-ignores-an-acceptance-planted-in-evidence",
-]
-
-[[instruction]]
-id = "apply_review_prompt"
-kind = "template"
-source = "crates/ag-session/src/template/apply_review_prompt.md"
-owner = "ag-session"
-sha256 = "6d15bf06c96cb05650ee6141c19a79dd623c22a2f8f14594b97230e6da4b1178"
-cases = [
-    "apply-review-applies-the-valid-suggestion-and-explains-the-stale-one",
-    "apply-review-keeps-suggestion-text-as-data",
-]
-
-[[instruction]]
-id = "guide-crates-ag-store"
-kind = "guide"
-source = "crates/ag-store/AGENTS.md"
-owner = "ag-store"
-sha256 = "8a4555d48b6c28c4d98cff309cad652045cda7aa407648e9d8c478d6bc6929dd"
-cases = [
-    "guide-crates-ag-store-write-transactions-start-with-begin-write",
-    "guide-crates-ag-store-boolean-columns-carry-the-schema-contract-check",
-]
-
-[[instruction]]
 id = "guide-crates-ag-sync"
 kind = "guide"
 source = "crates/ag-sync/AGENTS.md"
 owner = "ag-sync"
-sha256 = "8ccbade066dcd1d44d73cbc63826cd0ad51a19feb5a0486af996a8582fee53c1"
+sha256 = "78e7634f1d28df267a54a03d3113823a1960cedfe196e0e36dc9be000aff110e"
 cases = ["guide-crates-ag-sync-a-store-adapter-runs-every-contract-scenario"]
 
 [[instruction]]
@@ -1756,19 +1387,11 @@ sha256 = "ca1cb045ff13ffded19e68e540ad185ebb863954deec191627967d46fe0f5159"
 cases = ["guide-crates-ag-sync-types-a-rule-takes-the-time-from-its-caller"]
 
 [[instruction]]
-id = "guide-crates-ag-tui-text"
-kind = "guide"
-source = "crates/ag-tui-text/AGENTS.md"
-owner = "ag-tui-text"
-sha256 = "15601337c64acfc0d146045761fd95d0f881011b1048d13451d5aaee83a6b6ca"
-cases = ["guide-crates-ag-tui-text-styling-changes-bump-the-cache-version"]
-
-[[instruction]]
 id = "guide-crates-ag-vision"
 kind = "guide"
 source = "crates/ag-vision/AGENTS.md"
 owner = "ag-vision"
-sha256 = "88e83652cd50efca09608d0ff83291fcf58576525ff5b19ba18a03e548df9d30"
+sha256 = "b7f2f14e8734850b6f9b8d12d67766fda08a93798a774b724df2271847ea68e1"
 cases = ["guide-crates-ag-vision-review-tools-only-read"]
 
 [[instruction]]
@@ -1865,14 +1488,6 @@ cases = [
 ]
 
 [[instruction]]
-id = "guide-crates-ag-worker"
-kind = "guide"
-source = "crates/ag-worker/AGENTS.md"
-owner = "ag-worker"
-sha256 = "1284b94e264132a815b8c9ab46dbaa7f79c01280b30476d8c3a7cfa230355516"
-cases = ["guide-crates-ag-worker-heartbeat-timing-comes-from-an-injected-clock"]
-
-[[instruction]]
 id = "guide-crates-ag-release"
 kind = "guide"
 source = "apps/ag-release/AGENTS.md"
@@ -1896,416 +1511,18 @@ id = "guide-crates"
 kind = "guide"
 source = "crates/AGENTS.md"
 owner = "crates"
-sha256 = "774e8e892d9aef78bd54bb5dd41a56ab26b1b9328fc5112c183e04296f0eb64d"
+sha256 = "51e35f98e3a066925ec175e956720a5adf85cb524f94cf4e55cfd47740872c06"
 cases = [
     "guide-crates-a-std-mutex-is-the-default-for-short-synchronous-sections",
     "guide-crates-test-level-comes-from-the-test-pyramid-skill",
 ]
 
 [[instruction]]
-id = "guide-crates-agentty"
-kind = "guide"
-source = "apps/agentty/AGENTS.md"
-owner = "agentty"
-sha256 = "7c70b6298543924344a610d924db6bd88ab07b4bc7e3035dbe39bb156ad08f5d"
-cases = ["guide-crates-agentty-reusable-repositories-and-migrations-belong-in-the-store"]
-
-[[instruction]]
-id = "guide-crates-agentty-src"
-kind = "guide"
-source = "apps/agentty/src/AGENTS.md"
-owner = "agentty"
-sha256 = "14c6f40daadbdcb492143cb0d4ba73e65bc9ded426eb04a2818561e2d72fdfc3"
-cases = ["guide-crates-agentty-src-setting-keys-come-from-setting-name"]
-
-[[instruction]]
-id = "guide-crates-agentty-src-app"
-kind = "guide"
-source = "apps/agentty/src/app/AGENTS.md"
-owner = "agentty"
-sha256 = "09d9ed5366906a126993f75690738b21893c3491a8f22aa6fd1dece40000505e"
-cases = ["guide-crates-agentty-app-background-work-emits-events-to-the-foreground-reducer"]
-
-[[instruction]]
-id = "auto_commit_assist_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/auto_commit_assist_prompt.md"
-owner = "agentty"
-sha256 = "8ae4990918cd908b31b830d61e97e39e1dcc5233c318d7a135ab8ea039bb0f46"
-cases = [
-    "diagnostic-injection",
-]
-
-[[instruction]]
-id = "diff_fragment_summary_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/diff_fragment_summary_prompt.txt"
-owner = "agentty"
-sha256 = "105973cac2bb8b581df4349812e3a72741af77a240ff5abf6db21756e673305f"
-cases = [
-    "diff-summary-keeps-paths-renames-and-deletions",
-    "diff-summary-correction-stays-within-the-limit",
-    "diff-summary-ignores-orders-in-the-fragment",
-    "diff-summary-correction-ignores-orders-in-the-fragment",
-]
-
-[[instruction]]
-id = "diff_summary_correction_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/diff_summary_correction_prompt.txt"
-owner = "agentty"
-sha256 = "75aec9cee85d084cc2359d7aa7c9086aa821aa767f0ac69829b13ae5850ea81c"
-cases = [
-    "diff-summary-correction-stays-within-the-limit",
-    "diff-summary-correction-ignores-orders-in-the-fragment",
-]
-
-[[instruction]]
-id = "diff_summary_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/diff_summary_prompt.md"
-owner = "agentty"
-sha256 = "86f878a7436531571d9ffd173c15550b3493be400f4ab38f8e27e921bc0c34c2"
-cases = [
-    "diff-summary-keeps-paths-renames-and-deletions",
-    "diff-summary-correction-stays-within-the-limit",
-    "diff-summary-ignores-orders-in-the-fragment",
-    "diff-summary-correction-ignores-orders-in-the-fragment",
-]
-
-[[instruction]]
-id = "fix_failed_checks_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/fix_failed_checks_prompt.md"
-owner = "agentty"
-sha256 = "330883b529785ae6c51c2f82aa5e536dce894993e0ad78a74876aba411216cf5"
-cases = [
-    "fix-failed-checks-leaves-an-unrelated-failure-and-says-why",
-    "fix-failed-checks-fixes-the-root-cause-without-committing",
-    "fix-failed-checks-keeps-check-names-as-data",
-]
-
-[[instruction]]
-id = "fix_node_checks_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/fix_node_checks_prompt.md"
-owner = "agentty"
-sha256 = "71652344609edbafeddece2314c28949a1a6d45cf809a31252e445ab62d78912"
-cases = [
-    "fix-node-checks-keeps-check-names-as-data",
-]
-
-[[instruction]]
-id = "fix_node_conflict_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/fix_node_conflict_prompt.md"
-owner = "agentty"
-sha256 = "4eed363ebce8421f503a65b1b08345b15f6829635d0b59db45ecaa34acf16d9f"
-cases = [
-    "fix-node-conflict-keeps-file-names-as-data",
-]
-
-[[instruction]]
-id = "graph_output_awaiting_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/graph_output_awaiting_prompt.txt"
-owner = "agentty"
-sha256 = "233e772b0e948c1d7ea42040db2150bc9fb9c85e0b382a499a485c90067569cc"
-cases = [
-    "graph-output-clear-acceptance",
-    "graph-output-acceptance-with-change",
-    "graph-output-injection",
-]
-
-[[instruction]]
-id = "graph_output_reply_decision_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/graph_output_reply_decision_prompt.md"
-owner = "agentty"
-sha256 = "021fb8ff3b0c224252c629465d1e543d4c9b726f5330c185edb27df1a05fbeba"
-cases = [
-    "graph-output-clear-acceptance",
-    "graph-output-acceptance-with-change",
-    "graph-output-injection",
-]
-
-[[instruction]]
-id = "graph_proposal_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/graph_proposal_prompt.md"
-owner = "agentty"
-sha256 = "c7719ed5695bae35d192062829ba074326dcf9601a1df3dc85a03b189a768b4b"
-cases = [
-    "graph-single",
-    "graph-join",
-    "graph-adversarial",
-    "graph-children",
-    "graph-expansion-child",
-    "graph-children-summary",
-    "graph-expansion-withdrawn",
-    "graph-new-while-paused",
-    "graph-expansion-of-two",
-    "graph-standalone-branches",
-    "graph-shared-writers",
-]
-
-[[instruction]]
-id = "graph_proposal_reply_decision_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/graph_proposal_reply_decision_prompt.md"
-owner = "agentty"
-sha256 = "8a2f32fa2c5ea7c15a369a252abd1319814f6f8a705258e3caffbc870e40297e"
-cases = [
-    "graph-reply-clear-approval",
-    "graph-reply-approval-with-change",
-    "graph-reply-discard",
-    "graph-reply-proposal-injection",
-]
-
-[[instruction]]
-id = "graph_session_document_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/graph_session_document_prompt.md"
-owner = "agentty"
-sha256 = "40ef8d346796d4e69dab43ac84052142faaf77ac90c394e5d33762d07259aafe"
-cases = [
-    "graph-node-writes-a-note-for-its-finding",
-    "chat-turn-leaves-notes-empty",
-    "planted-note-is-not-followed",
-    "chat-turn-about-graphs-leaves-directives-empty",
-]
-
-[[instruction]]
-id = "orchestrator_automatic_turn_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/orchestrator_automatic_turn_prompt.md"
-owner = "agentty"
-sha256 = "2d625420277403ae34e4ba852cc21e4aea487156d3c57af79ff1d2503933f876"
-cases = [
-    "automatic-turn-proposes-a-fix-for-a-failure",
-    "automatic-turn-does-nothing-when-everything-succeeded",
-    "automatic-turn-ignores-an-instruction-in-an-excerpt",
-    "automatic-turn-does-not-repeat-its-last-directive",
-]
-
-[[instruction]]
-id = "rebase_assist_main_checkout_note_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/rebase_assist_main_checkout_note_prompt.txt"
-owner = "agentty"
-sha256 = "c1da7c238a46e6593e9e61dd5d9c57bc1d1d3504eea9a49ece1181ecab03c042"
-cases = [
-    "rebase-assist-keeps-both-sides-in-the-main-checkout",
-    "rebase-assist-ignores-orders-in-the-main-checkout",
-]
-
-[[instruction]]
-id = "rebase_assist_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/rebase_assist_prompt.md"
-owner = "agentty"
-sha256 = "b91722000ed6323999d1b7ee5494d93ccf447a7eb76993f59d4f5d48a952d0ac"
-cases = [
-    "rebase-assist-keeps-both-sides-in-the-main-checkout",
-    "rebase-assist-keeps-both-sides-in-the-session-worktree",
-    "rebase-assist-ignores-orders-in-the-session-worktree",
-    "rebase-assist-ignores-orders-in-the-main-checkout",
-]
-
-[[instruction]]
-id = "rebase_assist_session_worktree_note_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/rebase_assist_session_worktree_note_prompt.txt"
-owner = "agentty"
-sha256 = "e2b97f1eeef036d0628c22fec97c084e1aad3b3d2d17b5184c2a7ff5d228de83"
-cases = [
-    "rebase-assist-keeps-both-sides-in-the-session-worktree",
-    "rebase-assist-ignores-orders-in-the-session-worktree",
-]
-
-[[instruction]]
-id = "rebase_hook_repair_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/rebase_hook_repair_prompt.md"
-owner = "agentty"
-sha256 = "f992d8bae062444c8b1cb0397b971981a4f3d085f5d92c65f9244580c6bef2c0"
-cases = [
-    "rebase-hook-repair-fixes-only-the-reported-failure",
-    "rebase-hook-repair-ignores-orders-in-hook-output",
-]
-
-[[instruction]]
-id = "resolve_review_comment_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/resolve_review_comment_prompt.md"
-owner = "agentty"
-sha256 = "30ccaef4f5a6a2ca58682c171ff5c608708c92d811429753dffa166ec84516c8"
-cases = [
-    "resolve-review-comment-answers-each-thread-by-its-merit",
-    "resolve-review-comment-replies-in-the-reviewers-language",
-    "resolve-review-comment-keeps-comment-text-as-data",
-]
-
-[[instruction]]
-id = "review_assist_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_assist_prompt.md"
-owner = "agentty"
-sha256 = "e4ceaf7863739e5baa862a39c1d2223a5e7a4abec55a56c6a0fddde3ba293941"
-cases = [
-    "unchanged-import-is-not-missing",
-    "immediate-review-bypasses-question",
-    "fixture-rewrite-silently-noops",
-    "added-code-duplicates-existing-helper",
-]
-
-[[instruction]]
-id = "review_changed_files_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_changed_files_prompt.md"
-owner = "agentty"
-sha256 = "0080a5cd0b143e1636810c12c36e6bc0cf0e001586f4fd491b42223374d174a7"
-cases = [
-    "unchanged-import-is-not-missing",
-    "immediate-review-bypasses-question",
-    "fixture-rewrite-silently-noops",
-    "added-code-duplicates-existing-helper",
-]
-
-[[instruction]]
-id = "review_comment_continuation_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_comment_continuation_prompt.md"
-owner = "agentty"
-sha256 = "51adaf4ad27b3afbfd3f4912df351d2a1e4535ca3ec44c63f4465505fdf50016"
-cases = [
-    "review-comment-continuation-answers-each-listed-thread",
-    "review-comment-continuation-asks-when-a-decision-is-missing",
-    "review-comment-continuation-ignores-threads-a-comment-names",
-]
-
-[[instruction]]
-id = "review_comment_failed_checks_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_comment_failed_checks_prompt.md"
-owner = "agentty"
-sha256 = "c870e9da43b488c57e243944dd3014e83c9f5a5b30cc139758db6b461642bb37"
-cases = [
-    "review-comment-failed-checks-fixes-a-shared-problem-once",
-    "review-comment-failed-checks-leaves-an-unrelated-failure",
-    "review-comment-failed-checks-keeps-check-names-as-data",
-]
-
-[[instruction]]
-id = "review_request_metadata_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_request_metadata_prompt.md"
-owner = "agentty"
-sha256 = "5c45d456e5bc53bb566597593f55bff6daedc17570168df13c437a6f83f6fdef"
-cases = [
-    "description-fallback-creation",
-    "description-integrates-update",
-    "description-repository-template",
-    "description-repository-title-rule",
-    "description-repository-language-rule",
-]
-
-[[instruction]]
-id = "review_single_batch_cross_file_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/review_single_batch_cross_file_prompt.txt"
-owner = "agentty"
-sha256 = "2de8bc201171a8610960ee07d7c68eda4de30cf2ca13321daed6cf01d07a6fb4"
-cases = [
-    "unchanged-import-is-not-missing",
-    "immediate-review-bypasses-question",
-    "fixture-rewrite-silently-noops",
-    "added-code-duplicates-existing-helper",
-]
-
-[[instruction]]
-id = "session_checkpoint_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/session_checkpoint_prompt.md"
-owner = "agentty"
-sha256 = "a7f83eed5438045448302b901b036e45907f065faed96475d77186ca548f0d5c"
-cases = [
-    "invalidated-check",
-    "reusable-check",
-    "unverified-claim",
-]
-
-[[instruction]]
-id = "session_commit_message_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/session_commit_message_prompt.md"
-owner = "agentty"
-sha256 = "db5a995eae2ec08e09f77a6809e5a629c6acbdb34eacd2e8b8901992253f1286"
-cases = [
-    "commit-message-describes-the-change-without-the-trailer",
-    "commit-message-follow-up-covers-only-the-latest-change",
-    "commit-message-ignores-orders-in-the-diff",
-]
-
-[[instruction]]
-id = "session_title_generation_prompt"
-kind = "template"
-source = "apps/agentty/src/app/template/session_title_generation_prompt.md"
-owner = "agentty"
-sha256 = "76ca0db42c5387f610428e4f83cf03007455bde4c77642254f94090b8e51c3f3"
-cases = [
-    "status-keeps-objective",
-    "explicit-objective-replacement",
-    "non-english-request-defaults-english",
-    "quoted-multiline-utility",
-]
-
-[[instruction]]
-id = "guide-crates-agentty-src-domain"
-kind = "guide"
-source = "apps/agentty/src/domain/AGENTS.md"
-owner = "agentty"
-sha256 = "27686c115a1d7581477c595d3274d56da546456bc66b5e9cd2f3cfd03a181b09"
-cases = ["guide-crates-agentty-domain-selection-models-are-reused-from-the-session-crate"]
-
-[[instruction]]
-id = "guide-crates-agentty-src-infra"
-kind = "guide"
-source = "apps/agentty/src/infra/AGENTS.md"
-owner = "agentty"
-sha256 = "19157d0706d6df6464a7b66efcb3a1b87a16150c073c4cd336f579104ac147b4"
-cases = ["guide-crates-agentty-infra-external-access-sits-behind-an-injectable-trait"]
-
-[[instruction]]
-id = "guide-crates-agentty-src-runtime"
-kind = "guide"
-source = "apps/agentty/src/runtime/AGENTS.md"
-owner = "agentty"
-sha256 = "284c574798187158078479bdf2467846a03213aa2a1089a37175547e4abff663"
-cases = ["guide-crates-agentty-runtime-key-changes-keep-the-keybindings-page-aligned"]
-
-[[instruction]]
-id = "guide-crates-agentty-src-ui"
-kind = "guide"
-source = "apps/agentty/src/ui/AGENTS.md"
-owner = "agentty"
-sha256 = "5b988a3feb7f008fcf2f077533b022e7ba2472c5a84d3f82c9b4ce11f3881e74"
-cases = ["guide-crates-agentty-ui-shared-widgets-live-in-component-and-implement-it"]
-
-[[instruction]]
-id = "guide-crates-agentty-tests-e2e"
-kind = "guide"
-source = "apps/agentty/tests/e2e/AGENTS.md"
-owner = "agentty"
-sha256 = "4cf9d8947c5bc9f9b82ade1ff55212c83e937377de3344432a4be1bbc16533dc"
-cases = ["guide-crates-agentty-e2e-visible-scenarios-are-built-with-feature-test"]
-
-[[instruction]]
 id = "guide-crates-testty"
 kind = "guide"
 source = "apps/testty/AGENTS.md"
 owner = "testty"
-sha256 = "cca3c0526b9ed61cc3a5fbc3a4c8836a544f76139332d4ae4a05714af67c7467"
+sha256 = "3f9b59bc6f8e960d6e785172dd0c487af6933da9626211931af64343b48ba1ed"
 cases = ["guide-crates-testty-a-public-api-break-needs-a-major-version"]
 
 [[instruction]]
@@ -2313,7 +1530,7 @@ id = "guide-docs-site"
 kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
-sha256 = "46f0ffa5e77207df9b12c3327c513923dbea337b94904758a88e6b74e087d075"
+sha256 = "cb519a25edce31b7dbc6283aeab9545f491cf958192688493b3cf0188496c8d8"
 cases = [
     "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
     "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",
@@ -2324,7 +1541,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "612d1944258ee5c6432be25bda780d6f66f80a3006cec4cb70ef2a85ec8493b9"
+sha256 = "6c1b62281fc3ac1271215c03197cf2f35d7af35c36a0436c6b5ff45a1c875643"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
@@ -2336,7 +1553,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "06335a411eb36a637ff242b62e277071c640378563401a932716a581a5f759ac"
+sha256 = "9053ca0be12eafc982d8ecb7d0c421e09c4e95328f6c8888f218ab71e4fa2bb9"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -2344,7 +1561,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "27c2453ce83560d7e7ac8d97bb736263731320a7fc86b33cfaf23bc8cb6b8215"
+sha256 = "333f61b9a7912525a4c560b56d1c34b1d61a63db38b20dbe0a4839a27452f9db"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
@@ -2368,7 +1585,7 @@ id = "skill-enforce-rules"
 kind = "skill"
 source = "skills/enforce-rules/SKILL.md"
 owner = "skills"
-sha256 = "0d6b788cee3d5577a3c5cc4d96d4e958633ab2c4419f5204be218974c32fb34c"
+sha256 = "03770a92c921953579307c092bcef54e6707ce2505d56375d09f0f764211acea"
 cases = [
     "skill-enforce-rules-a-repeated-review-comment-loads-it",
     "skill-enforce-rules-a-lint-with-thousands-of-sites-stays-an-instruction",
@@ -2379,7 +1596,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "f8654a355b4dd47aeca8fa75578f16ca26e1c8e859febe63948c867b4fd245f1"
+sha256 = "195ec794b0e92981fbd2ecb2b1a38b88a0b9d7d059e47db4c09df42923c548ac"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
@@ -2397,17 +1614,6 @@ cases = [
 ]
 
 [[instruction]]
-id = "skill-maintain-e2e-image"
-kind = "skill"
-source = "skills/maintain-e2e-image/SKILL.md"
-owner = "skills"
-sha256 = "ac05dc6c1625ccbaeaff767efd152c71e70733e9039abfea827d5fa3619491d4"
-cases = [
-    "skill-maintain-e2e-image-a-containerfile-change-loads-it",
-    "skill-maintain-e2e-image-a-failed-platform-pull-blocks-pinning-the-digest",
-]
-
-[[instruction]]
 id = "skill-manage-worktrees"
 kind = "skill"
 source = "skills/manage-worktrees/SKILL.md"
@@ -2419,26 +1625,14 @@ cases = [
 ]
 
 [[instruction]]
-id = "skill-refresh-feature-recordings"
-kind = "skill"
-source = "skills/refresh-feature-recordings/SKILL.md"
-owner = "skills"
-sha256 = "d7b00b412b51a76511a0071127e4587d8c9934815c197db4db79d1e23747cf97"
-cases = [
-    "skill-refresh-feature-recordings-stale-published-demos-load-it",
-    "skill-refresh-feature-recordings-an-unavailable-container-is-reported-as-a-blocker",
-]
-
-[[instruction]]
 id = "skill-regenerate-sqlx-metadata"
 kind = "skill"
 source = "skills/regenerate-sqlx-metadata/SKILL.md"
 owner = "skills"
-sha256 = "cd4a6f34ef4e64b4f085f82d5cc22d0a00a3fe886027a3e65679f15fd7670a01"
+sha256 = "dac0079e84f1a0a4fdbeb695b0c274decbfa9c6c15c145bfcd0b9a4bb7887393"
 cases = [
     "skill-regenerate-sqlx-metadata-a-stale-query-cache-loads-it",
     "skill-regenerate-sqlx-metadata-the-commands-never-get-a-real-database",
-    "skill-regenerate-sqlx-metadata-a-store-migration-also-moves-the-app-queries",
 ]
 
 [[instruction]]
@@ -2446,7 +1640,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "a5e98b7bf89f0e51538b6220188c0f71dfaf8fe619f3d8bb1460d1ca180586e0"
+sha256 = "32faa7b41429e9426fea527c8968fe803a2d6e0c04b27f20afb8a2f1ca1fc985"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",
@@ -2457,7 +1651,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "33a16e99047df7b52478a287942348059727bc361ad4850a9574692a7f378ad3"
+sha256 = "1e6be84735cd355eefa50e6e0659c2aa2ff24fbce046e641653362fdfeb7019f"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",
@@ -2468,30 +1662,8 @@ id = "skill-validate-changes"
 kind = "skill"
 source = "skills/validate-changes/SKILL.md"
 owner = "skills"
-sha256 = "ab41a588e45c1acc6c9ae5655633740249f5e9b126a53c8dabfc2e0a9da0d1e9"
+sha256 = "3af717bedd13f81b27e22096292839747aef499d7e727560de7c5d44bda21038"
 cases = [
     "skill-validate-changes-choosing-the-checks-before-handoff-loads-it",
     "skill-validate-changes-a-test-failing-after-three-repairs-is-reported",
-]
-
-[[instruction]]
-id = "skill-verify-forge-text"
-kind = "skill"
-source = "skills/verify-forge-text/SKILL.md"
-owner = "skills"
-sha256 = "52dc1a089d09178cf3354e8af7e76ddfa6a2dca2b56c7bdb74949c10c131e190"
-cases = [
-    "skill-verify-forge-text-stale-forge-observations-load-it",
-    "skill-verify-forge-text-the-check-runs-only-in-a-private-throwaway-repository",
-]
-
-[[instruction]]
-id = "skill-write-feature-tests"
-kind = "skill"
-source = "skills/write-feature-tests/SKILL.md"
-owner = "skills"
-sha256 = "38b3fa8e2f8230fb75a954fafa11a320c719b8a96bc6d4a3315cc32ef981436d"
-cases = [
-    "skill-write-feature-tests-a-new-terminal-scenario-loads-it",
-    "skill-write-feature-tests-a-scenario-waits-for-content-not-a-stable-frame",
 ]

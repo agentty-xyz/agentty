@@ -4,7 +4,6 @@ mod affected_clippy;
 mod api_doc;
 mod cargo_environment;
 mod check_coverage;
-mod check_execution_boundary;
 mod check_instruction;
 mod check_inventory;
 mod check_manifest;
@@ -12,9 +11,7 @@ mod check_migration;
 mod check_module_router;
 mod check_standard;
 mod design_token;
-mod e2e_container;
 mod file_system;
-mod forge_text;
 mod format_changed;
 mod own_feature;
 mod paused_clock;
@@ -49,9 +46,6 @@ enum Command {
     /// Reports every uncovered line and function in an LCOV report.
     #[command(name = "check-coverage")]
     Coverage(check_coverage::Options),
-    /// Validates that model execution flows only through worker-owned crates.
-    #[command(name = "check-execution-boundary")]
-    ExecutionBoundary,
     /// Validates instruction references, aliases, and documented hook names.
     #[command(name = "check-instructions")]
     Instructions,
@@ -65,8 +59,8 @@ enum Command {
     #[command(name = "check-layout")]
     Layout,
     /// Validates that member manifests inherit workspace dependencies, do not
-    /// enable Tokio's `full` feature, enable `test-util` where sources use
-    /// Tokio's paused clock, and avoid banned dependencies.
+    /// enable Tokio's `full` feature, and enable `test-util` where sources use
+    /// Tokio's paused clock.
     #[command(name = "check-manifests")]
     Manifests,
     /// Validates SQL migration names and numbering across workspace crates and
@@ -93,12 +87,6 @@ enum Command {
     /// hand-written stylesheet names a raw colour or a declared colour pair
     /// misses its contrast minimum.
     DesignTokens(design_token::Options),
-    /// Runs Agentty E2E tests in the pinned image, one local run at a time.
-    E2eContainer,
-    /// Runs the live check of the forge text cleaners against a private
-    /// throwaway GitHub repository: `collect` sends the corpus and saves what
-    /// GitHub did, `classify` writes the observations.
-    ForgeText(forge_text::Options),
     /// Formats Rust files changed since the branch fork point.
     Fmt(format_changed::Options),
     /// Reports slow tests in a nextest `JUnit` report and checks a duration
@@ -121,7 +109,6 @@ fn main() -> ExitCode {
         Some(Command::ApiDocs(options)) => api_doc::run(&options),
         Some(Command::Clippy(options)) => affected_clippy::run(&options),
         Some(Command::Coverage(options)) => check_coverage::run(&options),
-        Some(Command::ExecutionBoundary) => check_execution_boundary::run(),
         Some(Command::Instructions) => check_instruction::run(),
         Some(Command::Inventory) => check_inventory::run(),
         Some(Command::Layout) => ag_layout::check_workspace(),
@@ -132,8 +119,6 @@ fn main() -> ExitCode {
         Some(Command::Standards) => check_standard::run(),
         Some(Command::CompareTimings(options)) => timing::run(&options),
         Some(Command::DesignTokens(options)) => design_token::run(&options),
-        Some(Command::E2eContainer) => e2e_container::run(),
-        Some(Command::ForgeText(options)) => forge_text::run(&options),
         Some(Command::Fmt(options)) => format_changed::run(&options),
         Some(Command::SlowTests(options)) => slow_test::run(&options),
         Some(Command::Validate(options)) => validation::run(options),

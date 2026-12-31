@@ -17,8 +17,7 @@ model, limits, name, and notice it passes in.
   fake, and its own tests answer from a local fake server, never from GitHub.
 - `agent::ReviewAgent`, and `model`, whose `ModelChoice` builds one and which re-exports
   the shared base-URL check for programs, are the crate's only use of `ag-harness`: a
-  read-only, one-shot review tool loop that starts no agent CLI, which the
-  execution-boundary check allows.
+  read-only, one-shot review tool loop that starts no agent CLI.
 - The tools only read. Every path a tool receives is untrusted model output and stays
   inside the tree, every result is bounded, and nothing from the repository runs: never
   add a tool that writes, runs a command, or reaches the network.

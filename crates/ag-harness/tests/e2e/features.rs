@@ -1813,12 +1813,12 @@ async fn test_context_overflow_recovery() -> Result<(), DynError> {
 // ---------------------------------------------------------------------------
 
 /// Window, maximum output, tolerated under-count, and fitted estimator
-/// parameters (message t/KB, per message, tool t/KB, request tokens) of
-/// Agentty's declared harness profiles in `ag-agent`.
+/// parameters (message t/KB, per message, tool t/KB, request tokens) of a
+/// model's declared profile.
 type DeclaredProfile = (u64, u64, u64, (u64, u64, u64, u64));
 
 impl Provider {
-    /// Agentty's declared profile of the provider's selected model.
+    /// Declared profile of the provider's selected model.
     fn declared_profile(self) -> DeclaredProfile {
         match self.model().as_str() {
             "muse-spark-1.3" => (1_048_576, 131_072, 18, (225, 44, 339, 420)),

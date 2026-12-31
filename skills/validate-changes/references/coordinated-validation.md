@@ -22,7 +22,7 @@ Use `--base` with an existing ref to compare against a different branch. Explici
 are still included:
 
 ```sh
-AGENTTY_TEST_PACKAGES='ag-git ag-agent' \
+AGENTTY_TEST_PACKAGES='ag-router ag-harness' \
   prek run validate --all-files --hook-stage manual
 ```
 
@@ -31,11 +31,7 @@ AGENTTY_TEST_PACKAGES='ag-git ag-agent' \
 The coordinator passes the affected selection to its Clippy and `cargo-check`
 subprocesses in `AGENTTY_CLIPPY_PACKAGES`, so the hook's full file inventory cannot
 widen it. Ordinary `clippy` invocations select owners and dependents from their changed
-files, and root configuration changes select the whole workspace. `clippy` also lints
-Agentty's explicit PTY targets, with unchanged feature selection, when the dependency
-graph (including development dependencies) says Agentty is affected, or when shared
-files or an unspecified scope apply. The manual `clippy-agentty-e2e` hook runs just
-those targets for diagnosis; default validation already includes them through `clippy`.
+files, and root configuration changes select the whole workspace.
 
 ## Own Features
 

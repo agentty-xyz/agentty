@@ -38,13 +38,10 @@ into ad hoc commands.
    `AGENTTY_TEST_FILTER`:
 
    ```sh
-   AGENTTY_TEST_PACKAGES='ag-git' \
-     AGENTTY_TEST_FILTER='package(=ag-git) and test(worktree)' \
+   AGENTTY_TEST_PACKAGES='ag-router' \
+     AGENTTY_TEST_FILTER='package(=ag-router) and test(stream)' \
      prek run test-focused --all-files --hook-stage manual
    ```
-
-   For a focused PTY scenario, use the command in `skills/write-feature-tests/SKILL.md`,
-   not the full E2E hook.
 
 ## Choose the Final Rung
 
@@ -80,13 +77,13 @@ its selection, comparing against another base, or reusing earlier results.
 ## Select Affected-Package Tests by Hand
 
 For final affected-package validation without the coordinator, drop the test-name
-restriction and select the changed package with its dependents: `rdeps(=ag-git)` selects
-`ag-git` and every package that depends on it. Dependencies are compiled but not
-retested, because their sources did not change. Combine selections with `or` when
+restriction and select the changed package with its dependents: `rdeps(=ag-router)`
+selects `ag-router` and every package that depends on it. Dependencies are compiled but
+not retested, because their sources did not change. Combine selections with `or` when
 several packages change:
 
 ```sh
-AGENTTY_TEST_FILTER='rdeps(=ag-git)' \
+AGENTTY_TEST_FILTER='rdeps(=ag-router)' \
   prek run test-focused --all-files --hook-stage manual
 ```
 
@@ -97,9 +94,7 @@ compilation packages, so for final validation either list every changed package 
 dependent, or omit the build limit and use the `rdeps` filter.
 
 `test-focused` requires a nonempty filter and fails when no tests match. It and
-`test-workspace` retain public integration tests. Only the Agentty PTY suites are left
-out: their `test = false` manifest entries reserve them for the separate
-`test-agentty-e2e` gate, so other runs do not compile them.
+`test-workspace` retain public integration tests.
 
 `test-focused` uses the `local` nextest profile, which inherits CI's resource groups,
 timeouts, and retry policy but stops scheduling tests after the first failure and waits
@@ -121,10 +116,6 @@ validation or creates a reusable success stamp.
 
 ## Special Cases
 
-- **TUI snapshots:** use the `test-agentty-e2e` hook for the final suite. Set
-  `TUI_TEST_UPDATE=1` on the `prek run` invocation only when intentionally refreshing
-  snapshot baselines. Follow `skills/write-feature-tests/SKILL.md` for focused scenarios
-  and `skills/refresh-feature-recordings/SKILL.md` for published recordings.
 - **Coverage gaps, `ag-harness` feature builds, and SonarQube issues:** follow
   `skills/validate-changes/references/coverage.md`.
 - **A `cargo-check-own-features` failure in the merge queue:** follow "Own Features" in

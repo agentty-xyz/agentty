@@ -40,12 +40,12 @@ const SERVICE: Service = Service {
     user_id: None,
     version: env!("CARGO_PKG_VERSION"),
 };
-/// Agentty's declared context profiles of the benchmarked models, as
-/// the `ag-harness` provider modules (`crates/ag-harness/src/provider/muse.rs`
-/// and `kimi.rs`) and `crates/ag-agent/src/agent/model_profile.rs` (Qwen)
-/// declare them: the model, its window, maximum output, and estimate margin's
-/// under-count percent, and its fitted estimator as an
-/// `AG_HARNESS_CONTEXT_ESTIMATE` value.
+/// Declared context profiles of the benchmarked models. Those of Muse and Kimi
+/// match the `ag-harness` provider modules
+/// (`crates/ag-harness/src/provider/muse.rs` and `kimi.rs`); `qwen.rs` leaves
+/// the profiles of these two Qwen models to the host. Each holds the model, its
+/// window, maximum output, and estimate margin's under-count percent, and its
+/// fitted estimator as an `AG_HARNESS_CONTEXT_ESTIMATE` value.
 const DECLARED_PROFILES: [(&str, u64, u64, u64, &str); 4] = [
     (
         "muse-spark-1.3",

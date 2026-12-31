@@ -34,16 +34,6 @@ jobs:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p ag-telemetry --token "$CRATES_IO_TOKEN"
 
-      - name: Publish `ag-forge` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-forge --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-git` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-git --token "$CRATES_IO_TOKEN"
-
       - name: Publish `ag-sqlite` to crates.io
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
@@ -58,58 +48,3 @@ jobs:
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p testty --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-protocol` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-protocol --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-contracts` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-contracts --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-scheduler` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-scheduler --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-session` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-session --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-agent` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-agent --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-runtime` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-runtime --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-worker` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-worker --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-store` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-store --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-clipboard` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-clipboard --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-tui-text` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-tui-text --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `agentty` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p agentty --token "$CRATES_IO_TOKEN"

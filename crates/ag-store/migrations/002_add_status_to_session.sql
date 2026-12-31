@@ -1,1 +1,0 @@
-ALTER TABLE session ADD COLUMN status TEXT NOT NULL DEFAULT 'Done';

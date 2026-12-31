@@ -1,5 +1,4 @@
-# Generated feature demo artifacts — rebuild them with the `e2e-container` hook
-# as described in skills/refresh-feature-recordings/references/recording.md.
+# Local files of the feature recordings.
 *.hash
 !.*.hash
 *.tape

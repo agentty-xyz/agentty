@@ -21,7 +21,7 @@ without `DA` lines or any `FNF`, `FNH`, `LF`, or `LH` total fails.
 To work on one package's gaps, run its tests with coverage and check only its sources:
 
 ```sh
-AGENTTY_TEST_PACKAGES='ag-git' AGENTTY_COVERAGE_PATHS='crates/ag-git' \
+AGENTTY_TEST_PACKAGES='ag-router' AGENTTY_COVERAGE_PATHS='crates/ag-router' \
   prek run coverage-focused --all-files --hook-stage manual
 ```
 
@@ -64,10 +64,9 @@ pull request, and builds on one only when it touches the inputs listed under
 
 ## Native Sandbox Qualification
 
-Native Harness Sandbox qualifies only the macOS launcher and Agentty's grants under it.
-Pull requests, the merge queue, and `main` run its macOS job only when they touch
-`ag-harness`, its workspace dependencies, `ag-agent`, or shared build and CI
-configuration; a daily run covers everything else.
+Native Harness Sandbox qualifies only the macOS launcher. Pull requests, the merge
+queue, and `main` run its macOS job only when they touch `ag-harness`, its workspace
+dependencies, or shared build and CI configuration; a daily run covers everything else.
 `xtask/tests/integration/harness_sandbox_filter.rs` fails when the crate list of
 `SANDBOX_INPUTS` in the workflow drifts from Cargo's dependency graph. The coverage job
 installs Bubblewrap and runs every `ag-harness` sandbox suite, so it is the Linux

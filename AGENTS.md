@@ -1,7 +1,6 @@
 # Agentty
 
-Agentty is a Rust workspace of open-source tools for agentic development: a terminal ADE
-(Agentic Development Environment) and the crates and apps around it.
+Agentty is a Rust workspace of open-source tools for agentic development.
 
 ## Start Here
 
@@ -21,7 +20,7 @@ Agentty is a Rust workspace of open-source tools for agentic development: a term
   repository hooks.
 - Follow `crates/AGENTS.md` for Rust conventions, including workspace dependency rules
   when editing the root `Cargo.toml`.
-- Read `design/DESIGN.md` before changing how a web page or the terminal palette looks.
+- Read `design/DESIGN.md` before changing how a web page looks.
 - Edit files with the harness's edit or patch tool, not ad hoc scripts such as Python
   heredocs. A mechanical change across files, such as a rename, may use `sed` or
   `ast-grep`; read the whole diff afterwards.
@@ -33,18 +32,6 @@ Agentty is a Rust workspace of open-source tools for agentic development: a term
 - Apply requirements about Agentty-managed projects to the product. Ask for
   clarification only when product versus checkout scope remains ambiguous and would
   change the action; continue independent work while awaiting the answer.
-
-## Model Execution Boundary
-
-Every Agentty-managed action requiring model reasoning or generation must follow **Run
-Worker → Agent Runtime → Harness → LLM**, including background and utility work. This
-applies to every harness. Application workflows must not invoke harnesses or model APIs
-directly, including for retries or nested calls.
-
-Follow
-`docs/site/content/docs/core-components/execution-components/execution-boundary.md` for
-the execution contract and `apps/agentty/src/app/AGENTS.md` for workflow integration
-rules.
 
 ## Repository Layout
 
@@ -84,14 +71,6 @@ apply only here.
 
 ### Agentty Gates
 
-- Agentty UI features demonstrable in a PTY scenario require `FeatureTest` E2E coverage
-  under `apps/agentty/tests/e2e/`; follow `apps/agentty/tests/e2e/AGENTS.md`. For
-  behavior requiring live backends or unavailable infrastructure, report the exact
-  coverage gap and test the supported boundaries deterministically.
-- When changes affect published feature captures or recording settings, use
-  `skills/refresh-feature-recordings/SKILL.md`. Refresh each affected GIF, hash sidecar,
-  and PNG poster together; passing behavioral assertions alone does not establish
-  artifact freshness.
 - A change to an instruction that prompt-evaluation cases cover lands on its scripted
   cases, the deterministic tests and graders, and a current
   `evaluations/inventory.toml`. Never call an external model API to validate it. A live
@@ -101,19 +80,16 @@ apply only here.
 ## Quality Gates
 
 `.pre-commit-config.yaml` owns hook IDs and executable definitions. Invoke checks
-through `prek`. Focused E2E and container recording commands in
-`skills/write-feature-tests/` and `skills/refresh-feature-recordings/` are explicit
-exceptions; keep those commands there.
+through `prek`.
 
 - Follow the required iteration, handoff, and failure-diagnosis procedure in
   `skills/validate-changes/SKILL.md`; use `skills/setup-development/SKILL.md` for setup.
   Format touched paths before focused tests. Final validation covers every touched file,
   changed package, affected dependent, and public contract. Unchanged dependencies need
   no retest.
-- Pull-request CI owns fresh `coverage` (including the `test-workspace` selection) and
-  full `test-agentty-e2e`. Run these locally only to diagnose their CI failure or when
-  requested; also run `test-workspace` when impact cannot be bounded. Diagnose the
-  single failing hook.
+- Pull-request CI owns fresh `coverage` (including the `test-workspace` selection). Run
+  it locally only to diagnose its CI failure or when requested; also run
+  `test-workspace` when impact cannot be bounded. Diagnose the single failing hook.
 - Run hooks in the inherited environment. Do not override `CARGO_HOME`, `PREK_HOME`,
   `RUSTC_WRAPPER`, `TMPDIR`, or `CARGO_TARGET_DIR`, or copy registries, toolchains, or
   caches into the worktree: the final validation refuses a build directory outside the
@@ -125,10 +101,6 @@ exceptions; keep those commands there.
   Launch a full Chrome or Chromium binary directly only with `--use-mock-keychain` and
   `--password-store=basic`; otherwise each macOS launch requests the user's login
   keychain password.
-- Before container work, read
-  `skills/refresh-feature-recordings/references/recording.md`. Use only cataloged hooks
-  and the commands in that file and `skills/maintain-e2e-image/SKILL.md`; do not compose
-  ad hoc container invocations, images, or wrappers.
 
 ## Documentation
 

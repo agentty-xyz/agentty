@@ -27,9 +27,9 @@ impl Fixture {
         fs::write(
             path.join(".pre-commit-config.yaml"),
             "default_stages: [pre-commit]\nrepos:\n- hooks:\n  - id: clippy\n  - id: \
-             clippy-agentty-e2e\n    stages: [manual]\n  - id: cargo-check\n    stages: \
-             [manual]\n  - id: cargo-check-own-features\n    stages: [manual]\n  - id: \
-             test-focused\n    stages: [manual]\n  - id: coverage\n    stages: [manual]\n",
+             cargo-check\n    stages: [manual]\n  - id: cargo-check-own-features\n    stages: \
+             [manual]\n  - id: test-focused\n    stages: [manual]\n  - id: coverage\n    stages: \
+             [manual]\n",
         )?;
         for (name, script) in [
             (
@@ -687,21 +687,8 @@ fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_comm
         (
             "clippy",
             "core",
-            Some(
-                "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D \
-                 warnings\nclippy -q --locked -p agentty --test e2e --test \
-                 protocol_compliance_e2e --test showcase --test live_benchmark -- -D warnings\n",
-            ),
+            Some("clippy -q --locked --all-targets --all-features -p app -p core -- -D warnings\n"),
         ),
-        (
-            "clippy-agentty-e2e",
-            "core",
-            Some(
-                "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-                 showcase --test live_benchmark -- -D warnings\n",
-            ),
-        ),
-        ("clippy-agentty-e2e", "other", None),
         (
             "cargo-check",
             "other",
@@ -716,9 +703,6 @@ fn coordinated_clippy_and_compile_checks_keep_their_scope_through_cataloged_comm
     for (hook_id, packages, expected) in cases {
         let fixture = Fixture::new()?;
         let path = fixture.directory.path();
-        let metadata =
-            fs::read_to_string(path.join("metadata.json"))?.replace("\"app\"", "\"agentty\"");
-        fs::write(path.join("metadata.json"), metadata)?;
         let hook = catalog["repos"]
             .as_sequence()
             .expect("repository list")

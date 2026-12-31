@@ -286,7 +286,7 @@ fn only_a_newer_pull_request_revision_cancels_a_run() -> Result<(), Box<dyn Erro
 #[test]
 fn queue_and_main_ask_for_a_runner_only_when_an_input_changed() -> Result<(), Box<dyn Error>> {
     for (path, expected) in [
-        ("apps/agentty/src/lib.rs", "native=false\n"),
+        ("apps/testty/src/lib.rs", "native=false\n"),
         ("crates/ag-harness-cli/src/main.rs", "native=false\n"),
         ("docs/Cargo.toml", "native=false\n"),
         ("Cargo.lock", "native=true\n"),
@@ -295,7 +295,6 @@ fn queue_and_main_ask_for_a_runner_only_when_an_input_changed() -> Result<(), Bo
             "crates/ag-harness/src/execution/launcher.rs",
             "native=true\n",
         ),
-        ("crates/ag-agent/Cargo.toml", "native=true\n"),
     ] {
         // Arrange
         let checkout = Checkout::new()?;

@@ -1,11 +1,9 @@
 name: Native Harness Sandbox
 
 # Linux sandbox qualification runs in the coverage job, which installs the same
-# Bubblewrap setup and runs every `ag-harness` sandbox suite and `ag-agent`'s
-# session sandbox suite, so this workflow only qualifies the macOS launcher and,
-# in the same coverage run, Agentty's grants under it. It also checks the
-# `ag-harness` build without default features, whose inputs are among the
-# sandbox's.
+# Bubblewrap setup and runs every `ag-harness` sandbox suite, so this
+# workflow only qualifies the macOS launcher. It also checks the `ag-harness`
+# build without default features, whose inputs are among the sandbox's.
 #
 # Hosted macOS runners are scarce, so the macOS job asks for one only when the
 # sandbox's inputs changed, and once a day. When GitHub finds no runner, the job
@@ -53,11 +51,9 @@ jobs:
       # the commit before it, which covers every commit of a batch. Scheduled and
       # manual runs always qualify, and so does a base that cannot be read.
       #
-      # The inputs are `ag-harness`, every crate it depends on, `ag-agent`, which
-      # owns Agentty's grants, and shared build and CI configuration. The
-      # `harness_sandbox_filter` test in `xtask` fails when the crate list drifts
-      # from Cargo's dependency graph. Other `ag-agent` dependencies rarely change
-      # the grants, so the daily run covers them.
+      # The inputs are `ag-harness`, every crate it depends on, and shared
+      # build and CI configuration. The `harness_sandbox_filter` test in `xtask`
+      # fails when the crate list drifts from Cargo's dependency graph.
       - name: Decide whether a sandbox input changed
         id: inputs
         shell: bash
@@ -74,7 +70,6 @@ jobs:
             .pre-commit-config.yaml
             Cargo.lock
             Cargo.toml
-            crates/ag-agent/**
             crates/ag-evaluation/**
             crates/ag-harness/**
             crates/ag-router/**

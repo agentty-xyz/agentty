@@ -26,8 +26,9 @@ const DEFAULT_RESULTS: &str = "target/ag-harness-estimate-probes.jsonl";
 const KIMI_REQUEST_INTERVAL: Duration = Duration::from_secs(25);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
 const SIZES: [usize; 3] = [2_000, 8_000, 32_000];
-/// `bash` isolation the probes advertise: Agentty, the shipped host, runs
-/// commands unsandboxed, so calibration weighs the description it sends.
+/// `bash` isolation the probes advertise. The declared estimators were fitted
+/// to requests of a host that runs commands unsandboxed, so calibration weighs
+/// the description such a host sends.
 const BASH_ENFORCEMENT: Enforcement = Enforcement::None;
 const PROMPT: &str = "Reply with the JSON object {\"answer\":\"ok\"} and nothing else.";
 const PROSE: &str = concat!(

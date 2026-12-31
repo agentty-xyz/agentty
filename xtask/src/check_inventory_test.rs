@@ -71,11 +71,10 @@ fn a_listed_instruction_with_its_hash_and_case_passes() {
 }
 
 /// An instruction file of each kind the inventory lists.
-const KINDS: [&str; 5] = [
+const KINDS: [&str; 4] = [
     "crates/x/AGENTS.md",
     "skills/validate/SKILL.md",
     "crates/x/src/template/note.txt",
-    "crates/ag-session/src/agents/planner/agent.md",
     "crates/ag-harness/src/harness_test/builtin_definitions.json",
 ];
 
@@ -264,20 +263,19 @@ fn discovery_finds_each_kind_of_instruction_and_skips_the_rest() {
     // Arrange
     let instructions = [
         "AGENTS.md",
-        "apps/agentty/src/app/template/nested/more.md",
-        "apps/agentty/src/app/template/title.txt",
+        "apps/ag-usage/src/report/template/nested/more.md",
+        "apps/ag-usage/src/report/template/title.txt",
         "crates/ag-harness/src/harness_test/builtin_definitions.json",
         "crates/ag-harness/src/harness_test/delegate_definition.json",
-        "crates/ag-protocol/AGENTS.md",
-        "crates/ag-session/src/agents/planner/agent.md",
+        "crates/ag-router/AGENTS.md",
         "skills/validate/SKILL.md",
     ];
     let others = [
         "README.md",
         "apps/ag-release/src/release/artifact_template/release_note.md.j2",
-        "crates/ag-protocol/src/template",
-        "crates/ag-protocol/template/outside_src.md",
-        "crates/ag-session/src/agents/planner/notes.md",
+        "crates/ag-router/src/template",
+        "crates/ag-router/template/outside_src.md",
+        "crates/ag-router/src/notes.md",
         "skills/validate/references/more.md",
         ".hidden/AGENTS.md",
     ];

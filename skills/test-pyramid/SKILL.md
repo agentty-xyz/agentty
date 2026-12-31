@@ -23,12 +23,8 @@ iteration most.
 
 1. **Pure unit** (default, ≈15 ms, the nextest per-process floor). Domain rules,
    parsers, formatting, prompt rendering, reducers, and key-to-intent mapping over mode
-   state. No database, Git, temporary directory, subprocess, `App` startup, or real
-   time. Build state directly, as `new_test_prompt_mode` does in
-   `apps/agentty/src/runtime/mode/prompt_test/`, not as its `new_test_prompt_app` cases
-   do (a full `App`, ≈100–200 ms each). When code takes `&mut App` but the behavior is a
-   state transformation, extract a pure step (mode and input to new mode and intents)
-   and test that.
+   state. No database, Git, temporary directory, subprocess, or real time. Build state
+   directly.
 1. **Boundary unit**. Workflow orchestration through injected traits with `mockall`
    mocks or scripted worker facilities. Add an in-memory database only when persisted
    state is the subject, and a real Git repository only when Git behavior is the
@@ -40,9 +36,6 @@ iteration most.
    `apps/ag-harness-cli/tests/cli/main.rs`; ≈0.5–1 s). One test per command-line
    contract: arguments, exit status, and output streams. Keep parsing and branch logic
    below.
-1. **PTY scenario** (`apps/agentty/tests/e2e/`, `FeatureTest`; ≈1–12 s). One scenario
-   per user-visible journey, asserting rendering and wiring. Do not re-check ordering,
-   validation, or error permutations already pinned below.
 
 ## Execution Policy
 
@@ -52,21 +45,16 @@ decision: follow root `AGENTS.md` and the required procedure in
 
 Gated suites hold only tests that need their environment; place everything else at one
 of the levels. The native sandbox suite (`crates/ag-harness/tests/sandbox.rs`) runs in
-its own serialized test group, `apps/agentty/tests/prompt_evaluation.rs` and
-`crates/ag-harness/tests/evaluation/live.rs` call a live local model as ignored manual
-checks, and `protocol_compliance_e2e` runs with the PTY suite. Their hooks are defined
-in `.pre-commit-config.yaml`. Asset generators are not tests: the marketing GIFs come
-from the `showcase` binary, which only the `e2e-container` hook runs.
+its own serialized test group, and `crates/ag-harness/tests/evaluation/live.rs` calls a
+live local model as ignored manual checks. Their hooks are defined in
+`.pre-commit-config.yaml`.
 
 ## Compile Cost
 
-Test code compiles with its crate. Most of `apps/agentty/src/` (≈150k of ≈230k lines) is
-test code in one lib-test unit that dominates the CI coverage build, and any test edit
-there rebuilds it. Put logic and its tests in the smallest owning crate. Each top-level
-`tests/*.rs` file or `tests/<name>/main.rs` is a separate binary, and a library edit
-rebuilds every binary linking that library; merging ten `ag-store` binaries into one
-more than halved the CPU of rebuilding its tests. Add a module to the crate's existing
-binary, such as `crates/ag-store/tests/contract/main.rs`, instead of a new top-level
+Test code compiles with its crate. Put logic and its tests in the smallest owning crate.
+Each top-level `tests/*.rs` file or `tests/<name>/main.rs` is a separate binary, and a
+library edit rebuilds every binary linking that library. Add a module to the crate's
+existing binary, such as `xtask/tests/integration/main.rs`, instead of a new top-level
 file.
 
 ## Before Adding a Test
@@ -79,18 +67,11 @@ file.
    narrow the higher one to what only it can observe.
 1. Express variations as a case table in one test rather than near-identical functions.
 1. Reuse the lightest existing fixture. When none fits, add a light builder to the
-   suite's support module instead of reaching for `new_test_app` or a Git repository.
+   suite's support module instead of reaching for a Git repository.
 
 ## Fixture and Time Rules
 
-- Never start an `App`, create a session, or initialize Git to test a transformation of
-  in-memory state; one `new_test_app`, with or without the Git template, costs as much
-  as about ten pure tests.
-- Use the cached fixtures: `Database::in_memory` and `AppRepositories::in_memory` load a
-  migrated-schema snapshot at little cost, and `setup_test_git_repo` in
-  `apps/agentty/src/` copies a committed template repository. Keep
-  `Database::open_in_memory`, which replays every migration (several times slower under
-  coverage), for tests of migrations or production construction, and run Git commands
+- Never initialize Git to test a transformation of in-memory state, and run Git commands
   directly only when Git behavior is the subject.
 - Do not sleep on the wall clock to order events. Inject `Clock` or another time
   boundary; use `tokio::time::pause` where the code runs on Tokio time.

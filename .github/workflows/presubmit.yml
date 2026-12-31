@@ -39,10 +39,6 @@ jobs:
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
 
-  e2e:
-    name: End-to-end feature tests
-    uses: $/.github/workflows/e2e.yml
-
   # Release preparation: a version bump packages every published crate and
   # checks its API against crates.io before the release tag exists. The job
   # always runs, so `Published crates / Package and semver checks` can be a

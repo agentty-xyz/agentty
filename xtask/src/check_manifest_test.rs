@@ -143,34 +143,6 @@ dependencies = "invalid"
 }
 
 #[test]
-fn banned_dependencies_are_reported_only_for_their_package() {
-    // Arrange
-    let clipboard = Package {
-        name: "ag-clipboard".to_string(),
-        manifest_path: PathBuf::from("crates/ag-clipboard/Cargo.toml"),
-        ..package(
-            INHERITED_MANIFEST,
-            vec![dependency("wayland-client", &[]), dependency("serde", &[])],
-        )
-    };
-    let other = package(INHERITED_MANIFEST, vec![dependency("wayland-client", &[])]);
-
-    // Act
-    let result = check_packages(vec![clipboard, other]);
-
-    // Assert
-    assert_eq!(
-        result,
-        Err(
-            "Manifest violations:\ncrates/ag-clipboard/Cargo.toml: `ag-clipboard` must not depend \
-             on `wayland-client`; read the Wayland clipboard through the audited `wl-paste` \
-             subprocess backend instead"
-                .to_string()
-        )
-    );
-}
-
-#[test]
 fn a_paused_clock_without_its_own_test_util_feature_is_reported_once() {
     // Arrange
     let sources = vec![

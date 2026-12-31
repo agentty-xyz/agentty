@@ -28,7 +28,7 @@ Describe a feature in its doc comments and in the pages under
 - The MCP endpoint checks the token before any MCP handling: a stored token against the
   store, and a signed one only through the `http::SignIn` the program supplies.
 - The crate runs no generative model. `ag-harness` is a dependency of its tests alone,
-  for the optional live evaluation, which the `check-execution-boundary` hook allows.
+  for the optional live evaluation.
 - A `SyncError::Internal` is logged, so it never carries task text, a token, a
   credential, or a claim id.
 - The texts a model reads are instructions that this crate builds in Rust: the MCP

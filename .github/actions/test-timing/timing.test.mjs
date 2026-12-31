@@ -36,7 +36,7 @@ function fixture(extra = {}) {
 test('fresh reports retain hashes, identity, environment and separate hook duration', () => {
   // Arrange
   const current = fixture({ GITHUB_OUTPUT: '/output', 'INPUT_EXACT-CACHE-HIT': 'false',
-    INPUT_CONTAINER: 'image@sha256:123', RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64',
+    RUNNER_OS: 'Linux', RUNNER_ARCH: 'X64',
     ImageOS: 'ubuntu24', ImageVersion: '123', 'INPUT_BUILD-DIRECTORY': 'target/llvm-cov-target' });
   const junit = '/fixture/target/nextest/ci/junit.xml';
   const cargo = '/fixture/target/llvm-cov-target/cargo-timings/cargo-timing.html';
@@ -54,7 +54,6 @@ test('fresh reports retain hashes, identity, environment and separate hook durat
   // Assert
   assert.deepEqual(result.identity, { suite: 'workspace', run_id: '1', attempt: '1', job: 'test', sha: 'abc' });
   assert.equal(result.environment.exact_cache_hit, false);
-  assert.equal(result.environment.container, 'image@sha256:123');
   assert.equal(result.environment.image_version, '123');
   assert.equal(result.environment.rustc, 'rustc pinned');
   assert.equal(result.environment.nextest, 'cargo pinned');
