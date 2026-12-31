@@ -89,13 +89,19 @@ impl LinkedWorktree {
     /// the system directories, the whole worktree, and the temporary
     /// directory.
     fn configuration(&self) -> BashConfig {
+        self.configuration_with_deadline(Duration::from_secs(10))
+    }
+
+    /// Returns the development configuration with `deadline` for each
+    /// command.
+    fn configuration_with_deadline(&self, deadline: Duration) -> BashConfig {
         BashConfig::new(
             self.coverage
                 .as_ref()
                 .map_or_else(coverage::launcher, Coverage::launcher),
             "/bin/bash".into(),
             "development-v1".into(),
-            Duration::from_secs(10),
+            deadline,
             4096,
         )
         .expect("configuration")
@@ -411,10 +417,23 @@ const SYSTEM_READ_ROOTS: &[&str] = &[
 /// `git status` on macOS. The fastest of three runs filters out a loaded
 /// runner, while a cost paid by every command still shows; the bound sits
 /// far above a normal launch and well below that regression.
+///
+/// The first Git command in a new temporary directory is not measured. On
+/// macOS `/usr/bin/git` is a shim that then starts `xcodebuild` to find the
+/// selected Git and caches the answer in `TMPDIR`. That lookup is Apple's
+/// cost, not the sandbox's, and can outlast the measured commands' deadline
+/// on a slow runner. A lookup that is not cached stays in every measured run.
 #[tokio::test]
 async fn native_git_command_latency_stays_bounded() {
     // Arrange
     let fixture = LinkedWorktree::new();
+    let lookup = fixture
+        .run(
+            "git status --porcelain",
+            fixture.configuration_with_deadline(Duration::from_secs(60)),
+        )
+        .await;
+    assert_eq!(lookup.exit.exit_code, Some(0), "{lookup:?}");
     let mut durations = Vec::new();
 
     // Act
