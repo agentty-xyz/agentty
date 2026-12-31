@@ -719,7 +719,6 @@ svg {
 .scene-models > .scene-box {
     position: relative;
     padding-inline: var(--space-3xs);
-    white-space: nowrap;
 }
 
 .scene-models > .scene-box::before {
@@ -738,10 +737,14 @@ svg {
 }
 
 .scene-task {
-    display: grid;
-    grid-template-columns: 3ch minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-sm);
+    gap: 0 var(--space-sm);
+}
+
+.scene-task > :nth-child(2) {
+    margin-right: auto;
 }
 
 .scene-task > :first-child,
@@ -775,8 +778,8 @@ svg {
 }
 
 /* Vision: the review overlaps the empty foot of the diff, and a line joins it
-   to the code it names. Every code line is one `--scene-line` tall, so the
-   length of that line is known. */
+   to the code it names. That line runs on behind the review, so it still meets
+   it when large text wraps the code. */
 .scene-vision {
     --scene-line: 1.75rem;
     --scene-overlap: var(--space-xl);
@@ -793,10 +796,9 @@ svg {
     grid-template-columns: 2ch 1ch minmax(0, 1fr);
     align-items: center;
     gap: var(--space-sm);
-    height: var(--scene-line);
+    min-height: var(--scene-line);
     padding-inline: var(--space-md);
     color: var(--color-muted);
-    white-space: nowrap;
 }
 
 .scene-code-body > :last-child {
@@ -809,7 +811,7 @@ svg {
     top: 50%;
     left: 100%;
     width: 7%;
-    height: calc(1.5 * var(--scene-line) + var(--space-sm) + 1px);
+    height: calc(3 * var(--scene-line));
     border: solid var(--color-accent);
     border-width: 1px 1px 0 0;
 }
@@ -829,6 +831,7 @@ svg {
 
 .scene-remark {
     font-size: var(--font-size-body);
+    text-wrap: balance;
 }
 
 /* Testty: a key goes in, the screen answers, and the check comes out. Both
@@ -862,6 +865,7 @@ svg {
 
 .scene-tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-xs);
     margin-left: calc(-1 * var(--space-sm));
 }
@@ -988,8 +992,9 @@ svg {
     border-width: 0 0 0 1px;
 }
 
-/* Below two columns the scene stands between the lead and the facts. */
-@media (max-width: 860px) {
+/* Below two columns the scene stands between the lead and the facts. The widths
+   are in `em`, so a larger browser font also gives the scenes the full width. */
+@media (max-width: 53.75em) {
     .home-layout .tool {
         grid-template-rows: none;
         grid-template-columns: minmax(0, 1fr);
@@ -1004,7 +1009,7 @@ svg {
     }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 35em) {
     .scene-models {
         font-size: var(--font-size-2xs);
     }
@@ -1177,6 +1182,11 @@ svg {
     padding: var(--space-3xl) clamp(var(--space-lg), 3vw, var(--space-2xl)) var(--space-4xl);
     border-top: 1px solid var(--color-border);
     text-align: center;
+}
+
+/* The home page's footer line is as long as the lines between its sections. */
+.home-layout + .site-footer {
+    width: min(100%, calc(var(--width-wide) - 2 * var(--space-2xl)));
 }
 
 .site-footer-links {
