@@ -65,7 +65,7 @@ gh release verify-asset vX.Y.Z PATH_TO_ARTIFACT --repo agentty-xyz/agentty
 
 Install and authenticate at least one supported agent CLI on your `PATH` before
 launching Agentty, or set up a model for the built-in harness agent (see
-[Harness Agent](@/docs/agents/harness.md#backends-harness)):
+[Harness Agent](@/docs/agents/harness-agent.md#backends-harness)):
 
 - **Codex** (`codex`, recommended; supports subscription usage): install the
   [Codex CLI](https://github.com/openai/codex), then run `codex login`.

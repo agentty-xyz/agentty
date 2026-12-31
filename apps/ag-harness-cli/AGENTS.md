@@ -22,6 +22,8 @@ Interactive command-line host for structured model turns and durable harness ses
 
 ## Documentation
 
-Keep `apps/ag-harness-cli/README.md` aligned with CLI behavior. Refer to
+Keep `docs/site/content/docs/harness/cli.md` aligned with CLI behavior,
+`docs/site/content/docs/harness/protocol.md` with the `serve` protocol, and
+`apps/ag-harness-cli/README.md` a short introduction that links to them. Refer to
 `crates/ag-harness/README.md` for library integration and
 `apps/ag-harness-cli/tests/cli/main.rs` for the process-level contract.

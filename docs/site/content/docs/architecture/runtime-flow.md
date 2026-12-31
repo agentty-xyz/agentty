@@ -514,7 +514,8 @@ and startup restores stored drafts as saved composers.
 
 Each Harness session keeps its durable history under `harness/<session id>/` in the
 Agentty root, outside the worktree; deleting, canceling, or rolling back the session
-removes it. See [Agentty Harness Design](@/docs/architecture/ag-harness-design.md).
+removes it. See
+[Agentty Integration](@/docs/core-components/execution-components/harness.md#agentty-integration).
 
 <a id="architecture-runtime-flow-worktree-cleanup"></a> Archiving a session as `Done` or
 `Canceled` removes its worktree in the background, after the status is saved; the in-app

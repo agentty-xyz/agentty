@@ -40,7 +40,7 @@ agentty run --project ~/code/app --model muse-spark-1.3 \
 | `--otlp-endpoint URL`                 | Export traces as the terminal UI does; see [Telemetry](@/docs/usage/telemetry.md).  |
 
 The model must be available to the harness, so set its provider's key first; see
-[Harness API keys](@/docs/agents/harness.md#backends-harness-api-keys). To run the
+[Harness API keys](@/docs/agents/harness-agent.md#backends-harness-api-keys). To run the
 session on an agent CLI instead, name it with `--agent` and pass one of its `/model`
 ids; the CLI must be on `PATH` and signed in:
 

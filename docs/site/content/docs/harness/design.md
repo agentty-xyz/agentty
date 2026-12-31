@@ -1,18 +1,20 @@
 +++
-title = "Agentty Harness Design"
-description = "Model loop, durable sessions, and repository policy."
-weight = 6
+title = "Harness Design"
+description = "How ag-harness is built: its agent loop, context fitting, durable sessions, tool permissions, provider transport, and the boundaries between them."
+weight = 5
+aliases = [ "/docs/architecture/ag-harness-design/"]
 +++
 
 `ag-harness` is the base layer between an application and an LLM. It is Rust-native,
 app-facing, and lightweight: an agent loop, three built-in tools selected by `ToolSet`,
 durable sessions, and content-free lifecycle events. Product decisions stay in the
-application. Agentty runs it as the `AgentKind::Harness` backend, following the
-[Execution](@/docs/core-components/execution-components/execution-boundary.md) boundary.
+application.
 
-This page describes the design and its boundaries. `crates/ag-harness/README.md`
-introduces construction and usage, `crates/ag-harness/docs/guide.md` covers the full
-integration contract, and module documentation holds thresholds and algorithms.
+This page describes the design and its boundaries.
+[Rust Library](@/docs/harness/library.md) introduces construction and usage, the
+[guide](https://github.com/agentty-xyz/agentty/blob/main/crates/ag-harness/docs/guide.md)
+covers the full integration contract, and module documentation holds thresholds and
+algorithms.
 
 <!-- more -->
 
@@ -457,125 +459,26 @@ host's span.
 ## Stdio protocol (unstable)
 
 `ag-harness serve` exposes sessions and runs to non-Rust hosts as JSON-RPC 2.0 over
-standard input and output, one JSON message per line. The protocol is unstable: its
-methods and wire types may change in any release.
+standard input and output. [Serve Protocol](@/docs/harness/protocol.md) describes its
+methods and messages; the design behind it is:
 
-- `initialize` is the handshake: it reports the protocol version, which every
-  incompatible change raises, so an outdated client fails loudly instead of misreading
-  messages. Every other method except `shutdown` fails until a client sends it.
 - The Rust API stays the source of truth. Requests map to `Harness::session`,
   `Harness::resume`, `Session::run`, `CancelToken::cancel`, `Session::transcript`, and
   `Session::usage`; models come from the environment's `ModelCatalog` by role or ID, or
   as an uncataloged `provider/model`.
 - `run/start` answers with the run ID from `EventStream::run_id` before any of the run's
-  events. Each `RunEvent` is forwarded unchanged as one `run/event` notification, ending
-  with `Completed`, which carries the run's usage, cost, and failure.
+  events. Each `RunEvent` is forwarded unchanged as one `run/event` notification.
 - Runs execute on their own tasks, so several sessions and runs can be in flight. Their
   events reach one writer through a bounded channel, so lines never interleave and a
   slow reader holds runs back instead of dropping events.
-- Failures become JSON-RPC errors without stopping the server; harness failures carry
-  the `ErrorKind` name and retry flag as `data`.
-- The server offers built-in tools only when started with a repository: `read`, plus
-  `write` when writes are allowed. Clients may declare their own tools per session or
-  run; each becomes a `ToolHandler` after the built-ins in the run's `ToolSet`.
-- Approvals and client tool calls are server-to-client requests that follow the run's
-  `ApprovalRequested` and `ToolCallRequested` events, matched to the waiting run by
-  request `id`. The harness's approval timeout fails a run whose approval never arrives,
-  while a tool call waits until its run ends.
-- `shutdown` and the end of input cancel runs in flight and wait for their `Completed`
-  events before exiting.
-
-`apps/ag-harness-cli/schema/serve_protocol.json` is the generated schema of every
-message, printed by `serve --print-schema`; each method's result is a closed object
-named in `x-method-results`, each server request's answer in `x-server-request-results`,
-and a unit test fails when the file is stale.
-
-## Agentty integration
-
-`AgentKind::Harness` runs in process through `ag-agent`. `/model` always lists it;
-sessions start on a harness model only once its provider is configured.
-
-- A native transport beside the CLI and app-server transports provides a durable
-  `AgentChannel` and the one-shot path. The harness session shares the Agentty session
-  ID and is canonical; a missing database restarts from Agentty's replay transcript.
-- `ReadOnly` maps to `read`. Edit modes add `write` and `bash`, which inherits Agentty's
-  environment without provider credential and endpoint variables.
-- `bash` runs in the native sandbox with Agentty's grants: full-disk reads, writes to
-  the worktree and the session's own temporary directory, which holds the tool caches,
-  and network; no Unix sockets and no Git writes: Agentty's auto-commit after each turn
-  is the only committer. The harness data root, Agentty's database and pasted images,
-  and the ChatGPT sign-in are hidden, and credential-like variables are withheld. The
-  `agentty` executable calls `ag_worker::dispatch_sandbox_helper`, which wraps the
-  harness's `sandbox::dispatch`, first in `main`, so it is its own sandbox helper. Where
-  the sandbox cannot run, session commands run unsandboxed and each turn reports
-  `SandboxUnavailable`; utility prompts refuse instead. `ag-git` runs Git with
-  `GIT_NO_REPLACE_OBJECTS` and without grafts. Agentty commits and publishes nothing
-  after a Harness turn that moves its base branch; a session turn keeps its response,
-  which the harness history already holds, and other turns fail.
-- Harnesses read
-  [instruction files](@/docs/architecture/ag-harness-design.md#instruction-files), with
-  the global `AGENTS.md` in the Agentty data root.
-- Agentty registers each metered model with the provider catalog's list prices, so the
-  harness prices its requests: request events, `chat` spans, and stored turn usage carry
-  the cost Agentty's usage shows. ChatGPT plan models and locally served models are
-  registered without prices; Agentty shows a plan model's API equivalent from its API
-  twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
-- Each session's database lives under the Agentty data root, outside the session
-  worktree; session deletion removes it.
-- Session turns compact automatically, as
-  [Context Compaction](@/docs/core-components/execution-components/harness.md#context-compaction)
-  describes.
-- A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
-  settled worktree.
-- Each session turn runs under a host request ID: the ID of the Agentty operation that
-  submits it and the turn's position in that operation. A turn sent again under the same
-  ID gets the recorded answer with no model request while it is the session's newest
-  turn; a failed, interrupted, or changed turn runs again as the operation's next
-  attempt. [Runtime Flow](@/docs/architecture/runtime-flow.md) describes the operation
-  side. Utility runs keep no session and carry no ID.
-- Session chat turns, task agents, and graph nodes pin the `ComparisonBase` to the
-  session's base commit, so `read` diffs show only the session's changes, as
-  [Comparison Base](@/docs/core-components/execution-components/harness.md#comparison-base)
-  describes. Rebase-assist and utility runs carry no base.
-- Deterministic `FeatureTest` coverage uses a scripted provider.
+- Each tool a client declares becomes a `ToolHandler` after the built-ins in the run's
+  `ToolSet`.
+- Approvals and client tool calls are server-to-client requests, matched to the waiting
+  run by request `id`.
+- The committed message schema is generated from the wire types, and a unit test fails
+  when it is stale.
 
 ## Next iterations
-
-### Proposed: Agentty as the meta-harness
-
-Not decided or shipped. Agentty would act as the meta-harness: it picks the worker (a
-vendor CLI or `ag-harness`) and model for each task, plans and runs execution graphs,
-isolates workspaces, shares budgets, merges and reviews results, and owns telemetry and
-evaluation across workers. `ag-harness` stays the lightweight model runtime: one agent
-loop for one model, with context fitting, tools, permissions, sandboxing, sessions,
-provider transports, model profiles, and structured output. Work that needs more than
-one model conversation belongs to Agentty.
-
-Open decisions; **(recommended)** marks the suggested option:
-
-- **Delegation requested by a native turn.**
-  - **(recommended)** Host-provided tools: `ag-harness` forwards a delegation call to
-    the host, which runs it as a graph node on any worker and returns the result.
-  - Built-in subagents inside `ag-harness`. The
-    [subagent experiment](@/docs/architecture/ag-harness-design.md#proposed-experiment-subagents-in-one-runtime)
-    measures this option for read-only work before the decision is made.
-  - No model-requested delegation; only graphs the host plans.
-- **Worker contract.**
-  - **(recommended)** One contract for vendor CLIs and `ag-harness`: a task in, a
-    schema-validated result out, plus events, usage, and cancellation.
-  - Separate adapters per worker, as today.
-- **Per-model knowledge.**
-  - **(recommended)** How to run a model (window, estimator, prompt variant, edit
-    format, reasoning replay, cache hints) lives in `ag-harness` model profiles from one
-    source; which model suits a task is Agentty's choice.
-  - Both live in Agentty.
-- **What passes between graph nodes.**
-  - **(recommended)** Schema-validated outputs and artifacts such as diffs.
-  - Full transcripts.
-- **Evaluation.**
-  - **(recommended)** Agentty compares workers and models, offline first; live runs only
-    against a local model.
-  - Evaluation stays inside the `ag-harness` benchmark.
 
 ### Proposed experiment: subagents in one runtime
 
@@ -621,15 +524,15 @@ carries only the answer.
 - **Opt-in.** The tool is offered only when the application enables it for a session, so
   every other session behaves as it does today.
 
-Agentty's live benchmark, which runs real sessions through `agentty run`, compares the
-same tasks three ways per model: the tool off, on with the parent's model, and on with a
-smaller model. It records input and output tokens of the parent and in total, cost, wall
-time, request count, and pass rate, over enough repeated runs to tell a difference from
-run-to-run variation. The experiment succeeds if search-heavy tasks cost less in total
-without passing less often; it is dropped if the child's own prompt and requests cost
-more than they save. A parent's repeated history is mostly read from the provider's
-cache at a reduced price, so the saving has to come from the first read of large results
-and from a smaller parent context.
+A live benchmark of real sessions compares the same tasks three ways per model: the tool
+off, on with the parent's model, and on with a smaller model. It records input and
+output tokens of the parent and in total, cost, wall time, request count, and pass rate,
+over enough repeated runs to tell a difference from run-to-run variation. The experiment
+succeeds if search-heavy tasks cost less in total without passing less often; it is
+dropped if the child's own prompt and requests cost more than they save. A parent's
+repeated history is mostly read from the provider's cache at a reduced price, so the
+saving has to come from the first read of large results and from a smaller parent
+context.
 
 Open questions:
 
@@ -637,8 +540,8 @@ Open questions:
   them out keeps its prompt small and its prefix the same for every child, which helps
   provider prompt caching.
 - Whether a weaker model searches well enough to be the default child.
-- What the experiment means for the delegation decision above: host-provided delegation
-  still fits work that needs another worker, another worktree, or writes.
+- What the experiment means for delegation the application runs itself, which still fits
+  work that needs another worker, another worktree, or writes.
 
 ### Proposed experiment: prompt cache across pauses
 
@@ -677,8 +580,8 @@ limit, or the user answers a question later.
   closes. Which policy is cheapest depends on the measured gaps: a longer lifetime pays
   only for pauses between the two lifetimes, and a keep-alive only while its reads cost
   less than the write they avoid.
-- **Benchmark.** Agentty's live benchmark gains a follow-up turn after a controlled
-  pause, shorter and longer than each lifetime, per policy, and reports the follow-up's
+- **Benchmark.** The live benchmark gains a follow-up turn after a controlled pause,
+  shorter and longer than each lifetime, per policy, and reports the follow-up's
   cache-read share and cost.
 
 The experiment succeeds if a policy lowers the cost of sessions with pauses without
@@ -709,5 +612,5 @@ Not decided or shipped, except where an option says so. Options, cheapest first:
 - Cheaper API models, such as Muse's contributor tier, with a hard spend limit in the
   benchmark.
 - Subscription-backed vendor CLIs, such as Codex signed in with ChatGPT, as benchmark
-  workers at the Agentty level. A subscription sign-in is not an API key, so it is not
-  an `ag-harness` model backend.
+  workers beside the harness. A subscription sign-in is not an API key, so it is not an
+  `ag-harness` model backend.

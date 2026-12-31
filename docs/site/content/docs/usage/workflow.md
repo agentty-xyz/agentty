@@ -270,9 +270,9 @@ empty commit. After publishing, each file-changing turn adds a new commit instea
 reviewers can see what changed since their last look.
 
 The project's Fast model writes each message, honoring the coauthor setting; that can be
-a [harness model](@/docs/agents/harness.md#backends-harness-fast-model). The session
-commit message covers the cumulative changes, and a later commit covers only its turn.
-If message generation fails, auto-commit stops and the worktree stays intact.
+a [harness model](@/docs/agents/harness-agent.md#backends-harness-fast-model). The
+session commit message covers the cumulative changes, and a later commit covers only its
+turn. If message generation fails, auto-commit stops and the worktree stays intact.
 
 Agentty never commits a Git repository nested in the worktree, such as one an agent
 created there; it stays on disk, untracked. Its diffs and status checks ignore
@@ -358,7 +358,7 @@ Unavailable types are shown muted.
   worktree from the current base branch.
 
 Any session can switch to Agentty's built-in agent loop by choosing `ag-harness` in
-`/model`; see [Harness Agent](@/docs/agents/harness.md#backends-harness).
+`/model`; see [Harness Agent](@/docs/agents/harness-agent.md#backends-harness).
 
 ## Branch Publish Flow
 
@@ -518,7 +518,7 @@ option discards images pasted for that question.
 
 A Harness session asks **Run outside the sandbox?** when its agent needs a command to
 leave the sandbox; only its predefined options allow the command. See
-[running outside the sandbox](@/docs/agents/harness.md#backends-harness-outside-sandbox).
+[running outside the sandbox](@/docs/agents/harness-agent.md#backends-harness-outside-sandbox).
 
 `Ctrl+C` from the answer input ends the turn without replying; for graph questions it
 only closes the panel. `q` outside free-text input returns to the list, and reopening
@@ -705,7 +705,7 @@ commit trailers, launch configurations, and automatic review addressing. Default
 new sessions; use slash commands to change an existing one. `Share Host Caches` is not a
 default: it applies from the next turn of every session in the project and has no slash
 command. It lets sandboxed Harness sessions
-[write your dependency caches](@/docs/agents/harness.md#backends-harness-host-caches),
+[write your dependency caches](@/docs/agents/harness-agent.md#backends-harness-host-caches),
 which every build on your machine uses. See
 [Backend Defaults](@/docs/agents/backends.md#selecting-a-backend) for the Smart, Fast,
 and Review roles.

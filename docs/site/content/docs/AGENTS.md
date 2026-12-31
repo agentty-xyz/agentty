@@ -27,7 +27,7 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   first launch.
 - Keep provider prerequisites, authentication, invocation surfaces, and account caveats
   aligned among `README.md`, `getting-started/installation.md`, `agents/backends.md`,
-  and, for harness providers, `agents/harness.md`. `README.md` is the concise public
+  and, for harness providers, `harness/providers.md`. `README.md` is the concise public
   source of truth.
 - Keep protocol and transport internals out of user pages unless users need them to
   operate Agentty.
@@ -49,8 +49,14 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 
 - Use `getting-started/overview.md` only for concepts and first-run flow.
 - Update `agents/backends.md` for visible backend or model behavior and the model lists,
-  and `agents/harness.md` for the `ag-harness` agent's providers, keys, sandbox, caches,
-  and turn behavior.
+  and `agents/harness-agent.md` for the terminal app's `ag-harness` agent: its model
+  list, stored keys, sandbox, caches, and turn behavior.
+- Update the `harness/` pages for the harness and the router as tools of their own:
+  `cli.md` for the command, `providers.md` for keys, endpoints, and local servers,
+  `library.md` and `router.md` for the crates, `protocol.md` for `ag-harness serve`, and
+  `design.md` for boundaries. Write them from the `ag-harness-cli`, `ag-harness`, and
+  `ag-router` sources, link to the crates' guides for the full contract, and never
+  describe the terminal app there.
 - Update the `sync/` pages for Sync's model, MCP tools and prompts, stores, search,
   tokens, or settings: `configuration.md` for each `sync-server` flag and variable,
   `administration.md` for operator commands, and `mcp.md` for tools. Write them from the

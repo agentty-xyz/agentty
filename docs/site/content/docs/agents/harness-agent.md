@@ -1,170 +1,75 @@
 +++
 title = "Harness Agent"
-description = "The built-in ag-harness agent: providers, API keys, sandbox, caches, and long sessions."
+description = "The built-in ag-harness agent in Agentty: choosing its models, API keys, sandbox, caches, and long sessions."
 weight = 2
 +++
 
 <a id="backends-harness"></a> `/model` lists an **ag-harness** agent after the installed
-agent CLIs. It runs Agentty's built-in agent loop instead of an external CLI, against a
-free local model server or a paid hosted provider. Its models are in
+agent CLIs. It runs Agentty's built-in agent loop, the
+[Agentty Harness](@/docs/harness/_index.md), instead of an external CLI, against a free
+local model server or a paid hosted provider. Its models are in
 [Harness Models](@/docs/agents/backends.md#harness-models).
 
 <!-- more -->
 
 ## Providers
 
-| Provider     | Cost | Key imported from                    | Endpoint                              | Default endpoint                                          |
-| ------------ | ---- | ------------------------------------ | ------------------------------------- | --------------------------------------------------------- |
-| Local server | Free | Optional `OPENAI_COMPATIBLE_API_KEY` | Optional `OPENAI_COMPATIBLE_BASE_URL` | `http://127.0.0.1:11434/v1`                               |
-| Muse         | Paid | `MODEL_API_KEY`                      | Optional `MODEL_API_BASE_URL`         | `https://api.meta.ai/v1`                                  |
-| Kimi         | Paid | `KIMI_API_KEY`                       | Optional `KIMI_BASE_URL`              | `https://api.moonshot.ai/v1`                              |
-| Qwen         | Paid | `DASHSCOPE_API_KEY`                  | Required `DASHSCOPE_BASE_URL`         | None                                                      |
-| OpenAI       | Paid | `OPENAI_API_KEY`                     | Optional `OPENAI_BASE_URL`            | `https://api.openai.com/v1`                               |
-| Anthropic    | Paid | `ANTHROPIC_API_KEY`                  | Optional `ANTHROPIC_BASE_URL`         | `https://api.anthropic.com/v1`                            |
-| ChatGPT plan | Plan | `ag-harness login chatgpt` sign-in   | Optional `CHATGPT_BASE_URL`           | `https://api.openai.com/v1`                               |
-| DeepSeek     | Paid | `DEEPSEEK_API_KEY`                   | Optional `DEEPSEEK_BASE_URL`          | `https://api.deepseek.com`                                |
-| Z.ai         | Paid | `ZAI_API_KEY`                        | Optional `ZAI_BASE_URL`               | `https://api.z.ai/api/paas/v4`                            |
-| MiniMax      | Paid | `MINIMAX_API_KEY`                    | Optional `MINIMAX_BASE_URL`           | `https://api.minimax.io/anthropic/v1`                     |
-| Tencent      | Paid | `TOKENHUB_API_KEY`                   | Optional `TOKENHUB_BASE_URL`          | `https://tokenhub-intl.tencentcloudmaas.com/v1`           |
-| Gemini       | Paid | `GEMINI_API_KEY`                     | Optional `GEMINI_BASE_URL`            | `https://generativelanguage.googleapis.com/v1beta/openai` |
+[Providers and Local Servers](@/docs/harness/providers.md) lists each provider's key and
+endpoint variables and the rules they follow. In Agentty:
 
-<a id="backends-harness-base-urls"></a> One rule covers every endpoint in the table and
-`ag-harness --base-url`: with a key or a sign-in, the URL must use `https`, or plain
-`http` to `localhost` or a loopback IP address. Without a key, plain `http` works to any
-address. A refused URL sends nothing, and the error names the variable or option to
-change. For a server on another machine that needs a key, do one of these:
+- Export endpoint variables, such as `DASHSCOPE_BASE_URL`, before you start `agentty`. A
+  key is [stored once](#backends-harness-api-keys), from a popup or its variable.
+- Every reasoning level in `/reasoning` works on hosted models. It is not sent to a
+  local server.
+- A model that an agent CLI also serves runs through its provider's API when you picked
+  it under `ag-harness`, and through the CLI when you picked it under that agent.
 
-- Serve it over `https`.
-- Open an SSH tunnel and use its local end: `ssh -N -L 8000:127.0.0.1:8000 <host>`, then
-  `http://127.0.0.1:8000/v1`.
-- Run the server without a key, and leave the key unset.
+### OpenAI and ChatGPT Plan Models
 
-`CHATGPT_AUTH_URL`, which replaces OpenAI's authorization server for the sign-in in
-Agentty and for `ag-harness login chatgpt`, follows the same rule.
+<a id="backends-harness-openai"></a> <a id="backends-harness-chatgpt"></a> A bare
+`gpt-*` model under `ag-harness` always uses the stored
+[OpenAI API key](@/docs/harness/providers.md#harness-providers-openai), and a model with
+a `chatgpt/` prefix always uses your
+[ChatGPT plan](@/docs/harness/providers.md#harness-providers-chatgpt); neither falls
+back to the other. A **Codex** session is another way to use a ChatGPT subscription.
 
-A plain `http` loopback address, of a model server or in `CHATGPT_AUTH_URL`, is reached
-directly when a proxy is configured, such as with `HTTP_PROXY`; every other request
-follows the proxy settings of the environment.
-
-Provider notes:
-
-- Kimi: the default is Moonshot AI's international endpoint; set `KIMI_BASE_URL` to
-  `https://api.moonshot.cn/v1` for the mainland platform.
-- Z.ai: recorded costs assume the international list prices; the mainland platform,
-  `https://open.bigmodel.cn/api/paas/v4`, has its own accounts and prices.
-- MiniMax: served through its Anthropic-compatible API.
-- Tencent TokenHub: recorded costs assume the international list prices, and keys from
-  its Guangzhou site do not work on the international one.
-- Gemini: costs assume the Standard paid tier's prices, and a Google AI Studio key
-  works. A model Antigravity also serves runs through the Gemini API on `ag-harness` and
-  through the `agy` CLI on Antigravity, as the agent you picked it under.
-
-Every reasoning level in `/reasoning` works on these models: a provider that accepts
-fewer efforts receives the nearest one it supports. GLM takes `low`, `high`, and `max`,
-so `medium` is sent as `high` and `xhigh` as `max`; Tencent takes `low`, `medium`, and
-`high`, so `xhigh` and `max` are sent as `high`; MiniMax takes all five. Gemini 4 Neon
-takes up to `xhigh`, so `max` is sent as `xhigh`, and Gemini 4 Carbon up to `high`, so
-`xhigh` and `max` are sent as `high`.
-
-### OpenAI Models
-
-<a id="backends-harness-openai"></a> The OpenAI models run through OpenAI's Responses
-API with a paid OpenAI Platform API key: choose a `gpt-*` model under `ag-harness` in
-`/model` and paste the key, or export `OPENAI_API_KEY` before the first launch to import
-it.
-
-- Usage is billed to the key's organization. To use a ChatGPT subscription instead, pick
-  a `chatgpt/` model
-  ([ChatGPT Plan Models](@/docs/agents/harness.md#backends-harness-chatgpt)) or run a
-  **Codex** session.
-- `OPENAI_BASE_URL` selects another Responses API endpoint.
-- Each request resends the session history, billed at OpenAI's cached-input rate where
-  cached. Prompts over 272,000 input tokens cost twice the input rate, which long
-  sessions can reach.
-
-### ChatGPT Plan Models
-
-<a id="backends-harness-chatgpt"></a> Models with a `chatgpt/` prefix use the same
-Responses API billed to your ChatGPT plan instead of API credits. Sign in once; the
-harness stores and refreshes the sign-in in `~/.agentty/auth/chatgpt.json` (or
-`$AGENTTY_ROOT/auth/chatgpt.json`, or `CHATGPT_AUTH_FILE`):
-
-```sh
-ag-harness login chatgpt
-agentty   # then choose a chatgpt/ model under ag-harness in /model
-```
-
-- Usage counts against your plan's limits.
-- Pressing `Enter` on such a row, or sending a prompt on a signed-out `chatgpt/` model,
-  opens a sign-in popup that opens your browser and then switches the session to the
-  model.
-- A `chatgpt/` model always uses the plan and a bare `gpt-*` model always uses the
-  stored OpenAI API key; neither falls back to the other.
+Pressing `Enter` on a `chatgpt/` row, or sending a prompt on a signed-out `chatgpt/`
+model, opens a sign-in popup that opens your browser and then switches the session to
+the model. `ag-harness login chatgpt` stores the same sign-in.
 
 ### Claude Models
 
-<a id="backends-harness-claude"></a> The Claude models run through Anthropic's Messages
-API with a Claude Console API key: choose a `claude-*` model under `ag-harness` in
-`/model` and paste the key, or export `ANTHROPIC_API_KEY` before the first launch to
-import it.
+<a id="backends-harness-claude"></a> `ag-harness` and the **claude** agent share these
+model names and descriptions but not their backend: `ag-harness` rows, badged `[paid]`,
+always use the stored
+[Anthropic API key](@/docs/harness/providers.md#harness-providers-claude), and `claude`
+rows always use the `claude` CLI; neither falls back to the other. Settings and the
+status bar show them as `claude/<model>` and `harness/<model>`, and harness rows in
+Settings add their price class, such as `harness/<model> · cheap`.
 
-- Usage is billed to the key's Console organization at API rates, never to a Claude
-  subscription.
-- `ag-harness` and the **claude** agent share these model names and descriptions but not
-  their backend: `ag-harness` rows, badged `[paid]`, always use the stored Anthropic API
-  key, and `claude` rows always use the `claude` CLI; neither falls back to the other.
-  Settings and the status bar show them as `claude/<model>` and `harness/<model>`, and
-  harness rows in Settings add their price class, such as `harness/<model> · cheap`.
-- `ANTHROPIC_BASE_URL` also accepts the origin alone, such as
-  `https://api.anthropic.com`, as Anthropic's SDKs and Claude Code read it.
-- Each request resends the session history, billed at Anthropic's cache-read rate where
-  cached. A Claude Haiku request whose prompt exceeds 100,000 tokens, cached tokens
-  included, costs five times its listed rates, which long sessions can reach; reported
-  costs include it.
-- When fitting a long session to the context window rewrites earlier turns, Anthropic
-  may refuse the reasoning recorded after them: always for Claude Fable, and for the 5.5
-  models only on API keys of organizations created on or after August 31, 2026. The
-  harness then has the API drop that reasoning, re-sending a refused 5.5 request once,
-  and the model continues without it; older organizations keep it on the 5.5 models.
-- `ANTHROPIC_` variables and `CLAUDE_CODE_OAUTH_TOKEN` are removed from the `bash`
-  environment.
+`ANTHROPIC_` variables and `CLAUDE_CODE_OAUTH_TOKEN` are removed from the `bash`
+environment.
 
 ### Local and Self-Hosted Models
 
-<a id="backends-harness-local"></a> Agentty lists the models served by an
-OpenAI-compatible Chat Completions endpoint, by default Ollama, so a running Ollama
-needs no configuration. Other servers, such as llama.cpp `llama-server`, LM Studio, or
-vLLM, are listed through their models endpoint.
+<a id="backends-harness-local"></a> Agentty lists the models served by the
+[local server](@/docs/harness/providers.md#harness-providers-local) it finds, by default
+Ollama, so a running Ollama needs no configuration. Other servers, such as llama.cpp
+`llama-server`, LM Studio, or vLLM, are listed through their models endpoint.
 
 ```sh
 OLLAMA_CONTEXT_LENGTH=32768 ollama serve   # or raise the Ollama app's context length
 agentty
 ```
 
-| Variable                              | Default                     | Meaning                                    |
-| ------------------------------------- | --------------------------- | ------------------------------------------ |
-| `OPENAI_COMPATIBLE_BASE_URL`          | `http://127.0.0.1:11434/v1` | Endpoint including `/v1`; Ollama's default |
-| `OPENAI_COMPATIBLE_API_KEY`           | None                        | Bearer token, such as vLLM's `--api-key`   |
-| `OPENAI_COMPATIBLE_MODEL`             | None                        | Model to list when the server lists none   |
-| `OPENAI_COMPATIBLE_CONTEXT_WINDOW`    | Reported, else `32768`      | Tokens the server runs the model with      |
-| `OPENAI_COMPATIBLE_MAX_OUTPUT_TOKENS` | A quarter of the window     | Tokens reserved for each response, ≤ 8192  |
-| `OPENAI_COMPATIBLE_REPORTED_COST`     | `1`                         | `0` ignores the cost the endpoint reports  |
-
-- The model must support tool calls. Typical base URLs are `http://127.0.0.1:8080/v1`
-  for `llama-server`, `http://127.0.0.1:1234/v1` for LM Studio, and
-  `http://127.0.0.1:8000/v1` for vLLM. The URL takes no user name, password, query, or
-  fragment: set `OPENAI_COMPATIBLE_API_KEY` instead. With any of them, or without
-  `http://` or `https://`, the picker lists no models from the server and turns fail. A
-  server on another machine that needs a key follows
-  [the rule for endpoints](@/docs/agents/harness.md#backends-harness-base-urls). When
+- When a server lists no models, `OPENAI_COMPATIBLE_MODEL` names the model to list. With
+  an invalid base URL the picker lists no models from the server and turns fail. When
   reading the server's models or context window fails, the error names the server by its
   scheme, host, and port.
-- Ollama loads models with a 4,096-token window unless `OLLAMA_CONTEXT_LENGTH` or the
-  app setting raises it, and silently drops the start of longer requests. Agentty reads
-  the window an Ollama model runs with before each turn, fits requests to it, and stops
-  the turn below 16,384 tokens, asking you to raise the window. The picker shows a
-  loaded model's running window, as in `runs 4k ctx, needs 16k`, or otherwise its
-  maximum, as in `up to 40k ctx`.
+- Agentty reads the window an Ollama model runs with before each turn, fits requests to
+  it, and stops the turn below 16,384 tokens, asking you to raise the window. The picker
+  shows a loaded model's running window, as in `runs 4k ctx, needs 16k`, or otherwise
+  its maximum, as in `up to 40k ctx`.
 - Other servers, and hosted gateways such as OpenRouter, state the window in their
   models listing (`context_length`, `context_window`, `max_model_len`, and similar
   fields). Agentty reads it before each turn, with the largest response the server
@@ -176,19 +81,9 @@ agentty
   server actually uses; the picker then shows `set to 40k ctx`. A set window replaces
   one a listing says the model supports, and is capped by a window the server enforces:
   the one Ollama has loaded, vLLM's `max_model_len`, or a listed
-  `loaded_context_length`. Agentty budgets input for these models with a 50% margin.
-- These models have no list price, so their usage shows tokens without a cost unless the
-  endpoint reports what it charged: a gateway such as OpenRouter sends each response's
-  cost as `usage.cost`, and Agentty shows that amount, taking it to be US dollars.
-  Agentty reads it only from the endpoint you configure in `OPENAI_COMPATIBLE_BASE_URL`,
-  never from another provider. A response the gateway billed to your own provider key
-  (`is_byok`) shows no cost, because the gateway's figure leaves out what the provider
-  charges you directly. For a gateway that reports credits or another currency, set
-  `OPENAI_COMPATIBLE_REPORTED_COST` to `0` or `false`, and usage shows tokens only; `1`
-  or `true` is the default, and any other value fails the turn.
-- The reasoning level is not sent; the model uses its server default.
-- Reasoning models that write `<think>` blocks into their reply, such as DeepSeek-R1,
-  work as-is: Agentty drops the reasoning and accepts a plain-text reply as the answer.
+  `loaded_context_length`.
+- Usage shows tokens without a cost unless the endpoint reports what it charged. An
+  `OPENAI_COMPATIBLE_REPORTED_COST` value it does not know fails the turn.
 
 ## API Keys and Readiness
 
@@ -196,7 +91,7 @@ agentty
 `~/.agentty/auth/api_keys.json` (or `$AGENTTY_ROOT/auth/api_keys.json`), readable only
 by you. Pressing `Enter` on a hosted `/model` row whose provider has no stored key opens
 a popup where you paste the key; Agentty saves it and switches the session to the model.
-A key exported in the table's variable is copied into the file the first time Agentty
+A key exported in its provider's variable is copied into the file the first time Agentty
 finds none stored for that provider; after that the file wins and the variable is
 ignored. To replace a key, edit its entry in the file, or remove the entry and select
 that provider's model in `/model` to paste a new key.
@@ -434,7 +329,7 @@ the oldest turns were dropped instead; after a failure the session waits one tur
 a doubling number up to 32, before summarizing again; switching the session's model ends
 the wait, and changing the Default Fast Model does not. These notices are never sent to
 models. The summary runs on the
-[Default Fast Model](@/docs/agents/harness.md#backends-harness-fast-model) when it is a
-ready harness model with structured output, and otherwise on the session's own model.
-Its tokens count toward the session's usage, and its report entry is priced at the
-summarizing model's prices. Task agents and graph nodes do not compact.
+[Default Fast Model](@/docs/agents/harness-agent.md#backends-harness-fast-model) when it
+is a ready harness model with structured output, and otherwise on the session's own
+model. Its tokens count toward the session's usage, and its report entry is priced at
+the summarizing model's prices. Task agents and graph nodes do not compact.
