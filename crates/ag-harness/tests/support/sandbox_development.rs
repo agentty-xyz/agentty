@@ -128,6 +128,24 @@ impl LinkedWorktree {
         (directory, configuration)
     }
 
+    /// Runs Git once in the sandbox, so commands under test do not pay for
+    /// the first lookup of Git under their own deadline.
+    ///
+    /// On macOS `/usr/bin/git` is a shim. The first time it runs with a new
+    /// temporary directory it starts `xcodebuild` to find the selected Git
+    /// and caches the answer in `TMPDIR`, which can take longer than a
+    /// command's deadline on a slow runner. Call this before the first
+    /// command that runs Git.
+    async fn find_git(&self) {
+        let result = self
+            .run(
+                "git --version",
+                self.configuration_with_deadline(Duration::from_secs(60)),
+            )
+            .await;
+        assert_eq!(result.exit.exit_code, Some(0), "{result:?}");
+    }
+
     async fn run(&self, command: &str, configuration: BashConfig) -> CommandOutcome {
         let output = refusing_harness(&self.worktree())
             .turn(command, options(configuration))
@@ -180,6 +198,7 @@ fn git(directory: &Path, arguments: &[&str]) -> String {
 async fn native_git_reads_but_cannot_write_metadata_in_a_linked_worktree_with_links() {
     // Arrange
     let fixture = LinkedWorktree::new();
+    fixture.find_git().await;
     let main = fixture.root().join("main");
     let common = main.join(".git");
     let configuration_before = std::fs::read(common.join("config")).expect("configuration");
@@ -418,22 +437,14 @@ const SYSTEM_READ_ROOTS: &[&str] = &[
 /// runner, while a cost paid by every command still shows; the bound sits
 /// far above a normal launch and well below that regression.
 ///
-/// The first Git command in a new temporary directory is not measured. On
-/// macOS `/usr/bin/git` is a shim that then starts `xcodebuild` to find the
-/// selected Git and caches the answer in `TMPDIR`. That lookup is Apple's
-/// cost, not the sandbox's, and can outlast the measured commands' deadline
-/// on a slow runner. A lookup that is not cached stays in every measured run.
+/// `LinkedWorktree::find_git` keeps the first lookup of Git, which is not the
+/// sandbox's cost, out of the measured runs. A lookup that is not cached
+/// stays in every one of them.
 #[tokio::test]
 async fn native_git_command_latency_stays_bounded() {
     // Arrange
     let fixture = LinkedWorktree::new();
-    let lookup = fixture
-        .run(
-            "git status --porcelain",
-            fixture.configuration_with_deadline(Duration::from_secs(60)),
-        )
-        .await;
-    assert_eq!(lookup.exit.exit_code, Some(0), "{lookup:?}");
+    fixture.find_git().await;
     let mut durations = Vec::new();
 
     // Act
@@ -462,6 +473,7 @@ async fn native_git_command_latency_stays_bounded() {
 async fn native_main_worktree_keeps_its_git_directory_read_only_and_in_place() {
     // Arrange
     let fixture = LinkedWorktree::new();
+    fixture.find_git().await;
     let main = fixture.root().join("main");
     std::fs::create_dir(main.join("output")).expect("profile parent");
     let coverage = Coverage::new(&main);
