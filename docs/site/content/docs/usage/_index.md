@@ -3,6 +3,7 @@ title = "Usage"
 description = "Workflow guides and keybinding references."
 weight = 3
 sort_by = "weight"
+aliases = [ "/docs/usage/platform/"]
 +++
 
 <a id="usage-overview"></a> Usage guides for Agentty:
@@ -13,8 +14,6 @@ sort_by = "weight"
   view, and input mode.
 - [Forge Authentication](@/docs/usage/forge-authentication.md) - GitHub and GitLab CLI
   setup for branch publishing and review-request publishing.
-- [Agentty Platform](@/docs/usage/platform.md) - Sign in and out in the terminal UI or
-  with `agentty auth login` and `agentty auth logout`.
 - [Headless Runs](@/docs/usage/headless-runs.md) - Run one session from a script with
   `agentty run` and read its outcome.
 - [Graph Proposals](@/docs/usage/graph-proposals.md) - Generate, approve, and follow a

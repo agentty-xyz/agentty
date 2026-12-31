@@ -60,3 +60,20 @@ pub(super) async fn legacy_pool(path: &Path) -> SqlitePool {
         .await
         .expect("legacy pool")
 }
+
+/// Returns whether the file at `path` holds `text` anywhere, its free space
+/// included.
+pub(super) fn file_holds(path: &Path, text: &str) -> bool {
+    std::fs::read(path)
+        .expect("database file")
+        .windows(text.len())
+        .any(|window| window == text.as_bytes())
+}
+
+/// Returns every setting in name order.
+pub(super) async fn settings(pool: &SqlitePool) -> Vec<(String, String)> {
+    sqlx::query_as("SELECT name, value FROM setting ORDER BY name")
+        .fetch_all(pool)
+        .await
+        .expect("settings")
+}

@@ -33,7 +33,6 @@ use crate::presentation::app_mode::{
 };
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::GraphChatSnapshot;
-use crate::presentation::platform::PlatformView;
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::{
@@ -292,16 +291,6 @@ fn render_list_tab(
     current_tab: Tab,
     settings_screen: Option<&SettingsScreenSnapshot>,
 ) -> (String, ReasoningLevel) {
-    render_list_tab_with_platform(current_tab, settings_screen, None)
-}
-
-/// Renders one list tab, offering the Platform tab when `platform` is
-/// present.
-fn render_list_tab_with_platform(
-    current_tab: Tab,
-    settings_screen: Option<&SettingsScreenSnapshot>,
-    platform: Option<&PlatformView>,
-) -> (String, ReasoningLevel) {
     let backend = ratatui::backend::TestBackend::new(120, 30);
     let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
     let available_agent_clis = Vec::new();
@@ -321,7 +310,6 @@ fn render_list_tab_with_platform(
         has_more_archived_sessions: false,
         is_archive_expanded: false,
         mru_project_order: &[],
-        platform,
         process_resources: None,
         project_table_state: &mut project_table_state,
         projects: &projects,
@@ -372,7 +360,6 @@ fn render_list_backed_mode_with_live_usage(
         has_more_archived_sessions: false,
         is_archive_expanded: false,
         mru_project_order: &[],
-        platform: None,
         process_resources: None,
         project_table_state: &mut project_table_state,
         projects: &[],
@@ -714,22 +701,6 @@ fn render_list_background_leaves_settings_tab_blank_without_snapshot() {
 }
 
 #[test]
-fn render_list_background_renders_the_platform_tab_only_when_offered() {
-    // Arrange
-    let platform = PlatformView::new("https://platform.example".to_string());
-
-    // Act
-    let (offered, _) = render_list_tab_with_platform(Tab::Platform, None, Some(&platform));
-    let (hidden, _) = render_list_tab(Tab::Platform, None);
-
-    // Assert
-    assert!(offered.contains(" Settings | Platform "));
-    assert!(offered.contains("Agentty Platform"));
-    assert!(offered.contains("https://platform.example"));
-    assert!(!hidden.contains("Platform"));
-}
-
-#[test]
 fn active_project_name_labels_only_the_matching_project() {
     // Arrange
     let projects = vec![
@@ -821,7 +792,6 @@ fn render_help_mode_restores_markdown_diff_preview_background() {
         has_more_archived_sessions: false,
         is_archive_expanded: false,
         mru_project_order: &[],
-        platform: None,
         process_resources: None,
         project_table_state: &mut project_table_state,
         projects: &[],

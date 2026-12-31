@@ -27,7 +27,6 @@ use super::state::{App, SyncReviewRequestTaskResult, UpdateStatus};
 use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::chatgpt_sign_in::ChatGptSignInUpdate;
 use crate::app::node_pull_request_sync::{NodePullRequestPoll, store_poll};
-use crate::app::platform::PlatformUpdate;
 use crate::app::prompt_intent::PromptImagePasteUpdate;
 use crate::app::session::{
     SessionTaskService, StatusTransition, SyncSessionStartError, TurnAppliedState,
@@ -146,14 +145,6 @@ pub(crate) enum AppEvent {
     VersionAvailabilityUpdated {
         latest_available_version: Option<String>,
     },
-    /// Reports whether `tmux` copied the platform sign-in page identified
-    /// by `request_id` in the background. When it did not, the foreground
-    /// asks the terminal to copy the link.
-    PlatformLinkCopied { is_copied: bool, request_id: u64 },
-    /// Reports progress of a background platform request: a sign-in code,
-    /// a finished sign-in, a checked account, or a sign-out. Updates for a
-    /// replaced request are ignored.
-    PlatformUpdated { update: PlatformUpdate },
     /// Reports that `tmux` did not copy the screen `text` the user selected,
     /// so the foreground asks the terminal to copy it.
     ScreenCopyDeclined { text: String },
@@ -511,11 +502,6 @@ pub(super) struct AppEventBatch {
     /// in the order they were recorded.
     pub(super) orchestrator_directive_batches: Vec<DirectiveBatch>,
     pub(super) latest_available_version_update: Option<LatestAvailableVersionUpdate>,
-    /// Latest platform sign-in page copy result with its request.
-    pub(super) platform_link_copy: Option<(u64, bool)>,
-    /// Retains platform progress in arrival order, so a sign-in code
-    /// precedes the finished sign-in.
-    pub(super) platform_updates: Vec<PlatformUpdate>,
     /// Node pull request readings in arrival order, each with the sync
     /// generation it was polled under.
     pub(super) node_pull_request_polls: Vec<(u64, NodePullRequestPoll)>,
@@ -626,8 +612,6 @@ impl AppEventBatch {
             || !self.chatgpt_sign_in_updates.is_empty()
             || self.git_status_update.is_some()
             || self.latest_available_version_update.is_some()
-            || self.platform_link_copy.is_some()
-            || !self.platform_updates.is_empty()
             || self.update_status.is_some()
             || !self.export_failure_notices.is_empty()
             || !self.applied_turns.is_empty()
@@ -736,11 +720,6 @@ impl AppEventBatch {
             AppEvent::VersionAvailabilityUpdated {
                 latest_available_version,
             } => self.collect_version_availability_updated(latest_available_version),
-            AppEvent::PlatformLinkCopied {
-                is_copied,
-                request_id,
-            } => self.collect_platform_link_copied(request_id, is_copied),
-            AppEvent::PlatformUpdated { update } => self.platform_updates.push(update),
             AppEvent::ScreenCopyDeclined { text } => self.screen_copies_declined.push(text),
             AppEvent::AgentCliVersionsUpdated { agent_clis } => {
                 self.agent_cli_updates = Some(agent_clis);
@@ -869,8 +848,6 @@ impl AppEventBatch {
             | AppEvent::SessionCreationCompleted { .. }
             | AppEvent::GitStatusUpdated { .. }
             | AppEvent::VersionAvailabilityUpdated { .. }
-            | AppEvent::PlatformLinkCopied { .. }
-            | AppEvent::PlatformUpdated { .. }
             | AppEvent::ScreenCopyDeclined { .. }
             | AppEvent::AgentCliVersionsUpdated { .. }
             | AppEvent::HarnessModelsUpdated { .. }
@@ -1169,18 +1146,6 @@ impl AppEventBatch {
         self.latest_available_version_update = Some(LatestAvailableVersionUpdate {
             latest_available_version,
         });
-    }
-
-    /// Stores the platform sign-in page copy result of the newest request
-    /// in this reducer batch. Each copy runs on its own thread, so an older
-    /// result can arrive after a newer one.
-    fn collect_platform_link_copied(&mut self, request_id: u64, is_copied: bool) {
-        if self
-            .platform_link_copy
-            .is_none_or(|(batched_request_id, _)| request_id >= batched_request_id)
-        {
-            self.platform_link_copy = Some((request_id, is_copied));
-        }
     }
 
     /// Stores one completed linked review-comment snapshot load.
@@ -1960,12 +1925,6 @@ impl App {
         }
         for update in std::mem::take(&mut event_batch.chatgpt_sign_in_updates) {
             self.apply_chatgpt_sign_in_update(update).await;
-        }
-        if let Some((request_id, is_copied)) = event_batch.platform_link_copy.take() {
-            self.apply_platform_link_copied(request_id, is_copied);
-        }
-        for update in std::mem::take(&mut event_batch.platform_updates) {
-            self.apply_platform_update(update).await;
         }
         if let Some(options) = event_batch.harness_model_updates.take() {
             match &mut self.mode {

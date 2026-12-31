@@ -5,7 +5,6 @@
 //! benchmark, and the marketing assets stay separate targets: see the
 //! `[[test]]` entries in `Cargo.toml`.
 
-mod auth;
 mod fs;
 mod headless_run;
 mod live_benchmark;

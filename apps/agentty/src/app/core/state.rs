@@ -172,7 +172,7 @@ pub(crate) struct AppClients {
     pub(super) agent_profile_catalog_client: Arc<dyn AgentCatalogClient>,
     pub(super) project_discovery_home: Option<PathBuf>,
     pub(super) project_discovery_client: Arc<dyn ProjectDiscoveryClient>,
-    /// Copies sign-in page links and mouse selections through the terminal.
+    /// Copies mouse selections through the terminal.
     pub(super) terminal_clipboard: Arc<dyn TerminalClipboard>,
     /// Samples the host process table for the tab-bar resource stats.
     pub(super) resource_client: Arc<dyn ResourceClient>,
@@ -350,8 +350,6 @@ pub struct App {
     /// Tracks background session-diff loads by request generation so stale
     /// completions cannot change the active mode or review generation.
     pub(crate) pending_session_diff_requests: HashMap<u64, PendingSessionDiffRequest>,
-    /// Owns the Platform tab's sign-in, account, and access token.
-    pub(crate) platform: crate::app::platform::Platform,
     /// Deadlines after which each project's terminal sync result is removed.
     pub(crate) project_sync_status_expirations: HashMap<i64, Instant>,
     /// Latest non-modal explicit sync lifecycle state of each project, so

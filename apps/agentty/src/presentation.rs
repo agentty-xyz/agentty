@@ -18,8 +18,6 @@ pub(crate) mod graph_names;
 pub mod help_action;
 /// The prompt that asks to allow publishing a session's node branches.
 pub mod node_publish_consent;
-/// Platform sign-in and account projection.
-pub mod platform;
 /// Explicit project registration and discovery dialogs.
 pub mod project_catalog;
 /// Prompt composer history, attachment, and suggestion state.

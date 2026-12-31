@@ -6,8 +6,6 @@ pub mod diff;
 pub(crate) mod execution_graph;
 /// Graph proposal and live execution sidebar beside session chat.
 pub(crate) mod graph_chat;
-/// Platform sign-in, account, and Sync page.
-pub mod platform;
 /// Project selection and activity list page.
 pub mod project_list;
 /// Session-linked forge-review panels embedded in Diff mode.

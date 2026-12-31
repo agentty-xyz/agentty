@@ -84,24 +84,6 @@ and accented row text.
 <a id="usage-settings-options"></a> Role pickers ask for model, reasoning, and, for
 Claude or Codex, speed. See [Settings Scope](@/docs/usage/workflow.md#settings-scope).
 
-## Platform
-
-See [Agentty Platform](@/docs/usage/platform.md).
-
-| Key                 | Action                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------ |
-| `q`                 | Quit after confirmation                                                                          |
-| `R`                 | Restart into an installed update, now or once running work ends; again cancels a waiting restart |
-| `s`                 | Sync active project branch                                                                       |
-| `Enter`             | Sign in, cancel a sign-in, or check the account again                                            |
-| `o`                 | Open the sign-in page in this browser                                                            |
-| `c`                 | Copy the sign-in page link                                                                       |
-| `l`                 | Sign out                                                                                         |
-| `Tab` / `Shift+Tab` | Switch to next / previous tab                                                                    |
-| `?`                 | Help                                                                                             |
-
-`o` and `c` work while a sign-in waits for your approval.
-
 ## Session View
 
 <a id="usage-session-view-actions"></a> Available actions depend on the session state.

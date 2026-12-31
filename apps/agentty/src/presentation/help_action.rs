@@ -5,7 +5,6 @@ use crate::domain::session::{
     PublishBranchAction, ReviewRequestMergeAction, ReviewWatchToggle, Session, Status,
 };
 use crate::domain::session_order::ArchiveAction;
-use crate::presentation::platform::{PlatformAccess, PlatformState, PlatformView};
 
 /// Footer shortcut label for prompt image paste.
 ///
@@ -341,57 +340,6 @@ pub(crate) fn settings_actions() -> Vec<HelpAction> {
     actions.push(HelpAction::new("help", "?", "Help"));
 
     actions
-}
-
-/// Returns help actions for the Platform tab in the state `view` shows.
-/// These entries are used by the help overlay and include all available
-/// actions.
-pub(crate) fn platform_actions(view: &PlatformView) -> Vec<HelpAction> {
-    let mut actions = list_base_actions();
-    actions.extend(platform_tab_actions(view));
-    actions.extend(SWITCH_TAB_ACTIONS);
-    actions.push(HelpAction::new("help", "?", "Help"));
-
-    actions
-}
-
-/// Returns the Platform tab's own actions in the state `view` shows:
-/// sign-in actions while signed out or signing in, and, once signed in,
-/// sign-out and another account check once the last one answered.
-pub(crate) fn platform_tab_actions(view: &PlatformView) -> Vec<HelpAction> {
-    match &view.state {
-        PlatformState::SignedOut { .. } => {
-            vec![HelpAction::new(
-                "sign in",
-                "Enter",
-                "Sign in to the platform",
-            )]
-        }
-        PlatformState::SigningOut { .. } => Vec::new(),
-        PlatformState::Requesting => vec![HelpAction::new("cancel", "Enter", "Cancel sign-in")],
-        PlatformState::SigningIn(_) => vec![
-            HelpAction::new("open page", "o", "Open the sign-in page"),
-            HelpAction::new("copy link", "c", "Copy the sign-in page link"),
-            HelpAction::new("cancel", "Enter", "Cancel sign-in"),
-        ],
-        PlatformState::SignedIn(account) => {
-            let mut actions = match account.access {
-                PlatformAccess::Checking => Vec::new(),
-                PlatformAccess::Admitted
-                | PlatformAccess::Unavailable { .. }
-                | PlatformAccess::Waitlisted => {
-                    vec![HelpAction::new(
-                        "check again",
-                        "Enter",
-                        "Check the account again",
-                    )]
-                }
-            };
-            actions.push(HelpAction::new("sign out", "l", "Sign out of the platform"));
-
-            actions
-        }
-    }
 }
 
 /// Projects currently available view-mode actions into help entries.

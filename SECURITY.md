@@ -44,23 +44,6 @@ Include as much of the following information as possible:
 - relevant logs, configuration, or screenshots with secrets removed; and
 - any known mitigations or suggested fixes.
 
-## Agentty Platform
-
-Signing in to an [Agentty Platform](https://agentty.xyz/docs/usage/platform/) is a
-preview feature. The access token is stored in Agentty's database with the platform that
-issued it, sent only to that platform, and never logged. Signing in opens no way into
-Agentty: it accepts no connection from the platform.
-
-Report these as vulnerabilities:
-
-- a platform access token, device code, or sign-in code reaching another platform, an
-  agent, or a log;
-- anyone gaining access to a session because Agentty is signed in;
-- Agentty contacting a platform that the user has neither signed in to nor started
-  signing in to; and
-- an answer from a platform making the terminal run control sequences, or making Agentty
-  open anything but a web page.
-
 ## Response and Disclosure Process
 
 Maintainers will:

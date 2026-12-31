@@ -113,7 +113,7 @@ async fn tape_exports_the_stage_before_typing_agentty() -> Result<(), Box<dyn st
     assert_eq!(
         shown,
         "\nShow\n\nSleep 600ms\nType \"agentty\"\nSleep 400ms\nEnter\nSleep 2000ms\nTab\nSleep \
-         2000ms\nTab\nSleep 2000ms\nTab\nSleep 2000ms\n\nHide\nType \"q\"\nSleep 1s\n"
+         2000ms\nTab\nSleep 2000ms\n\nHide\nType \"q\"\nSleep 1s\n"
     );
 
     Ok(())

@@ -771,8 +771,6 @@ impl AppServices {
             AppEvent::ReclaimOfferLoaded(..) => "ReclaimOfferLoaded",
             AppEvent::GitStatusUpdated { .. } => "GitStatusUpdated",
             AppEvent::VersionAvailabilityUpdated { .. } => "VersionAvailabilityUpdated",
-            AppEvent::PlatformLinkCopied { .. } => "PlatformLinkCopied",
-            AppEvent::PlatformUpdated { .. } => "PlatformUpdated",
             AppEvent::ScreenCopyDeclined { .. } => "ScreenCopyDeclined",
             AppEvent::AgentCliVersionsUpdated { .. } => "AgentCliVersionsUpdated",
             AppEvent::HarnessModelsUpdated { .. } => "HarnessModelsUpdated",

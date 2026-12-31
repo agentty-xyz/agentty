@@ -52,6 +52,9 @@ mod remote;
 #[path = "connection_test/legacy_support_test.rs"]
 mod legacy_support;
 
+#[path = "connection_test/platform_sign_in_data_test.rs"]
+mod platform_sign_in_data;
+
 #[path = "connection_test/remote_control_data_test.rs"]
 mod remote_control_data;
 

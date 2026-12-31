@@ -1,17 +1,14 @@
-//! Shortcut availability tests for list, settings, platform, session view,
+//! Shortcut availability tests for list, settings, session view,
 //! and diff help actions.
 
 use super::{
     DiffReviewCommentHelp, HelpAction, PROMPT_IMAGE_PASTE_SHORTCUT_LABEL, ViewActionAvailability,
-    ViewHelpState, ViewSessionState, diff_actions, insert_restart_action, platform_actions,
-    platform_tab_actions, project_list_actions, session_list_actions, session_view_state,
-    settings_actions, view_actions, view_actions_with_review_request,
+    ViewHelpState, ViewSessionState, diff_actions, insert_restart_action, project_list_actions,
+    session_list_actions, session_view_state, settings_actions, view_actions,
+    view_actions_with_review_request,
 };
 use crate::domain::session::{
     PublishBranchAction, ReviewRequestMergeAction, ReviewWatchToggle, Status,
-};
-use crate::presentation::platform::{
-    PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformView,
 };
 use crate::test_support::SessionFixtureBuilder;
 
@@ -60,56 +57,6 @@ fn test_settings_actions_exclude_new_session_shortcut() {
 
     // Assert
     assert!(!actions.iter().any(|action| action.key == "a"));
-}
-
-#[test]
-fn test_platform_actions_follow_the_sign_in_state() {
-    // Arrange
-    let signed_in = |access| {
-        PlatformState::SignedIn(PlatformAccountView {
-            access,
-            ..PlatformAccountView::checking(None)
-        })
-    };
-    let cases = [
-        (PlatformState::SignedOut { notice: None }, vec!["Enter"]),
-        (PlatformState::SigningOut { notice: None }, vec![]),
-        (PlatformState::Requesting, vec!["Enter"]),
-        (
-            PlatformState::SigningIn(PlatformSignInView {
-                link: "https://platform.example/device".to_string(),
-                notice: None,
-                user_code: "BCDF-GHJK".to_string(),
-            }),
-            vec!["o", "c", "Enter"],
-        ),
-        (signed_in(PlatformAccess::Checking), vec!["l"]),
-        (signed_in(PlatformAccess::Waitlisted), vec!["Enter", "l"]),
-        (signed_in(PlatformAccess::Admitted), vec!["Enter", "l"]),
-    ];
-
-    for (state, expected) in cases {
-        let platform = PlatformView {
-            state,
-            ..PlatformView::new("https://platform.example".to_string())
-        };
-
-        // Act
-        let tab_keys: Vec<&str> = platform_tab_actions(&platform)
-            .into_iter()
-            .map(|action| action.key)
-            .collect();
-        let overlay_keys: Vec<&str> = platform_actions(&platform)
-            .into_iter()
-            .map(|action| action.key)
-            .collect();
-
-        // Assert
-        assert_eq!(tab_keys, expected);
-        assert!(expected.iter().all(|key| overlay_keys.contains(key)));
-        assert_eq!(overlay_keys.last(), Some(&"?"));
-        assert!(overlay_keys.contains(&"Shift+Tab"));
-    }
 }
 
 #[test]
