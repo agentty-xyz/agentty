@@ -151,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26, ubuntu-26.04, ubuntu-26.04-arm]
+        runner: [macos-26, ubuntu-22.04, ubuntu-22.04-arm]
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -419,7 +419,7 @@ jobs:
           - { image: "ubuntu:20.04", error: "" }
           - { image: "alpine:3.24", error: "" }
           - { image: "i386/alpine:3.24", error: "with a 32-bit userland" }
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-22.04
     permissions: {}
     env:
       EXPECTED_ERROR: ${{ matrix.error }}

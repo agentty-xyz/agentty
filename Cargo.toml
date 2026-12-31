@@ -156,12 +156,16 @@ debug_assert_with_mut_call = "warn"
 
 # Release configuration read by `ag-release`, which
 # `.github/workflows/release.yml` runs; see `apps/ag-release/README.md`.
-# Linux glibc builds run on Ubuntu 26.04. Their binaries reference glibc 2.34
-# symbols, plus 2.39 `pidfd` functions that Rust links weakly and does without,
-# so they run on Ubuntu 22.04's glibc 2.35, which the dry run's install test
-# checks. Installers fall back to the statically linked musl builds on older
-# glibc and on musl systems such as Alpine. Both macOS targets build on the
-# Apple Silicon `macos-26` runner.
+# A glibc binary needs the glibc of the system that built it, so the glibc
+# targets build on Ubuntu 22.04, whose glibc is `min-glibc`, and `ag-release
+# build` fails when a binary needs a newer one. Installers fall back to the
+# statically linked musl builds on older glibc and on musl systems such as
+# Alpine. Both macOS targets build on the Apple Silicon `macos-26` runner.
+#
+# GitHub retires the `ubuntu-22.04` labels on 2027-04-17, and fails their jobs
+# on some days from 2027-03-23. Before then, move the glibc targets to
+# `ubuntu-24.04` and raise `min-glibc` to its glibc 2.39: Ubuntu 22.04 then
+# installs the musl builds.
 [workspace.metadata.release]
 profile = "dist"
 min-glibc = "2.35"
@@ -172,8 +176,8 @@ include = ["README.md", "LICENSE", "CHANGELOG.md"]
 [workspace.metadata.release.targets]
 aarch64-apple-darwin = "macos-26"
 x86_64-apple-darwin = "macos-26"
-aarch64-unknown-linux-gnu = "ubuntu-26.04-arm"
-x86_64-unknown-linux-gnu = "ubuntu-26.04"
+aarch64-unknown-linux-gnu = "ubuntu-22.04-arm"
+x86_64-unknown-linux-gnu = "ubuntu-22.04"
 aarch64-unknown-linux-musl = "ubuntu-26.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-26.04"
 

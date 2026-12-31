@@ -47,7 +47,8 @@ pub(crate) struct ReleaseConfig {
     /// workspace root as the source of each file.
     pub(crate) include: Vec<String>,
     pub(crate) installers: BTreeSet<Installer>,
-    /// Minimum glibc version installers require on `*-linux-gnu` targets.
+    /// Minimum glibc version of `*-linux-gnu` targets: installers require it,
+    /// and `build` rejects binaries that need a newer one.
     pub(crate) min_glibc: Option<GlibcVersion>,
     /// Cargo profile used for release builds.
     pub(crate) profile: String,
@@ -421,6 +422,23 @@ impl GlibcVersion {
             .ok_or_else(|| {
                 format!("`{key}` must be a `MAJOR.MINOR` version such as `2.35`, found `{version}`")
             })
+    }
+
+    /// Returns the glibc release that introduced the symbol version
+    /// `GLIBC_<name>`, or `None` when `name` tells none, such as `PRIVATE`.
+    pub(crate) fn from_symbol_version(name: &str) -> Option<Self> {
+        // Linkers mark a binary that relies on a loader feature with these.
+        let release = match name {
+            "ABI_DT_RELR" => "2.36",
+            "ABI_DT_X86_64_PLT" | "ABI_GNU2_TLS" => "2.43",
+            numbered => numbered,
+        };
+        let mut parts = release.split('.').map(str::parse);
+
+        Some(Self {
+            major: parts.next()?.ok()?,
+            minor: parts.next()?.ok()?,
+        })
     }
 }
 

@@ -109,7 +109,8 @@ struct ReleaseWorkflow<'config> {
     smoke: SmokeInstallers,
     /// Shell words of the paths whose change runs `smoke`.
     smoke_paths: Vec<String>,
-    /// YAML flow sequence of the distinct runner labels.
+    /// YAML flow sequence of the distinct runner labels whose host target the
+    /// release covers.
     smoke_runners: String,
     /// Git source of `ag-release`, or `None` to build it from the workspace.
     tool: Option<QuotedTool>,
@@ -129,7 +130,15 @@ impl<'config> ReleaseWorkflow<'config> {
         let mut runners = BTreeSet::new();
         for (target, runner) in &config.targets {
             WorkflowConfig::check_text(runner, &format!("{TABLE}.targets.{}", target.triple()))?;
-            runners.insert(runner.as_str());
+            // `smoke` builds the host target, which is never a musl one, so
+            // the runner of a glibc target already covers its architecture.
+            let covered = target.libc() == Libc::Musl
+                && config.targets.keys().any(|other| {
+                    other.libc() == Libc::Glibc && other.is_aarch64() == target.is_aarch64()
+                });
+            if !covered {
+                runners.insert(runner.as_str());
+            }
         }
         let jobs = |stage| {
             workflow_config

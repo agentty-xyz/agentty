@@ -8,23 +8,30 @@ use std::path::{Path, PathBuf};
 use crate::release::archive::{self, Archive, FileMode};
 use crate::release::cli::{BuildOptions, Host};
 use crate::release::process::ProcessCommand;
-use crate::release::target::Target;
+use crate::release::target::{Libc, Target};
 use crate::release::workspace::{App, Workspace};
-use crate::release::{artifact, checksum};
+use crate::release::{artifact, checksum, glibc};
 
 /// Default output directory inside Cargo's target directory. Cargo profile
 /// names cannot contain `.`, so it never collides with a profile's output.
 const DEFAULT_OUT_DIR: &str = "ag-release.out";
 
-/// Builds the configured apps for `options.target` with one `cargo build`
-/// call, using `options.profile` instead of the configured profile when
-/// given, then writes `<app>-<target>.tar.gz` and its `.sha256` file per app
-/// and prints the written paths.
+/// Cargo setting that gives a build only the features of the packages it
+/// selects. A workspace may configure `workspace` unification, which would
+/// compile every member's features into each app. Stable Cargo always selects
+/// this way and ignores the setting with a warning.
+const SELECTED_FEATURES: &str = r#"resolver.feature-unification="selected""#;
+
+/// Builds each configured app for `options.target` with a `cargo build` call
+/// of its own, using `options.profile` instead of the configured profile when
+/// given, and checks `*-linux-gnu` binaries against `min-glibc`, then writes
+/// `<app>-<target>.tar.gz` and its `.sha256` file per app and prints the
+/// written paths.
 ///
 /// # Errors
 /// Returns an error when the target is not configured, an input is missing,
-/// `SOURCE_DATE_EPOCH` is invalid, the build fails, or an output cannot be
-/// written.
+/// `SOURCE_DATE_EPOCH` is invalid, a build fails, a binary needs a newer glibc
+/// than `min-glibc`, or an output cannot be written.
 pub(crate) fn run(
     host: &Host<'_>,
     options: &BuildOptions,
@@ -41,8 +48,10 @@ pub(crate) fn run(
         .map(|app| host.include_files(&workspace, app))
         .collect::<Result<Vec<_>, String>>()?;
     let mtime = archive::modification_time(host.source_date_epoch.as_deref())?;
-    host.process
-        .stream(&cargo_build(host.cargo.clone(), &workspace, target))?;
+    for app in &workspace.apps {
+        host.process
+            .stream(&cargo_build(host.cargo.clone(), &workspace, app, target))?;
+    }
 
     let out_dir = options
         .out_dir
@@ -52,6 +61,7 @@ pub(crate) fn run(
         .target_directory
         .join(target.triple())
         .join(profile_directory(&workspace.config.profile));
+    check_glibc(host, &workspace, target, &binary_dir)?;
     let mut written = Vec::new();
     for (app, includes) in workspace.apps.iter().zip(&includes) {
         let contents = app_archive(host, app, includes, target, &binary_dir)?.to_tar_gz(mtime)?;
@@ -71,28 +81,65 @@ pub(crate) fn run(
     Host::report_written(stdout, &written)
 }
 
-/// Returns the `cargo build` call that builds every app's binaries.
-fn cargo_build(cargo: OsString, workspace: &Workspace, target: Target) -> ProcessCommand {
-    let mut args = [
+/// Returns the `cargo build` call that builds `app`'s binaries. Building one
+/// app per call keeps the features another app selects out of it.
+fn cargo_build(
+    cargo: OsString,
+    workspace: &Workspace,
+    app: &App,
+    target: Target,
+) -> ProcessCommand {
+    let args = [
         "build",
+        "--config",
+        SELECTED_FEATURES,
         "--locked",
         "--profile",
         &workspace.config.profile,
         "--target",
         target.triple(),
+        "--package",
+        &app.name,
+        "--bins",
     ]
     .map(OsString::from)
     .to_vec();
-    for app in &workspace.apps {
-        args.extend([OsString::from("--package"), OsString::from(&app.name)]);
-    }
-    args.push(OsString::from("--bins"));
 
     ProcessCommand {
         args,
         current_dir: Some(workspace.root.clone()),
         program: cargo,
     }
+}
+
+/// Checks every app's binaries in `binary_dir` against the configured
+/// `min-glibc` when `target` uses glibc, and reports all that need a newer one.
+fn check_glibc(
+    host: &Host<'_>,
+    workspace: &Workspace,
+    target: Target,
+    binary_dir: &Path,
+) -> Result<(), String> {
+    let Some(minimum) = workspace
+        .config
+        .min_glibc
+        .filter(|_| target.libc() == Libc::Glibc)
+    else {
+        return Ok(());
+    };
+    let errors = workspace
+        .apps
+        .iter()
+        .flat_map(|app| &app.binaries)
+        .filter_map(|binary| {
+            glibc::check(host.process, &binary_dir.join(binary), target, minimum).err()
+        })
+        .collect::<Vec<_>>();
+    if errors.is_empty() {
+        return Ok(());
+    }
+
+    Err(errors.join("\n"))
 }
 
 /// Returns the directory below `<target-dir>/<triple>/` that holds
