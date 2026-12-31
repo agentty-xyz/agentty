@@ -1305,7 +1305,9 @@ svg {
 }
 
 /* A post's chart of daily counts: one plot per measure, on one scale. A bar's
-   `--day` is its place among the 31 days and `--count` its height in steps. */
+   `--day` is its place among the 31 days and `--count` its height in steps. It is
+   drawn as a border, which print and forced colors keep, and is never wider than
+   its day. */
 .usage-chart {
     margin: var(--space-2xl) 0;
     padding: var(--space-lg);
@@ -1330,6 +1332,7 @@ svg {
 
 .usage-chart-bars {
     display: grid;
+    container-type: inline-size;
     grid-template-columns: repeat(31, minmax(0, 1fr));
     align-items: end;
     height: calc(6 * var(--space-lg) + var(--space-xs));
@@ -1351,10 +1354,9 @@ svg {
 
 .usage-chart-bars > span::after {
     content: "";
-    width: var(--space-sm);
-    height: calc(var(--count) * var(--space-lg));
+    width: min(var(--space-sm), 100cqi / 31);
+    border-bottom: calc(var(--count) * var(--space-lg)) solid var(--color-accent);
     border-radius: 2px 2px 0 0;
-    background: var(--color-accent);
 }
 
 .usage-chart-axis {

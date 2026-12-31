@@ -5,29 +5,31 @@ date = 2026-12-31
 +++
 
 <a id="blog-terminal-app-intro"></a> We have ended development of Agentty ADE, the
-`agentty` terminal app that ran coding agents in sessions. v0.26.0, released on December
-31, 2026, is its last version and gets no more fixes.
+`agentty` terminal app that ran coding agents in sessions. We think most coding agent
+harnesses can now do by themselves what we built it for. Building it gave us experience,
+and we now focus on our other agent tools. v0.26.0, released on December 31, 2026, is
+the last version and gets no more fixes.
 
 <!-- more -->
 
 ## Harnesses Caught Up
 
 The app gave each agent session its own Git worktree and showed you the output and the
-diff before you merged. We think most coding agent harnesses can now do by themselves
-what we built it for, so a separate app around them adds little.
+diff before you merged. When harnesses do this work themselves, a separate app around
+them adds little.
 
-Our `/graph` command is an example. It turned a task into a graph of agent steps that
-you approved. Independent read-only steps ran at the same time, and the session's model
-could add steps while the work went on. It shipped, and it is still in v0.26.0. But we
+Dynamic graph execution is an example. Our `/graph` command planned a task as a graph of
+agent steps for you to approve, ran independent read-only steps at the same time, and
+let the session's model add steps as the work went on. It shipped in the app, but we
 think Claude Code's
 [ultracode mode](https://code.claude.com/docs/en/workflows#let-claude-decide-with-ultracode),
 in which Claude plans a workflow of subagents for each substantive task, already does
 this better.
 
-## Usage Was Low
+## Usage in the Last Month
 
-In the app's last month, the most installations we saw on one day was five. After
-December 4 we saw none.
+On the busiest day we recorded launches from five installations. After December 4 we
+recorded none.
 
 <figure class="usage-chart">
   <div class="usage-chart-plots">
@@ -50,14 +52,13 @@ December 4 we saw none.
       <div class="usage-chart-axis"><span>Nov 30</span><span>Dec 15</span><span>Dec 30</span></div>
     </div>
   </div>
-  <figcaption>November 30 to December 30, 2026. The bars are November 30, December 2, and December 4; every other day is 0. Source: the launch events that release builds sent to our PostHog project, with each installation as one user. Launches with <code>--disable-telemetry</code> sent none.</figcaption>
+  <figcaption>November 30 to December 30, 2026. The bars are November 30, December 2, and December 4; every other day is 0. Source: launch events that release builds sent to our PostHog project. Each installation counts as one user. Launches with <code>--disable-telemetry</code> are not counted.</figcaption>
 </figure>
 
 ## What We Work On Now
 
-Building the app gave us experience with running coding agents. It used our harness as
-one of its agents, and we tested its interface with Testty. We now focus on these and
-our other agent tools:
+The app also gave us experience with two of the tools below: our harness was one of its
+agents, and Testty tested its interface.
 
 - [Harness and Router](@/docs/harness/_index.md): run an agent, or call models from
   Rust.
@@ -65,12 +66,13 @@ our other agent tools:
   project.
 - [Vision](@/docs/vision/_index.md): pull request reviews by a model you choose.
 - [Testty](@/docs/testty/_index.md): end-to-end tests for terminal apps.
-- [Usage](@/docs/ag-usage/_index.md) and [Release](@/docs/ag-release/_index.md): token
-  reports for agent runs, and GitHub releases for Cargo workspaces.
+- [Usage](@/docs/ag-usage/_index.md): token and time reports for Claude Code runs.
+- [Release](@/docs/ag-release/_index.md): GitHub releases for Cargo workspaces.
 
 ## If You Use the App
 
-v0.26.0 keeps working, and `npm install -g agentty` still installs it, but plan a move
-to a maintained harness. Read the
-[release notes](https://github.com/agentty-xyz/agentty/releases/tag/v0.26.0) before you
-update, because you cannot go back to an earlier version afterwards.
+Thank you. You can keep using v0.26.0, and `npm install -g agentty` still installs it,
+but plan a move to a maintained harness. If you have an earlier version, read the
+[release notes](https://github.com/agentty-xyz/agentty/releases/tag/v0.26.0) now: the
+app updates itself unless you start it with `--no-update`, and the update deletes some
+stored data and cannot be undone.
