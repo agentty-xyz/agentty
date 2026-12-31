@@ -10,10 +10,6 @@ with `AG_HARNESS_BENCHMARK_PROVIDER`: `kimi` (`KIMI_API_KEY`, `KIMI_BASE_URL`, a
 `AG_HARNESS_GIT_EXECUTABLE` to be an absolute path to a host-controlled Git executable
 outside the worktree.
 
-The end-to-end compatibility benchmark, which runs real sessions on every provider
-through `agentty run`, is the `agentty` crate's
-[live benchmark](../../../../apps/agentty/tests/live_benchmark/README.md).
-
 ## Context suite
 
 The context suite measures context management at a forced small `ContextBudget` or at

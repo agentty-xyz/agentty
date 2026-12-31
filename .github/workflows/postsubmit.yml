@@ -27,26 +27,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SOURCE_TEST_HOOKS: >-
-        test-ag-agent-src
-        test-ag-clipboard-src
-        test-ag-contracts-src
         test-ag-evaluation-src
-        test-ag-forge-src
-        test-ag-git-src
         test-ag-harness-src
         test-ag-harness-cli-src
         test-ag-instruction-src
         test-ag-layout-src
-        test-ag-protocol-src
         test-ag-release-src
-        test-ag-session-src
-        test-ag-store-src
         test-ag-sync-src
         test-sync-server-src
         test-ag-sync-types-src
-        test-ag-tui-text-src
         test-ag-worktree-src
-        test-agentty-src
         test-xtask-src
         test-testty-src
 
@@ -124,7 +114,3 @@ jobs:
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
           summarize: "true"
-
-  e2e:
-    name: End-to-end feature tests
-    uses: $/.github/workflows/e2e.yml

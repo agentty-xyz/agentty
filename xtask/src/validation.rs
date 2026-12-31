@@ -374,12 +374,7 @@ impl Hook {
     fn reusable(&self) -> bool {
         matches!(
             self.id.as_str(),
-            "clippy"
-                | "rustfmt"
-                | "test-focused"
-                | "check-execution-boundary"
-                | "check-instructions"
-                | "check-migrations"
+            "clippy" | "rustfmt" | "test-focused" | "check-instructions" | "check-migrations"
         )
     }
 }
@@ -758,7 +753,7 @@ impl Host for ProcessHost {
             .env("AGENTTY_TEST_FILTER", filter);
         if matches!(
             hook.id.as_str(),
-            "cargo-check" | "cargo-check-own-features" | "clippy" | "clippy-agentty-e2e"
+            "cargo-check" | "cargo-check-own-features" | "clippy"
         ) {
             command.env(crate::affected_clippy::PACKAGES_ENV, packages.join(" "));
         } else {

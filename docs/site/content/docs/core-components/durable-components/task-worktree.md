@@ -2,9 +2,6 @@
 title = "Task Worktree"
 description = "The saved record of a standalone graph node's own worktree and branch: its owner, base, state, and size."
 weight = 10
-[extra]
-api_reference = true
-api_constants = [ "crates/ag-session/src/env.rs", "apps/agentty/src/app/session/workflow/task_worktree_space.rs"]
 +++
 
 A task worktree is a worktree and branch of a
@@ -49,10 +46,9 @@ a `removing` one is never used until its removal ends or is put back.
   children share it. Each worktree has one top-level node, a writer with
   `SessionWorkflow` post-processing, since only its commit puts its work on the branch.
 - The owner's claim checks the limit and reserves the record as `creating` in the
-  claim's transaction. A session keeps at most `TASK_WORKTREE_LIMIT`
-  (10<!--=TASK_WORKTREE_LIMIT-->), counting ones being created or removed. Children wait
-  until it is `ready`, and a record another node owns, or whose names it shares, leaves
-  the node waiting with `WorktreeConflict`.
+  claim's transaction. A session keeps at most `TASK_WORKTREE_LIMIT` (10), counting ones
+  being created or removed. Children wait until it is `ready`, and a record another node
+  owns, or whose names it shares, leaves the node waiting with `WorktreeConflict`.
 - `prepare` creates it under the worktree cleanup lane and a session status lease. It
   refuses a branch of its name that does not point at the recorded base commit, and
   tells the session chat once the worktree is ready.
@@ -131,10 +127,9 @@ claim either precedes the removal or finds the worktree being removed.
 ## Space
 
 After nodes settle, a background walk measures each ready worktree with its nodes'
-attempt directories, stopping at 250,000<!--=SIZE_WALK_ENTRY_LIMIT--> entries per
-directory, and harness directories of superseded attempts go. Freeing space always asks
-the user; see [Worktree Space](@/docs/usage/graph-proposals.md#worktree-space) for `d`
-and `f`, and
+attempt directories, stopping at 250,000 entries per directory, and harness directories
+of superseded attempts go. Freeing space always asks the user; see
+[Worktree Space](@/docs/usage/graph-proposals.md#worktree-space) for `d` and `f`, and
 [Graph Resources](@/docs/core-components/execution-components/graph-resources.md) for
 the limit and disk waits.
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the

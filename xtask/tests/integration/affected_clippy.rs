@@ -17,7 +17,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Creates a workspace where `agentty` has a development dependency on
+    /// Creates a workspace where `app` has a development dependency on
     /// `core`, while `other` stands alone. A `cargo` stub records Clippy and
     /// check arguments and runs `xtask` for cataloged `cargo run` entries.
     fn new(metadata: Option<&str>) -> Result<Self, Box<dyn Error>> {
@@ -27,7 +27,7 @@ impl Fixture {
         let metadata = metadata.map_or_else(
             || {
                 format!(
-                    r#"{{"target_directory":"target","workspace_members":["core","agentty","other"],"packages":[{{"id":"core","name":"core","manifest_path":"{root}/crates/core/Cargo.toml","dependencies":[]}},{{"id":"agentty","name":"agentty","manifest_path":"{root}/apps/agentty/Cargo.toml","dependencies":[{{"name":"core","path":"{root}/crates/core","kind":"dev"}}]}},{{"id":"other","name":"other","manifest_path":"{root}/crates/other/Cargo.toml","dependencies":[]}}]}}"#
+                    r#"{{"target_directory":"target","workspace_members":["core","app","other"],"packages":[{{"id":"core","name":"core","manifest_path":"{root}/crates/core/Cargo.toml","dependencies":[]}},{{"id":"app","name":"app","manifest_path":"{root}/apps/app/Cargo.toml","dependencies":[{{"name":"core","path":"{root}/crates/core","kind":"dev"}}]}},{{"id":"other","name":"other","manifest_path":"{root}/crates/other/Cargo.toml","dependencies":[]}}]}}"#
                 )
             },
             str::to_string,
@@ -38,9 +38,7 @@ impl Fixture {
             &cargo,
             "#!/bin/sh\nif [ \"$1\" = metadata ]; then cat metadata.json; elif [ \"$1\" = run ]; \
              then while [ \"$1\" != -- ]; do shift; done; shift; exec \"$AGENTTY_XTASK\" \"$@\"; \
-             else echo \"$*\" >> calls; case \" $* \" in *\" --test \"*) exit \
-             \"${PTY_CLIPPY_EXIT:-${CLIPPY_EXIT:-0}}\";; *) exit \"${CLIPPY_EXIT:-0}\";; esac; \
-             fi\n",
+             else echo \"$*\" >> calls; exit \"${CLIPPY_EXIT:-0}\"; fi\n",
         )?;
         fs::set_permissions(cargo, fs::Permissions::from_mode(0o755))?;
 
@@ -126,15 +124,9 @@ fn package_changes_lint_owners_and_dependents_and_root_files_lint_the_workspace(
     assert_eq!(
         fixture.calls()?,
         [
-            format!("clippy {flags} -p agentty -p core -- -D warnings"),
-            "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase --test live_benchmark -- -D warnings"
-                .to_string(),
+            format!("clippy {flags} -p app -p core -- -D warnings"),
             format!("clippy {flags} -p other -- -D warnings"),
             format!("clippy {flags} --workspace -- -D warnings"),
-            "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase --test live_benchmark -- -D warnings"
-                .to_string(),
         ]
     );
 
@@ -170,11 +162,7 @@ fn coordinated_packages_override_catalog_filenames_and_reject_invalid_selections
     assert!(String::from_utf8_lossy(&unknown.stdout).contains("Unknown workspace package"));
     assert_eq!(
         fixture.calls()?,
-        [
-            "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D warnings",
-            "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase --test live_benchmark -- -D warnings"
-        ]
+        ["clippy -q --locked --all-targets --all-features -p app -p core -- -D warnings",]
     );
 
     Ok(())
@@ -233,15 +221,11 @@ fi
     assert!(output.status.success());
     assert_eq!(
         fs::read_to_string(fixture.directory.path().join("environment"))?,
-        "unset\nunset\nunset\nunset\nunset\npreserved\nunchanged-cache\n".repeat(2)
+        "unset\nunset\nunset\nunset\nunset\npreserved\nunchanged-cache\n"
     );
     assert_eq!(
         fixture.calls()?,
-        [
-            "clippy -q --locked --all-targets --all-features -p agentty -p core -- -D warnings",
-            "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase --test live_benchmark -- -D warnings"
-        ]
+        ["clippy -q --locked --all-targets --all-features -p app -p core -- -D warnings",]
     );
 
     Ok(())
@@ -265,94 +249,6 @@ fn cargo_that_cannot_launch_clippy_fails_the_command() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn pty_lint_includes_development_dependencies_and_shared_files() -> Result<(), Box<dyn Error>> {
-    // Arrange
-    let fixture = Fixture::new(None)?;
-
-    // Act
-    for files in [
-        vec!["--agentty-e2e", "apps/agentty/src/lib.rs"],
-        vec!["--agentty-e2e", "crates/core/src/lib.rs"],
-        vec!["--agentty-e2e", "Cargo.lock"],
-        vec!["--agentty-e2e"],
-    ] {
-        let result = fixture.run(&files, 0)?;
-
-        // Assert
-        assert!(result.status.success(), "{result:?}");
-    }
-    assert_eq!(
-        fixture.calls()?,
-        vec![
-            "clippy -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-             showcase --test live_benchmark -- -D warnings";
-            4
-        ]
-    );
-
-    Ok(())
-}
-
-#[test]
-fn pty_lint_skips_unrelated_packages_and_respects_coordinator_scope() -> Result<(), Box<dyn Error>>
-{
-    // Arrange
-    let fixture = Fixture::new(None)?;
-
-    // Act
-    let unrelated = fixture.run(&["--agentty-e2e", "crates/other/src/lib.rs"], 1)?;
-    let scoped = fixture
-        .command(&["--agentty-e2e", "Cargo.toml"], 1)?
-        .env("AGENTTY_CLIPPY_PACKAGES", "other")
-        .output()?;
-
-    // Assert
-    assert!(unrelated.status.success());
-    assert!(scoped.status.success());
-    assert!(fixture.calls().is_err(), "unaffected targets must not run");
-
-    // Act
-    let affected = fixture
-        .command(&["--agentty-e2e", "crates/other/src/lib.rs"], 1)?
-        .env("AGENTTY_CLIPPY_PACKAGES", "core")
-        .output()?;
-
-    // Assert
-    assert!(!affected.status.success());
-    assert_eq!(
-        fixture.calls()?.len(),
-        1,
-        "affected lint failures must propagate"
-    );
-
-    Ok(())
-}
-
-#[test]
-fn combined_lint_runs_both_commands_and_preserves_either_failure() -> Result<(), Box<dyn Error>> {
-    // Arrange
-    for (regular_exit, pty_exit) in [(1, 0), (0, 1)] {
-        let fixture = Fixture::new(None)?;
-
-        // Act
-        let output = fixture
-            .command(&["crates/core/src/lib.rs"], regular_exit)?
-            .env("PTY_CLIPPY_EXIT", pty_exit.to_string())
-            .output()?;
-
-        // Assert
-        assert!(!output.status.success(), "{output:?}");
-        assert_eq!(
-            fixture.calls()?.len(),
-            2,
-            "collect failures from both lint selections"
-        );
-    }
-
-    Ok(())
-}
-
-#[test]
 fn cataloged_compile_check_keeps_the_lint_selection_and_propagates_failures()
 -> Result<(), Box<dyn Error>> {
     // Arrange
@@ -368,15 +264,11 @@ fn cataloged_compile_check_keeps_the_lint_selection_and_propagates_failures()
     // Assert
     assert!(package_change.status.success(), "{package_change:?}");
     assert!(lockfile_change.status.success(), "{lockfile_change:?}");
-    let pty = "check -q --locked -p agentty --test e2e --test protocol_compliance_e2e --test \
-               showcase --test live_benchmark";
     assert_eq!(
         fixture.calls()?,
         [
-            "check -q --locked --all-targets --all-features -p agentty -p core",
-            pty,
+            "check -q --locked --all-targets --all-features -p app -p core",
             "check -q --locked --all-targets --all-features --workspace",
-            pty,
         ]
     );
     assert!(!failure.status.success());

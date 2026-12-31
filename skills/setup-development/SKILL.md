@@ -41,8 +41,6 @@ prerequisites and backend authentication; this skill covers contributor tooling 
    `prek install -f` installs the fast `pre-commit` checks; CI runs the full validation
    gates.
 
-1. Launch the application from the workspace with `cargo run -p agentty --bin agentty`.
-
 ## Changing a Tool Version
 
 Renovate proposes the routine updates (see "Automated Updates" below). To change a tool
@@ -74,12 +72,9 @@ for every locked platform), and the `mise` version in the `jdx/mise-action` step
 release must be seven days old first; security fixes skip the schedule and the wait, as
 long as the repository keeps Dependabot alerts enabled. The nightly moves with
 `cargo-semver-checks` and `cargo-public-api` in one pull request, because a release of
-either supports a range of rustdoc JSON formats. Renovate does not touch
-`container/e2e.Containerfile` (its pins carry checksums and the recorded GIF hashes
-depend on them, so a maintainer moves them as `skills/maintain-e2e-image/SKILL.md`
-describes), the E2E image digest in `.github/workflows/e2e.yml`, the runner images, or
-the Node.js versions in the generated release workflow. The `renovate-config-validator`
-hook checks the file; run it with
+either supports a range of rustdoc JSON formats. Renovate does not touch the runner
+images or the Node.js versions in the generated release workflow. The
+`renovate-config-validator` hook checks the file; run it with
 `mise exec -- prek run renovate-config-validator --files .github/renovate.json5`.
 
 ## Tooling for Specific Hooks
@@ -96,8 +91,8 @@ hook checks the file; run it with
 
 - **Timing collector:** changes under `.github/actions/test-timing/` or to the hook
   catalog also run `test-timing-action` on Bun. In CI, the JavaScript action itself runs
-  on the runner's Node.js 24, also inside E2E jobs. This is a repository tooling
-  requirement, not an application runtime dependency.
+  on the runner's Node.js 24. This is a repository tooling requirement, not an
+  application runtime dependency.
 
 - **Vision smoke fakes:** changes under `.github/vision-smoke/` or to the hook catalog
   run `test-vision-smoke-fakes` on Bun, which also needs `openssl`. In CI, the
@@ -122,10 +117,6 @@ hook checks the file; run it with
   check itself run `design-gallery-check-test` on Bun. GitHub-hosted runners provide
   Chrome, and the workflows install Zola and Bun with `mise`. Locally, `mise install`
   provides both.
-
-- **Feature recording:** intentional recording also needs a running Podman environment;
-  follow `skills/refresh-feature-recordings/references/recording.md` for the canonical
-  container workflow.
 
 ## Build Cache and Parallelism
 

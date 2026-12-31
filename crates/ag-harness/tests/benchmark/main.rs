@@ -1,7 +1,4 @@
 //! Manually executed, real-model context and token-estimate benchmarks.
-//!
-//! The end-to-end compatibility benchmark drives `agentty run` and lives in
-//! the `agentty` crate as its `live_benchmark` test.
 
 mod context;
 mod estimate;

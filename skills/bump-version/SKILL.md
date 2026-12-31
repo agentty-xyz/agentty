@@ -63,23 +63,9 @@ approvals the release waits for once its tag exists.
 
 1. **Versioned Site Images**
 
-   - The marketing demo (`docs/site/static/demo/demo.gif` and `demo.png`) and the
-     `sessions` and `tab_tour` recordings under `docs/site/static/features/` come from
-     the generators in `apps/agentty/tests/showcase/` and show the real package version
-     in the top bar. After the version bump, regenerate all three GIFs with the
-     `AGENTTY_MARKETING_ASSETS` command in the "Regenerate Marketing Assets" section of
-     `skills/refresh-feature-recordings/references/recording.md`, then extract each
-     same-named PNG poster. Follow `skills/refresh-feature-recordings/SKILL.md` and that
-     page for the recording environment, frame selection, and poster extraction. Never
-     record on the bare host or substitute an ad hoc container invocation. If the
-     recording environment is unavailable, report each GIF and PNG still showing the
-     previous version as blocked.
-   - Open every other PNG under `docs/site/static/`, including the `features/` posters
-     and `social-card.png`. Check for outdated information: release versions, model or
-     agent names, CLI versions, dates, renamed UI, and hero text. `FeatureTest` posters
-     show the fixed `v<test>` version label, so that label is current. Refresh stale
-     images through their owning procedure: `skills/refresh-feature-recordings/SKILL.md`
-     for feature recordings, or the `social-card.png` command in
+   - Open every PNG under `docs/site/static/`, including `social-card.png`. Check for
+     outdated information: release versions, model or agent names, CLI versions, dates,
+     renamed UI, and hero text. Refresh a stale `social-card.png` with the command in
      `docs/site/content/docs/project/managing-docs-with-zola.md`. Report each image you
      checked and each image you refreshed.
 

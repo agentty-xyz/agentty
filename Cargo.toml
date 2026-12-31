@@ -10,32 +10,20 @@ authors = [
 ]
 edition = "2024"
 license = "Apache-2.0"
-description = "Open-source tools for agentic development: an ADE, an agent harness, a model router, and a record of the work in a project."
+description = "Open-source tools for agentic development: an agent harness, a model router, and a record of the work in a project."
 repository = "https://github.com/agentty-xyz/agentty"
 
 [workspace.dependencies]
-ag-agent = { path = "crates/ag-agent", version = "0.26.0" }
-ag-contracts = { path = "crates/ag-contracts", version = "0.26.0" }
 ag-evaluation = { path = "crates/ag-evaluation" }
-ag-clipboard = { path = "crates/ag-clipboard", version = "0.26.0" }
-ag-forge = { path = "crates/ag-forge", version = "0.26.0" }
-ag-git = { path = "crates/ag-git", version = "0.26.0" }
 ag-harness = { path = "crates/ag-harness", version = "0.26.0", default-features = false }
 ag-instruction = { path = "crates/ag-instruction" }
 ag-layout = { path = "crates/ag-layout" }
-ag-protocol = { path = "crates/ag-protocol", version = "0.26.0" }
-ag-runtime = { path = "crates/ag-runtime", version = "0.26.0" }
 ag-router = { path = "crates/ag-router", version = "0.26.0" }
-ag-scheduler = { path = "crates/ag-scheduler", version = "0.26.0" }
-ag-session = { path = "crates/ag-session", version = "0.26.0" }
 ag-sqlite = { path = "crates/ag-sqlite", version = "0.26.0" }
 ag-sync = { path = "crates/ag-sync" }
-ag-store = { path = "crates/ag-store", version = "0.26.0" }
 ag-sync-types = { path = "crates/ag-sync-types" }
 ag-telemetry = { path = "crates/ag-telemetry", version = "0.26.0", default-features = false }
-ag-tui-text = { path = "crates/ag-tui-text", version = "0.26.0" }
 ag-vision = { path = "crates/ag-vision" }
-ag-worker = { path = "crates/ag-worker", version = "0.26.0" }
 ag-worktree = { path = "crates/ag-worktree" }
 testty = { path = "apps/testty", version = "0.26.0" }
 async-trait = "0.1"
@@ -47,7 +35,6 @@ base64 = "0.23"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 close_fds = "0.3.2"
-crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events"] }
 fastrand = "2.3"
 flate2 = { version = "1.1.9", default-features = false, features = ["rust_backend"] }
 futures-core = "0.3"
@@ -55,52 +42,42 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hex = "0.4.3"
 httpdate = "1.0.3"
-ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "gif"] }
 jsonschema = { version = "0.67.0", default-features = false }
 libc = "0.2"
 libproc = "0.15.0"
 mockall = "0.15"
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false }
-objc2-foundation = { version = "0.3", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["internal-logs", "metrics", "trace"] }
 opentelemetry-http = { version = "0.33", default-features = false, features = ["reqwest-blocking"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "trace"] }
 opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "metrics", "trace"] }
 opentelemetry_sdk = { version = "0.33.0", default-features = false, features = ["internal-logs", "metrics", "trace"] }
 percent-encoding = "2"
-petgraph = { version = "0.8.3", default-features = false, features = ["std"] }
 portable-pty = "0.9"
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 prost = "0.14"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quote = { version = "1", default-features = false }
-ratatui = { version = "0.30.1", default-features = false, features = ["crossterm", "layout-cache", "std", "underline-color"] }
 regex = "1"
 rmcp = { version = "3.11.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 roxmltree = "0.21"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustc-demangle = "0.1.28"
-rustc-hash = "2"
 rustix = { version = "1.1", features = ["event", "fs", "process"] }
 schemars = { version = "1", features = ["derive"] }
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 serde_yaml_ng = "0.10"
-sha1 = "0.11.0"
 sha2 = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "sqlite"] }
 syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "visit"] }
-tachyonfx = { version = "0.25.2", default-features = false, features = ["std"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
 thiserror = "2"
 time = { version = "0.3", default-features = false, features = ["local-offset", "std"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
-tokio-util = { version = "0.7", default-features = false }
 tower = { version = "0.5.3", features = ["util"] }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 tracing = "0.1"
@@ -108,13 +85,11 @@ tracing-subscriber = "0.3"
 tract-onnx = { version = "0.23.11", default-features = false }
 unicode-general-category = "1.1"
 unicode-normalization = "0.1"
-unicode-segmentation = "1.13"
 unicode-width = "0.2"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 vt100 = "0.18"
 wiremock = "0.6.5"
-x11rb = "0.14"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -188,9 +163,6 @@ homebrew-description = "Chat with models through a repository-aware, durable ter
 # Releases publish it to neither crates.io, where only old versions remain, nor
 # npm, so `cargo binstall` and npm cannot install a current build.
 installers = ["shell", "homebrew"]
-
-[workspace.metadata.release.apps.agentty]
-homebrew-description = "Open-source tools for agentic development, led by a terminal ADE"
 
 [workspace.metadata.release.apps.testty]
 homebrew-description = "PTY-driven end-to-end testing framework and CLI for terminal UIs"

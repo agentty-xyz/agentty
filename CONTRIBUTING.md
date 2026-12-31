@@ -27,8 +27,7 @@ branch locally before you open its pull request, in the order
 
 For architecture changes, use the
 [change recipes](docs/site/content/docs/architecture/change-recipes.md) and the
-documentation routing in `AGENTS.md`. Use the
-[Agentty E2E guide](apps/agentty/tests/e2e/AGENTS.md) for visible TUI scenarios.
+documentation routing in `AGENTS.md`.
 
 ## Database Tests
 

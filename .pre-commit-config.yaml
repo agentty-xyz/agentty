@@ -144,7 +144,7 @@ repos:
         pass_filenames: false
       - id: clippy
         name: clippy
-        description: Lint affected packages across all targets and features, then Agentty's explicit PTY targets when affected; shared files select the workspace.
+        description: Lint affected packages across all targets and features; shared files select the workspace.
         entry: cargo run -q --locked -p xtask -- clippy
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
@@ -163,17 +163,9 @@ repos:
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|crates/ag-harness/(src/.*\.rs|tests/(e2e|support)/.*\.rs))$
         pass_filenames: false
-      - id: clippy-agentty-e2e
-        name: clippy agentty e2e
-        description: Lint Agentty PTY suites when Agentty or its dependencies change; shared files select them conservatively.
-        entry: cargo run -q --locked -p xtask -- clippy --agentty-e2e
-        language: system
-        files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
-        require_serial: true
-        stages: [manual]
       - id: cargo-check
         name: cargo check affected
-        description: Compile-check affected packages and Clippy's PTY target selection without linting, to catch compile errors before tests; shared files select the workspace.
+        description: Compile-check affected packages without linting, to catch compile errors before tests; shared files select the workspace.
         entry: cargo run -q --locked -p xtask -- clippy --check
         language: system
         files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
@@ -213,15 +205,6 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: prompt-evaluation
-        name: live prompt behavior evaluation
-        description: Run explicitly configured repeated cases on a local model through the production worker and runtime.
-        entry: cargo test --locked -p agentty --test prompt_evaluation live_prompt_evaluation -- --ignored --exact --nocapture
-        verbose: true
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
       - id: instruction-evaluation
         name: live instruction evaluation
         description: Run explicitly configured repeated cases for the texts the Harness and the router send, the contributor guides, and the skills on a local model through `ag-harness` alone.
@@ -233,7 +216,7 @@ repos:
         stages: [manual]
       - id: test-focused
         name: cargo nextest focused
-        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES; Agentty PTY suites run only through `test-agentty-e2e`. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
+        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
         entry: >-
           bash -eu -o pipefail -c 'package_args=(--workspace); feature_args=(--features ag-router/local-onnx);
           if [[ -n "${AGENTTY_TEST_PACKAGES:-}" ]]; then
@@ -259,22 +242,6 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: test-ag-forge-src
-        name: cargo nextest ag-forge src
-        description: Source tests for `crates/ag-forge/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-forge --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-git-src
-        name: cargo nextest ag-git src
-        description: Source tests for `crates/ag-git/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-git --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
       - id: test-ag-harness-src
         name: cargo nextest ag-harness src and public contracts
         description: Source tests and public contracts for `ag-harness`.
@@ -287,46 +254,6 @@ repos:
         name: cargo nextest ag-harness-cli src
         description: Source tests for `apps/ag-harness-cli/src`.
         entry: cargo nextest run --locked --timings --profile ci -p ag-harness-cli --bin ag-harness
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-protocol-src
-        name: cargo nextest ag-protocol src
-        description: Source tests for `crates/ag-protocol/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-protocol --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-clipboard-src
-        name: cargo nextest ag-clipboard src
-        description: Source tests for `crates/ag-clipboard/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-clipboard --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-agent-src
-        name: cargo nextest ag-agent src
-        description: Source tests for `crates/ag-agent/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-agent --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-contracts-src
-        name: cargo nextest ag-contracts src
-        description: Source tests for the provider-independent execution contracts.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-contracts --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-worker
-        name: cargo nextest ag-worker
-        description: Worker source tests and the public headless execution contract.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-worker --features test-utils
         language: system
         always_run: true
         pass_filenames: false
@@ -355,22 +282,6 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: test-ag-session-src
-        name: cargo nextest ag-session src
-        description: Source tests for `crates/ag-session/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-session --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-ag-store-src
-        name: cargo nextest ag-store src
-        description: Source tests for `crates/ag-store/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-store --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
       - id: test-sync-server-src
         name: cargo nextest sync-server src
         description: Source tests for `apps/sync/src`.
@@ -395,28 +306,10 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: test-ag-tui-text-src
-        name: cargo nextest ag-tui-text src
-        description: Source tests for `crates/ag-tui-text/src`.
-        entry: cargo nextest run --locked --timings --profile ci -p ag-tui-text --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
       - id: test-ag-worktree-src
         name: cargo nextest ag-worktree src
         description: Source tests for `crates/ag-worktree/src`.
         entry: cargo nextest run --locked --timings --profile ci -p ag-worktree --lib
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-agentty-src
-        name: cargo nextest agentty src
-        description: Source tests for `apps/agentty/src`.
-        entry: >-
-          cargo nextest run --locked --timings --profile ci -p agentty --lib --bin agentty
-          -E 'not (package(agentty) and kind(test))'
         language: system
         always_run: true
         pass_filenames: false
@@ -441,24 +334,6 @@ repos:
         name: cargo nextest testty src
         description: Source tests for `apps/testty/src`.
         entry: cargo nextest run --locked --timings --profile ci -p testty --lib --bins
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: test-agentty-e2e
-        name: cargo nextest agentty e2e
-        description: Agentty integration tests from `apps/agentty/tests`.
-        entry: >-
-          env TESTTY_GIF_MODE=check cargo nextest run --locked --timings --profile ci -p agentty
-          --test protocol_compliance_e2e --test e2e
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [manual]
-      - id: e2e-container
-        name: agentty e2e in the pinned container
-        description: Run or record Agentty feature tests, or re-record the marketing assets named by `AGENTTY_MARKETING_ASSETS`, in the pinned E2E image with Podman; concurrent local runs wait for the host lock.
-        entry: cargo run -q --locked -p xtask -- e2e-container
         language: system
         always_run: true
         pass_filenames: false
@@ -544,7 +419,7 @@ repos:
         stages: [manual]
       - id: coverage-ag-harness-sandbox
         name: native sandbox coverage
-        description: Cover ag-harness source and public contracts with native launcher profiling, and run Agentty's command grants under the real sandbox, on qualified Linux and macOS hosts.
+        description: Cover ag-harness source and public contracts with native launcher profiling on qualified Linux and macOS hosts.
         entry: >-
           bash -eu -o pipefail -c 'coverage_rustflags="${RUSTFLAGS:-} -C llvm-args=-runtime-counter-relocation";
           case "$(uname -s)" in Darwin)
@@ -563,7 +438,6 @@ repos:
           RUSTFLAGS="$coverage_rustflags"
           cargo llvm-cov nextest --locked --timings --profile ci -p ag-harness --test sandbox
           --lib --test public_api --test lifecycle --test telemetry --test benchmark_summary
-          -p ag-agent --test native_sandbox
           --lcov --output-path target/harness-sandbox.lcov'
         language: system
         always_run: true
@@ -682,9 +556,9 @@ repos:
         stages: [manual]
       - id: cargo-semver-checks
         name: cargo semver-checks
-        description: Check each published library crate's public API against its newest crates.io release for changes the workspace version allows, or the optional AGENTTY_SEMVER_RELEASE_TYPE, skipping new crates without a release and the `agentty` application, which no crate depends on.
+        description: Check each published library crate's public API against its newest crates.io release for changes the workspace version allows, or the optional AGENTTY_SEMVER_RELEASE_TYPE, skipping new crates without a release.
         entry: >-
-          bash -eu -o pipefail -c 'cargo run -q --locked -p ag-release -- semver-checks --exclude agentty
+          bash -eu -o pipefail -c 'cargo run -q --locked -p ag-release -- semver-checks
           ${AGENTTY_SEMVER_RELEASE_TYPE:+--release-type "$AGENTTY_SEMVER_RELEASE_TYPE"}'
         language: system
         always_run: true
@@ -737,16 +611,9 @@ repos:
         always_run: true
         pass_filenames: false
         stages: [manual]
-      - id: check-execution-boundary
-        name: execution boundary
-        description: Verify model execution flows only through worker-owned crates and agent CLIs launch only from `ag-agent`.
-        entry: cargo run -q --locked -p xtask -- check-execution-boundary
-        language: system
-        files: (^|/)(Cargo\.toml|Cargo\.lock|.*\.rs)$
-        pass_filenames: false
       - id: check-manifests
         name: check manifests
-        description: Verify member manifests inherit every dependency from `[workspace.dependencies]`, never enable Tokio's `full` feature, enable its `test-util` feature where their sources use the paused clock, and avoid dependencies banned for their crate.
+        description: Verify member manifests inherit every dependency from `[workspace.dependencies]`, never enable Tokio's `full` feature, and enable its `test-util` feature where their sources use the paused clock.
         entry: cargo run -q --locked -p xtask -- check-manifests
         language: system
         files: (^|/)(Cargo\.toml|.*\.rs)$
@@ -809,7 +676,7 @@ repos:
         pass_filenames: false
       - id: check-inventory
         name: instruction inventory
-        description: Check that `evaluations/inventory.toml` lists every guide, skill, agent definition, and prompt template with its current SHA-256 and a case a test source names, and that no production Rust source writes a note to a model inline.
+        description: Check that `evaluations/inventory.toml` lists every guide, skill, and prompt template with its current SHA-256 and a case a test source names, and that no production Rust source writes a note to a model inline.
         entry: cargo run -q --locked -p xtask -- check-inventory
         language: system
         always_run: true

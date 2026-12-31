@@ -1,3 +1,0 @@
-Node `{{ node_id }}` ({{ objective }}) produced output `{{ output_name }}`:
-
-{{ body }}

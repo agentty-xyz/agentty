@@ -3,7 +3,7 @@
 //! writes a note to a model inline.
 //!
 //! An instruction is a text a model reads: a file in a crate's `template`
-//! directory, a bundled agent definition, a contributor guide, a skill, or the
+//! directory, a contributor guide, a skill, or the
 //! recorded definitions of the Harness built-in tools and of its `delegate`
 //! tool. Those tool descriptions are Rust constants, so the golden files that
 //! Harness tests compare with the definitions they send stand in for them.
@@ -161,9 +161,7 @@ fn visible_parts(path: &Path) -> Option<Vec<&str>> {
 /// Returns whether the file of path `parts` holds an instruction.
 fn is_instruction(parts: &[&str]) -> bool {
     match parts {
-        [.., "AGENTS.md"]
-        | ["skills", _, "SKILL.md"]
-        | ["crates", "ag-session", "src", "agents", _, "agent.md"] => true,
+        [.., "AGENTS.md"] | ["skills", _, "SKILL.md"] => true,
         ["crates" | "apps", _, "src", parents @ .., _] if parents.contains(&"template") => true,
         _ => TOOL_DEFINITIONS.contains(&parts.join("/").as_str()),
     }

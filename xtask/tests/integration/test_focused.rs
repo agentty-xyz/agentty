@@ -98,7 +98,7 @@ fn default_build_scope_preserves_public_tests() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new()?;
 
     // Act
-    let output = fixture.run(Some("package(=ag-git)"), None, 0)?;
+    let output = fixture.run(Some("package(=ag-layout)"), None, 0)?;
     let arguments = fixture.arguments()?;
 
     // Assert
@@ -118,7 +118,7 @@ fn default_build_scope_preserves_public_tests() -> Result<(), Box<dyn Error>> {
     assert!(!arguments.iter().any(|argument| argument == "--lib"));
     assert_eq!(
         arguments.last().map(String::as_str),
-        Some("package(=ag-git)")
+        Some("package(=ag-layout)")
     );
 
     Ok(())
@@ -135,7 +135,7 @@ fn sandboxed_runs_skip_incompatible_tests_and_say_so() -> Result<(), Box<dyn Err
         let fixture = Fixture::new()?;
 
         // Act
-        let output = fixture.run_marked(Some("package(=ag-agent)"), None, 0, marker)?;
+        let output = fixture.run_marked(Some("package(=ag-harness)"), None, 0, marker)?;
         let arguments = fixture.arguments()?;
 
         // Assert
@@ -147,7 +147,7 @@ fn sandboxed_runs_skip_incompatible_tests_and_say_so() -> Result<(), Box<dyn Err
         );
         assert_eq!(
             arguments.last().map(String::as_str),
-            Some("package(=ag-agent)"),
+            Some("package(=ag-harness)"),
             "the requested filter stays as given"
         );
         let notice = String::from_utf8_lossy(&output.stderr);
@@ -171,10 +171,10 @@ fn explicit_packages_narrow_compilation_and_filter_values_remain_literal()
 -> Result<(), Box<dyn Error>> {
     // Arrange
     let fixture = Fixture::new()?;
-    let filter = "package(=ag-git) and test($(touch should-not-exist))";
+    let filter = "package(=ag-layout) and test($(touch should-not-exist))";
 
     // Act
-    let output = fixture.run(Some(filter), Some("ag-git\t ag-forge\n"), 0)?;
+    let output = fixture.run(Some(filter), Some("ag-layout\t ag-vision\n"), 0)?;
     let arguments = fixture.arguments()?;
 
     // Assert
@@ -185,7 +185,7 @@ fn explicit_packages_narrow_compilation_and_filter_values_remain_literal()
         .filter(|pair| pair[0] == "-p")
         .map(|pair| pair[1].as_str())
         .collect();
-    assert_eq!(packages, ["ag-git", "ag-forge"]);
+    assert_eq!(packages, ["ag-layout", "ag-vision"]);
     assert!(arguments.last().expect("filter").contains(filter));
     assert!(!fixture.directory.path().join("should-not-exist").exists());
 

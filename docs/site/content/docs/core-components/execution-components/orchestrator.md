@@ -2,9 +2,6 @@
 title = "Orchestrator"
 description = "How an orchestrated session's chat turn reads its graphs, asks for graph actions, and hears what settled."
 weight = 7
-[extra]
-api_reference = true
-api_constants = [ "crates/ag-store/src/session_orchestration.rs"]
 +++
 
 The orchestrator is the chat turn of a session whose first graph proposal was approved:
@@ -168,21 +165,20 @@ Quiescent means all of these hold:
 A failed node or graph counts as quiescent, and so does a pending node with a reason the
 brief reports and only a directive or the user lifts, whatever else it waits for: a
 spent budget, the worktree limit, an unmet dependency, or a withdrawal. The host then
-queues the turn under a new batch, counts it, allots its
-3<!--=SessionOrchestration::AUTOMATIC_TURN_CALLS--> calls from the pool, and claims the
-16<!--=SessionOrchestration::AUTOMATIC_TURN_EVENTS--> newest unclaimed events for it, as
-many as a brief lists, oldest first, so the event that started it is among them; older
-ones stay for the next turn or the user's brief.
+queues the turn under a new batch, counts it, allots its 3 calls from the pool, and
+claims the 16 newest unclaimed events for it, as many as a brief lists, oldest first, so
+the event that started it is among them; older ones stay for the next turn or the user's
+brief.
 
 - **Brief:** it lists exactly the claimed events and offers only `start_graph`,
   `expand_graph`, `resume_graph`, and `extend_budget`, and its rules say the host
   started the turn and that it can only direct graphs. The prompt is host text that
   names nothing a model or node wrote.
 - **Run:** read-only and offline, as [the backends page](@/docs/agents/backends.md)
-  states for each backend, with its branch effects withheld and a budget of
-  3<!--=SessionOrchestration::AUTOMATIC_TURN_CALLS--> provider attempts. A message the
-  user sends meanwhile waits behind it instead of being steered into it. The nodes of
-  the graphs it starts or extends run with their own permissions, network included.
+  states for each backend, with its branch effects withheld and a budget of 3 provider
+  attempts. A message the user sends meanwhile waits behind it instead of being steered
+  into it. The nodes of the graphs it starts or extends run with their own permissions,
+  network included.
 - **Finish:** its directives carry its batch, and it gives back the held events its
   record does not list. A turn that applied none, because it sent none or the host
   refused them all, no longer counts; its calls stay allotted, since the pool never
@@ -194,11 +190,10 @@ ones stay for the next turn or the user's brief.
   turn is never queued for a session in `Question`, and one that finds its session
   there, or cannot build its brief, is released before it runs.
 - **Row:** a `[Automatic Turn]` notice names each turn's place in the row and the
-  settlements that started it. 3<!--=SessionOrchestration::AUTOMATIC_TURN_CAP--> counted
-  turns in a row, or a pool with fewer than
-  3<!--=SessionOrchestration::AUTOMATIC_TURN_CALLS--> calls left, stop automatic turns
-  with one notice until a message the user writes to the chat, queued or not, or their
-  answers to its questions, start a new row; a reply to a node's waiting item does not.
+  settlements that started it. 3 counted turns in a row, or a pool with fewer than 3
+  calls left, stop automatic turns with one notice until a message the user writes to
+  the chat, queued or not, or their answers to its questions, start a new row; a reply
+  to a node's waiting item does not.
 
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) shows how the
 graph components fit together.

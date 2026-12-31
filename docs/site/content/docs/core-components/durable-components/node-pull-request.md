@@ -2,9 +2,6 @@
 title = "Node Pull Request"
 description = "Stored records, pure decisions, and the background check behind the draft pull request of a task worktree's branch, from its push to its restack and its checks."
 weight = 13
-[extra]
-api_reference = true
-api_constants = [ "crates/ag-git/src/history.rs", "crates/ag-git/src/publish.rs", "crates/ag-session/src/node_restack.rs", "crates/ag-session/src/forge_text.rs", "crates/ag-store/src/node_pull_request.rs", "apps/agentty/src/app/node_follow_up.rs", "apps/agentty/src/app/node_pull_request_sync.rs"]
 +++
 
 Node pull request records and the decisions around them hold the draft pull request of
@@ -41,15 +38,13 @@ stateDiagram-v2
 - **Node pull request:** keyed by session, worktree, and generation from 1, with the
   graph node, its state, the remote, head, and base branches, the base worktree when it
   stacks on one, the intended and pushed commits, the forge's identifier, kind, address,
-  title (at most 256<!--=NODE_PULL_REQUEST_TITLE_MAX_CHARS--> characters), and draft
-  flag, and a problem of at most 300<!--=NODE_PUBLISH_PROBLEM_MAX_CHARS--> characters
-  that says why publishing is stuck. A forge stack number is stored once the host links
-  a stack and the forge answers one. The store reads the latest generation or any
-  earlier one. It outlives its worktree and is deleted with its session.
+  title (at most 256 characters), and draft flag, and a problem of at most 300
+  characters that says why publishing is stuck. A forge stack number is stored once the
+  host links a stack and the forge answers one. The store reads the latest generation or
+  any earlier one. It outlives its worktree and is deleted with its session.
 - **What the host last read:** while the latest generation is open, whether the forge
-  shows it as a draft, when, and a summary of its checks of at most
-  300<!--=NODE_PULL_REQUEST_STATUS_MAX_CHARS--> characters. An older read never replaces
-  a newer one.
+  shows it as a draft, when, and a summary of its checks of at most 300 characters. An
+  older read never replaces a newer one.
 - **Follow-up ledger:** each open generation keeps the fixes started and the findings
   handled, replaced only from the ledger its caller read, so of two callers only one
   raises the count.
@@ -127,11 +122,10 @@ the remote, so a push the host made but did not record is never read as someone 
 branch's head by their IDs, as the objects a push would send: the host hashes each
 commit and requires it to match its ID, and every parent to be in the range or the base.
 A commit whose headers are not those Git writes, or whose message is empty, holds a NUL
-byte, or is not UTF-8, is unclean. A range of more than `MAX_RANGE_COMMITS`
-(1,000<!--=MAX_RANGE_COMMITS-->) commits, a commit larger than `MAX_COMMIT_BYTES`
-(64<!--=MAX_COMMIT_BYTES:KiB--> KiB), or history reaching below the base another way
-waits with its own wording. A commit another identity wrote or committed waits with a
-wording that names it.
+byte, or is not UTF-8, is unclean. A range of more than `MAX_RANGE_COMMITS` (1,000)
+commits, a commit larger than `MAX_COMMIT_BYTES` (64 KiB), or history reaching below the
+base another way waits with its own wording. A commit another identity wrote or
+committed waits with a wording that names it.
 
 Node commits are written and committed under the decision's identity through
 `GitClient::commit_node_changes`, which an amend resets the author to. Before the user
@@ -139,16 +133,15 @@ decides, they go under the identity the user's global Git configuration sets, wh
 names one (`GitClient::global_commit_identity`), never the repository's, which an agent
 can write; a commit made without one waits at the check.
 
-`clean_forge_title` (within 120<!--=FORGE_TITLE_MAX_CHARS--> characters) and
-`clean_forge_markdown` (within 4,000<!--=FORGE_MARKDOWN_MAX_CHARS-->) remove hidden
-characters and, between them, break or escape what a forge would render or act on:
-mentions, issue references, and CI skip markers in both. The title cleaner keeps markup
-as plain text, except that a space follows every `<` that could start a tag, every `![`,
-and every `]` before a `:`, so GitLab's Markdown rendering of the squash commit shows no
-element, image, or link-reference definition, and drops leading draft markers such as
-`Draft:` and `[WIP]`. The body cleaner breaks or escapes HTML, images, definitions, and
-quick actions, and drops the info string of every code fence. The header of
-`forge_text.rs` lists every rule and what they leave uncovered.
+`clean_forge_title` (within 120 characters) and `clean_forge_markdown` (within 4,000)
+remove hidden characters and, between them, break or escape what a forge would render or
+act on: mentions, issue references, and CI skip markers in both. The title cleaner keeps
+markup as plain text, except that a space follows every `<` that could start a tag,
+every `![`, and every `]` before a `:`, so GitLab's Markdown rendering of the squash
+commit shows no element, image, or link-reference definition, and drops leading draft
+markers such as `Draft:` and `[WIP]`. The body cleaner breaks or escapes HTML, images,
+definitions, and quick actions, and drops the info string of every code fence. The
+header of `forge_text.rs` lists every rule and what they leave uncovered.
 
 ## Rewording
 
@@ -204,9 +197,8 @@ was compared with.
 - Its intent is then recorded, resolved against the remote branch, and pushed by ID
   under the lease of the last push.
 - A problem is stored on the latest unfinished generation, a rejection with the remote's
-  own lines (at most 400<!--=REMOTE_LINES_MAX_CHARS--> characters), and the same head is
-  not pushed again after a rejection or after its branch was found holding someone
-  else's commit.
+  own lines (at most 400 characters), and the same head is not pushed again after a
+  rejection or after its branch was found holding someone else's commit.
 - The push and its reads name the worktree's own address, which must be the session's,
   run no hook, and fix their own options; what the push publishes, such as workflow
   files, can still run on the forge.
@@ -264,15 +256,14 @@ after each turn, leaves it to the schedule, since the publisher reads its own pu
 request after each push.
 
 - Each pass reads its targets from the store, the latest generation of each worktree
-  that is open on a forge, and visits each once per round in a fixed order, at most
-  4<!--=NODE_PULL_REQUEST_POLLS_PER_PASS--> forge reads per pass.
+  that is open on a forge, and visits each once per round in a fixed order, at most 4
+  forge reads per pass.
 - A read takes the pull request's state and, while it is open on the commit the host
   pushed last, its checks and conflicts for that commit; another head, or checks of a
   commit pushed between the two reads, is said as such.
 - A target whose reading repeats three times is read every fifth pass unless its checks
-  are running, and a failing one backs off exponentially; after
-  3<!--=FAILURE_NOTICE_THRESHOLD--> failures in a row it is said once, and a forge CLI
-  that is missing or signed out, or 2<!--=FAILURES_ENDING_A_PASS--> failed reads in a
+  are running, and a failing one backs off exponentially; after 3 failures in a row it
+  is said once, and a forge CLI that is missing or signed out, or 2 failed reads in a
   row, ends the pass.
 - The reducer drops a reading taken under an earlier sync context and stores the rest by
   compare-and-set, dated when the read began: an open reading only while its generation
@@ -431,16 +422,16 @@ are one commit, and never about review threads.
 - A conflict the forge reports is a notice, once per head commit; the plan does not
   restack. It is ignored while the node's branch or its base is missing from the remote,
   so it does not hold the checks back.
-- Failed checks start a fix while fewer than 3<!--=MAX_FIX_ATTEMPTS--> fixers ran for
-  the generation, the worktree exists, the graph is not canceled, and the session's
-  graphs have room for a node; otherwise one notice says no fixer can be added, and the
-  attempt is spent. A paused graph instead gets one notice asking to resume it, and its
-  checks wait for the fix.
+- Failed checks start a fix while fewer than 3 fixers ran for the generation, the
+  worktree exists, the graph is not canceled, and the session's graphs have room for a
+  node; otherwise one notice says no fixer can be added, and the attempt is spent. A
+  paused graph instead gets one notice asking to resume it, and its checks wait for the
+  fix.
 - `fixer_node` builds the fixer, a child of the node that owns the worktree, named
-  `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first
-  8<!--=FIXER_WORKTREE_CHARS--> characters, which waits for its owner alone. It refuses
-  a fixer the graph already holds, so one started before a crash is not added twice, and
-  an identity another owner's node uses.
+  `fix-<worktree>-<generation>-<attempt>`, with the worktree cut to its first 8
+  characters, which waits for its owner alone. It refuses a fixer the graph already
+  holds, so one started before a crash is not added twice, and an identity another
+  owner's node uses.
 - A draft whose checks all finished, with no failure, no conflict the plan heeds, and no
   fixer still to commit, is green when a check succeeded and none is held, cancelled or
   waiting for a person; skipped and neutral checks beside a success change nothing. A

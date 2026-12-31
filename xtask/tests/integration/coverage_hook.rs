@@ -188,15 +188,15 @@ fn coverage_hook_checks_its_fresh_report_without_coverage_build_settings()
 fn focused_hook_forwards_packages_filters_and_paths_literally() -> Result<(), Box<dyn Error>> {
     // Arrange
     let fixture = Fixture::new("coverage-focused")?;
-    let filter = "package(=ag-git) and test($(touch should-not-exist))";
+    let filter = "package(=ag-layout) and test($(touch should-not-exist))";
     fs::write(fixture.path("local.rs"), "")?;
 
     // Act
     let output = fixture.run(&[
         ("AGENTTY_TEST_WRITE_REPORT", "1"),
-        ("AGENTTY_TEST_PACKAGES", "ag-git\t ag-forge\n"),
+        ("AGENTTY_TEST_PACKAGES", "ag-layout\t ag-vision\n"),
         ("AGENTTY_TEST_FILTER", filter),
-        ("AGENTTY_COVERAGE_PATHS", " crates/ag-git/src\n*.rs "),
+        ("AGENTTY_COVERAGE_PATHS", " crates/ag-layout/src\n*.rs "),
         ("CARGO_LLVM_COV_TARGET_DIR", "target/relocated"),
     ])?;
 
@@ -207,7 +207,7 @@ fn focused_hook_forwards_packages_filters_and_paths_literally() -> Result<(), Bo
         String::from_utf8_lossy(&output.stderr)
     );
     let coverage = fixture.arguments("coverage-arguments")?;
-    assert_eq!(values_after(&coverage, "-p"), ["ag-git", "ag-forge"]);
+    assert_eq!(values_after(&coverage, "-p"), ["ag-layout", "ag-vision"]);
     assert!(!coverage.iter().any(|argument| argument == "--workspace"));
     assert_eq!(values_after(&coverage, "--profile"), ["local"]);
     assert_eq!(values_after(&coverage, "--output-path"), [FOCUSED_REPORT]);
@@ -229,7 +229,7 @@ fn focused_hook_forwards_packages_filters_and_paths_literally() -> Result<(), Bo
             "check-coverage",
             FOCUSED_REPORT,
             "--path",
-            "crates/ag-git/src",
+            "crates/ag-layout/src",
             "--path",
             "*.rs"
         ]
@@ -283,7 +283,7 @@ fn focused_hook_skips_sandbox_incompatible_tests_only_in_the_sandbox() -> Result
         // Act
         let output = fixture.run(&[
             ("AGENTTY_TEST_WRITE_REPORT", "1"),
-            ("AGENTTY_TEST_PACKAGES", "ag-agent"),
+            ("AGENTTY_TEST_PACKAGES", "ag-harness"),
             ("AGENTTY_SANDBOX", marker),
         ])?;
 
@@ -315,7 +315,7 @@ fn focused_hook_explains_coverage_gaps_after_listing_them_only_in_the_sandbox()
         // Act
         let output = fixture.run(&[
             ("AGENTTY_TEST_WRITE_REPORT", "1"),
-            ("AGENTTY_TEST_PACKAGES", "ag-agent"),
+            ("AGENTTY_TEST_PACKAGES", "ag-harness"),
             ("AGENTTY_TEST_CHECK_EXIT", check_exit),
             ("AGENTTY_SANDBOX", marker),
         ])?;

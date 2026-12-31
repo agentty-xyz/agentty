@@ -2,7 +2,6 @@
 
 <h1>Agentty</h1>
 
-![NPM Version](https://img.shields.io/npm/v/agentty)
 [![codecov](https://codecov.io/gh/agentty-xyz/agentty/graph/badge.svg?token=YRGKGTM0HP)](https://codecov.io/gh/agentty-xyz/agentty)
 [![Postsubmit](https://github.com/agentty-xyz/agentty/actions/workflows/postsubmit.yml/badge.svg?branch=main)](https://github.com/agentty-xyz/agentty/actions/workflows/postsubmit.yml)
 
@@ -12,9 +11,9 @@
 [![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=agentty-xyz_agentty&metric=duplicated_lines_density)](https://sonarcloud.io/summary/new_code?id=agentty-xyz_agentty)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=agentty-xyz_agentty&metric=coverage)](https://sonarcloud.io/summary/new_code?id=agentty-xyz_agentty)
 
-Agentty is a set of open-source tools for agentic development, built with Rust: a
-terminal ADE for running AI coding agents, and the harness, router, and record of work
-behind it, which also compose in your own applications. Start with the product you need.
+Agentty is a set of open-source tools for agentic development, built with Rust: an agent
+harness, a model router, a record of the work in a project, and more, which also compose
+in your own applications. Start with the product you need.
 
 [Products](#products) · [Documentation](#documentation) · [Contributing](#contributing)
 · [License](#license)
@@ -27,17 +26,6 @@ ______________________________________________________________________
 
 ### Apps
 
-- **[Agentty ADE](https://agentty.xyz/docs/getting-started/overview/)** (`agentty`): the
-  terminal ADE (Agentic Development Environment). **Its development has ended, and
-  v0.26.0 is its last release.** It runs AI coding agents in sessions, each on its own
-  Git worktree branch, and shows every session's output and diff for review before you
-  merge. It needs [Git](https://git-scm.com/) and a signed-in agent CLI (Codex, Claude,
-  or Antigravity) or a model for its built-in harness agent.
-  [Install it](https://agentty.xyz/docs/getting-started/installation/) with
-  `npm install -g agentty`, then see its
-  [workflow](https://agentty.xyz/docs/usage/workflow/),
-  [supported agents](https://agentty.xyz/docs/agents/backends/), and
-  [headless runs](https://agentty.xyz/docs/usage/headless-runs/).
 - **[Agentty Harness](apps/ag-harness-cli/README.md)** (`ag-harness`): a terminal chat
   with a model over a repository, with an unstable `serve` protocol for clients.
 - **[Agentty Sync](apps/sync/README.md)** (`sync-server`): Sync's self-hosted server.
@@ -55,6 +43,9 @@ ______________________________________________________________________
   that Claude Code runs used to their Sync tasks, from Claude Code's local records.
 - **[Agentty Release](apps/ag-release/README.md)** (`ag-release`): plans and packages
   GitHub releases of the binaries in a Cargo workspace, for any project.
+- **[Agentty ADE](https://github.com/agentty-xyz/agentty-ade)** (`agentty`):
+  **deprecated.** The terminal app that ran AI coding agents in sessions. v0.26.0 is its
+  last release, and it gets no more fixes.
 
 ### Libraries
 
@@ -76,12 +67,6 @@ these tools share.
 
 The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 
-- [Getting started](https://agentty.xyz/docs/getting-started/): installation and
-  concepts.
-- [Usage](https://agentty.xyz/docs/usage/): workflow, keybindings, and headless runs.
-- [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
-  authentication, and models, with the built-in
-  [harness agent](https://agentty.xyz/docs/agents/harness-agent/).
 - [Harness and Router](https://agentty.xyz/docs/harness/): the harness command, library,
   and Python client, model providers and local servers, and the router.
 - [Agentty Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and
@@ -94,18 +79,13 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   example.
 - [Agentty Project](https://agentty.xyz/docs/project/): packages, installation, the
   hosted platform, contributing, and security.
-- [Architecture](https://agentty.xyz/docs/architecture/) and
-  [core components](https://agentty.xyz/docs/core-components/), including the
-  programmatic session API's
-  [tasks](https://agentty.xyz/docs/core-components/durable-components/task/) and
-  [execution graphs](https://agentty.xyz/docs/core-components/durable-components/execution-graph/).
 
 > [!WARNING]
 >
-> The tools other than Agentty ADE are in active development. Releases follow Semantic
-> Versioning, but the current `0.y.z` series may still introduce breaking changes.
-> Always review and verify the changes Agentty proposes or applies in your repositories
-> before you rely on them.
+> The maintained tools are in active development. Releases follow Semantic Versioning,
+> but the current `0.y.z` series may still introduce breaking changes. Always review and
+> verify the changes Agentty proposes or applies in your repositories before you rely on
+> them.
 
 ## Contributing
 

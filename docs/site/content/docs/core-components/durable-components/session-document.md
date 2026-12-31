@@ -2,9 +2,6 @@
 title = "Session Document"
 description = "Shared notes that a session's graph nodes read and add to."
 weight = 11
-[extra]
-api_reference = true
-api_constants = [ "crates/ag-session/src/session_document.rs"]
 +++
 
 A Session Document is one text per
@@ -44,14 +41,12 @@ flowchart LR
   order.
 - Replacing the body requires the expected current version and changes nothing on a
   mismatch.
-- A note is at most 2<!--=SESSION_DOCUMENT_NOTE_MAX_BYTES:KiB--> KiB
-  (`SESSION_DOCUMENT_NOTE_MAX_BYTES`) and the body at most
-  32<!--=SESSION_DOCUMENT_BODY_MAX_BYTES:KiB--> KiB (`SESSION_DOCUMENT_BODY_MAX_BYTES`),
-  its headings included. A write over either bound is refused whole; storage never
-  shortens or drops part of it.
-- One response adds at most 5<!--=SESSION_DOCUMENT_NOTES_PER_RESPONSE--> notes
-  (`SESSION_DOCUMENT_NOTES_PER_RESPONSE`). Storage strips characters that render as
-  nothing from every note and body before checking its size.
+- A note is at most 2 KiB (`SESSION_DOCUMENT_NOTE_MAX_BYTES`) and the body at most 32
+  KiB (`SESSION_DOCUMENT_BODY_MAX_BYTES`), its headings included. A write over either
+  bound is refused whole; storage never shortens or drops part of it.
+- One response adds at most 5 notes (`SESSION_DOCUMENT_NOTES_PER_RESPONSE`). Storage
+  strips characters that render as nothing from every note and body before checking its
+  size.
 - An execution adds notes once: after it wrote any entry, a redelivered response adds
   nothing, even with different notes.
 - The document persists across all graphs of the session until the user clears it.
