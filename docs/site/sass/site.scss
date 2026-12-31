@@ -1153,6 +1153,22 @@ svg {
     text-decoration: underline;
 }
 
+/* A link that stands alone is a touch target under a finger. */
+@media (pointer: coarse) {
+    .docs-card-link,
+    .docs-card-pages a,
+    .home-layout .section-link {
+        display: inline-flex;
+        align-items: center;
+        min-width: var(--control-height-lg);
+        min-height: var(--control-height-lg);
+    }
+
+    .docs-card-pages {
+        gap: var(--space-sm);
+    }
+}
+
 .docs-section-header {
     margin-bottom: var(--space-3xl);
 }

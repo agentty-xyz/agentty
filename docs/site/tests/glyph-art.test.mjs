@@ -21,6 +21,20 @@ function pixelsFrom(width, height, valueAt) {
   return pixels;
 }
 
+test('the glyphs spell a command of every maintained tool', () => {
+  // Arrange
+  const commands = [
+    'ag-harness run', 'cargo add ag-router', 'sync-server serve', 'agentty-vision review',
+    'testty run', 'ag-usage --dry-run', 'ag-release plan',
+  ];
+
+  // Act
+  const missing = commands.filter((command) => !art.SOURCE_TEXT.includes(command.replaceAll(' ', '')));
+
+  // Assert
+  assert.deepEqual(missing, []);
+});
+
 test('quantizeLevel keeps near-black cells empty and caps bright cells at 8', () => {
   // Arrange
   const brightness = [0, 0.069, 0.07, 0.5, 0.99, 1];
