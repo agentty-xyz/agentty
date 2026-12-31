@@ -1,4 +1,4 @@
-// Agentty glyph art: pictures printed in the product's own command lines.
+// Agentty glyph art: pictures printed in the tools' own command lines.
 //
 // Each `[data-glyph-art]` box names a scene (`wordmark` or `nerpa`). The scene
 // is painted in grayscale on an offscreen canvas, sampled into a grid of
@@ -14,19 +14,15 @@
   'use strict';
 
   var SOURCE_TEXT = [
-    'agentty session new --agent codex',
-    'git worktree add ~/.agentty/wt/5e6bb04f -b wt/5e6bb04f',
-    'plan > edit > test > review > merge',
-    'git rebase --continue',
-    'prek run zola-check',
-    'cargo install agentty',
-    'gh pr create --draft',
-    'status=Review queued=2 done=14',
-    'agent=claude agent=agy agent=codex',
-    'diff +42 -7 apps/agentty/src/app/session.rs',
-    'commit="Keep session output responsive"',
-    'npm install -g agentty',
-    'stack=parent>child rebase=auto',
+    'brew install agentty-xyz/tap/ag-harness-cli',
+    'ag-harness run gpt-6.1-sol --provider openai',
+    'cargo add ag-router',
+    'sync-server serve --sqlite sync.db',
+    'agentty-vision review',
+    'npm install --global @agentty-xyz/testty',
+    'testty run scenario.yaml',
+    'ag-usage --dry-run --project acme',
+    'ag-release plan',
   ].join(' ').replace(/\s+/g, '');
   var NOISE = '!#$%&*+-./:;<=>?@[]^_{|}~0123456789abcdefghijklmnopqrstuvwxyz';
   var CELL_RATIO = 1.85;

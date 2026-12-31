@@ -107,8 +107,7 @@ and dispatch through the public API.
 
 The `/features/` page lists every `.md` file in `content/features/`: the `features.html`
 template iterates `get_section(path="features/_index.md")` pages by `weight`, lower
-weights first. The homepage feature card in `index.html` is hardcoded and curated
-separately. To add a feature:
+weights first. To add a feature:
 
 1. Add an E2E test with the `FeatureTest` builder and `.zola(...)` in
    `apps/agentty/tests/e2e/`, following `skills/write-feature-tests/SKILL.md`. Its first

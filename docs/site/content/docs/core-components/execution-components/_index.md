@@ -3,6 +3,7 @@ title = "Execution Components"
 description = "The worker-owned path every model request follows."
 weight = 2
 sort_by = "weight"
+in_search_index = false
 +++
 
 Execution components run model work on behalf of application workflows.

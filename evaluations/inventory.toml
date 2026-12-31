@@ -1541,7 +1541,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "ea4ea0cb7b3c0ccd725087ab4ba30f044dd34a94439404836527929f6a6941c9"
+sha256 = "272491462e28012785442a0d8845d6af22154b5869c5d0598f7ce6ddc3ca0162"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

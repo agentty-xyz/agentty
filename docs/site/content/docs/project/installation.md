@@ -16,7 +16,6 @@ Linux.
 
 | Tool                    | Install                                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| Agentty ADE             | [Installation](@/docs/getting-started/installation.md) lists every method                               |
 | Agentty Harness command | `brew install agentty-xyz/tap/ag-harness-cli`, or [the installer script](@/docs/harness/cli.md#install) |
 | Agentty Harness library | `cargo add ag-harness`                                                                                  |
 | Router library          | `cargo add ag-router`                                                                                   |

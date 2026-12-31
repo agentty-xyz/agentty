@@ -5,8 +5,9 @@ weight = 2
 aliases = [ "/docs/architecture/module-map/"]
 +++
 
-<a id="project-packages"></a> The repository is one Cargo workspace. Use this page to
-find the package that owns a change; for file-level detail, read its module docstrings.
+<a id="project-packages"></a> The repository is one Cargo workspace. This page lists the
+packages of the tools and what the tools share. Use it to find the package that owns a
+change; for file-level detail, read its module docstrings.
 
 <!-- more -->
 
@@ -54,11 +55,6 @@ the tools, for use in your own program:
 
 The remaining repository checks are the `xtask/` package at the root, and the GitHub
 Action that runs Vision is `actions/vision`.
-
-## Terminal ADE
-
-<a id="project-packages-ade"></a> `agentty` and the crates only it uses are listed in
-[Application Layers](@/docs/architecture/application-layers.md).
 
 ## Where Code Belongs
 

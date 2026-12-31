@@ -3,6 +3,9 @@ title = "Architecture"
 description = "Design and architecture references for Agentty internals."
 weight = 11
 sort_by = "weight"
+in_search_index = false
+[extra]
+unlisted = true
 +++
 
 <a id="architecture-overview"></a> <a id="architecture-introduction"></a> Design and

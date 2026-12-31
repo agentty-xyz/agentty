@@ -105,18 +105,15 @@
                 },
                 {% if seo_is_home %}
                     {
-                        "@type": "SoftwareApplication",
+                        "@type": "SoftwareSourceCode",
                         "@id": {{ seo_software_id | json_encode | safe }},
                         "name": {{ config.title | json_encode | safe }},
                         "description": {{ seo_description | json_encode | safe }},
                         "url": {{ seo_site_url | json_encode | safe }},
                         "image": {{ seo_image | json_encode | safe }},
-                        "applicationCategory": "DeveloperApplication",
-                        "operatingSystem": "macOS, Linux",
-                        "license": "https://www.apache.org/licenses/LICENSE-2.0",
-                        "downloadUrl": {{ config.extra.npm_package | json_encode | safe }},
-                        "sameAs": [{{ config.extra.github_repo | json_encode | safe }}, {{ config.extra.npm_package | json_encode | safe }}],
-                        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+                        "codeRepository": {{ config.extra.github_repo | json_encode | safe }},
+                        "programmingLanguage": "Rust",
+                        "license": "https://www.apache.org/licenses/LICENSE-2.0"
                     }
                 {% else %}
                     {

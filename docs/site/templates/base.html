@@ -37,7 +37,6 @@
         {# Resolve primary sections once so shared nav links track canonical section permalinks. #}
         {% set docs_section = get_section(path="docs/_index.md") %}
         {% set blog_section = get_section(path="blog/_index.md") %}
-        {% set features_section = get_section(path="features/_index.md") %}
         <nav class="site-nav" aria-label="Primary navigation">
             <div class="site-nav-inner">
                 <div class="site-nav-row">
@@ -53,9 +52,6 @@
                                 <a class="site-nav-link"
                                    href="{{ config.base_url }}/"
                                    {% if nav_path == "/" %}aria-current="page"{% endif %}>home</a>
-                                <a class="site-nav-link"
-                                   href="{{ features_section.permalink }}"
-                                   {% if nav_path is starting_with(pat="/features/") %}aria-current="page"{% endif %}>features</a>
                                 <a class="site-nav-link"
                                    href="{{ docs_section.permalink }}"
                                    {% if nav_path is starting_with(pat="/docs/") %}aria-current="page"{% endif %}>docs</a>
@@ -190,7 +186,7 @@
         <aside class="site-notice" aria-label="Agentty Platform waitlist">
             <p class="site-notice-text">
                 <span class="badge">preview</span>
-                Agentty Platform is opening up: reviews for your pull requests.
+                Agentty Platform is in preview: hosted Sync and Vision.
                 <a href="{{ config.extra.platform_url }}"
                    data-analytics-event="platform_waitlist_clicked">Join the waitlist →</a>
             </p>
@@ -201,7 +197,7 @@
             {% endblock content %}
         </main>
         <footer class="site-footer site-container">
-            <p class="site-footer-text">Built for developers who want control over their AI coding sessions.</p>
+            <p class="site-footer-text">Open-source tools for agentic development, free under Apache-2.0.</p>
             <nav class="site-footer-links" aria-label="Footer">
                 <a href="{{ config.extra.github_repo }}"
                    target="_blank"
@@ -221,7 +217,7 @@
                 <p class="analytics-notice-title" id="analytics-notice-title">Help shape Agentty 🌱</p>
                 <p>
                     We're a small team building in the open. Allowing analytics lets us see which
-                    features you come back for, so we know what to build next.
+                    pages you come back for, so we know what to build next.
                     <a href="{{ get_url(path='@/website-analytics.md') }}">Learn more</a>
                 </p>
                 <div class="analytics-notice-actions">
@@ -255,12 +251,12 @@
                             aria-label="Close search">esc</button>
                 </div>
                 <label class="field-prompt">
-                    <span class="sr-only">Search documentation, features, and blog posts</span>
+                    <span class="sr-only">Search documentation and blog posts</span>
                     <span class="field-prompt-mark" aria-hidden="true">&gt;</span>
                     <input type="search"
                            data-search-input
                            autocomplete="off"
-                           placeholder="Search docs, features, and posts..." />
+                           placeholder="Search docs and posts..." />
                 </label>
                 <p class="search-status"
                    data-search-status

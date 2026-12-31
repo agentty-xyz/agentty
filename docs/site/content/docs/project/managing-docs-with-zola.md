@@ -37,11 +37,14 @@ documentation maintainable as it grows.
   `template = "docs-page.html"` in its front matter and `overview = true` under
   `[extra]`. The first gives it the layout of the other pages, and the second adds it to
   the navigation as `Overview`.
+- A section whose pages stay published for the links to them, but that the site does not
+  present, sets `unlisted = true` under `[extra]`, which keeps it out of the navigation
+  and the `/docs/` index. Set `in_search_index = false` on it and on each section under
+  it, which keeps their pages out of search.
 - Keep `build_search_index = true`, use the `fuse_json` format in the `[search]`
-  configuration, and keep documentation pages in the index.
-- The shared navigation searches documentation, feature pages, and blog posts. The
-  documentation sidebar uses the same generated index and filters its results to
-  `/docs/` routes.
+  configuration, and keep every listed documentation page in the index.
+- The search in the page header covers documentation and blog posts. The documentation
+  sidebar uses the same generated index and filters its results to `/docs/` routes.
 
 ## Keep Search Metadata Complete
 

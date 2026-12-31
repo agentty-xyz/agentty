@@ -6,6 +6,11 @@ import { join } from 'node:path';
 
 /** Build the site into a temporary directory and return its pages by path. */
 export function buildPages() {
+  return new Map([...buildFiles()].filter(([path]) => path.endsWith('index.html')));
+}
+
+/** Build the site into a temporary directory and return its HTML and JSON files by path. */
+export function buildFiles() {
   const directory = mkdtempSync(join(tmpdir(), 'docs-site-pages-'));
   try {
     const output = join(directory, 'public');
@@ -18,7 +23,7 @@ export function buildPages() {
 
     return new Map(
       readdirSync(output, { recursive: true })
-        .filter((path) => path.endsWith('index.html'))
+        .filter((path) => /\.(html|json)$/.test(path))
         .map((path) => [path, readFileSync(join(output, path), 'utf8')]),
     );
   } finally {

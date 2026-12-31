@@ -6,7 +6,7 @@ date = 2026-03-26
 
 <a id="blog-hello-world-intro"></a> Welcome to the Agentty blog. This section is where
 we will publish short notes on product milestones, workflow experiments, and lessons
-from building `agentty` with `agentty` itself.
+from building the Agentty tools.
 
 <!-- more -->
 
