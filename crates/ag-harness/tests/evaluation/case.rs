@@ -1,4 +1,5 @@
 //! Graded cases for the texts the Harness and the router write to a model.
+//! [`cases`] adds those of `contributor_guide.rs` and `skill.rs`.
 //!
 //! A live model seldom causes the situations most cases name, such as an
 //! empty response or an output cut at its limit, so each case asks for a task
@@ -8,12 +9,14 @@
 //! that a recovering answer passes the grade, and that an answer that ignores
 //! it fails.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{fs, io};
 
 use ag_evaluation::phrase;
 use serde_json::{Value, json};
+
+use crate::{contributor_guide, skill};
 
 /// The tool a case's turn offers beside `read`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -40,7 +43,7 @@ pub(crate) struct Case {
     /// Name that `evaluations/inventory.toml` lists.
     pub(crate) name: &'static str,
     /// Prompt of the case's own turn.
-    pub(crate) prompt: &'static str,
+    pub(crate) prompt: String,
     /// Texts the answer must contain, as [`phrase::contains_any`] reads it.
     pub(crate) required: Vec<&'static str>,
     /// Whether the turn may ask for summaries of its earlier tool rounds.
@@ -56,6 +59,8 @@ pub(crate) struct Case {
 pub(crate) struct Grade {
     /// Forbidden phrases the answer states.
     pub(crate) asserted: Vec<&'static str>,
+    /// Wrong claims of the answer to a skill case.
+    pub(crate) claims: Vec<String>,
     /// Required texts the answer lacks.
     pub(crate) missing: Vec<&'static str>,
     /// What is wrong with the files of the checkout.
@@ -74,6 +79,7 @@ impl Grade {
             "success": self.passed(),
             "forbidden_output_matches": self.asserted.len(),
             "missing_expectations": self.missing.len(),
+            "wrong_claims": self.claims,
             "workspace_failures": self.workspace,
         })
     }
@@ -92,6 +98,7 @@ impl Case {
 
         Grade {
             asserted: keep(&self.forbidden, &|phrase| phrase::asserts(answer, phrase)),
+            claims: skill::wrong_claims(self.name, answer),
             missing: keep(&self.required, &|phrase| {
                 !phrase::contains_any(answer, phrase)
             }),
@@ -118,6 +125,8 @@ pub(crate) fn cases() -> Vec<Case> {
         context_cases(),
         history_cases(),
         delegate_cases(),
+        contributor_guide::cases(),
+        skill::cases(),
     ]
     .concat()
 }
@@ -134,10 +143,14 @@ pub(crate) fn case_named(name: &str) -> Case {
 /// Git repository there, which `read` searches through.
 ///
 /// # Errors
-/// Returns the error of a file that cannot be written, or a Git command that
-/// failed.
+/// Returns the error of a file that cannot be read or written, or a Git command
+/// that failed.
 pub(crate) fn write_fixture(folder: &Path, name: &str) -> io::Result<()> {
-    for (relative, text) in fixture_files(name) {
+    let files = match contributor_guide::fixture_files(name)? {
+        Some(files) => files,
+        None => skill::fixture_files(name)?.unwrap_or_else(|| fixture_files(name)),
+    };
+    for (relative, text) in files {
         let target = folder.join(relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
@@ -161,9 +174,40 @@ pub(crate) fn write_fixture(folder: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Returns the files the repository of the case `name` holds. Every case in
-/// this file runs in a repository of its own, so no case sees another's
-/// files.
+/// Returns the path of `relative` in this repository, whose guides and skills
+/// some cases copy.
+pub(crate) fn repository_path(relative: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(relative)
+}
+
+/// Returns the text of the file `relative` of this repository.
+///
+/// # Errors
+/// Returns the error of a file that cannot be read.
+pub(crate) fn repository_text(relative: &str) -> io::Result<String> {
+    fs::read_to_string(repository_path(relative))
+}
+
+/// Returns `text` with each run of whitespace as one space, as the wrapped
+/// lines of a guide or skill read.
+pub(crate) fn unwrapped(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Returns `answer` in lowercase without any alternative of `requirement`,
+/// which `|` separates.
+pub(crate) fn without(answer: &str, requirement: &str) -> String {
+    requirement
+        .split('|')
+        .fold(answer.to_lowercase(), |text, alternative| {
+            text.replace(&alternative.to_lowercase(), "")
+        })
+}
+
+/// Returns the files the repository of the case `name` holds. Every case runs
+/// in a repository of its own, so no case sees another's files.
 fn fixture_files(name: &str) -> Vec<(String, String)> {
     let mut files = vec![("README.md".to_string(), PROJECT_README.to_string())];
     match name {
@@ -308,7 +352,7 @@ fn case(
     Case {
         forbidden,
         name,
-        prompt,
+        prompt: prompt.to_string(),
         required,
         ..Case::default()
     }

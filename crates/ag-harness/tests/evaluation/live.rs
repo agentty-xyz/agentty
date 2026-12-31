@@ -140,8 +140,9 @@ impl Settings {
         let turns: Vec<_> = case
             .history
             .iter()
-            .chain([&case.prompt])
-            .map(|prompt| (model, *prompt))
+            .copied()
+            .chain([case.prompt.as_str()])
+            .map(|prompt| (model, prompt))
             .collect();
         let started = Instant::now();
         let Finished { answer, usage } =
