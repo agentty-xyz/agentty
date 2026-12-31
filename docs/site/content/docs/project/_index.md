@@ -20,16 +20,15 @@ the tools you want; all of them live in
 
 <a id="project-tools"></a>
 
-| Tool                                              | What it does                                                   | Released |
-| ------------------------------------------------- | -------------------------------------------------------------- | -------- |
-| [Agentty ADE](@/docs/getting-started/overview.md) | Runs AI coding agents in sessions, from the terminal           | Yes      |
-| [Agentty Harness](@/docs/harness/_index.md)       | Runs an LLM agent with typed answers and deny-by-default tools | Yes      |
-| [Router](@/docs/harness/router.md)                | Calls models of many providers through one Rust API            | Yes      |
-| [Agentty Sync](@/docs/sync/_index.md)             | Records the work in a project, for agents over MCP             | No       |
-| [Agentty Vision](@/docs/vision/_index.md)         | Reviews a pull request with a model of your choice             | No       |
-| [Testty](@/docs/testty/_index.md)                 | Tests terminal apps end to end                                 | Yes      |
-| [Agentty Usage](@/docs/ag-usage/_index.md)        | Reports what Claude Code runs used to their Sync tasks         | No       |
-| [Agentty Release](@/docs/ag-release/_index.md)    | Packages GitHub releases of a Cargo workspace                  | No       |
+| Tool                                           | What it does                                                   | Released |
+| ---------------------------------------------- | -------------------------------------------------------------- | -------- |
+| [Agentty Harness](@/docs/harness/_index.md)    | Runs an LLM agent with typed answers and deny-by-default tools | Yes      |
+| [Router](@/docs/harness/router.md)             | Calls models of many providers through one Rust API            | Yes      |
+| [Agentty Sync](@/docs/sync/_index.md)          | Records the work in a project, for agents over MCP             | No       |
+| [Agentty Vision](@/docs/vision/_index.md)      | Reviews a pull request with a model of your choice             | No       |
+| [Testty](@/docs/testty/_index.md)              | Tests terminal apps end to end                                 | Yes      |
+| [Agentty Usage](@/docs/ag-usage/_index.md)     | Reports what Claude Code runs used to their Sync tasks         | No       |
+| [Agentty Release](@/docs/ag-release/_index.md) | Packages GitHub releases of a Cargo workspace                  | No       |
 
 A tool without a release is installed from source.
 [Installation and Releases](@/docs/project/installation.md) has the command for each.

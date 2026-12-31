@@ -3,7 +3,10 @@ title = "Usage"
 description = "Workflow guides and keybinding references."
 weight = 3
 sort_by = "weight"
-aliases = [ "/docs/usage/platform/"]
+aliases = [ "/docs/usage/platform/" ]
+in_search_index = false
+[extra]
+unlisted = true
 +++
 
 <a id="usage-overview"></a> Usage guides for Agentty:

@@ -1,6 +1,6 @@
 base_url = "https://agentty.xyz"
 title = "Agentty"
-description = "Agentty is a set of open-source tools for agentic development: a terminal ADE, an agent harness, a model router, and Sync."
+description = "Agentty is a set of open-source tools for agentic development: an agent harness and model router, Sync, Vision, Testty, Usage, and Release."
 author = "Agentty"
 default_language = "en"
 compile_sass = true
@@ -32,10 +32,6 @@ github_repo_slug = "agentty-xyz/agentty"
 # `[workspace.package].version` in the root `Cargo.toml`: the `docs-site-tests` hook fails
 # when it does not.
 agentty_version = "0.26.0"
-# The recommended install command, which the home page hero and the first installation
-# tab both show.
-npm_install_command = "npm install -g agentty"
-npm_package = "https://www.npmjs.com/package/agentty"
 platform_url = "https://platform.agentty.xyz"
 # PostHog project tokens are public, write-only ingestion keys.
 posthog_project_token = "phc_DoaheXXuZ8t7jnkvb9SYuhhpvYFmYr8AMaAHJraKRtGW"

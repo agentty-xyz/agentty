@@ -58,6 +58,7 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   document for the rest.
 - Update the `project/` pages for what concerns more than one tool: `installation.md`
   for how each tool is installed and released, `packages.md` for package ownership, and
-  `hosted-platform.md` for the platform. When a tool gets its first release, also update
-  the table in `project/_index.md`.
+  `hosted-platform.md` for the platform. When a tool gets its first release, or its
+  install command or summary changes, also update the table in `project/_index.md` and
+  the tool's section on the home page, `docs/site/templates/index.html`.
 - When a product surface is removed, remove its navigation entry with its page.

@@ -12,7 +12,6 @@
    `--site-header-offset` clears the sticky header, which is one row here and
    several below the width where it wraps. */
 :root {
-    --color-roadmap-grid: color-mix(in srgb, var(--color-border) 32%, transparent);
     --docs-sidebar-width: 230px;
     --home-seal-width-phone: 300px;
     --home-stage-max-width: 1400px;
@@ -162,7 +161,6 @@ svg {
 .docs-card-link,
 .docs-sidebar-title,
 .copy-btn,
-.hero-install-copy,
 .site-footer-text {
     transition: color var(--transition-fast);
 }
@@ -428,13 +426,6 @@ svg {
     }
 }
 
-.home-note {
-    margin: var(--space-xl) 0 0;
-    color: var(--color-muted);
-    font-size: var(--font-size-md);
-    line-height: var(--line-height-body);
-}
-
 /* Allow the ASCII logo to scale down enough to avoid horizontal scrolling on phones. */
 .logo {
     color: var(--color-accent);
@@ -511,6 +502,12 @@ svg {
     display: grid;
     justify-items: center;
     margin-top: calc(var(--home-stage-overlap) * -1);
+    text-wrap: balance;
+}
+
+.home-stage-copy .lead,
+.tool-body .lead {
+    margin: 0;
 }
 
 /* The kicker is the poster's top line: the eyebrow between two rules that fade
@@ -538,11 +535,11 @@ svg {
     margin: 0;
 }
 
-/* Two lines on a desktop, the second one "with control."; a phone balances
-   them instead. */
+/* Two lines on a desktop, the second one "agent work."; a phone balances them
+   instead. */
 .home-stage .hero-title {
     max-width: 25ch;
-    margin: 0 0 clamp(var(--space-3xl), 4vw, calc(var(--space-3xl) + var(--space-sm)));
+    margin: 0 0 var(--space-xl);
     font-family: "Martian Mono", var(--font-mono);
     font-size: clamp(1.75rem, 4.4vw, 3.5rem);
     font-weight: var(--font-weight-bold);
@@ -553,52 +550,75 @@ svg {
     text-shadow: 0 0 0.12em var(--color-bg), 0 0 0.3em var(--color-bg), 0 0 0.55em var(--color-bg);
 }
 
-/* The hero's one action: the install command, centred under the headline, with
-   the link to the other methods as its caption. */
-.hero-install {
-    display: grid;
-    justify-items: center;
-    gap: var(--space-md);
-    max-width: 100%;
-}
-
-.hero-install-command {
+/* The hero's links jump to the tool sections below it. */
+.tool-index {
     display: flex;
-    align-items: center;
-    gap: var(--space-lg);
-    max-width: 100%;
-    min-height: var(--control-height-xl);
-    padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-xl);
-    border: 1px solid var(--color-border-strong);
-    background: color-mix(in srgb, var(--color-surface) 82%, transparent);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-body);
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--space-sm);
+    margin-top: var(--space-2xl);
 }
 
-.hero-install-text {
-    color: var(--color-accent);
-    white-space: nowrap;
+/* One section per tool: its name and release state beside what it does. */
+.home-layout .tool {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--space-lg) var(--space-3xl);
 }
 
-.hero-install-more {
+/* A link to a section lands its heading below the sticky header. */
+.home-layout .site-section[id] {
+    scroll-margin-top: var(--site-header-offset);
+}
+
+.tool-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-md);
+}
+
+.tool-body {
+    min-width: 0;
+}
+
+.tool-facts {
+    display: grid;
+    gap: var(--space-xs);
+    margin: var(--space-lg) 0;
+    padding-left: var(--space-xl);
     color: var(--color-muted);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-xs);
-    text-decoration: none;
-    transition: color var(--transition-fast);
+    font-size: var(--font-size-lg);
+    line-height: var(--line-height-body);
 }
 
-.hero-install-more:hover {
+.tool-facts li::marker {
     color: var(--color-accent);
 }
 
-/* The demo follows the stage without a rule, wider than the reading column. */
-.home-layout .home-demo {
-    --home-demo-width: min(var(--width-wide), calc(100vw - 2 * var(--space-lg)));
-    width: var(--home-demo-width);
-    margin-inline: calc((100% - var(--home-demo-width)) / 2);
-    padding-top: 0;
-    border-top: 0;
+/* The prompt is drawn, not typed, so copying the line copies the command alone. */
+.tool-command {
+    margin: var(--space-sm) 0 0;
+    padding: var(--space-md) var(--space-lg);
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-accent);
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-body);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.tool-command::before {
+    content: "$ ";
+    color: var(--color-dim);
+}
+
+.tool-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-sm) var(--space-2xl);
+    margin: var(--space-xl) 0 0;
 }
 
 .glyph-art {
@@ -648,12 +668,14 @@ svg {
     aspect-ratio: 1000 / 600;
 }
 
-/* The colophon closes the installation section: the note on the left, the
-   seal on the right, resting on the rule that opens the next section. */
-.home-layout .home-install:not(:last-child) {
+/* The colophon closes the project section: its links on the left, the seal on
+   the right, resting on the rule that opens the next section. */
+.home-layout .home-project:not(:last-child) {
     margin-bottom: 0;
-    /* The hero's link lands the heading below the sticky header. */
-    scroll-margin-top: var(--site-header-offset);
+}
+
+.home-project .lead {
+    margin-top: var(--space-lg);
 }
 
 .home-colophon {
@@ -664,8 +686,12 @@ svg {
     margin-top: var(--space-xl);
 }
 
-.home-colophon .home-note {
+.project-links {
+    display: grid;
+    gap: var(--space-md);
     margin: 0 0 var(--space-xl);
+    padding: 0;
+    list-style: none;
 }
 
 .home-colophon .glyph-art-nerpa {
@@ -674,8 +700,17 @@ svg {
 }
 
 /* On a phone the wordmark is a small logo again: nothing overlaps it, it fades
-   less, and the seal sits under its note instead of beside it. */
+   less, and the seal sits under the links instead of beside them. */
 @media (max-width: 640px) {
+    .home-layout .tool {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .tool-head {
+        flex-flow: row wrap;
+        align-items: center;
+    }
+
     .home-layout .home-stage {
         --home-stage-overlap: calc(var(--space-md) * -1);
     }
@@ -698,7 +733,7 @@ svg {
         gap: var(--space-lg);
     }
 
-    .home-colophon .home-note {
+    .project-links {
         margin: 0;
     }
 
@@ -706,22 +741,6 @@ svg {
         width: min(100%, var(--home-seal-width-phone));
         margin-left: auto;
     }
-}
-
-.section-heading {
-    margin: 0 0 var(--space-xl);
-    color: var(--color-accent);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-body);
-    letter-spacing: var(--tracking-wider);
-}
-
-.section-heading-group {
-    display: flex;
-    align-items: end;
-    justify-content: space-between;
-    gap: var(--space-2xl);
-    margin-bottom: var(--space-2xl);
 }
 
 .section-title {
@@ -814,8 +833,7 @@ svg {
     text-overflow: ellipsis;
 }
 
-.copy-btn,
-.hero-install-copy {
+.copy-btn {
     flex-shrink: 0;
     background: transparent;
     border: 1px solid var(--color-border);
@@ -829,42 +847,9 @@ svg {
     cursor: pointer;
 }
 
-.copy-btn:hover,
-.hero-install-copy:hover {
+.copy-btn:hover {
     color: var(--color-accent);
     border-color: var(--color-accent);
-}
-
-.feature-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 0.85rem;
-}
-
-.feature-card {
-    background: linear-gradient(145deg, var(--color-surface-raised), var(--color-surface));
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    padding: 1.35rem;
-    transition: border-color var(--transition-fast), transform var(--transition-fast);
-}
-
-.feature-card:hover {
-    border-color: var(--color-border-strong);
-    transform: translateY(-2px);
-}
-
-.feature-icon {
-    color: var(--color-accent);
-    margin-bottom: 0.9rem;
-}
-
-.feature-symbol {
-    display: block;
-    font-family: var(--font-mono);
-    font-size: 1.4rem;
-    font-weight: var(--font-weight-bold);
-    line-height: 1.4rem;
 }
 
 .feature-title {
@@ -879,160 +864,6 @@ svg {
     color: var(--color-muted);
     font-size: var(--font-size-lg);
     line-height: var(--line-height-body);
-}
-
-.roadmap-section {
-    position: relative;
-}
-
-.roadmap-heading {
-    align-items: end;
-}
-
-.roadmap-intro {
-    max-width: 32ch;
-    margin: 0;
-    color: var(--color-muted);
-    font-size: var(--font-size-lg);
-    line-height: var(--line-height-body);
-    text-wrap: balance;
-}
-
-.roadmap-map {
-    padding: clamp(var(--space-lg), 3vw, var(--space-2xl));
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    background-color: var(--color-surface);
-    background-image: linear-gradient(var(--color-roadmap-grid) 1px, transparent 1px),
-        linear-gradient(90deg, var(--color-roadmap-grid) 1px, transparent 1px);
-    background-size: 24px 24px;
-    box-shadow: var(--shadow-panel);
-}
-
-.roadmap-node {
-    position: relative;
-    min-width: 0;
-    padding: 1.15rem;
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-md);
-    background: var(--color-surface-raised);
-}
-
-.roadmap-node-current {
-    width: min(100%, 34rem);
-    margin: 0 auto;
-    border-color: var(--color-accent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 18%, transparent),
-        0 0 30px color-mix(in srgb, var(--color-accent) 10%, transparent);
-}
-
-.roadmap-node-kicker,
-.roadmap-caption {
-    font-family: var(--font-mono);
-    font-size: var(--font-size-2xs);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-}
-
-.roadmap-node-kicker {
-    color: var(--color-accent);
-}
-
-.roadmap-node-date {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs);
-}
-
-.roadmap-node-date i {
-    width: 0.45rem;
-    height: 0.45rem;
-    border-radius: 50%;
-}
-
-.roadmap-node-date-current i {
-    background: var(--color-accent);
-    box-shadow: 0 0 10px var(--color-accent);
-}
-
-.roadmap-node-date-future i {
-    background: var(--color-roadmap-future);
-    box-shadow: 0 0 10px var(--color-roadmap-future);
-}
-
-.roadmap-node-date-horizon i {
-    background: var(--color-roadmap-horizon);
-    box-shadow: 0 0 10px var(--color-roadmap-horizon);
-}
-
-.roadmap-node-title {
-    margin: var(--space-sm) 0 var(--space-sm);
-    color: var(--color-text);
-    font-size: var(--font-size-body);
-    font-weight: var(--font-weight-heading);
-    line-height: var(--line-height-snug);
-}
-
-.roadmap-node-text {
-    margin: 0;
-    color: var(--color-muted);
-    font-size: var(--font-size-md);
-    line-height: var(--line-height-body);
-}
-
-.roadmap-node-harness {
-    margin: 0 var(--space-xs);
-    border-color: color-mix(in srgb, var(--color-roadmap-future) 55%, var(--color-border));
-}
-
-.roadmap-primary-row,
-.roadmap-future-row {
-    display: grid;
-    margin-top: clamp(var(--space-3xl), 4vw, var(--space-4xl));
-}
-
-.roadmap-primary-row {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.roadmap-future-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.roadmap-node-direction {
-    margin: 0 var(--space-xs);
-    transition: border-color var(--transition-fast), transform var(--transition-fast);
-}
-
-.roadmap-node-direction:hover {
-    border-color: var(--color-accent-dim);
-    transform: translateY(-2px);
-}
-
-.roadmap-node-orchestrator,
-.roadmap-node-reviewer {
-    margin: 0 var(--space-xs);
-    border-color: color-mix(in srgb, var(--color-roadmap-future) 42%, var(--color-border));
-}
-
-.roadmap-node-orchestrator:hover,
-.roadmap-node-reviewer:hover {
-    border-color: color-mix(in srgb, var(--color-roadmap-future) 62%, var(--color-border));
-    transform: translateY(-2px);
-}
-
-.roadmap-future-row .roadmap-node-direction {
-    border-color: color-mix(in srgb, var(--color-roadmap-horizon) 32%, var(--color-border));
-}
-
-.roadmap-future-row .roadmap-node-direction:hover {
-    border-color: color-mix(in srgb, var(--color-roadmap-horizon) 52%, var(--color-border));
-}
-
-.roadmap-caption {
-    margin: 0.85rem 0 0;
-    color: var(--color-dim);
-    text-align: right;
 }
 
 .feature-demo-stack {
@@ -1122,13 +953,6 @@ svg {
     font-size: var(--font-size-3xs);
     line-height: var(--line-height-snug);
     pointer-events: none;
-}
-
-.terminal-window .feature-demo-frame {
-    aspect-ratio: 16 / 9;
-    border: 0;
-    border-top: 1px solid var(--color-border);
-    border-radius: 0;
 }
 
 .feature-demo-frame img,
@@ -1309,6 +1133,24 @@ svg {
     color: var(--color-muted);
     font-size: var(--font-size-lg);
     line-height: var(--line-height-body);
+}
+
+.docs-card-pages {
+    display: grid;
+    gap: var(--space-xs);
+    margin: var(--space-lg) 0 0;
+    padding: 0;
+    font-size: var(--font-size-md);
+    line-height: var(--line-height-compact);
+    list-style: none;
+}
+
+.docs-card-pages a {
+    text-decoration: none;
+}
+
+.docs-card-pages a:hover {
+    text-decoration: underline;
 }
 
 .docs-section-header {
@@ -2122,23 +1964,6 @@ svg {
     }
 }
 
-@media (max-width: 760px) {
-    .roadmap-primary-row {
-        grid-template-columns: 1fr;
-        gap: 0.85rem;
-    }
-
-    .roadmap-primary-row .roadmap-node {
-        margin: 0;
-    }
-
-    .roadmap-node-orchestrator:hover,
-    .roadmap-node-reviewer:hover {
-        border-color: color-mix(in srgb, var(--color-roadmap-future) 42%, var(--color-border));
-        transform: none;
-    }
-}
-
 /* Just above the width where the header wraps, its one row has room for the
    repository widget's mark alone: the lines stay in the link's name for screen
    readers but leave the layout. */
@@ -2154,25 +1979,6 @@ svg {
 }
 
 @media (max-width: 640px) {
-    .roadmap-intro {
-        max-width: none;
-    }
-
-    .roadmap-primary-row,
-    .roadmap-future-row {
-        grid-template-columns: 1fr;
-        gap: 0.85rem;
-    }
-
-    .roadmap-primary-row .roadmap-node,
-    .roadmap-future-row .roadmap-node {
-        margin: 0;
-    }
-
-    .roadmap-node-direction {
-        margin: 0;
-    }
-
     /* Convert command tabs into touch-friendly rows and prevent command text truncation. */
     .install-tabs {
         flex-wrap: wrap;
@@ -2247,13 +2053,6 @@ svg {
         width: 100%;
         justify-content: flex-start;
         flex-wrap: wrap;
-    }
-}
-
-@media (max-width: 560px) {
-    .section-heading-group {
-        align-items: flex-start;
-        flex-direction: column;
     }
 }
 

@@ -3,6 +3,7 @@ title = "Durable Components"
 description = "Persisted project, conversation, and execution records."
 weight = 3
 sort_by = "weight"
+in_search_index = false
 +++
 
 Durable components describe saved data that remains available across application

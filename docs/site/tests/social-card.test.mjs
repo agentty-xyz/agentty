@@ -40,7 +40,7 @@ test('readHero reads the eyebrow, title, and font stylesheet of the home page', 
 
   // Assert
   assert.equal(hero.eyebrow, '// open-source tools for agentic development');
-  assert.equal(hero.title, 'Ship AI-assisted changes with control.');
+  assert.equal(hero.title, 'Run, review, and record agent work.');
   assert.match(hero.fontHref, /^https:\/\/fonts\.googleapis\.com\/css2\?family=Martian\+Mono/);
 });
 
@@ -241,7 +241,7 @@ test('generateSocialCard captures the site-derived card page and then removes it
   assert.equal(outputPath, OUTPUT_PATH);
   assert.deepEqual(calls.map((call) => [call.command, call.args[3]]), [['bun', 'install'], ['bun', 'screenshot']]);
   const capture = calls[1];
-  assert.ok(capture.card.includes('<h1 class="title">Ship AI-assisted changes with control.</h1>'));
+  assert.ok(capture.card.includes('<h1 class="title">Run, review, and record agent work.</h1>'));
   assert.ok(capture.card.includes('<p class="domain">agentty.xyz</p>'));
   assert.ok(capture.card.includes('AgenttyGlyphArt'));
   assert.equal(existsSync(capture.cardPath), false);

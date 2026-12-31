@@ -1,6 +1,6 @@
 +++
 title = "Documentation"
-description = "Technical guides for installing, configuring, and operating Agentty."
+description = "Guides for each Agentty tool: Harness and Router, Sync, Vision, Testty, Usage, and Release, plus the project's packages, installation, and contributing pages."
 template = "docs.html"
 page_template = "docs-page.html"
 sort_by = "weight"
@@ -9,10 +9,7 @@ in_search_index = true
 render = true
 transparent = false
 aliases = [ "/documentation/"]
-redirect_to = "docs/getting-started/installation/"
-[extra]
-sitemap_exclude = true
 +++
 
-<a id="docs-overview"></a> Browse setup, workflow, and reference guides for Agentty, the
-tools for agentic development: the terminal ADE, the harness, Sync, and Vision.
+<a id="docs-overview"></a> Each tool has its own section, which starts with what the
+tool does and how to install it. Agentty Project covers what the tools share.

@@ -24,8 +24,6 @@ Use real adapter tests to verify the boundaries themselves.
 | `ag-worktree` | Files, Git, and processes of the worktree collector | `Host`                                   |
 | `ag-release`  | Processes and files of a release build              | `ProcessRunner`, `FileSystem`            |
 
-The [terminal ADE](@/docs/architecture/application-boundaries.md) has a list of its own.
-
 ## Rules for Tests
 
 <a id="project-testability-rules"></a>

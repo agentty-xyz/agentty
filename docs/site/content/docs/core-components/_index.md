@@ -3,6 +3,9 @@ title = "Core Components"
 description = "The components that power Agentty and how they connect."
 weight = 10
 sort_by = "weight"
+in_search_index = false
+[extra]
+unlisted = true
 +++
 
 Agentty's core has three groups: a control plane that admits work, execution components

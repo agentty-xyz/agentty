@@ -14,8 +14,7 @@
           rel="stylesheet">
     <noscript>
         <style>
-            .glyph-art-nerpa,
-            .hero-install-copy {
+            .glyph-art-nerpa {
                 display: none;
             }
         </style>
@@ -40,59 +39,185 @@
 /_/   \_\____|_____|_| \_| |_|   |_|    |_|</pre>
         </div>
         <div class="home-stage-copy">
-            <h1 class="hero-title" id="home-hero-title">Ship AI-assisted changes with control.</h1>
-            {# The hero's one action: the recommended install command. The installation section
-               lists every method. #}
-            <div class="hero-install">
-                <div class="hero-install-command">
-                    <span class="install-prompt" aria-hidden="true">$</span>
-                    <code class="hero-install-text" data-hero-install-text>{{ config.extra.npm_install_command }}</code>
-                    {# The installation partial's script copies for this button too. #}
-                    <button class="hero-install-copy"
-                            type="button"
-                            data-install-copy
-                            data-install-source="[data-hero-install-text]"
-                            data-install-method="npm"
-                            aria-label="Copy the npm install command">copy</button>
-                    <output class="sr-only" data-install-copy-status></output>
-                </div>
-                <a class="hero-install-more" href="#installation">or Bun, pnpm, npx, brew, cargo, sh ↓</a>
-            </div>
+            <h1 class="hero-title" id="home-hero-title">Run, review, and record agent work.</h1>
+            <p class="lead">
+                Install only the tools you need. All of them are written in Rust and free under Apache-2.0.
+            </p>
+            <nav class="tool-index" aria-label="Tools">
+                <a class="button button-secondary" href="#harness">Harness and Router</a>
+                <a class="button button-secondary" href="#sync">Sync</a>
+                <a class="button button-secondary" href="#vision">Vision</a>
+                <a class="button button-secondary" href="#testty">Testty</a>
+                <a class="button button-secondary" href="#usage">Usage</a>
+                <a class="button button-secondary" href="#release">Release</a>
+            </nav>
         </div>
     </section>
-    <section class="site-section home-demo">
-        <div class="terminal-window">
-            <div class="terminal-window-bar" aria-hidden="true">
-                <span class="terminal-window-dots"><i></i><i></i><i></i></span>
-                <span>agentty / session workflow</span>
-                <span>live demo</span>
-            </div>
-            <div class="feature-demo-frame">
-                <picture>
-                    <source media="(prefers-reduced-motion: reduce)" srcset="/demo/demo.png">
-                    <img data-motion-demo
-                         src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="
-                         data-src="/demo/demo.gif"
-                         alt="Agentty end-to-end demo"
-                         width="1600"
-                         height="900"
-                         decoding="async" />
-                </picture>
-                <noscript>
-                    <img src="/demo/demo.png"
-                         alt="Agentty end-to-end demo"
-                         width="1600"
-                         height="900" />
-                </noscript>
-            </div>
+    {# One section per maintained tool. Show an install command only for a tool with a release,
+       and keep both equal to `docs/project/installation.md`. #}
+    <section class="site-section tool"
+             id="harness"
+             aria-labelledby="harness-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="harness-title">Harness and Router</h2>
+            <span class="badge">released</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">
+                Harness runs an LLM agent in your terminal, in a Rust program, or behind a local protocol. Router is the model API under it, and also works on its own.
+            </p>
+            <ul class="tool-facts">
+                <li>Every turn ends in JSON checked against your schema, or in plain text.</li>
+                <li>An agent uses only the tools you give it.</li>
+                <li>Models can be hosted or local, on any OpenAI-compatible server such as Ollama.</li>
+            </ul>
+            <pre class="tool-command"><code>brew install agentty-xyz/tap/ag-harness-cli</code></pre>
+            <pre class="tool-command"><code>cargo add ag-router</code></pre>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/harness/_index.md') }}">Harness docs →</a>
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/harness/router.md') }}">Router docs →</a>
+            </p>
         </div>
     </section>
-    <section class="site-section home-install" id="installation">
-        <h2 class="section-heading">// installation</h2>
-        {% include "partials/install-methods.html" %}
-        {# The seal rests on the rule that closes the section, beside the note it signs. #}
+    <section class="site-section tool" id="sync" aria-labelledby="sync-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="sync-title">Sync</h2>
+            <span class="badge">no release yet</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">
+                Sync is the record of the work in a project. Agents take tasks from it over MCP, note their decisions, and finish them with a result.
+            </p>
+            <ul class="tool-facts">
+                <li>One session holds a task at a time, so two agents do not start the same work.</li>
+                <li>A task can wait for another task, or ask a person a question.</li>
+                <li>You host the server, on your machine or on Fly.io.</li>
+            </ul>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/sync/_index.md') }}">Sync docs →</a>
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/sync/local.md') }}">Build and run it →</a>
+            </p>
+        </div>
+    </section>
+    <section class="site-section tool" id="vision" aria-labelledby="vision-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="vision-title">Vision</h2>
+            <span class="badge">no release yet</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">
+                Vision reviews a pull request with a model you choose and posts one review, from a GitHub Actions job in your own repository.
+            </p>
+            <ul class="tool-facts">
+                <li>It only reads: it never runs your code or changes a file.</li>
+                <li>It needs your model provider's key and the job's token, and no server.</li>
+                <li>Limits on cost, turns, and time stop a review that runs too long.</li>
+            </ul>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/vision/_index.md') }}">Vision docs →</a>
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/vision/setup.md') }}">Add it to a repository →</a>
+            </p>
+        </div>
+    </section>
+    <section class="site-section tool" id="testty" aria-labelledby="testty-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="testty-title">Testty</h2>
+            <span class="badge">released</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">
+                Testty tests a terminal app end to end: it starts your real program, sends keys, and checks what is on the screen.
+            </p>
+            <ul class="tool-facts">
+                <li>Write tests in Rust, or as YAML scenarios for an app in any language.</li>
+                <li>A test waits until the screen settles, so it needs no fixed sleeps.</li>
+                <li>Snapshots compare the screen with a saved one, as text or as pixels.</li>
+            </ul>
+            <pre class="tool-command"><code>npm install --global @agentty-xyz/testty</code></pre>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/testty/_index.md') }}">Testty docs →</a>
+            </p>
+        </div>
+    </section>
+    <section class="site-section tool" id="usage" aria-labelledby="usage-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="usage-title">Usage</h2>
+            <span class="badge">no release yet</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">Usage reports the tokens and working time that Claude Code runs used to their Sync tasks.</p>
+            <ul class="tool-facts">
+                <li>It reads the records Claude Code keeps on your machine.</li>
+                <li>No message text or file path leaves the machine.</li>
+                <li>A dry run shows the report and sends nothing.</li>
+            </ul>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/ag-usage/_index.md') }}">Usage docs →</a>
+            </p>
+        </div>
+    </section>
+    <section class="site-section tool"
+             id="release"
+             aria-labelledby="release-title">
+        <div class="tool-head">
+            <h2 class="section-title" id="release-title">Release</h2>
+            <span class="badge">no release yet</span>
+        </div>
+        <div class="tool-body">
+            <p class="lead">Release plans, builds, and packages GitHub releases of the programs in a Cargo workspace.</p>
+            <ul class="tool-facts">
+                <li>
+                    It reads its settings from <code class="code">Cargo.toml</code> and writes the GitHub Actions workflow.
+                </li>
+                <li>It builds archives for macOS and Linux, each with a checksum.</li>
+                <li>It can add a shell installer, a Homebrew formula, and an npm package.</li>
+            </ul>
+            <p class="tool-links">
+                <a class="section-link"
+                   href="{{ get_url(path='@/docs/ag-release/_index.md') }}">Release docs →</a>
+            </p>
+        </div>
+    </section>
+    <section class="site-section home-project"
+             id="project"
+             aria-labelledby="project-title">
+        <p class="eyebrow">// the project</p>
+        <h2 class="section-title" id="project-title">One repository, separate tools.</h2>
+        <p class="lead">
+            Agentty is in active development. The released tools share one version, and a <code class="code">0.y.z</code> release may still change how they work. Tools without a release are built from source.
+        </p>
+        {# The seal rests on the rule that closes the section, beside the project's links. #}
         <div class="home-colophon">
-            <p class="home-note">Built with Agentty itself, using the same workflow it provides.</p>
+            <ul class="project-links">
+                <li>
+                    <a class="section-link"
+                       href="{{ get_url(path='@/docs/project/_index.md') }}">About the project →</a>
+                </li>
+                <li>
+                    <a class="section-link"
+                       href="{{ get_url(path='@/docs/project/installation.md') }}">Installation and releases →</a>
+                </li>
+                <li>
+                    <a class="section-link"
+                       href="{{ get_url(path='@/docs/project/packages.md') }}">Packages →</a>
+                </li>
+                <li>
+                    <a class="section-link"
+                       href="{{ get_url(path='@/docs/project/contributing.md') }}">Contributing →</a>
+                </li>
+                <li>
+                    <a class="section-link"
+                       href="{{ config.extra.github_repo }}/blob/main/SECURITY.md">Security policy →</a>
+                </li>
+            </ul>
             <div class="glyph-art glyph-art-nerpa"
                  data-glyph-art="nerpa"
                  aria-hidden="true">
@@ -100,55 +225,7 @@
             </div>
         </div>
     </section>
-    <section class="site-section" aria-labelledby="tools-title">
-        <div class="section-heading-group">
-            <div>
-                <p class="eyebrow">// the tools</p>
-                <h2 class="section-title" id="tools-title">Build, run, and coordinate agents.</h2>
-            </div>
-            <a class="section-link"
-               href="{{ get_url(path='@/docs/project/_index.md') }}">About the project →</a>
-        </div>
-        <div class="feature-grid">
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">▣</span>
-                </div>
-                <h3 class="feature-title">
-                    <a href="{{ get_url(path='@/docs/getting-started/overview.md') }}">Agentty ADE</a>
-                </h3>
-                <p class="feature-text">The terminal ADE: agent sessions on isolated worktrees, reviewed and merged from one place.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">⟳</span>
-                </div>
-                <h3 class="feature-title">
-                    <a href="{{ get_url(path='@/docs/harness/_index.md') }}">Agentty Harness</a>
-                </h3>
-                <p class="feature-text">A Rust library and CLI for LLM agents with typed answers, deny-by-default tools, and durable sessions.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">⇄</span>
-                </div>
-                <h3 class="feature-title">
-                    <a href="{{ get_url(path='@/docs/harness/router.md') }}">Router</a>
-                </h3>
-                <p class="feature-text">One Rust API for structured chat, tool calls, and embeddings across model providers.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">☰</span>
-                </div>
-                <h3 class="feature-title">
-                    <a href="{{ get_url(path='@/docs/sync/_index.md') }}">Agentty Sync</a>
-                </h3>
-                <p class="feature-text">The record of a project's work, served to agents over MCP. Self-host it from source, locally or on Fly.io.</p>
-            </article>
-        </div>
-    </section>
-    <section class="site-section" aria-labelledby="platform-title">
+    <section class="site-section" id="platform" aria-labelledby="platform-title">
         <div class="terminal-window">
             <div class="terminal-window-bar" aria-hidden="true">
                 <span class="terminal-window-dots"><i></i><i></i><i></i></span>
@@ -158,9 +235,9 @@
             <div class="platform-panel">
                 <div class="platform-intro">
                     <p class="eyebrow">// agentty platform</p>
-                    <h2 class="section-title" id="platform-title">Your work, beyond the terminal.</h2>
+                    <h2 class="section-title" id="platform-title">Hosted Sync and Vision.</h2>
                     <p class="lead platform-lead">
-                        Agentty Platform runs pull request reviews and Sync for you. It is in preview and open to a few accounts for now: sign in with GitHub to join the waitlist.
+                        Agentty Platform runs both for you. It is in preview and open to a few accounts for now: sign in with GitHub to join the waitlist.
                     </p>
                     <div class="hero-actions platform-actions">
                         <a class="button button-primary"
@@ -171,191 +248,25 @@
                     </div>
                     <p class="platform-note">
                         Already invited? <a href="{{ config.extra.platform_url }}"
-                                            data-analytics-event="platform_login_clicked">Log in</a>. Agentty itself stays free and open source.
+                                            data-analytics-event="platform_login_clicked">Log in</a>. You can also run both tools yourself.
                     </p>
                 </div>
                 <ul class="platform-points">
                     <li class="platform-point">
-                        <h3 class="feature-title">Pull request reviews</h3>
+                        <h3 class="feature-title">Sync</h3>
                         <p class="feature-text">
-                            Get a review on every new pull request in the repositories you connect, reported as a GitHub check.
+                            One record of a project's work across your computers. The platform turns it on account by account.
                         </p>
                     </li>
                     <li class="platform-point">
-                        <h3 class="feature-title">
-                            Sync <span class="badge">soon</span>
-                        </h3>
+                        <h3 class="feature-title">Vision</h3>
                         <p class="feature-text">
-                            One record of the work in progress across all your computers, so two sessions don't start the same work.
+                            A review of every new pull request in the repositories you connect, reported as a GitHub check.
                         </p>
                     </li>
                 </ul>
             </div>
         </div>
-    </section>
-    <section class="site-section">
-        <div class="section-heading-group">
-            <div>
-                <p class="eyebrow">// designed for control</p>
-                <h2 class="section-title">A focused environment for agent-driven work.</h2>
-            </div>
-            <a class="section-link" href="/features/">Explore all features →</a>
-        </div>
-        <div class="feature-grid">
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <svg xmlns="http://www.w3.org/2000/svg"
-                         width="20"
-                         height="20"
-                         viewBox="0 0 24 24"
-                         fill="none"
-                         stroke="currentColor"
-                         stroke-width="2"
-                         stroke-linecap="round"
-                         stroke-linejoin="round"
-                         aria-hidden="true">
-                        <circle cx="18" cy="18" r="3" /><circle cx="6" cy="6" r="3" />
-                        <path d="M6 21V9a9 9 0 0 0 9 9" />
-                    </svg>
-                </div>
-                <h3 class="feature-title">Isolated By Default</h3>
-                <p class="feature-text">Each session runs in its own worktree and branch, so experiments stay contained.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <svg xmlns="http://www.w3.org/2000/svg"
-                         width="20"
-                         height="20"
-                         viewBox="0 0 24 24"
-                         fill="none"
-                         stroke="currentColor"
-                         stroke-width="2"
-                         stroke-linecap="round"
-                         stroke-linejoin="round"
-                         aria-hidden="true">
-                        <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
-                    </svg>
-                </div>
-                <h3 class="feature-title">Built For Flow</h3>
-                <p class="feature-text">Review diffs, switch models, and iterate without leaving the TUI.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">↑</span>
-                </div>
-                <h3 class="feature-title">Publish And Review</h3>
-                <p class="feature-text">Open PRs or MRs, track status, and auto-resolve threads after agents fix them.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">↳</span>
-                </div>
-                <h3 class="feature-title">Session Forks</h3>
-                <p class="feature-text">Fork a review-ready session into an independent worktree with its conversation copied.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">─●─</span>
-                </div>
-                <h3 class="feature-title">Automatic Commits</h3>
-                <p class="feature-text">Each changed turn refreshes one AI-written commit and updates its published branch.</p>
-            </article>
-            <article class="feature-card">
-                <div class="feature-icon">
-                    <span class="feature-symbol" aria-hidden="true">↻</span>
-                </div>
-                <h3 class="feature-title">Agent-Assisted Rebases</h3>
-                <p class="feature-text">On conflicts, the session agent resolves files and Agentty continues the rebase.</p>
-            </article>
-        </div>
-        <div class="feature-demo-stack">
-            <article class="feature-demo-card">
-                <h3 class="feature-demo-title">Session management</h3>
-                <p class="feature-demo-text">
-                    Track sessions across models with color-coded statuses. Active, queued, and archived work at a glance.
-                </p>
-                <div class="feature-demo-frame">
-                    <picture>
-                        <source media="(prefers-reduced-motion: reduce)"
-                                srcset="/features/sessions.png">
-                        <img data-motion-demo
-                             src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="
-                             data-src="/features/sessions.gif"
-                             alt="Session management demo"
-                             width="800"
-                             height="400"
-                             loading="lazy"
-                             decoding="async"
-                             fetchpriority="low" />
-                    </picture>
-                    <noscript>
-                        <img src="/features/sessions.png"
-                             alt="Session management demo"
-                             width="800"
-                             height="400"
-                             loading="lazy" />
-                    </noscript>
-                </div>
-            </article>
-        </div>
-    </section>
-    <section class="site-section roadmap-section" aria-labelledby="roadmap-title">
-        <div class="section-heading-group roadmap-heading">
-            <div>
-                <p class="eyebrow">// roadmap</p>
-                <h2 class="section-title" id="roadmap-title">Agentty today. The road ahead.</h2>
-            </div>
-            <p class="roadmap-intro">Where Agentty is today, and the product paths growing from it.</p>
-        </div>
-        <div class="roadmap-map">
-            <article class="roadmap-node roadmap-node-current">
-                <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-current"><i aria-hidden="true"></i>2026 Q2</span>
-                <h3 class="roadmap-node-title">Agentty Orchestrator v0</h3>
-                <p class="roadmap-node-text">
-                    The first version of Agentty as an orchestrator: a terminal-first environment for running coding agents in isolated workspaces and steering changes from prompt to review.
-                </p>
-            </article>
-            <div class="roadmap-primary-row">
-                <article class="roadmap-node roadmap-node-harness">
-                    <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-future"><i aria-hidden="true"></i>2026 Q3–Q4</span>
-                    <h3 class="roadmap-node-title">Agentty Harness</h3>
-                    <p class="roadmap-node-text">
-                        Provide a lightweight integration point for LLMs, tools, context, and model providers without requiring the full Agentty interface.
-                    </p>
-                </article>
-                <article class="roadmap-node roadmap-node-direction roadmap-node-orchestrator">
-                    <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-future"><i aria-hidden="true"></i>2026 Q3–Q4</span>
-                    <h3 class="roadmap-node-title">Agentty Orchestrator v1</h3>
-                    <p class="roadmap-node-text">
-                        Coordinate specialized agents as one system: split work, run tasks in parallel, manage dependencies, and keep handoffs visible.
-                    </p>
-                </article>
-                <article class="roadmap-node roadmap-node-direction roadmap-node-reviewer">
-                    <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-future"><i aria-hidden="true"></i>2026 Q3–Q4</span>
-                    <h3 class="roadmap-node-title">Code Review for Open Source</h3>
-                    <p class="roadmap-node-text">
-                        Review pull requests across open-source GitHub projects, surface actionable findings, and help maintainers assess changes at scale.
-                    </p>
-                </article>
-            </div>
-            <div class="roadmap-future-row">
-                <article class="roadmap-node roadmap-node-direction">
-                    <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-horizon"><i aria-hidden="true"></i>2027</span>
-                    <h3 class="roadmap-node-title">Agentty Assistant</h3>
-                    <p class="roadmap-node-text">
-                        Explore a user-controlled assistant that carries context across tasks, invokes tools, and helps across projects.
-                    </p>
-                </article>
-                <article class="roadmap-node roadmap-node-direction">
-                    <span class="roadmap-node-kicker roadmap-node-date roadmap-node-date-horizon"><i aria-hidden="true"></i>2027</span>
-                    <h3 class="roadmap-node-title">Agentty Cloud</h3>
-                    <p class="roadmap-node-text">
-                        Run durable agent sessions as a managed service with remote execution, shared environments, and team visibility across devices.
-                    </p>
-                </article>
-            </div>
-        </div>
-        <p class="roadmap-caption">Strategic directions, not release commitments.</p>
     </section>
 {% endblock content %}
 {% block extra_scripts %}
