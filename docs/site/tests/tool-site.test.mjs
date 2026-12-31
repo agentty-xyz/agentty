@@ -94,6 +94,41 @@ for (const { id, docs, commands } of tools) {
   });
 }
 
+for (const { id } of tools) {
+  test(`the ${id} section shows one still scene that a screen reader reads as one description`, () => {
+    // Arrange
+    const section = homeSection(id);
+
+    // Act
+    const [scene, ...others] = section.match(/<figure\b.*?<\/figure>/gs) ?? [];
+
+    // Assert
+    assert.ok(scene, `${id} has no scene`);
+    assert.deepEqual(others, []);
+    const [caption] = scene.match(/<figcaption class="?sr-only"?>[^<]{20,200}<\/figcaption>/) ?? [];
+    assert.ok(caption, `${id} has no description`);
+    const drawing = scene.slice(scene.indexOf(caption) + caption.length).trimStart();
+    assert.match(drawing, new RegExp(`^<div(?=[^>]*\\bscene-${id}\\b)[^>]*\\baria-hidden="?true\\b`));
+    assert.doesNotMatch(drawing, /<(?:a|button|canvas|h[1-6]|iframe|img|input|link|script|video)\b|\bhref=|\bsrc=|url\(/i);
+  });
+}
+
+test('the home page loads nothing from another origin except its display face', () => {
+  // Arrange
+  const home = fileAt('index.html');
+  const loading = /<(?:audio|embed|iframe|image|img|link|object|script|source|use|video)\b[^>]*>/gi;
+  const inert = /\brel="?(?:canonical|alternate|me|license)\b/i;
+
+  // Act
+  const origins = (home.match(loading) ?? [])
+    .filter((tag) => !inert.test(tag))
+    .flatMap((tag) => [...tag.matchAll(/\b(?:data|href|poster|src|srcset)=["']?(?:https?:)?\/\/([^/"'\s>]+)/gi)])
+    .map((match) => match[1]);
+
+  // Assert
+  assert.deepEqual([...new Set(origins)].sort(), ['agentty.xyz', 'fonts.googleapis.com', 'fonts.gstatic.com']);
+});
+
 test('the hero links to every tool section on the home page', () => {
   // Arrange
   const home = fileAt('index.html');

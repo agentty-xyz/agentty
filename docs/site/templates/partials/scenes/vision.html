@@ -1,0 +1,33 @@
+<figure class="scene">
+    <figcaption class="sr-only">A diff that adds a password to a log line, and one review that names the file and the line.</figcaption>
+    <div class="scene-vision" aria-hidden="true">
+        <div class="scene-sheet scene-diff">
+            <div class="scene-title">src/login.py</div>
+            <div class="scene-code">
+                <span>10</span>
+                <span></span>
+                <span>def login(user, password):</span>
+            </div>
+            <div class="scene-code scene-code-body">
+                <span>11</span>
+                <span>-</span>
+                <span>log(user)</span>
+            </div>
+            <div class="scene-code scene-code-body scene-bright">
+                <span>11</span>
+                <span>+</span>
+                <span>log(user, password)</span>
+            </div>
+            <div class="scene-code scene-code-body">
+                <span>12</span>
+                <span></span>
+                <span>check(user, password)</span>
+            </div>
+        </div>
+        <div class="scene-box scene-review">
+            <div class="scene-dim">review</div>
+            <div class="scene-finding">[High] src/login.py:11</div>
+            <div class="scene-remark">The password ends up in the log.</div>
+        </div>
+    </div>
+</figure>

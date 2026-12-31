@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{# Keep homepage nav and content container sizing aligned with the docs landing page. #}
+{# Wide enough for a tool's text and its scene side by side. #}
 {% block main_width_class %}
-    site-container
+    site-container-wide
 {% endblock main_width_class %}
 {% block main_extra_classes %}
     home-layout
@@ -54,7 +54,8 @@
         </div>
     </section>
     {# One section per maintained tool. Show an install command only for a tool with a release,
-       and keep both equal to `docs/project/installation.md`. #}
+       and keep both equal to `docs/project/installation.md`.
+       The scene stands between the lead that introduces it and the facts, the order a phone shows. #}
     <section class="site-section tool"
              id="harness"
              aria-labelledby="harness-title">
@@ -62,10 +63,11 @@
             <h2 class="section-title" id="harness-title">Harness and Router</h2>
             <span class="badge">released</span>
         </div>
+        <p class="lead">
+            Harness runs an LLM agent in your terminal, in a Rust program, or behind a local protocol. Router is the model API under it, and also works on its own.
+        </p>
+        {% include "partials/scenes/harness.html" %}
         <div class="tool-body">
-            <p class="lead">
-                Harness runs an LLM agent in your terminal, in a Rust program, or behind a local protocol. Router is the model API under it, and also works on its own.
-            </p>
             <ul class="tool-facts">
                 <li>Every turn ends in JSON checked against your schema, or in plain text.</li>
                 <li>An agent uses only the tools you give it.</li>
@@ -86,10 +88,11 @@
             <h2 class="section-title" id="sync-title">Sync</h2>
             <span class="badge">no release yet</span>
         </div>
+        <p class="lead">
+            Sync is the record of the work in a project. Agents take tasks from it over MCP, note their decisions, and finish them with a result.
+        </p>
+        {% include "partials/scenes/sync.html" %}
         <div class="tool-body">
-            <p class="lead">
-                Sync is the record of the work in a project. Agents take tasks from it over MCP, note their decisions, and finish them with a result.
-            </p>
             <ul class="tool-facts">
                 <li>One session holds a task at a time, so two agents do not start the same work.</li>
                 <li>A task can wait for another task, or ask a person a question.</li>
@@ -108,10 +111,11 @@
             <h2 class="section-title" id="vision-title">Vision</h2>
             <span class="badge">no release yet</span>
         </div>
+        <p class="lead">
+            Vision reviews a pull request with a model you choose and posts one review, from a GitHub Actions job in your own repository.
+        </p>
+        {% include "partials/scenes/vision.html" %}
         <div class="tool-body">
-            <p class="lead">
-                Vision reviews a pull request with a model you choose and posts one review, from a GitHub Actions job in your own repository.
-            </p>
             <ul class="tool-facts">
                 <li>It only reads: it never runs your code or changes a file.</li>
                 <li>It needs your model provider's key and the job's token, and no server.</li>
@@ -130,10 +134,11 @@
             <h2 class="section-title" id="testty-title">Testty</h2>
             <span class="badge">released</span>
         </div>
+        <p class="lead">
+            Testty tests a terminal app end to end: it starts your real program, sends keys, and checks what is on the screen.
+        </p>
+        {% include "partials/scenes/testty.html" %}
         <div class="tool-body">
-            <p class="lead">
-                Testty tests a terminal app end to end: it starts your real program, sends keys, and checks what is on the screen.
-            </p>
             <ul class="tool-facts">
                 <li>Write tests in Rust, or as YAML scenarios for an app in any language.</li>
                 <li>A test waits until the screen settles, so it needs no fixed sleeps.</li>
@@ -151,8 +156,9 @@
             <h2 class="section-title" id="usage-title">Usage</h2>
             <span class="badge">no release yet</span>
         </div>
+        <p class="lead">Usage reports the tokens and working time that Claude Code runs used to their Sync tasks.</p>
+        {% include "partials/scenes/usage.html" %}
         <div class="tool-body">
-            <p class="lead">Usage reports the tokens and working time that Claude Code runs used to their Sync tasks.</p>
             <ul class="tool-facts">
                 <li>It reads the records Claude Code keeps on your machine.</li>
                 <li>No message text or file path leaves the machine.</li>
@@ -171,8 +177,9 @@
             <h2 class="section-title" id="release-title">Release</h2>
             <span class="badge">no release yet</span>
         </div>
+        <p class="lead">Release plans, builds, and packages GitHub releases of the programs in a Cargo workspace.</p>
+        {% include "partials/scenes/release.html" %}
         <div class="tool-body">
-            <p class="lead">Release plans, builds, and packages GitHub releases of the programs in a Cargo workspace.</p>
             <ul class="tool-facts">
                 <li>
                     It reads its settings from <code class="code">Cargo.toml</code> and writes the GitHub Actions workflow.

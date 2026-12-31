@@ -1,0 +1,26 @@
+<figure class="scene">
+    <figcaption class="sr-only">Four tasks. One is done, one is held by a session, one waits for the held task, and one asks a person a question.</figcaption>
+    <div class="scene-sync" aria-hidden="true">
+        <div class="scene-box scene-task">
+            <span class="scene-dim">#11</span>
+            <span class="scene-muted">Accounts</span>
+            <span class="status status--done"><i class="status-dot"></i>done</span>
+        </div>
+        <div class="scene-box scene-task scene-bright">
+            <span>#12</span>
+            <span>Login page</span>
+            <span class="scene-held">&gt;_ held by a session</span>
+        </div>
+        <div class="scene-box scene-task scene-child scene-waiting">
+            <span class="scene-dim">#13</span>
+            <span>Login tests</span>
+            <span class="status status--queue"><i class="status-dot"></i>waits for #12</span>
+        </div>
+        <div class="scene-box scene-task">
+            <span class="scene-dim">#14</span>
+            <span>Sign-out</span>
+            <span class="status status--asking"><i class="status-dot"></i>asks a person</span>
+        </div>
+        <div class="scene-box scene-child scene-question">Sign out after a day or a week?</div>
+    </div>
+</figure>
