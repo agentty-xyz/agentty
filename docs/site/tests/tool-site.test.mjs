@@ -109,20 +109,20 @@ for (const { id } of tools) {
     assert.match(scene, /\baria-label="[^"]{20,200}"/);
     const hidden = drawing.slice(scene.length).trimStart();
     assert.match(hidden, new RegExp(`^<div(?=[^>]*\\bscene-${id}\\b)[^>]*\\baria-hidden="?true\\b`));
-    assert.doesNotMatch(drawing, /<(?:a|button|canvas|h[1-6]|iframe|img|input|link|script|video)\b|\bhref=|\bsrc=|url\(/);
+    assert.doesNotMatch(drawing, /<(?:a|button|canvas|h[1-6]|iframe|img|input|link|script|video)\b|\bhref=|\bsrc=|url\(/i);
   });
 }
 
 test('the home page loads nothing from another origin except its display face', () => {
   // Arrange
   const home = fileAt('index.html');
-  const loading = /<(?:audio|embed|iframe|image|img|link|object|script|source|use|video)\b[^>]*>/g;
-  const inert = /\brel="?(?:canonical|alternate|me|license)\b/;
+  const loading = /<(?:audio|embed|iframe|image|img|link|object|script|source|use|video)\b[^>]*>/gi;
+  const inert = /\brel="?(?:canonical|alternate|me|license)\b/i;
 
   // Act
   const origins = (home.match(loading) ?? [])
     .filter((tag) => !inert.test(tag))
-    .flatMap((tag) => [...tag.matchAll(/\b(?:data|href|poster|src|srcset)=["']?(?:https?:)?\/\/([^/"'\s>]+)/g)])
+    .flatMap((tag) => [...tag.matchAll(/\b(?:data|href|poster|src|srcset)=["']?(?:https?:)?\/\/([^/"'\s>]+)/gi)])
     .map((match) => match[1]);
 
   // Assert
