@@ -1,0 +1,31 @@
+<div class="scene"
+     role="img"
+     aria-label="One turn of an agent: a prompt, a call to the read tool, and a JSON answer that matches its schema. Under it, Router is one API in front of hosted and local models.">
+    <div class="scene-harness" aria-hidden="true">
+        <div class="scene-sheet">
+            <div class="scene-title">one turn</div>
+            <div class="scene-row">
+                <span class="scene-dim">prompt</span>
+                <span>Where is the login code?</span>
+            </div>
+            <div class="scene-row">
+                <span class="scene-dim">tool</span>
+                <span>read: search "login"</span>
+            </div>
+            <div class="scene-row scene-bright">
+                <span>json</span>
+                <span class="scene-ends"><span>{ "file": "src/login.py" }</span><span>✓ schema</span></span>
+            </div>
+        </div>
+        <div class="scene-stem"></div>
+        <div class="scene-box scene-ends">
+            <span>router</span>
+            <span class="scene-muted">one API</span>
+        </div>
+        <div class="scene-models">
+            <span class="scene-box">hosted model</span>
+            <span class="scene-box">hosted model</span>
+            <span class="scene-box">local model</span>
+        </div>
+    </div>
+</div>

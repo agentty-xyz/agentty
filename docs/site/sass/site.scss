@@ -465,7 +465,7 @@ svg {
 }
 
 /* The stage: one centered first screen. The glyph-art wordmark is its backdrop,
-   wider than the 800px reading column, and the copy overlaps the lower edge of
+   wider than the column of sections below it, and the copy overlaps the lower edge of
    the art, where the mask has faded it to almost nothing. */
 .home-layout .home-stage {
     --home-stage-width: min(var(--home-stage-max-width), calc(100vw - 2 * var(--space-lg)));
@@ -503,7 +503,7 @@ svg {
 }
 
 .home-stage-copy .lead,
-.tool-body .lead {
+.tool > .lead {
     margin: 0;
 }
 
@@ -556,11 +556,13 @@ svg {
     margin-top: var(--space-2xl);
 }
 
-/* One section per tool: its name and release state beside what it does. */
+/* One section per tool: what it is and does beside a scene that shows it. The
+   last row takes the height the scene has left over. */
 .home-layout .tool {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    gap: var(--space-lg) var(--space-3xl);
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: var(--space-lg) var(--space-4xl);
 }
 
 /* A link to a section lands its heading below the sticky header. */
@@ -570,9 +572,9 @@ svg {
 
 .tool-head {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-md);
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-sm) var(--space-md);
 }
 
 .tool-body {
@@ -582,7 +584,7 @@ svg {
 .tool-facts {
     display: grid;
     gap: var(--space-xs);
-    margin: var(--space-lg) 0;
+    margin: 0 0 var(--space-lg);
     padding-left: var(--space-xl);
     color: var(--color-muted);
     font-size: var(--font-size-lg);
@@ -616,6 +618,400 @@ svg {
     flex-wrap: wrap;
     gap: var(--space-sm) var(--space-2xl);
     margin: var(--space-xl) 0 0;
+}
+
+/* The scenes: one still picture per tool, in one vocabulary of 1px boxes and
+   lines. A line always means "leads to", and each scene has exactly one bright
+   block, its point. Lines are borders, so forced colors keep them.
+   The label describes the scene, and its drawing is hidden from assistive
+   technology. */
+.scene {
+    grid-row: 1 / -1;
+    grid-column: 2;
+    align-self: start;
+    min-width: 0;
+    color: var(--color-text);
+    font-family: var(--font-mono);
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-normal);
+}
+
+.scene-sheet,
+.scene-box {
+    border: 1px solid var(--color-border-strong);
+    background: var(--color-surface);
+}
+
+.scene-sheet {
+    background: var(--color-surface-raised);
+}
+
+.scene-box {
+    padding: var(--space-sm) var(--space-md);
+}
+
+.scene-title {
+    padding: var(--space-xs) var(--space-md);
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-dim);
+    font-size: var(--font-size-2xs);
+}
+
+.scene-ends {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 var(--space-md);
+}
+
+.scene-stem {
+    width: 0;
+    height: var(--space-xl);
+    border-left: 1px solid var(--color-border-strong);
+}
+
+.scene-muted {
+    color: var(--color-muted);
+}
+
+.scene-dim {
+    color: var(--color-dim);
+    font-size: var(--font-size-2xs);
+}
+
+.scene .scene-bright {
+    border: 1px solid var(--color-accent);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+}
+
+/* A bright line of a sheet covers the outline at its sides. */
+.scene-sheet > .scene-bright {
+    margin-inline: -1px;
+}
+
+/* Harness and Router: a turn on top of one API, and the models under it. */
+.scene-row {
+    display: grid;
+    grid-template-columns: 6ch minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-md);
+    padding: var(--space-xs) var(--space-md);
+}
+
+.scene-row.scene-bright {
+    margin-block: var(--space-2xs) -1px;
+    padding-block: var(--space-sm);
+}
+
+.scene-harness > .scene-stem {
+    margin-inline: auto;
+}
+
+.scene-models {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-sm);
+    margin-top: var(--space-xl);
+    text-align: center;
+}
+
+.scene-models > .scene-box {
+    position: relative;
+    padding-inline: var(--space-3xs);
+    white-space: nowrap;
+}
+
+.scene-models > .scene-box::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    height: calc(var(--space-xl) + 1px);
+    border-left: 1px solid var(--color-border-strong);
+}
+
+/* Sync: a task that waits, and a question, hang from the task they belong to. */
+.scene-sync {
+    display: grid;
+    gap: var(--space-sm);
+}
+
+.scene-task {
+    display: grid;
+    grid-template-columns: 3ch minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.scene-task > :first-child,
+.scene-held {
+    font-size: var(--font-size-2xs);
+}
+
+.scene-child {
+    position: relative;
+    margin-left: var(--space-3xl);
+}
+
+.scene-child::before {
+    content: "";
+    position: absolute;
+    top: calc(-1 * var(--space-sm) - 1px);
+    left: calc(var(--space-lg) - var(--space-3xl) - 1px);
+    width: calc(var(--space-3xl) - var(--space-lg));
+    height: calc(50% + var(--space-sm) + 1px);
+    border: solid var(--color-border-strong);
+    border-width: 0 0 1px 1px;
+}
+
+.scene-waiting {
+    border-style: dashed;
+}
+
+.scene-question,
+.scene-question::before {
+    border-color: var(--color-roadmap-horizon);
+}
+
+/* Vision: the review overlaps the empty foot of the diff, and a line joins it
+   to the code it names. Every code line is one `--scene-line` tall, so the
+   length of that line is known. */
+.scene-vision {
+    --scene-line: 1.75rem;
+    --scene-overlap: var(--space-xl);
+}
+
+.scene-diff {
+    width: 88%;
+    padding-bottom: calc(var(--scene-overlap) + var(--space-sm));
+}
+
+.scene-code {
+    position: relative;
+    display: grid;
+    grid-template-columns: 2ch 1ch minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-sm);
+    height: var(--scene-line);
+    padding-inline: var(--space-md);
+    color: var(--color-muted);
+    white-space: nowrap;
+}
+
+.scene-code-body > :last-child {
+    padding-left: 2ch;
+}
+
+.scene-code.scene-bright::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    width: 7%;
+    height: calc(1.5 * var(--scene-line) + var(--space-sm) + 1px);
+    border: solid var(--color-accent);
+    border-width: 1px 1px 0 0;
+}
+
+.scene-review {
+    position: relative;
+    width: 80%;
+    margin: calc(-1 * var(--scene-overlap)) 0 0 auto;
+    border-color: var(--color-accent);
+}
+
+.scene-finding {
+    margin-top: var(--space-2xs);
+    color: var(--color-muted);
+    font-size: var(--font-size-2xs);
+}
+
+.scene-remark {
+    font-size: var(--font-size-body);
+}
+
+/* Testty: a key goes in, the screen answers, and the check comes out. Both
+   lines stand under the middle of the key. */
+.scene-press {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.scene-key {
+    padding: var(--space-2xs) var(--space-lg);
+    border: 1px solid var(--color-border-strong);
+    border-bottom-width: 3px;
+    background: var(--color-surface-raised);
+}
+
+.scene-testty > .scene-stem {
+    margin-left: 5rem;
+}
+
+.scene-screen {
+    display: grid;
+    align-content: start;
+    gap: var(--space-md);
+    min-height: 6.5rem;
+    padding: var(--space-lg);
+    border-top: 1px solid var(--color-border);
+    color: var(--color-muted);
+}
+
+.scene-tabs {
+    display: flex;
+    gap: var(--space-xs);
+    margin-left: calc(-1 * var(--space-sm));
+}
+
+.scene-tabs > span {
+    padding: var(--space-2xs) var(--space-sm);
+}
+
+.scene-passed {
+    width: fit-content;
+    border-color: var(--color-accent);
+}
+
+/* Usage: two bars per task on one ground line. The labels are HTML under the
+   drawing, so scaling it never shrinks them. */
+.scene-usage {
+    --scene-tokens: var(--color-accent);
+    --scene-time: var(--color-border-strong);
+}
+
+.scene-usage > svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.scene-key-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-xs) var(--space-xl);
+    margin-bottom: var(--space-xl);
+    color: var(--color-muted);
+}
+
+.scene-series::before {
+    content: "";
+    display: inline-block;
+    width: 0.6rem;
+    height: 0.6rem;
+    margin-right: var(--space-xs);
+    background: var(--scene-time);
+    forced-color-adjust: none;
+}
+
+.scene-series-tokens::before {
+    background: var(--scene-tokens);
+}
+
+.scene-bars {
+    stroke: var(--scene-time);
+    stroke-width: 32;
+    stroke-dasharray: 8 2;
+}
+
+.scene-bars-tokens {
+    stroke: var(--scene-tokens);
+}
+
+.scene-ground {
+    stroke: var(--scene-time);
+    vector-effect: non-scaling-stroke;
+}
+
+.scene-tasks {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    margin-top: var(--space-xs);
+    color: var(--color-muted);
+    text-align: center;
+}
+
+/* Forced colors repaint borders and backgrounds, but not strokes. */
+@media (forced-colors: active) {
+    .scene-usage {
+        --scene-tokens: Highlight;
+        --scene-time: CanvasText;
+    }
+}
+
+/* Release: one file fans out sideways. Each output draws its branch and the
+   piece of the trunk down to the next one, so the trunk spans exactly from the
+   middle of the first box to the middle of the last. */
+.scene-release {
+    --scene-branch: calc(var(--space-4xl) / 2);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: calc(2 * var(--scene-branch));
+}
+
+.scene-outputs {
+    display: grid;
+    gap: var(--space-md);
+}
+
+.scene-release .scene-box {
+    position: relative;
+    padding-block: var(--space-md);
+}
+
+.scene-source::after,
+.scene-outputs > .scene-box::before,
+.scene-outputs > .scene-box:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: var(--scene-branch);
+    border: 0 solid var(--color-border-strong);
+    border-top-width: 1px;
+}
+
+.scene-source::after {
+    left: 100%;
+    width: calc(var(--scene-branch) + 2px);
+}
+
+.scene-outputs > .scene-box::before,
+.scene-outputs > .scene-box:not(:last-child)::after {
+    right: 100%;
+}
+
+.scene-outputs > .scene-box:not(:last-child)::after {
+    height: calc(100% + var(--space-md) + 3px);
+    border-width: 0 0 0 1px;
+}
+
+/* Below two columns the scene stands between the lead and the facts. */
+@media (max-width: 860px) {
+    .home-layout .tool {
+        grid-template-rows: none;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-xl);
+    }
+
+    .scene {
+        grid-row: auto;
+        grid-column: auto;
+        width: 100%;
+        max-width: 36rem;
+    }
+}
+
+@media (max-width: 560px) {
+    .scene-models {
+        font-size: var(--font-size-2xs);
+    }
+
+    .scene-release {
+        --scene-branch: calc(var(--space-3xl) / 2);
+    }
 }
 
 .glyph-art {
@@ -699,15 +1095,6 @@ svg {
 /* On a phone the wordmark is a small logo again: nothing overlaps it, it fades
    less, and the seal sits under the links instead of beside them. */
 @media (max-width: 640px) {
-    .home-layout .tool {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .tool-head {
-        flex-flow: row wrap;
-        align-items: center;
-    }
-
     .home-layout .home-stage {
         --home-stage-overlap: calc(var(--space-md) * -1);
     }
