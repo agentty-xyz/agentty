@@ -27,8 +27,8 @@ optional, and it reads no other agent's records.
 
 A run belongs to the task it claimed, or to the task its brief names on a line such as
 `Sync task: #12`. A run that names several tasks is listed but not reported. A report
-carries figures and labels only: no path, message text, or session ID leaves the
-machine.
+carries these figures, the task's number, the model, and the time of the run's last
+record: no path, message text, or session ID leaves the machine.
 
 ## Install
 

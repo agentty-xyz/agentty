@@ -66,9 +66,10 @@ ______________________________________________________________________
 - **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
   read-only pull-request reviewer on any model, for embedding in your own program.
 
-Sync, Vision, and Agentty Usage have no release yet, so they install from source, as
-their guides describe. The [package list](https://agentty.xyz/docs/project/packages/)
-lists the other `ag-*` crates these tools share.
+Sync, Vision, Agentty Usage, and Agentty Release have no release yet, so they install
+from source, as their guides describe. The
+[package list](https://agentty.xyz/docs/project/packages/) lists the other `ag-*` crates
+these tools share.
 
 ## Documentation
 

@@ -10,8 +10,8 @@ overview = true
 
 <a id="project-overview"></a> Agentty is a set of open-source tools for agentic
 development, written in Rust and licensed under
-[Apache-2.0](https://github.com/agentty-xyz/agentty/blob/main/LICENSE). Each tool works
-on its own; all of them live in
+[Apache-2.0](https://github.com/agentty-xyz/agentty/blob/main/LICENSE). You install only
+the tools you want; all of them live in
 [one repository](https://github.com/agentty-xyz/agentty).
 
 <!-- more -->

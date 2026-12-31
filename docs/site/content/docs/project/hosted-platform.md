@@ -17,7 +17,7 @@ sign in with GitHub to join the waitlist.
 - **Vision:** a review of every new pull request in the repositories you connect,
   reported as a GitHub check.
 - **Sync:** one record of a project's work across your computers. The platform turns it
-  on for each account separately.
+  on account by account, so an account with access may not have Sync.
 
 ## Run Them Yourself
 

@@ -4,8 +4,8 @@ description = "Install each Agentty tool: package managers for the released ones
 weight = 1
 +++
 
-<a id="project-installation"></a> The released tools share one version and one GitHub
-release. The others are built from source.
+<a id="project-installation"></a> The released tools share one version and are released
+together. The others are built from source.
 
 <!-- more -->
 

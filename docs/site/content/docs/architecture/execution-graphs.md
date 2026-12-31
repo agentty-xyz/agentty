@@ -8,8 +8,8 @@ This page keeps the design reasons and invariants behind execution graphs, and t
 handoff, and focused-review contracts that have no component page of their own. The
 other facts live on the component pages that
 [Graph Machinery](@/docs/core-components/component-map.md#graph-machinery) lists, the
-crate split in the [Application Layers](@/docs/architecture/application-layers.md), and
-what the user sees in [the proposal workflow](@/docs/usage/graph-proposals.md).
+crate split in [Application Layers](@/docs/architecture/application-layers.md), and what
+the user sees in [the proposal workflow](@/docs/usage/graph-proposals.md).
 
 ## Graph and Node Identity
 
