@@ -490,10 +490,10 @@ fn methods_blocks_read_the_module_tree_of_the_crate_once() {
 
 /// Pins the rule the first version of the `methods` renderer broke: it read
 /// only the file a block names, and missed every method of the type written
-/// in another file of its crate. `ExecutionGraph` is defined in
-/// `execution_graph/graph.rs`, and `worktree_settled` is the one public
-/// method `node_pull_request.rs` adds to it; the fixture crate covers the
-/// rule too, and this test checks it on a real crate's module tree.
+/// in another file of its crate. `HumanInput` is defined in `model.rs`, and
+/// `forecast` is the one public method `human_input.rs` adds to it; the
+/// fixture crate covers the rule too, and this test checks it on a real
+/// crate's module tree.
 #[test]
 fn a_method_in_another_file_of_a_real_crate_is_listed() {
     // Arrange
@@ -506,18 +506,18 @@ fn a_method_in_another_file_of_a_real_crate_is_listed() {
         line: 1,
         omit: Vec::new(),
         renderer: "methods".to_string(),
-        source: "crates/ag-session/src/execution_graph/graph.rs".to_string(),
-        target: Some("ExecutionGraph".to_string()),
+        source: "crates/ag-sync-types/src/model.rs".to_string(),
+        target: Some("HumanInput".to_string()),
     };
 
     // Act
     let table = ApiDocs { host: &RealHost }
-        .crate_files(root, "crates/ag-session/src")
+        .crate_files(root, "crates/ag-sync-types/src")
         .and_then(|files| source::render(&block, &files));
 
     // Assert
-    let table = table.expect("the execution graph renders");
-    assert!(table.contains("| `worktree_settled`"), "{table}");
+    let table = table.expect("the human input renders");
+    assert!(table.contains("| `forecast`"), "{table}");
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! Rendering of field and value tables from JSON Schemas, including the
-//! committed schemas the reference pages read.
+//! Rendering of field and value tables from JSON Schemas, including
+//! generated ones like those the reference pages read.
 
 use serde_json::{Value, json};
 
@@ -10,19 +10,12 @@ fn render(renderer: &str, schema: &Value, target: Option<&str>) -> Result<String
     render_omitting(renderer, schema, target, &[])
 }
 
-/// Orchestrator session-turn transport schema a Claude or native harness
-/// turn is given.
-const ORCHESTRATOR_TURN: &str = include_str!(
-    "../../../crates/ag-protocol/schema/session_turn.orchestrator.minimum_protocol_keys.json"
-);
-/// Graph-node session-turn transport schema a Claude or native harness turn
-/// is given.
-const GRAPH_NODE_TURN: &str = include_str!(
-    "../../../crates/ag-protocol/schema/session_turn.graph_node.minimum_protocol_keys.json"
-);
-/// Graph proposal transport schema a Claude or native harness turn is given.
-const GRAPH_PROPOSAL: &str =
-    include_str!("../../../crates/ag-protocol/schema/graph_proposal.minimum_protocol_keys.json");
+/// Schema of a session turn, in the form the `schemars` generator writes: a
+/// response object and the graph directives it can carry.
+const TURN: &str = include_str!("../../tests/fixtures/schema/turn.json");
+/// Definitions of a graph proposal, in the same generated form: a set of
+/// described constants and a tagged union.
+const PROPOSAL: &str = include_str!("../../tests/fixtures/schema/proposal.json");
 
 /// Returns a schema with each encoding of a set of values.
 fn schema() -> Value {
@@ -117,14 +110,14 @@ fn render_rejects_unknown_renderers_definitions_shapes_and_empty_tables() {
 }
 
 #[test]
-fn committed_schemas_render_directive_and_proposal_value_sets() {
+fn generated_schemas_render_directive_and_proposal_value_sets() {
     // Arrange
-    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("committed schema");
-    let (session_turn, proposal) = (parse(ORCHESTRATOR_TURN), parse(GRAPH_PROPOSAL));
+    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("schema fixture");
+    let (turn, proposal) = (parse(TURN), parse(PROPOSAL));
 
     // Act
-    let kinds = render("variants", &session_turn, Some("GraphDirectiveKind"))
-        .expect("directive kinds render");
+    let kinds =
+        render("variants", &turn, Some("GraphDirectiveKind")).expect("directive kinds render");
     let targets = render("variants", &proposal, Some("GraphProposalTargetKind"))
         .expect("proposal target kinds render");
 
@@ -343,15 +336,14 @@ fn shapes_a_cell_cannot_show_fail_instead_of_rendering_a_guess() {
 }
 
 #[test]
-fn committed_schemas_render_directive_and_response_fields() {
+fn generated_schema_renders_directive_and_response_fields() {
     // Arrange
-    let parse = |text: &str| serde_json::from_str::<Value>(text).expect("committed schema");
-    let (orchestrator_turn, graph_node_turn) = (parse(ORCHESTRATOR_TURN), parse(GRAPH_NODE_TURN));
+    let turn = serde_json::from_str::<Value>(TURN).expect("schema fixture");
 
     // Act
-    let directive = render("fields", &orchestrator_turn, Some("GraphDirective"))
-        .expect("directive fields render");
-    let response = render("fields", &graph_node_turn, None).expect("response fields render");
+    let directive =
+        render("fields", &turn, Some("GraphDirective")).expect("directive fields render");
+    let response = render("fields", &turn, None).expect("response fields render");
 
     // Assert
     let row = |table: &str, field: &str| -> Vec<String> {
@@ -485,9 +477,9 @@ fn a_tag_or_field_no_code_span_can_show_fails() {
 }
 
 #[test]
-fn committed_schema_renders_proposal_gates_with_their_fields() {
+fn generated_schema_renders_proposal_gates_with_their_fields() {
     // Arrange
-    let proposal = serde_json::from_str::<Value>(GRAPH_PROPOSAL).expect("committed schema");
+    let proposal = serde_json::from_str::<Value>(PROPOSAL).expect("schema fixture");
 
     // Act
     let gates =

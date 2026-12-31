@@ -253,22 +253,22 @@ fn sandbox_profile_guard_rejects_stale_and_unsupported_filter_lines() -> Result<
         // A renamed test, a moved module, and missing binaries and modules.
         "(package(=xtask) and binary(=sandbox_profile) and \
          test(=tests::sandbox_profile_was_renamed))",
-        "(package(=ag-agent) and \
-         test(=agent::moved::sandbox::tests::grant_adds_the_coding_agent_grant_set))",
-        "(package(=ag-agent) and test(=agent::native::sandbox::tests::no_such_test))",
-        "(package(=ag-agent) and binary(=no_such_binary))",
+        "(package(=ag-harness) and \
+         test(=execution::moved::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))",
+        "(package(=ag-harness) and test(=execution::native::tests::no_such_test))",
+        "(package(=ag-harness) and binary(=no_such_binary))",
         "(package(=ag-harness) and binary(=sandbox) and test(/^(access|no_such_module)::/))",
         "(package(=ag-sync) and test(/^store::postgres::no_such_module::/))",
     ];
     let unsupported = [
         // Extra clauses, unanchored patterns, and lines that name no test.
-        "(package(=ag-agent) and binary(=native_sandbox)) or package(=ag-git)",
-        "(package(=ag-agent) and binary(=native_sandbox) and not test(=a::b))",
-        "(package(=ag-agent) and test(grant_adds))",
-        "(package(=ag-agent) and test(/sandbox::tests::(a|b)/))",
-        "(package(=ag-agent) and test(/^(agent)::/))",
-        "(package(=ag-agent))",
-        "package(=ag-agent) and binary(=native_sandbox)",
+        "(package(=ag-harness) and binary(=sandbox)) or package(=ag-sync)",
+        "(package(=ag-harness) and binary(=sandbox) and not test(=a::b))",
+        "(package(=ag-harness) and test(grant_adds))",
+        "(package(=ag-harness) and test(/sandbox::tests::(a|b)/))",
+        "(package(=ag-harness) and test(/^(execution)::/))",
+        "(package(=ag-harness))",
+        "package(=ag-harness) and binary(=sandbox)",
     ];
 
     // Act, Assert
@@ -280,13 +280,13 @@ fn sandbox_profile_guard_rejects_stale_and_unsupported_filter_lines() -> Result<
     for line in unsupported {
         assert!(exclusions(&configuration_with(line)).is_err(), "{line}");
     }
-    let unjoined = "(package(=ag-agent) and binary(=native_sandbox))\n(package(=ag-harness) and \
-                    binary(=sandbox))";
+    let unjoined =
+        "(package(=ag-harness) and binary(=sandbox))\n(package(=ag-release) and binary(=release))";
     assert!(exclusions(&configuration_with(unjoined)).is_err());
-    let joined_first = "or (package(=ag-agent) and binary(=native_sandbox))";
+    let joined_first = "or (package(=ag-harness) and binary(=sandbox))";
     assert!(exclusions(&configuration_with(joined_first)).is_err());
-    let present = "(package(=ag-agent) and \
-                   test(=agent::native::sandbox::tests::grant_adds_the_coding_agent_grant_set))";
+    let present = "(package(=ag-harness) and \
+                   test(=execution::native::tests::host_caches_refuse_homes_credentials_programs_and_other_grants))";
     check(&exclusions(&configuration_with(present))?[0], &crates)?;
     let under = "(package(=ag-sync) and test(/^store::postgres::tests::contract_test::/))";
     check(&exclusions(&configuration_with(under))?[0], &crates)?;

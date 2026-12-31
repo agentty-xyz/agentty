@@ -59,8 +59,81 @@ fn git_history(worktree: &str, staged: &str) -> MockGit {
     git
 }
 
+/// Expects one listing of the files that the branch holds in
+/// `crates/<directory>`, and answers `files`.
+fn expect_crate_files(git: &mut MockGit, directory: &str, files: Result<&str, &str>) {
+    let pathspec = format!(":(top,literal)crates/{directory}");
+    let files = files.map(ToString::to_string).map_err(ToString::to_string);
+    git.expect_output()
+        .withf(move |arguments| {
+            arguments
+                == [
+                    "ls-files",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                    pathspec.as_str(),
+                ]
+        })
+        .once()
+        .return_once(move |_| files);
+}
+
+/// Returns the history of a branch that deleted a migration of `crate-a` in
+/// `crates/a`, holds `files` there, and, when the check gets that far, has
+/// the staged `lock` and the `renames`.
+fn git_with_deleted_crate(
+    files: Result<&str, &str>,
+    lock: Option<Result<&str, &str>>,
+    renames: Option<Result<&str, &str>>,
+) -> MockGit {
+    let mut git = git_history("D\0crates/a/migrations/001_first.sql\0", "");
+    git.expect_output()
+        .withf(|arguments| arguments == ["show", "fork:crates/a/Cargo.toml"])
+        .once()
+        .return_once(|_| Ok("[package]\nname = \"crate-a\"\n".to_string()));
+    expect_crate_files(&mut git, "a", files);
+    if let Some(lock) = lock {
+        let lock = lock.map(ToString::to_string).map_err(ToString::to_string);
+        git.expect_output()
+            .withf(|arguments| arguments == ["show", ":Cargo.lock"])
+            .once()
+            .return_once(move |_| lock);
+    }
+    if let Some(renames) = renames {
+        let renames = renames
+            .map(ToString::to_string)
+            .map_err(ToString::to_string);
+        git.expect_output()
+            .withf(|arguments| {
+                arguments
+                    == [
+                        "diff",
+                        "--no-ext-diff",
+                        "--cached",
+                        "--find-renames",
+                        "-l0",
+                        "--diff-filter=R",
+                        "--name-status",
+                        "-z",
+                        FORK,
+                        "--",
+                        ":(top,glob)**/Cargo.toml",
+                        ":(top,glob)**/*.sql",
+                    ]
+            })
+            .once()
+            .return_once(move |_| renames);
+    }
+
+    git
+}
+
 /// Returns a Git mock like [`git_history`] that also serves `git show` of
-/// each crate manifest at [`FORK`], once.
+/// each crate manifest at [`FORK`], once, and still holds a file of each
+/// crate whose manifest names its package.
 fn git_with_manifests(
     worktree: &str,
     staged: &str,
@@ -69,6 +142,10 @@ fn git_with_manifests(
     let mut git = git_history(worktree, staged);
     for (directory, manifest) in manifests {
         let expected = format!("{FORK}:crates/{directory}/Cargo.toml");
+        if manifest.is_ok_and(|text| text.contains("\nname = ")) {
+            let remaining = format!("crates/{directory}/Cargo.toml\0");
+            expect_crate_files(&mut git, directory, Ok(&remaining));
+        }
         let manifest = manifest
             .map(ToString::to_string)
             .map_err(ToString::to_string);
@@ -562,6 +639,130 @@ fn a_crate_that_may_publish_to_crates_io_is_looked_up() {
 
         // Assert
         assert_eq!(result, Ok(()));
+    }
+}
+
+#[test]
+fn deleting_the_migrations_of_a_crate_that_is_removed_whole_is_accepted() {
+    // Arrange: a registry package may still have the removed crate's name,
+    // and another crate, even one whose name starts the same, may move.
+    for (lock, renames) in [
+        ("[[package]]\nname = \"crate-b\"\n", ""),
+        (
+            "[[package]]\nname = \"crate-a\"\nsource = \"registry+https://example.com\"\n",
+            "R100\0crates/ab/Cargo.toml\0crates/a/Cargo.toml\0",
+        ),
+    ] {
+        let git = git_with_deleted_crate(Ok(""), Some(Ok(lock)), Some(Ok(renames)));
+        let file_system = MockFileSystem::new();
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &MockRegistry::new(),
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert: no lookup is needed, whether or not it was released.
+        assert_eq!(result, Ok(()));
+    }
+}
+
+#[test]
+fn deleting_the_migrations_of_a_released_crate_that_remains_is_rejected() {
+    // Arrange: a file is left in its directory, the crate moved to another, or
+    // it moved and changed its package name.
+    let renamed = "[[package]]\nname = \"crate-b\"\n";
+    let cases = [
+        (Ok("crates/a/README.md\0"), None, None),
+        (Ok(""), Some(Ok("[[package]]\nname = \"crate-a\"\n")), None),
+        (
+            Ok(""),
+            Some(Ok(renamed)),
+            Some(Ok(concat!(
+                "R100\0crates/c/Cargo.toml\0crates/d/Cargo.toml\0",
+                "R090\0crates/a/Cargo.toml\0crates/b/Cargo.toml\0",
+            ))),
+        ),
+    ];
+
+    for (files, lock, renames) in cases {
+        let git = git_with_deleted_crate(files, lock, renames);
+        let file_system = MockFileSystem::new();
+        let registry = registry_for("crate-a", true);
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &registry,
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert
+        assert!(
+            result
+                .expect_err("released crate that remains")
+                .contains("crates/a/migrations/001_first.sql (deleted or renamed)")
+        );
+    }
+}
+
+#[test]
+fn a_removed_crate_that_cannot_be_confirmed_keeps_the_check_failing() {
+    // Arrange
+    let cases = [
+        (
+            Err("git ls-files failed: bad index"),
+            None,
+            None,
+            "git ls-files failed: bad index",
+        ),
+        (
+            Ok(""),
+            Some(Err("git show failed: no such path")),
+            None,
+            "git show failed: no such path",
+        ),
+        (
+            Ok(""),
+            Some(Ok("[[package")),
+            None,
+            "Failed to parse the staged Cargo.lock:",
+        ),
+        (
+            Ok(""),
+            Some(Ok("version = 4\n")),
+            None,
+            "The staged Cargo.lock lists no packages",
+        ),
+        (
+            Ok(""),
+            Some(Ok("[[package]]\nname = \"crate-b\"\n")),
+            Some(Err("git diff failed: bad index")),
+            "git diff failed: bad index",
+        ),
+    ];
+
+    for (files, lock, renames, expected) in cases {
+        let git = git_with_deleted_crate(files, lock, renames);
+        let file_system = MockFileSystem::new();
+        let check = MigrationCheck {
+            file_system: &file_system,
+            git: &git,
+            registry: &MockRegistry::new(),
+        };
+
+        // Act
+        let result = check.check_history("origin/main");
+
+        // Assert
+        assert!(
+            result
+                .expect_err("unconfirmed removal")
+                .starts_with(expected)
+        );
     }
 }
 
