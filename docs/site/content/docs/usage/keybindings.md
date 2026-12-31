@@ -399,7 +399,7 @@ open.
 
 Opens from the Harness `/model` list on a hosted model whose provider has no stored key.
 The pasted key stays masked; see
-[Harness API keys](@/docs/agents/harness.md#backends-harness-api-keys).
+[Harness API keys](@/docs/agents/harness-agent.md#backends-harness-api-keys).
 
 | Key                | Action                                           |
 | ------------------ | ------------------------------------------------ |

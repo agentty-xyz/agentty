@@ -16,7 +16,7 @@ recommended; supports subscription usage), Claude (`claude`), and Antigravity (`
 1.5.8 or newer). Each CLI must be on your `PATH`; install and sign-in steps are in
 [Prepare an Agent Backend](@/docs/getting-started/installation.md#prepare-an-agent-backend).
 Agentty fails at startup with an install hint when it finds no CLI and no harness model
-can start; see [Harness Agent](@/docs/agents/harness.md#backends-harness).
+can start; see [Harness Agent](@/docs/agents/harness-agent.md#backends-harness).
 
 All CLI backends run their turns non-interactively inside the session worktree and
 accept pasted prompt images. Claude and Codex accept chat sent into a running turn;
@@ -146,7 +146,7 @@ new sessions, except for subfolder files that have not been loaded yet.
 ## Selecting a Backend
 
 <a id="backends-selecting-a-backend"></a> Use `/model` to choose an installed backend,
-or the built-in [harness agent](@/docs/agents/harness.md), then one of its models,
+or the built-in [harness agent](@/docs/agents/harness-agent.md), then one of its models,
 `/reasoning` to change reasoning effort, and `/style` to choose answer length; see
 [Slash Commands](@/docs/usage/workflow.md#slash-commands). While a turn runs, model and
 speed changes wait for
@@ -327,9 +327,9 @@ finished sessions keep their historical model.
 
 ### Harness Models
 
-Listed under [`ag-harness`](@/docs/agents/harness.md#backends-harness) in `/model`,
-alongside local models stored as `openai-compatible/<model>`. Models marked `cheap` have
-a low [price class](@/docs/agents/harness.md#backends-harness-model):
+Listed under [`ag-harness`](@/docs/agents/harness-agent.md#backends-harness) in
+`/model`, alongside local models stored as `openai-compatible/<model>`. Models marked
+`cheap` have a low [price class](@/docs/agents/harness-agent.md#backends-harness-model):
 
 - Muse: `muse-spark-1.3` and the discounted `muse-spark-1.3-contributor` (`cheap`).
 - Kimi: `kimi-k3`.

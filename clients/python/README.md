@@ -73,9 +73,8 @@ asyncio.run(main())
 
 `ag_harness.protocol` holds `TypedDict` types for every protocol message. They are
 generated from the server's schema, `apps/ag-harness-cli/schema/serve_protocol.json`.
-The
-[`serve` documentation](../../apps/ag-harness-cli/README.md#serve-a-protocol-unstable)
-describes the protocol.
+[Serve Protocol and Python Client](https://agentty.xyz/docs/harness/protocol/) describes
+the protocol.
 
 ## Develop
 

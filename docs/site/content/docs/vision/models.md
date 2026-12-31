@@ -15,8 +15,8 @@ stops the run with a message that names the setting to fix.
 <a id="vision-models-choice"></a>
 
 Write the model as `provider/model`, such as `openai/<model>`. The provider is one of
-the [`ag-harness`](@/docs/agents/harness.md#backends-harness) providers that take an API
-key: `anthropic`, `deepseek`, `gemini`, `kimi`, `minimax`, `muse`, `openai`,
+the [harness's providers](@/docs/harness/providers.md) that take an API key:
+`anthropic`, `deepseek`, `gemini`, `kimi`, `minimax`, `muse`, `openai`,
 `openai-compatible`, `qwen`, `tencent`, or `zai`. A provider that signs a person in is
 refused.
 

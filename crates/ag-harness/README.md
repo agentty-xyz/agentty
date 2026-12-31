@@ -248,6 +248,6 @@ All features are on by default. With `default-features = false` you keep only th
   catalogs, errors, and upgrades.
 - [`examples/embed.rs`](examples/embed.rs): a complete host with a custom tool,
   approvals, and streamed events.
-- [Design](https://agentty.xyz/docs/architecture/ag-harness-design/): runtime and
-  persistence boundaries.
+- [Design](https://agentty.xyz/docs/harness/design/): runtime and persistence
+  boundaries.
 - API docs (`cargo doc -p ag-harness --open`): exact contracts, grouped by module.

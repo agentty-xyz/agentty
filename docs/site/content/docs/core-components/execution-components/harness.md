@@ -35,9 +35,8 @@ provider's requested wait when present. The adapter does not replay the turn, wh
 would repeat its tool effects. While the harness waits to send a model request again, as
 it does until a provider's rate limit resets, the session's progress says so:
 `Rate limited · retrying in 23s`. Once the wait is over it reads
-`Waiting for the model`. See
-[Agentty Harness Design](@/docs/architecture/ag-harness-design.md) for its component
-contracts.
+`Waiting for the model`. See [Harness Design](@/docs/harness/design.md) for its
+component contracts.
 
 ## LLM
 
@@ -194,3 +193,87 @@ database can apply pending migrations, and the read first settles turns whose le
 expired as interrupted, so it may write and wait on the database; hosts run it off their
 foreground task. A turn that failed on a model request carries the request's attempts
 and the time it waited between them, when the harness recorded them.
+
+## Agentty Integration
+
+`AgentKind::Harness` runs in process through `ag-agent`. `/model` always lists it;
+sessions start on a harness model only once its provider is configured.
+
+- A native transport beside the CLI and app-server transports provides a durable
+  `AgentChannel` and the one-shot path. The harness session shares the Agentty session
+  ID and is canonical; a missing database restarts from Agentty's replay transcript.
+- `ReadOnly` maps to `read`. Edit modes add `write` and `bash`, which inherits Agentty's
+  environment without provider credential and endpoint variables.
+- `bash` runs in the native sandbox with Agentty's grants: full-disk reads, writes to
+  the worktree and the session's own temporary directory, which holds the tool caches,
+  and network; no Unix sockets and no Git writes: Agentty's auto-commit after each turn
+  is the only committer. The harness data root, Agentty's database and pasted images,
+  and the ChatGPT sign-in are hidden, and credential-like variables are withheld. The
+  `agentty` executable calls `ag_worker::dispatch_sandbox_helper`, which wraps the
+  harness's `sandbox::dispatch`, first in `main`, so it is its own sandbox helper. Where
+  the sandbox cannot run, session commands run unsandboxed and each turn reports
+  `SandboxUnavailable`; utility prompts refuse instead. `ag-git` runs Git with
+  `GIT_NO_REPLACE_OBJECTS` and without grafts. Agentty commits and publishes nothing
+  after a Harness turn that moves its base branch; a session turn keeps its response,
+  which the harness history already holds, and other turns fail.
+- Harnesses read [instruction files](@/docs/harness/design.md#instruction-files), with
+  the global `AGENTS.md` in the Agentty data root.
+- Agentty registers each metered model with the provider catalog's list prices, so the
+  harness prices its requests: request events, `chat` spans, and stored turn usage carry
+  the cost Agentty's usage shows. ChatGPT plan models and locally served models are
+  registered without prices; Agentty shows a plan model's API equivalent from its API
+  twin's list prices. Agentty sets no budget ledger, so prices limit nothing.
+- Each session's database lives under the Agentty data root, outside the session
+  worktree; session deletion removes it.
+- Session turns compact automatically, as
+  [Context Compaction](@/docs/core-components/execution-components/harness.md#context-compaction)
+  describes.
+- A turn returns to Agentty only after `TurnControl::settled`, so Agentty commits a
+  settled worktree.
+- Each session turn runs under a host request ID: the ID of the Agentty operation that
+  submits it and the turn's position in that operation. A turn sent again under the same
+  ID gets the recorded answer with no model request while it is the session's newest
+  turn; a failed, interrupted, or changed turn runs again as the operation's next
+  attempt. [Runtime Flow](@/docs/architecture/runtime-flow.md) describes the operation
+  side. Utility runs keep no session and carry no ID.
+- Session chat turns, task agents, and graph nodes pin the `ComparisonBase` to the
+  session's base commit, so `read` diffs show only the session's changes, as
+  [Comparison Base](@/docs/core-components/execution-components/harness.md#comparison-base)
+  describes. Rebase-assist and utility runs carry no base.
+- Deterministic `FeatureTest` coverage uses a scripted provider.
+
+## Proposed: Agentty as the Meta-Harness
+
+Not decided or shipped. Agentty would act as the meta-harness: it picks the worker (a
+vendor CLI or `ag-harness`) and model for each task, plans and runs execution graphs,
+isolates workspaces, shares budgets, merges and reviews results, and owns telemetry and
+evaluation across workers. `ag-harness` stays the lightweight model runtime: one agent
+loop for one model, with context fitting, tools, permissions, sandboxing, sessions,
+provider transports, model profiles, and structured output. Work that needs more than
+one model conversation belongs to Agentty.
+
+Open decisions; **(recommended)** marks the suggested option:
+
+- **Delegation requested by a native turn.**
+  - **(recommended)** Host-provided tools: `ag-harness` forwards a delegation call to
+    the host, which runs it as a graph node on any worker and returns the result.
+  - Built-in subagents inside `ag-harness`. The
+    [subagent experiment](@/docs/harness/design.md#proposed-experiment-subagents-in-one-runtime)
+    measures this option for read-only work before the decision is made.
+  - No model-requested delegation; only graphs the host plans.
+- **Worker contract.**
+  - **(recommended)** One contract for vendor CLIs and `ag-harness`: a task in, a
+    schema-validated result out, plus events, usage, and cancellation.
+  - Separate adapters per worker, as today.
+- **Per-model knowledge.**
+  - **(recommended)** How to run a model (window, estimator, prompt variant, edit
+    format, reasoning replay, cache hints) lives in `ag-harness` model profiles from one
+    source; which model suits a task is Agentty's choice.
+  - Both live in Agentty.
+- **What passes between graph nodes.**
+  - **(recommended)** Schema-validated outputs and artifacts such as diffs.
+  - Full transcripts.
+- **Evaluation.**
+  - **(recommended)** Agentty compares workers and models, offline first; live runs only
+    against a local model.
+  - Evaluation stays inside the `ag-harness` benchmark.

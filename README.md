@@ -81,7 +81,9 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   signing in to a platform.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
   authentication, and models, with the built-in
-  [harness agent](https://agentty.xyz/docs/agents/harness/).
+  [harness agent](https://agentty.xyz/docs/agents/harness-agent/).
+- [Harness and Router](https://agentty.xyz/docs/harness/): the harness command, library,
+  and Python client, model providers and local servers, and the router.
 - [Agentty Sync](https://agentty.xyz/docs/sync/): the model, tools, stores, and
   configuration, with guides to running it locally and on Fly.io.
 - [Agentty Vision](https://agentty.xyz/docs/vision/): setup, models, limits, and

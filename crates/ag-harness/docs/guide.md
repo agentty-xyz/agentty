@@ -3,8 +3,8 @@
 The full contract behind the [README](../README.md): limits, edge cases, and every
 option. Start with the README; come here when you need the details. The API docs on each
 type carry the exact contracts, and the
-[design page](https://agentty.xyz/docs/architecture/ag-harness-design/) covers runtime
-and persistence boundaries.
+[design page](https://agentty.xyz/docs/harness/design/) covers runtime and persistence
+boundaries.
 
 ## Harness
 

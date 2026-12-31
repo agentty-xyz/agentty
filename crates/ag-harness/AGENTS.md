@@ -51,7 +51,7 @@ tools, independent of Agentty UI and orchestration.
 
 Keep `crates/ag-harness/README.md` a short, readable introduction with compiled
 examples, `crates/ag-harness/docs/guide.md` aligned with the full public integration
-contract, and `docs/site/content/docs/architecture/ag-harness-design.md` aligned with
-runtime and persistence boundaries. Preserve the public surface exercised by
+contract, and `docs/site/content/docs/harness/design.md` aligned with runtime and
+persistence boundaries. Preserve the public surface exercised by
 `crates/ag-harness/tests/public_api.rs` when changing exports, and review every change
 to `crates/ag-harness/public-api.txt` as an embedder-facing API change.
