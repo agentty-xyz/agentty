@@ -683,6 +683,13 @@ async fn graph_request_expands_the_running_graph() -> E2eResult {
                     .write_text("Approve it")
                     .press_key("Enter")
                     .wait_for_text("inspect awaits your approval", 10000)
+                    // The output is shown before the graph's driver settles
+                    // the node's pass. The session works until then, and a
+                    // working session does not offer `/graph`.
+                    .step(common::wait_for_frame_text(
+                        &["inspect awaits your approval"],
+                        &["Working..."],
+                    ))
                     .press_key("Enter")
                     .write_text("/graph")
                     .press_key("Enter")
