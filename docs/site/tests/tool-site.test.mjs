@@ -100,15 +100,15 @@ for (const { id } of tools) {
     const section = homeSection(id);
 
     // Act
-    const [scene, ...others] = section.match(/<div\b[^>]*\brole="?img\b[^>]*>/g) ?? [];
-    const drawing = section.slice(section.indexOf(scene), section.search(/<div class="?tool-body/));
+    const [scene, ...others] = section.match(/<figure\b.*?<\/figure>/gs) ?? [];
 
     // Assert
     assert.ok(scene, `${id} has no scene`);
     assert.deepEqual(others, []);
-    assert.match(scene, /\baria-label="[^"]{20,200}"/);
-    const hidden = drawing.slice(scene.length).trimStart();
-    assert.match(hidden, new RegExp(`^<div(?=[^>]*\\bscene-${id}\\b)[^>]*\\baria-hidden="?true\\b`));
+    const [caption] = scene.match(/<figcaption class="?sr-only"?>[^<]{20,200}<\/figcaption>/) ?? [];
+    assert.ok(caption, `${id} has no description`);
+    const drawing = scene.slice(scene.indexOf(caption) + caption.length).trimStart();
+    assert.match(drawing, new RegExp(`^<div(?=[^>]*\\bscene-${id}\\b)[^>]*\\baria-hidden="?true\\b`));
     assert.doesNotMatch(drawing, /<(?:a|button|canvas|h[1-6]|iframe|img|input|link|script|video)\b|\bhref=|\bsrc=|url\(/i);
   });
 }

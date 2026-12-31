@@ -623,13 +623,14 @@ svg {
 /* The scenes: one still picture per tool, in one vocabulary of 1px boxes and
    lines. A line always means "leads to", and each scene has exactly one bright
    block, its point. Lines are borders, so forced colors keep them.
-   The label describes the scene, and its drawing is hidden from assistive
-   technology. */
+   The caption describes the scene to assistive technology, and the drawing is
+   hidden from it. */
 .scene {
     grid-row: 1 / -1;
     grid-column: 2;
     align-self: start;
     min-width: 0;
+    margin: 0;
     color: var(--color-text);
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
