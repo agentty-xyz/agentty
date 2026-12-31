@@ -21,5 +21,5 @@ Shared Ratatui rendering for Markdown, HTML, Mermaid diagrams, and terminal-widt
 ## Documentation
 
 Keep `docs/site/content/docs/usage/workflow.md` aligned with supported transcript markup
-and rendering limits; update `docs/site/content/docs/architecture/module-map.md` when
-rendering ownership changes.
+and rendering limits; update `docs/site/content/docs/architecture/application-layers.md`
+when rendering ownership changes.

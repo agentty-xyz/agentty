@@ -1,19 +1,18 @@
 +++
-title = "Testability Boundaries"
-description = "External-system boundaries and deterministic testing guidance."
+title = "Application Boundaries"
+description = "The external-system boundaries of the terminal ADE, what the tests at each one prove, and how to test its workflows deterministically."
 weight = 5
 +++
 
-<a id="architecture-testability-introduction"></a> Inject external systems so workflow
-tests can control failures, ordering, and time without live providers or host-dependent
-results. Use real adapter tests to verify the boundaries themselves.
+<a id="architecture-testability-introduction"></a> The terminal ADE injects external
+systems so workflow tests can control failures, ordering, and time without live
+providers or host-dependent results.
+[Testability Boundaries](@/docs/project/testability-boundaries.md) holds the rules every
+package follows; this page adds what is specific to the ADE.
 
 <!-- more -->
 
 ## Testability and Boundaries
-
-Unit tests live in sibling `*_test.rs` modules. Shared fixtures remain test-only; public
-integration tests exercise supported APIs without exposing private implementation.
 
 <a id="architecture-testability-boundaries"></a> Major injectable contracts:
 
@@ -30,7 +29,6 @@ integration tests exercise supported APIs without exposing private implementatio
 | Provider runtime lifecycle     | `AppServerClient`               |
 | Provider availability, keys    | `AgentAvailabilityProbe`        |
 | Forge reviews, threads, stacks | `ReviewRequestClient`           |
-| Vision's pull request, review  | `PullRequestHost`               |
 | Programmatic session lifecycle | `SessionBackend`                |
 | Terminal events                | `EventSource`                   |
 | Wall and monotonic time        | `Clock`                         |
@@ -48,8 +46,9 @@ integration tests exercise supported APIs without exposing private implementatio
 
 Use `mockall` mocks at the narrowest useful boundary. Smaller command-runner traits
 isolate subprocess sequencing when a public client is too broad. Runtime rendering can
-use an injected terminal backend. [Module Map](@/docs/architecture/module-map.md)
-identifies the owning crates and layers.
+use an injected terminal backend.
+[Application Layers](@/docs/architecture/application-layers.md) identifies the owning
+crates and layers.
 
 ## What Each Boundary Proves
 
@@ -126,17 +125,6 @@ their VHS tape and a PTY proof, and the e2e suite fails a stale recording with t
 
 Follow `apps/agentty/tests/e2e/AGENTS.md` for PTY scenarios and
 `skills/refresh-feature-recordings/SKILL.md` for published recordings.
-
-## Provider response replay
-
-Hand-written response tests in `ag-router` and `ag-harness` cover only the shapes their
-authors expected. Replay fixtures are the format for adding responses providers actually
-send: each holds responses in the exchange-recording format, which a local server sends
-back byte for byte, and a committed expectation of what the router decodes. Each
-fixture's `source` says whether it was `recorded` or `reconstructed`. Capture with
-`AG_HARNESS_EXCHANGE_DIR`, then scrub the capture into a fixture as
-`crates/ag-router/tests/fixtures/replay/README.md` describes. A fix to how a provider
-response is read commits its capture as a regression case.
 
 ## Prompt Behavior
 

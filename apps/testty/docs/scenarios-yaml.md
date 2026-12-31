@@ -19,11 +19,11 @@ Rust assertion API.
 version: 1                     # optional; if set it must match this build (defaults to 1)
 name: tab switches view        # optional; names the scenario in proof output
 session:
-  bin: ./myapp                 # binary under test (override with --bin)
+  bin: /path/to/myapp          # binary under test (override with --bin)
   size: [80, 24]               # optional [cols, rows]
   args: [--demo]               # optional arguments
   env: { THEME: dark }         # optional environment variables
-  workdir: ./fixtures          # optional working directory
+  workdir: ./fixtures          # optional working directory (your home by default)
 steps:
   - wait_for_stable_frame: { stable_ms: 500, timeout_ms: 5000 }
   - press_key: Tab
@@ -31,6 +31,9 @@ expect:
   - selected_tab: Sessions
   - text_in_region: { text: "Counter: 3", region: [0, 0, 80, 24] }
 ```
+
+Give `bin` as an absolute path, as the name of a program on `PATH`, or as a path such as
+`./myapp` together with `workdir: .`, which starts it from the current directory.
 
 Each `steps` and `expect` entry is a **single-key map**: the key names the action or
 check, and the value carries its arguments.

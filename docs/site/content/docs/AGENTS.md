@@ -40,10 +40,10 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
 - A table between `api-docs` markers is generated from its committed schema or its
   crate's Rust source, and a number followed by `<!--=Name-->` is bound to a Rust
   constant; change the source and regenerate them as
-  `contributing/managing-docs-with-zola.md` describes. On a page with
-  `api_reference = true`, give every prose mention of a number a readable Rust constant
-  owns its marker; elsewhere, and for a number no marker can bind, link to the page that
-  owns it instead of repeating it.
+  `project/managing-docs-with-zola.md` describes. On a page with `api_reference = true`,
+  give every prose mention of a number a readable Rust constant owns its marker;
+  elsewhere, and for a number no marker can bind, link to the page that owns it instead
+  of repeating it.
 
 ## Change Routing
 
@@ -68,6 +68,13 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   and `configuration.md` for each action input and `agentty-vision review` setting.
   Write them from `actions/vision/action.yml` and the `agentty-vision` and `ag-vision`
   sources, and keep only what someone running Vision on their repository uses.
+- Update `testty/`, `ag-usage/`, and `ag-release/` when that tool's install step, first
+  example, or summary changes. Each stays one short page that links to the package's own
+  document for the rest.
+- Update the `project/` pages for what concerns more than one tool: `installation.md`
+  for how each tool is installed and released, `packages.md` for package ownership, and
+  `hosted-platform.md` for the platform. When a tool gets its first release, also update
+  the table in `project/_index.md`.
 - Update `usage/workflow.md` for session lifecycle, `usage/graph-proposals.md` for
   graphs, their worktrees and pull requests, and `usage/keybindings.md` for UI flow and
   controls. Update `usage/agent-definitions.md` for agent definition files,

@@ -23,7 +23,8 @@ module documentation.
 
 ## Workspace Map
 
-See [Module Map](@/docs/architecture/module-map.md) for crate and layer ownership, and
+See [Application Layers](@/docs/architecture/application-layers.md) for crate and layer
+ownership, and
 [Execution](@/docs/core-components/execution-components/execution-boundary.md) for the
 model execution contract.
 

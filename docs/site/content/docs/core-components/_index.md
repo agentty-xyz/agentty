@@ -1,7 +1,7 @@
 +++
 title = "Core Components"
 description = "The components that power Agentty and how they connect."
-weight = 6
+weight = 9
 sort_by = "weight"
 +++
 

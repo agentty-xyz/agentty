@@ -224,7 +224,10 @@ tracker under the first bullet of "Git and Releases".
 Update these architecture pages when their subject changes; keep file-level detail in
 source routers and doc comments:
 
-- `docs/site/content/docs/architecture/module-map.md`: ownership and layer boundaries.
+- `docs/site/content/docs/project/packages.md`: package ownership.
+- `docs/site/content/docs/architecture/application-layers.md`: the ADE's crates and
+  layer boundaries.
 - `docs/site/content/docs/architecture/runtime-flow.md`: orchestration and channels.
-- `docs/site/content/docs/architecture/testability-boundaries.md`: external boundaries.
+- `docs/site/content/docs/project/testability-boundaries.md`: external boundaries, with
+  the ADE's in `docs/site/content/docs/architecture/application-boundaries.md`.
 - `docs/site/content/docs/architecture/change-recipes.md`: contributor change paths.

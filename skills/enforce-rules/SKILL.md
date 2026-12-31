@@ -11,7 +11,7 @@ mechanically. It decides where a rule lives and how it gets there.
 
 ## Levels and Exceptions
 
-`docs/site/content/docs/contributing/rule-enforcement.md` is the contributor-facing
+`docs/site/content/docs/project/rule-enforcement.md` is the contributor-facing
 explanation of the levels, the hooks that report each one, and the exception policy.
 Read it first; the steps below use its level numbers:
 
@@ -45,9 +45,9 @@ exception in the check's configuration as that page describes, never at the call
 1. Implement the check (see below) and make its failure message name the fix.
 1. Delete the `AGENTS.md` text the check now enforces, or shrink it to the judgement
    that remains. The root guide forbids restating enforced rules.
-1. Update `docs/site/content/docs/contributing/rule-enforcement.md` when the change adds
-   a level, a reporting hook, or an exception mechanism, or changes the exception
-   policy. A new rule at an existing level needs no page change.
+1. Update `docs/site/content/docs/project/rule-enforcement.md` when the change adds a
+   level, a reporting hook, or an exception mechanism, or changes the exception policy.
+   A new rule at an existing level needs no page change.
 1. Validate through `skills/validate-changes/SKILL.md`, adding the check's own hooks.
 
 ## Writing ast-grep Rules

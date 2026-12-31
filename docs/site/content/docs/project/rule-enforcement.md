@@ -1,7 +1,8 @@
 +++
 title = "Rule Enforcement"
 description = "How Agentty enforces project rules with Clippy, ast-grep, xtask checks, contract tests, and AGENTS.md guidance, and how to add exceptions."
-weight = 2
+weight = 6
+aliases = [ "/docs/contributing/rule-enforcement/"]
 +++
 
 <a id="rule-enforcement-introduction"></a> Agentty enforces each project rule with the
@@ -41,8 +42,7 @@ local runs and CI fail the same way:
   `rustup` and `actions/setup-node` for npm publishing stay allowed, and the generated
   `release.yml` is ignored.
 - **`xtask` checks:** a dedicated hook per check, such as `check-manifests`,
-  `check-layout`, `check-execution-boundary`, `check-instructions`, or
-  `check-inventory`.
+  `check-layout`, `check-standards`, `check-instructions`, or `check-inventory`.
 - **Contract tests:** the owning crate's ordinary test suite.
 
 Each failure message names the fix. Read it before looking anywhere else.

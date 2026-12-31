@@ -3,6 +3,9 @@ title = "Agentty Sync"
 description = "Sync is the record of the work in a project: tasks under milestones that agents claim, note on, and finish over MCP. Self-host it with the sync-server binary."
 weight = 4
 sort_by = "weight"
+template = "docs-page.html"
+[extra]
+overview = true
 +++
 
 <a id="sync-overview"></a> Sync is the record of the work happening in a project. Every
