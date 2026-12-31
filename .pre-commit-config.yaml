@@ -598,7 +598,7 @@ repos:
         stages: [manual]
       - id: docs-site-tests
         name: docs site tests
-        description: Run the docs site's script tests on Bun, including that the version its header shows equals the workspace version, and build the site to check that every documentation page says which version it describes.
+        description: Run the docs site's script tests on Bun, including that the version its header shows equals the workspace version, and build the site to check that every documentation page says which version it describes and that every old URL still leads to a page.
         entry: bun --no-install test --timeout=30000 ./docs/site/tests
         language: system
         files: ^(Cargo\.toml$|docs/site/|\.pre-commit-config\.yaml$)

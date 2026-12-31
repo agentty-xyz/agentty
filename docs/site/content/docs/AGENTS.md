@@ -61,4 +61,6 @@ it as a changelog, implementation inventory, or agent-environment setup guide.
   `hosted-platform.md` for the platform. When a tool gets its first release, or its
   install command or summary changes, also update the table in `project/_index.md` and
   the tool's section on the home page, `docs/site/templates/index.html`.
-- When a product surface is removed, remove its navigation entry with its page.
+- When a product surface is removed, remove its navigation entry with its page. Leave no
+  page about it, but keep its old URLs working: `project/managing-docs-with-zola.md`
+  says how each redirects.

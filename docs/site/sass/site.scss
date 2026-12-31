@@ -160,7 +160,6 @@ svg {
 .github-link,
 .docs-card-link,
 .docs-sidebar-title,
-.copy-btn,
 .site-footer-text {
     transition: color var(--transition-fast);
 }
@@ -186,7 +185,6 @@ svg {
 
 .site-nav-link:hover,
 .github-link:hover,
-.copy-btn:hover,
 .docs-card-link:hover {
     color: var(--color-accent);
 }
@@ -359,7 +357,6 @@ svg {
 }
 
 /* Homepage: terminal-theme layout with square panels and glyph-printed art.
-   Keep the introduction, demo, and installation close across viewport sizes.
    `--home-wordmark-gap` is the room between the notice bar and the stage. */
 .site-main.home-layout {
     --home-wordmark-gap: clamp(1rem, 3vw, 2rem);
@@ -767,91 +764,6 @@ svg {
     text-underline-offset: 0.25rem;
 }
 
-.install-wrapper {
-    width: 100%;
-}
-
-.install-tabs {
-    display: flex;
-    gap: var(--space-3xs);
-    margin-bottom: -1px;
-}
-
-.install-tab {
-    border: 1px solid var(--color-border);
-    border-bottom-color: var(--color-border);
-    min-height: 2.25rem;
-    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-    padding: var(--space-xs) var(--space-md);
-    background: transparent;
-    color: var(--color-muted);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-semibold);
-    cursor: pointer;
-}
-
-.install-tab.is-active {
-    color: var(--color-accent);
-    border-bottom: 1px solid var(--color-surface);
-    background: var(--color-surface);
-}
-
-.install-tab.is-active::before {
-    content: "> ";
-    color: var(--color-accent);
-}
-
-.install-tab:hover {
-    color: var(--color-accent);
-}
-
-.install-command {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    background: var(--color-surface);
-    border: 1px solid var(--color-border);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) var(--radius-sm);
-    padding: var(--space-md) 0.9rem;
-    overflow-x: auto;
-}
-
-.install-prompt {
-    color: var(--color-accent);
-    font-weight: var(--font-weight-bold);
-    flex-shrink: 0;
-}
-
-.install-cmd-text {
-    flex: 1;
-    color: var(--color-accent);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-sm);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.copy-btn {
-    flex-shrink: 0;
-    background: transparent;
-    border: 1px solid var(--color-border);
-    min-height: var(--control-height-sm);
-    border-radius: var(--radius-sm);
-    padding: var(--space-xs) 0.65rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: var(--font-weight-semibold);
-    color: var(--color-muted);
-    cursor: pointer;
-}
-
-.copy-btn:hover {
-    color: var(--color-accent);
-    border-color: var(--color-accent);
-}
-
 .feature-title {
     margin: 0 0 var(--space-sm);
     color: var(--color-text);
@@ -863,134 +775,6 @@ svg {
     margin: 0;
     color: var(--color-muted);
     font-size: var(--font-size-lg);
-    line-height: var(--line-height-body);
-}
-
-.feature-demo-stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3xl);
-    margin-top: var(--space-3xl);
-}
-
-.feature-demo-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-lg);
-}
-
-.feature-demo-grid .feature-demo-card {
-    min-width: 0;
-}
-
-.feature-demo-card {
-    background: var(--color-surface-raised);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    padding: var(--space-xl);
-}
-
-.feature-demo-title {
-    margin: 0 0 var(--space-xs);
-    color: var(--color-text);
-    font-size: 1.05rem;
-    font-weight: var(--font-weight-heading);
-}
-
-.feature-demo-title a {
-    color: var(--color-text);
-    text-decoration: none;
-}
-
-.feature-demo-title a:hover {
-    color: var(--color-accent);
-}
-
-.feature-demo-text {
-    margin: 0 0 var(--space-lg);
-    color: var(--color-muted);
-    font-size: var(--font-size-lg);
-    line-height: var(--line-height-body);
-}
-
-.feature-demo-frame {
-    position: relative;
-    aspect-ratio: 2 / 1;
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    overflow: hidden;
-    background: var(--color-demo-frame);
-}
-
-.feature-demo-frame [data-motion-demo] {
-    opacity: 0;
-    transition: opacity 220ms ease;
-}
-
-.feature-demo-frame picture {
-    display: block;
-}
-
-.feature-demo-frame [data-motion-demo].is-loaded {
-    opacity: 1;
-}
-
-.feature-demo-frame.is-motion-reduced {
-    background: var(--color-surface);
-}
-
-.feature-demo-frame.is-motion-reduced::after {
-    content: "static preview · motion reduced";
-    position: absolute;
-    right: 0.65rem;
-    bottom: 0.65rem;
-    padding: var(--space-xs) var(--space-sm);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--color-bg) 88%, transparent);
-    color: var(--color-dim);
-    font-family: var(--font-mono);
-    font-size: var(--font-size-3xs);
-    line-height: var(--line-height-snug);
-    pointer-events: none;
-}
-
-.feature-demo-frame img,
-.feature-demo-frame video {
-    display: block;
-    width: 100%;
-    height: auto;
-}
-
-.feature-demo-more-link {
-    display: inline-block;
-    margin-top: var(--space-xl);
-    color: var(--color-accent);
-    font-size: var(--font-size-md);
-    text-decoration: none;
-
-    &:hover {
-        text-decoration: underline;
-    }
-}
-
-.feature-demo-header {
-    margin-bottom: var(--space-3xl);
-}
-
-.feature-demo-page-title {
-    margin: 0 0 var(--space-sm);
-    color: var(--color-text);
-    font-size: clamp(var(--font-size-3xl), 5vw, 3rem);
-    font-weight: var(--font-weight-bold);
-    letter-spacing: var(--tracking-tighter);
-    line-height: var(--line-height-tight);
-}
-
-.feature-demo-page-intro {
-    margin: 0;
-    color: var(--color-muted);
-    font-size: var(--font-size-body);
     line-height: var(--line-height-body);
 }
 
@@ -1974,12 +1758,6 @@ svg {
     }
 }
 
-@media (max-width: 760px) {
-    .feature-demo-grid {
-        grid-template-columns: 1fr;
-    }
-}
-
 /* Just above the width where the header wraps, its one row has room for the
    repository widget's mark alone: the lines stay in the link's name for screen
    readers but leave the layout. */
@@ -1991,46 +1769,6 @@ svg {
         overflow: hidden;
         clip-path: inset(50%);
         white-space: nowrap;
-    }
-}
-
-@media (max-width: 640px) {
-    /* Convert command tabs into touch-friendly rows and prevent command text truncation. */
-    .install-tabs {
-        flex-wrap: wrap;
-        gap: var(--space-xs);
-        margin-bottom: 0.6rem;
-    }
-
-    .install-tab {
-        flex: 1 1 44%;
-        border-radius: var(--radius-sm);
-        border-bottom-color: var(--color-border);
-    }
-
-    .install-tab.is-active {
-        border-bottom-color: var(--color-border);
-    }
-
-    .install-command {
-        align-items: flex-start;
-        flex-wrap: wrap;
-        border-top-left-radius: var(--radius-sm);
-        border-top-right-radius: var(--radius-sm);
-        overflow: visible;
-    }
-
-    .install-cmd-text {
-        flex-basis: 100%;
-        order: 2;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        text-overflow: clip;
-    }
-
-    .copy-btn {
-        order: 3;
-        margin-left: auto;
     }
 }
 
@@ -2079,7 +1817,7 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    /* Match or outrank component selectors, including demo images and anchors. */
+    /* Match or outrank component selectors, including anchors. */
     :root,
     :root .site-body,
     :root .site-body::before,

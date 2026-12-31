@@ -12,7 +12,6 @@
         <link rel="stylesheet" href="{{ get_url(path='site.css') }}">
         <noscript>
             <style>
-                .feature-demo-frame [data-motion-demo],
                 .theme-toggle {
                     display: none;
                 }
@@ -281,7 +280,6 @@
       var searchIndexPromise = null;
       var searchIndexUrl = document.body.dataset.searchIndexUrl;
       var mobileDocsQuery = globalThis.matchMedia('(max-width: 860px)');
-      var reducedMotionQuery = globalThis.matchMedia('(prefers-reduced-motion: reduce)');
 
       /** Format a star count compactly for the header (`950`, `1.2k`, `3m`). */
       function formatStarCount(starCount) {
@@ -459,68 +457,9 @@
         });
       }
 
-      /** Mark a motion demo as ready after its selected image finishes loading. */
-      function markMotionDemoLoaded(event) {
-        event.currentTarget.classList.add('is-loaded');
-      }
-
-      /** Load one motion demo immediately and reveal it after decoding. */
-      function loadMotionDemo(demo) {
-        demo.addEventListener('load', markMotionDemoLoaded, { once: true });
-        demo.src = demo.dataset.src;
-      }
-
-      /** Load a visible motion demo and stop observing it. */
-      function loadVisibleMotionDemo(entry, observer) {
-        if (!entry.isIntersecting) {
-          return;
-        }
-
-        loadMotionDemo(entry.target);
-        observer.unobserve(entry.target);
-      }
-
-      /** Process demos that entered the observer's preload margin. */
-      function handleMotionDemoIntersections(entries, observer) {
-        entries.forEach(function (entry) {
-          loadVisibleMotionDemo(entry, observer);
-        });
-      }
-
-      /** Load animated demos near the viewport unless reduced motion is requested. */
-      function hydrateMotionDemos() {
-        var demos = Array.from(document.querySelectorAll('[data-motion-demo]'));
-        if (reducedMotionQuery.matches) {
-          demos.forEach(function (demo) {
-            demo.closest('.feature-demo-frame').classList.add('is-motion-reduced');
-            if (demo.dataset.poster) {
-              demo.src = demo.dataset.poster;
-            }
-            if (demo.complete && demo.naturalWidth > 1) {
-              demo.classList.add('is-loaded');
-            } else {
-              demo.addEventListener('load', markMotionDemoLoaded, { once: true });
-            }
-          });
-          return;
-        }
-
-        if (typeof globalThis.IntersectionObserver !== 'function') {
-          demos.forEach(loadMotionDemo);
-          return;
-        }
-
-        var observer = new globalThis.IntersectionObserver(handleMotionDemoIntersections, {
-          rootMargin: '240px'
-        });
-
-        demos.forEach(function (demo) { observer.observe(demo); });
-      }
-
       // Name the toggle after the theme already applied by the <head> script.
       applyTheme(root.classList.contains('theme-dark') ? 'dark' : 'green');
       syncResponsiveDetails();
-      hydrateMotionDemos();
       loadGithubStars();
 
       themeToggle.addEventListener('click', function () {

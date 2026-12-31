@@ -1530,7 +1530,7 @@ id = "guide-docs-site"
 kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
-sha256 = "cb519a25edce31b7dbc6283aeab9545f491cf958192688493b3cf0188496c8d8"
+sha256 = "98dc7ee050099f310277391904940773773c314dd30bddadf7960d1058e5b428"
 cases = [
     "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
     "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",
@@ -1541,7 +1541,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "272491462e28012785442a0d8845d6af22154b5869c5d0598f7ce6ddc3ca0162"
+sha256 = "dc4216cedea7b73679aae5a8bfcf94907e28358b29fe163ddd10cc123b2418fd"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",

@@ -9,12 +9,10 @@
   var choiceKey = 'agentty-site-posthog-choice-v2';
   var allowedEvents = new Set([
     '$pageview', '$pageleave', 'github_clicked',
-    'install_method_selected', 'install_command_copied',
     'platform_login_clicked', 'platform_waitlist_clicked'
   ]);
   // Sent only after the visitor allows analytics: replay recordings and page-speed metrics.
   var consentedEvents = new Set(['$snapshot', '$web_vitals']);
-  var allowedMethods = new Set(['npm', 'Bun', 'pnpm', 'npx', 'cargo', 'sh']);
   var removedKeys = /referrer|current_url|search|query|utm_/i;
   // PostHog derives the other session-entry properties, such as ad click IDs, from the
   // landing page's query string.
@@ -231,15 +229,6 @@
     if (target) {
       capture(target.dataset.analyticsEvent);
     }
-  });
-
-  ['install-method-selected', 'install-command-copied'].forEach(function (action) {
-    document.addEventListener('agentty:' + action, function (event) {
-      var method = event.detail?.method;
-      if (allowedMethods.has(method)) {
-        capture(action.replaceAll('-', '_'), { method: method });
-      }
-    });
   });
 
   if (choice !== 'declined') {

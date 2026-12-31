@@ -1,4 +1,3 @@
-{# `extra.unlisted` keeps a section and everything under it out of the navigation and the `/docs/` index. #}
 {% component render_docs_nav(section_path, current_permalink, nested=false) %}
 {% set docs_nav_section = get_section(path=section_path) %}
 {% if nested %}<h3 class="docs-nav-heading">{{ docs_nav_section.title }}</h3>{% endif %}
@@ -27,10 +26,6 @@
     </ul>
 {% endif %}
 {% for subsection_path in docs_nav_section.subsections %}
-    {% set docs_nav_subsection = get_section(path=subsection_path, metadata_only=true) %}
-    {% if docs_nav_subsection.extra.unlisted %}
-        {% continue %}
-    {% endif %}
     {{ <render_docs_nav section_path={subsection_path} current_permalink={current_permalink} nested={true} /> }}
 {% endfor %}
 {% endcomponent render_docs_nav %}
@@ -63,9 +58,6 @@
 <div class="docs-cards">
     {% for subsection_path in docs_index_section.subsections %}
         {% set docs_index_entry = get_section(path=subsection_path) %}
-        {% if docs_index_entry.extra.unlisted %}
-            {% continue %}
-        {% endif %}
         <article class="docs-card">
             <h2 class="docs-card-title">
                 <a class="docs-card-link" href="{{ docs_index_entry.permalink }}">{{ docs_index_entry.title }}</a>
