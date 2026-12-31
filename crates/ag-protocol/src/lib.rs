@@ -59,4 +59,5 @@ pub use schema::{
     SchemaRequiredPolicy, agent_response_output_schema, bounded_protocol_output_schema,
     bounded_turn_output_schema, protocol_output_schema, turn_output_schema,
 };
-pub use text::{escaped_json, escaped_json_string, is_hidden_character};
+pub(crate) use text::escaped_json_string;
+pub use text::{escaped_json, is_hidden_character};

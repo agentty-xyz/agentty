@@ -274,7 +274,6 @@ async fn start_runtime_omits_agent_profile_from_the_process_command() {
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -312,7 +311,6 @@ async fn an_offline_runtime_whose_mcp_servers_cannot_be_listed_does_not_start() 
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -352,7 +350,6 @@ async fn an_offline_runtime_starts_with_what_its_listings_name_switched_off() {
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let listing = |script: &str| {
@@ -393,6 +390,64 @@ async fn an_offline_runtime_starts_with_what_its_listings_name_switched_off() {
 }
 
 #[tokio::test]
+async fn an_mcp_server_the_user_configured_for_codex_reaches_an_online_runtime() {
+    // Arrange: Codex reads the user's servers from its own home directory, and
+    // an online runtime never asks for a list of them to switch off.
+    let folder = tempdir().expect("create runtime folder");
+
+    for permission_mode in [PermissionMode::AutoEdit, PermissionMode::ReadOnly] {
+        let request = AppServerTurnRequest {
+            execution_policy: ag_contracts::ExecutionPolicy::default(),
+            provider_call_budget: None,
+            folder: folder.path().to_path_buf(),
+            live_transcript: None,
+            main_checkout_root: None,
+            model: model_fixture::CODEX_MODEL.as_str().to_string(),
+            permission_mode,
+            agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
+            prompt: TurnPrompt::from("Look the issue up"),
+            request_kind: ag_contracts::AgentRequestKind::SessionStart,
+            session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
+            replay_transcript: None,
+            provider_conversation_id: None,
+            persisted_instruction_conversation_id: None,
+            reasoning_level: ReasoningLevel::High,
+            session_id: "session-1".to_string(),
+            speed_mode: SpeedMode::default(),
+            tool_environment: ag_contracts::ToolEnvironment::default(),
+        };
+        let unused = || std::process::Command::new("/nonexistent/codex-listing");
+
+        // Act
+        let command = runtime_command(
+            &request,
+            crate::agent::app_server::codex::offline::Listings {
+                features: unused(),
+                servers: unused(),
+            },
+        )
+        .await
+        .expect("command");
+
+        // Assert: nothing switches a configured server off or moves the
+        // configuration that names it.
+        assert_eq!(command.get_current_dir(), Some(folder.path()));
+        assert!(
+            command
+                .get_args()
+                .all(|argument| !argument.to_string_lossy().contains("mcp_servers")),
+            "{permission_mode:?}"
+        );
+        for moved_by in ["HOME", "CODEX_HOME"] {
+            assert!(
+                command.get_envs().all(|(name, _)| name != moved_by),
+                "{permission_mode:?} sets {moved_by}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn start_runtime_with_built_command_bootstraps_thread_start_with_the_requested_speed() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
@@ -414,7 +469,6 @@ async fn start_runtime_with_built_command_bootstraps_thread_start_with_the_reque
         reasoning_level: ReasoningLevel::High,
         session_id: "session-1".to_string(),
         speed_mode: SpeedMode::Fast,
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -455,7 +509,6 @@ async fn runtime_bootstrap_bills_fresh_threads_but_establishes_a_baseline_for_re
             reasoning_level: ReasoningLevel::High,
             session_id: "session-1".to_string(),
             speed_mode: SpeedMode::Fast,
-            sync_mcp: None,
             tool_environment: ag_contracts::ToolEnvironment::default(),
         };
         let script = r#"while IFS= read -r request; do
@@ -1149,108 +1202,4 @@ fn turn_event_loop_input<'a>(
         turn_timeout,
         usage_state,
     }
-}
-
-#[tokio::test]
-async fn runtime_command_injects_sync_mcp_overrides_and_env_except_offline() {
-    // Arrange
-    let folder = tempdir().expect("runtime folder");
-    let server_desc = ag_contracts::SessionMcpServer {
-        bearer_token: ag_contracts::McpBearerToken::new("codex-secret".to_string()),
-        client: None,
-        name: "agentty-sync".to_string(),
-        records_decisions: false,
-        url: "http://127.0.0.1:4321/mcp".to_string(),
-    };
-    let mut active_request = AppServerTurnRequest {
-        execution_policy: ag_contracts::ExecutionPolicy::default(),
-        provider_call_budget: None,
-        folder: folder.path().to_path_buf(),
-        live_transcript: None,
-        main_checkout_root: None,
-        model: model_fixture::CODEX_MODEL.as_str().to_string(),
-        permission_mode: PermissionMode::AutoEdit,
-        agent_profile: ag_contracts::AgentDefinitionPrompt::default(),
-        prompt: TurnPrompt::from("Run"),
-        request_kind: ag_contracts::AgentRequestKind::SessionStart,
-        session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
-        replay_transcript: None,
-        provider_conversation_id: None,
-        persisted_instruction_conversation_id: None,
-        reasoning_level: ReasoningLevel::High,
-        session_id: "session-1".to_string(),
-        speed_mode: SpeedMode::Fast,
-        sync_mcp: Some(server_desc),
-        tool_environment: ag_contracts::ToolEnvironment::default(),
-    };
-
-    // Act
-    let active_cmd = super::super::runtime_command(
-        &active_request,
-        super::super::offline::Listings::of(folder.path()),
-    )
-    .await
-    .expect("active codex command");
-    active_request.permission_mode = PermissionMode::ReadOnlyOffline;
-    let mut empty_features = std::process::Command::new("sh");
-    empty_features.arg("-c").arg("echo 'fast_mode stable true'");
-    let mut empty_servers = std::process::Command::new("sh");
-    empty_servers.arg("-c").arg("echo '[]'");
-    let offline_listings = super::super::offline::Listings {
-        features: empty_features,
-        servers: empty_servers,
-    };
-    let offline_cmd = super::super::runtime_command(&active_request, offline_listings)
-        .await
-        .expect("offline codex command");
-
-    // Assert
-    let active_args = active_cmd
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    assert!(
-        active_args
-            .iter()
-            .any(|arg| arg == "mcp_servers.agentty-sync.url=\"http://127.0.0.1:4321/mcp\"")
-    );
-    assert!(active_args.iter().any(
-        |arg| arg == "mcp_servers.agentty-sync.bearer_token_env_var=\"AGENTTY_SYNC_MCP_TOKEN\""
-    ));
-    assert!(
-        active_args
-            .iter()
-            .any(|arg| arg == "mcp_servers.agentty-sync.enabled=true")
-    );
-    assert!(!active_args.iter().any(|arg| arg.contains("codex-secret")));
-    assert!(
-        !active_args
-            .iter()
-            .any(|arg| arg.contains("shell_environment_policy"))
-    );
-
-    let active_envs = active_cmd
-        .get_envs()
-        .filter_map(|(key, value)| {
-            Some((
-                key.to_string_lossy().into_owned(),
-                value?.to_string_lossy().into_owned(),
-            ))
-        })
-        .collect::<Vec<_>>();
-    assert!(active_envs.contains(&(
-        "AGENTTY_SYNC_MCP_TOKEN".to_string(),
-        "codex-secret".to_string()
-    )));
-
-    let offline_args = offline_cmd
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    assert!(!offline_args.iter().any(|arg| arg.contains("agentty-sync")));
-    assert!(
-        !offline_cmd
-            .get_envs()
-            .any(|(key, _)| key == "AGENTTY_SYNC_MCP_TOKEN")
-    );
 }

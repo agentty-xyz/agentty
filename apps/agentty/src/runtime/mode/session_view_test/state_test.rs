@@ -42,7 +42,6 @@ async fn test_handle_view_key_ignores_status_gated_actions() {
             merge_session_branch: ViewActionState::Enabled,
             open_worktree: ViewActionState::Disabled,
             remove_held_queued_messages: ViewActionState::Disabled,
-            platform_task_choice: None,
             review_comments: ViewActionState::Disabled,
             review_request_merge_action: None,
             review_watch_toggle: None,

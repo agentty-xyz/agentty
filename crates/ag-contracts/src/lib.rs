@@ -7,7 +7,6 @@ mod command;
 mod contract;
 mod execution_policy;
 mod input_size;
-mod mcp;
 mod notice;
 mod one_shot;
 mod output;
@@ -38,13 +37,11 @@ pub use contract::MockAgentChannel;
 pub use contract::{
     AgentChannel, AgentDefinitionPrompt, AgentDefinitionPromptUpdate, AgentError, AgentFuture,
     AgentRequestKind, BaseCommit, ContextCompaction, Delegation, HostCacheSharing, LiveTranscript,
-    SessionRef, StartSessionRequest, TaskContext, TaskContextDependency, TaskContextHumanInput,
-    TaskContextLink, TaskMilestone, TurnContinuation, TurnContinuationParts, TurnEvent,
+    SessionRef, StartSessionRequest, TurnContinuation, TurnContinuationParts, TurnEvent,
     TurnRequest, TurnResult, normalize_instruction_conversation_id,
 };
 pub use execution_policy::{ExecutionPolicy, McpPolicy, ToolPolicy};
 pub use input_size::is_input_size_error;
-pub use mcp::{McpBearerToken, McpJsonRpcClient, SessionMcpServer};
 pub use notice::TurnNotice;
 #[cfg(any(test, feature = "test-utils"))]
 pub use one_shot::MockOneShotClient;

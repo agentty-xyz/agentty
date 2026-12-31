@@ -28,7 +28,7 @@ use crate::presentation::chatgpt_sign_in::{
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::node_publish_consent::NodePublishConsentPrompt;
-use crate::presentation::platform::PlatformTabView;
+use crate::presentation::platform::PlatformView;
 use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::SettingsScreenSnapshot;
@@ -37,8 +37,6 @@ use crate::ui::component::diff_comment_submit_overlay::DiffCommentSubmitOverlay;
 use crate::ui::component::info_overlay::InfoOverlay;
 use crate::ui::component::nerpa_timeline::NerpaTimeline;
 use crate::ui::component::project_catalog_overlay::ProjectCatalogOverlay;
-use crate::ui::component::sync_project_overlay::SyncProjectOverlay;
-use crate::ui::component::sync_queue_overlay::SyncQueueOverlay;
 use crate::ui::usage_readout::UsageReadout;
 use crate::ui::{
     Component, Page, RenderCacheStore, RenderContext, SessionReviewSnapshot, component, markdown,
@@ -65,7 +63,7 @@ struct RouteSharedContext<'a> {
     mru_project_order: &'a [usize],
     /// Platform sign-in and account state for the Platform tab,
     /// when this launch offers it.
-    platform: Option<PlatformTabView<'a>>,
+    platform: Option<&'a PlatformView>,
     /// Latest Agentty process-tree totals shown in the tab header.
     process_resources: Option<SessionResources>,
     project_table_state: &'a mut TableState,
@@ -437,8 +435,6 @@ fn surface_for_mode(mode: &AppMode) -> Surface<'_> {
         | AppMode::PreCommitHookWarning { .. }
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
-        | AppMode::SyncProjectPicker { .. }
-        | AppMode::SyncQueuePicker { .. }
         | AppMode::ProjectRemoteConfirmation { .. }
         | AppMode::SyncBlockedPopup { .. }
         | AppMode::Confirmation { .. } => Surface::List,
@@ -705,8 +701,6 @@ fn render_mode_overlay(
         AppMode::PreCommitHookWarning { message } => {
             InfoOverlay::new("Pre-commit hook warning", message).render(frame, area);
         }
-        AppMode::SyncProjectPicker { picker } => SyncProjectOverlay { picker }.render(frame, area),
-        AppMode::SyncQueuePicker { picker } => SyncQueueOverlay { picker }.render(frame, area),
         AppMode::ProjectSwitcher {
             selected_option_index,
         } => render_project_switcher_overlay(frame, area, shared, *selected_option_index),

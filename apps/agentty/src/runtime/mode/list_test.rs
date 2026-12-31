@@ -23,7 +23,7 @@ use crate::presentation::app_mode::{
     AppMode, ChatFocus, ConfirmationIntent, HelpContext, PromptModeSnapshot,
 };
 use crate::presentation::help_action::{platform_actions, settings_actions};
-use crate::presentation::platform::{PlatformState, PlatformTabView};
+use crate::presentation::platform::PlatformState;
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
 use crate::presentation::setting::{
     SettingsAction, SettingsInput, SettingsOperation, SettingsPresentationState, SettingsView,
@@ -2190,10 +2190,7 @@ async fn test_handle_platform_tab_keys_start_sign_in_and_open_help() {
 
     // Act
     press(&mut app, KeyCode::Char('?')).await;
-    let expected_help = platform_actions(PlatformTabView {
-        platform: app.platform.view(),
-        sync_project: app.sync_project_row(),
-    });
+    let expected_help = platform_actions(app.platform.view());
     let shows_platform_help = matches!(
         app.mode,
         AppMode::Help {
@@ -2211,17 +2208,4 @@ async fn test_handle_platform_tab_keys_start_sign_in_and_open_help() {
     // Assert
     assert!(shows_platform_help);
     assert_eq!(app.platform.view().state, PlatformState::Requesting);
-}
-
-#[tokio::test]
-async fn test_handle_sessions_t_opens_sync_queue_picker_or_requirement_popup() {
-    // Arrange
-    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-    app.tabs.set(Tab::Sessions);
-
-    // Act
-    press(&mut app, KeyCode::Char('t')).await;
-
-    // Assert
-    assert!(matches!(app.mode, AppMode::SyncBlockedPopup { .. }));
 }

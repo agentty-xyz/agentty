@@ -1622,7 +1622,6 @@ async fn apply_branch_publish_action_update_persists_pull_request_notice() {
     app.apply_branch_publish_action_update(BranchPublishActionUpdate {
         operation_id: None,
         result: Ok(BranchPublishTaskSuccess::PullRequestPublished {
-            branch_name: "wt/session-1".to_string(),
             review_request: review_request.clone(),
             upstream_reference: "origin/wt/session-1".to_string(),
         }),
@@ -1725,7 +1724,6 @@ async fn apply_branch_publish_action_persists_review_request_for_unloaded_projec
     app.apply_branch_publish_action_update(BranchPublishActionUpdate {
         operation_id: None,
         result: Ok(BranchPublishTaskSuccess::PullRequestPublished {
-            branch_name: "wt/session-1".to_string(),
             review_request,
             upstream_reference: "origin/wt/session-1".to_string(),
         }),

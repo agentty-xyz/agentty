@@ -290,7 +290,6 @@ pub(super) fn preparation_test_worker_context(
         .expect("runtime");
 
     SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         agentty_root: app.services.agentty_root().to_path_buf(),
         app_event_tx: app.services.event_sender(),
         available_agent_kinds: Arc::from(AgentKind::ALL),
@@ -1382,7 +1381,6 @@ pub(super) fn rebase_assist_worker_harness(
 
     let status = Arc::new(Mutex::new(Status::Rebasing));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1498,7 +1496,6 @@ pub(super) async fn queue_test_context(
 
     let queue_handle = Arc::new(Mutex::new(queued_messages));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1546,7 +1543,6 @@ pub(super) async fn queue_helper_context(
     queue: Arc<Mutex<VecDeque<QueuedMessage>>>,
 ) -> SessionWorkerContext {
     SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),

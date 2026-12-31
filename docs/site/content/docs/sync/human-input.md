@@ -229,10 +229,6 @@ Editing the forecast after a change does not lift the confirmation that `finish_
 asks for. The confirmation covers every answer recorded until then, so the reply of
 `finish_task` lists them.
 
-In an Agentty session that holds the task, Agentty finishes it when the session ends,
-and
-[the user confirms a change there](@/docs/usage/platform.md#usage-platform-sync-change).
-
 ## A Person's Step After Landing
 
 <a id="sync-human-input-step"></a>

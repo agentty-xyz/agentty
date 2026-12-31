@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use ag_contracts::{
-    AgentError, AgentRequestKind, Delegation, PermissionMode, SessionCommandClient,
-    SessionMcpServer, TurnContinuation, TurnEvent, TurnRequest, TurnResult,
+    AgentError, AgentRequestKind, Delegation, SessionCommandClient, TurnContinuation, TurnEvent,
+    TurnRequest, TurnResult,
 };
 use ag_forge as forge;
 use ag_git::{CommitHookRunner, GitClient};
@@ -41,7 +41,6 @@ use crate::app::branch_publish::{
 use crate::app::cargo_cache::CargoCacheWarmer;
 use crate::app::graph_activity::{GraphActivityRegistry, is_graph_lease_kind};
 use crate::app::orchestrator_brief::{OrchestratorScope, TurnOrchestration};
-use crate::app::platform_sync::{SyncAccess, SyncAccessSlot};
 use crate::app::restart::NEW_WORK_HELD_MESSAGE;
 use crate::app::service::{HarnessModels, SessionUpdateVersionMap, WorkHold};
 use crate::app::session::{Clock, SessionError, unix_timestamp_from_system_time};
@@ -52,7 +51,6 @@ use crate::domain::session::{
 };
 use crate::domain::session_message::{SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
-use crate::domain::setting::SettingName;
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnLabels, GeneratedTurnUpdate};
 use crate::domain::turn_prompt::TurnPrompt;
@@ -61,10 +59,6 @@ use crate::infra::db::{
     SessionOperationRow,
 };
 use crate::infra::fs::FsClient;
-use crate::infra::platform::AccessToken;
-use crate::infra::sync_mcp_proxy::{
-    ProxyError, StoreHeldTaskSource, SyncMcpProxy, SyncMcpProxyConfig,
-};
 
 const RESTART_FAILURE_REASON: &str = "Interrupted by app restart";
 /// What a read-only orchestrator turn says while a graph node writes in
@@ -766,37 +760,10 @@ impl ag_worker::WorkerHost for SessionWorkerHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|(session_id, _), _| session_id != &self.context.session_id);
         let _ = self.context.session_run.shutdown().await;
-        *self.context.sync_mcp.proxy.lock().await = None;
         if let Ok(mut guard) = self.context.child_pid.lock() {
             *guard = None;
         }
     }
-}
-
-/// Per-session cached local Sync MCP proxy reused across turns while the
-/// platform, Sync project key, and access token stay unchanged.
-#[derive(Clone, Default)]
-pub(super) struct SessionSyncMcp {
-    proxy: Arc<tokio::sync::Mutex<Option<CachedSyncMcpProxy>>>,
-    sync_access: SyncAccessSlot,
-}
-
-impl SessionSyncMcp {
-    /// Creates a session Sync MCP handle reading live platform access from
-    /// `sync_access`.
-    pub(super) fn new(sync_access: SyncAccessSlot) -> Self {
-        Self {
-            proxy: Arc::default(),
-            sync_access,
-        }
-    }
-}
-
-struct CachedSyncMcpProxy {
-    platform_url: String,
-    project: String,
-    proxy: Arc<SyncMcpProxy>,
-    token: AccessToken,
 }
 
 /// Shared state threaded through all worker turn executions.
@@ -856,9 +823,6 @@ pub(super) struct SessionWorkerContext {
     /// Per-app session update versions shared with the main runtime.
     pub(super) session_update_versions: SessionUpdateVersionMap,
     pub(super) status: Arc<Mutex<Status>>,
-    /// Session-scoped Sync MCP proxy handle shared across turns of this
-    /// session.
-    pub(super) sync_mcp: SessionSyncMcp,
     pub(super) transcript: Arc<Mutex<SessionTranscript>>,
 }
 
@@ -896,95 +860,8 @@ impl SessionWorkerContext {
             session_agent: runtime.session_agent,
             session_commands: services.task_run_factory().session_commands(),
             status: Arc::clone(&runtime.status),
-            sync_mcp: SessionSyncMcp::new(services.sync_access_slot()),
             transcript: Arc::clone(&runtime.transcript),
         }
-    }
-
-    /// Returns the session-scoped loopback Sync MCP server when
-    /// `permission_mode` allows non-offline execution, the platform currently
-    /// enables Sync, and `project_id` configures a Sync project key. A turn
-    /// that may edit also learns whether its agent can record a decision on
-    /// the session's task.
-    pub(super) async fn session_sync_mcp(
-        &self,
-        project_id: Option<i64>,
-        permission_mode: PermissionMode,
-    ) -> Option<SessionMcpServer> {
-        if permission_mode == PermissionMode::ReadOnlyOffline {
-            return None;
-        }
-        let proxy = self.session_sync_proxy(project_id).await?;
-        let mut server = proxy.session_mcp_server_for(permission_mode)?;
-        server.records_decisions =
-            permission_mode == PermissionMode::AutoEdit && proxy.records_decisions().await;
-
-        Some(server)
-    }
-
-    /// Returns the session's Sync MCP proxy, started when none runs for the
-    /// current platform, Sync project, and access token.
-    async fn session_sync_proxy(&self, project_id: Option<i64>) -> Option<Arc<SyncMcpProxy>> {
-        let access: Option<SyncAccess> = self
-            .sync_mcp
-            .sync_access
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        let Some(access) = access else {
-            *self.sync_mcp.proxy.lock().await = None;
-            return None;
-        };
-        let Some(project) = self.load_sync_project(project_id).await else {
-            *self.sync_mcp.proxy.lock().await = None;
-            return None;
-        };
-
-        let mut cache = self.sync_mcp.proxy.lock().await;
-        if let Some(cached) = cache.as_ref()
-            && cached.platform_url == access.platform_url
-            && cached.project == project
-            && cached.token == access.token
-        {
-            return Some(Arc::clone(&cached.proxy));
-        }
-        *cache = None;
-
-        let held_tasks = Arc::new(StoreHeldTaskSource::new(
-            self.db.clone(),
-            self.session_id.as_str(),
-            access.platform_url.as_str(),
-        ));
-        let config = SyncMcpProxyConfig {
-            access_token: access.token.clone(),
-            clock: Arc::clone(&self.clock),
-            held_tasks,
-            platform: Arc::clone(&access.client),
-            project: project.clone(),
-        };
-        let proxy = unwrap_started_proxy(&self.session_id, SyncMcpProxy::start(config).await)?;
-        *cache = Some(CachedSyncMcpProxy {
-            platform_url: access.platform_url,
-            project,
-            proxy: Arc::clone(&proxy),
-            token: access.token,
-        });
-
-        Some(proxy)
-    }
-
-    /// Loads the configured Sync project key for `project_id`, returning
-    /// `None` when the project is unknown or has an empty setting.
-    async fn load_sync_project(&self, project_id: Option<i64>) -> Option<String> {
-        let project_id = project_id?;
-
-        self.db
-            .settings()
-            .get_project_setting(project_id, SettingName::SyncProject)
-            .await
-            .ok()
-            .flatten()
-            .filter(|key| !key.is_empty())
     }
 
     /// Returns the runner of the session worktree's commit hooks inside the
@@ -1087,26 +964,6 @@ impl SessionWorkerContext {
         // Sync critical section (single read, no `.await`); `std::sync::Mutex`
         // is the correct choice per CLAUDE.md §"Mutex Selection".
         self.status.lock().map_or(Status::Review, |guard| *guard)
-    }
-}
-
-/// Logs startup failures for the per-session Sync MCP proxy and returns
-/// `None` so turns degrade safely without blocking session execution.
-pub(super) fn unwrap_started_proxy(
-    session_id: &SessionId,
-    result: Result<SyncMcpProxy, ProxyError>,
-) -> Option<Arc<SyncMcpProxy>> {
-    match result {
-        Ok(proxy) => Some(Arc::new(proxy)),
-        Err(error) => {
-            tracing::warn!(
-                error = %error,
-                session_id = %session_id,
-                "failed to start session Sync MCP proxy"
-            );
-
-            None
-        }
     }
 }
 
@@ -1313,10 +1170,6 @@ impl SessionWorkerRebaseAssistClient {
             host_caches: SessionTaskService::load_host_cache_sharing(&self.db, &self.session_id)
                 .await,
             speed_mode,
-            sync_mcp: None,
-            // Utility prompts carry no session context.
-            task_context: None,
-            task_milestone: None,
             tool_environment: ag_contracts::ToolEnvironment::default(),
         }
     }

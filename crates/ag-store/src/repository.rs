@@ -5,7 +5,7 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 
 use crate::timestamp::TimestampSource;
-use crate::{activity, operation, platform_task, project, review, session, setting, usage};
+use crate::{activity, operation, project, review, session, setting, usage};
 
 /// App-layer repository bundle used for selective mock injection.
 #[derive(Clone)]
@@ -49,11 +49,6 @@ impl AppRepositories {
     /// Returns which running session operations stopped reporting liveness.
     pub fn operation_liveness(&self) -> &dyn operation::OperationLivenessRepository {
         self.repositories.operation_liveness.as_ref()
-    }
-
-    /// Returns the tasks a platform's Sync holds for sessions.
-    pub fn platform_tasks(&self) -> &dyn platform_task::PlatformTaskRepository {
-        self.repositories.platform_task.as_ref()
     }
 
     /// Returns the project repository.
@@ -148,9 +143,6 @@ impl AppRepositories {
                 pending_input: Arc::new(crate::pending_input::SqlitePendingInputRepository::new(
                     pool.clone(),
                 )),
-                platform_task: Arc::new(platform_task::SqlitePlatformTaskRepository::new(
-                    pool.clone(),
-                )),
                 project: Arc::new(project::SqliteProjectRepository::new(
                     pool.clone(),
                     Arc::clone(&timestamp_source),
@@ -205,7 +197,6 @@ struct RepositorySet {
     operation: Arc<dyn operation::OperationRepository<crate::DbError>>,
     operation_liveness: Arc<dyn operation::OperationLivenessRepository>,
     pending_input: Arc<dyn crate::PendingInputRepository>,
-    platform_task: Arc<dyn platform_task::PlatformTaskRepository>,
     project: Arc<dyn project::ProjectRepository>,
     review: Arc<dyn review::ReviewRepository>,
     run: Arc<dyn ag_worker::RunRepository>,

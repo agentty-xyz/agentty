@@ -139,7 +139,6 @@ pub(super) fn reply_enabled_review_snapshot() -> ViewSessionSnapshot {
         merge_session_branch: ViewActionState::Enabled,
         open_worktree: ViewActionState::Enabled,
         remove_held_queued_messages: ViewActionState::Disabled,
-        platform_task_choice: None,
         review_comments: ViewActionState::Disabled,
         review_request_merge_action: None,
         review_watch_toggle: None,

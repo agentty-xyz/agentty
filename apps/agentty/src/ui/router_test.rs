@@ -33,7 +33,7 @@ use crate::presentation::app_mode::{
 };
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::GraphChatSnapshot;
-use crate::presentation::platform::{PlatformTabView, PlatformView, SyncProjectRow};
+use crate::presentation::platform::PlatformView;
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::{
@@ -300,7 +300,7 @@ fn render_list_tab(
 fn render_list_tab_with_platform(
     current_tab: Tab,
     settings_screen: Option<&SettingsScreenSnapshot>,
-    platform: Option<PlatformTabView<'_>>,
+    platform: Option<&PlatformView>,
 ) -> (String, ReasoningLevel) {
     let backend = ratatui::backend::TestBackend::new(120, 30);
     let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
@@ -442,7 +442,6 @@ fn surface_for_help_context_classifies_each_restored_page() {
         can_remove_held_queued_messages: false,
         can_start_staged_session: false,
         can_steer_queued_messages: false,
-        platform_task_choice: None,
         can_view_review_comments: false,
         publish_pull_request_action: None,
         review_request_merge_action: None,
@@ -718,13 +717,9 @@ fn render_list_background_leaves_settings_tab_blank_without_snapshot() {
 fn render_list_background_renders_the_platform_tab_only_when_offered() {
     // Arrange
     let platform = PlatformView::new("https://platform.example".to_string());
-    let view = PlatformTabView {
-        platform: &platform,
-        sync_project: SyncProjectRow::default(),
-    };
 
     // Act
-    let (offered, _) = render_list_tab_with_platform(Tab::Platform, None, Some(view));
+    let (offered, _) = render_list_tab_with_platform(Tab::Platform, None, Some(&platform));
     let (hidden, _) = render_list_tab(Tab::Platform, None);
 
     // Assert
@@ -1157,7 +1152,6 @@ fn render_help_modes_forward_frame_time_to_list_and_view_backgrounds() {
                     can_remove_held_queued_messages: false,
                     can_start_staged_session: false,
                     can_steer_queued_messages: false,
-                    platform_task_choice: None,
                     can_view_review_comments: false,
                     publish_pull_request_action: None,
                     review_request_merge_action: None,
@@ -1627,51 +1621,4 @@ fn render_project_catalog_keeps_list_background_and_explicit_scope() {
     // Assert
     assert!(handled);
     assert!(text.contains("Explicit project access"));
-}
-
-#[test]
-fn render_sync_project_picker_keeps_list_background_and_names_the_project() {
-    // Arrange
-    let mode = AppMode::SyncProjectPicker {
-        picker: Box::new(
-            crate::presentation::sync_project_picker::SyncProjectPicker::loading(
-                1,
-                1,
-                "agentty".to_string(),
-                None,
-                false,
-            ),
-        ),
-    };
-
-    // Act
-    let (handled, text) = render_list_backed_mode(&mode);
-
-    // Assert
-    assert!(handled);
-    assert!(text.contains("Project: agentty"));
-}
-
-#[test]
-fn render_sync_queue_picker_keeps_list_background_and_names_the_project() {
-    // Arrange
-    let mode = AppMode::SyncQueuePicker {
-        picker: Box::new(
-            crate::presentation::sync_queue_picker::SyncQueuePicker::loading(
-                1,
-                1,
-                "agentty".to_string(),
-                "agentty".to_string(),
-                None,
-                false,
-            ),
-        ),
-    };
-
-    // Act
-    let (handled, text) = render_list_backed_mode(&mode);
-
-    // Assert
-    assert!(handled);
-    assert!(text.contains("Sync queue"));
 }

@@ -163,10 +163,7 @@ fn session_turn(
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         session_turn_kind: case.session_turn_kind,
         speed_mode: SpeedMode::Normal,
-        sync_mcp: None,
         orchestrator_brief: orchestrator_input(case).map(|turn| Box::new(turn.brief.clone())),
-        task_context: None,
-        task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

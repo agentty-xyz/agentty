@@ -28,7 +28,6 @@ use crate::analytics::{TurnOutcome, TurnSelection};
 use crate::app::chatgpt_sign_in::ChatGptSignInUpdate;
 use crate::app::node_pull_request_sync::{NodePullRequestPoll, store_poll};
 use crate::app::platform::PlatformUpdate;
-use crate::app::platform_sync::PlatformTaskUpdate;
 use crate::app::prompt_intent::PromptImagePasteUpdate;
 use crate::app::session::{
     SessionTaskService, StatusTransition, SyncSessionStartError, TurnAppliedState,
@@ -52,7 +51,6 @@ use crate::domain::session::{
 use crate::domain::transcript_notice::TranscriptNotice;
 use crate::domain::transient_message::{GeneratedTurnUpdate, TransientMessageBody};
 use crate::infra::db::DbError;
-use crate::infra::platform::SyncTaskLink;
 use crate::presentation::app_mode::{
     AppMode, ChatFocus, ConfirmationViewMode, DiffPreview, DiffPreviewUnavailableReason,
     DiffReviewComments, HelpContext,
@@ -156,9 +154,6 @@ pub(crate) enum AppEvent {
     /// a finished sign-in, a checked account, or a sign-out. Updates for a
     /// replaced request are ignored.
     PlatformUpdated { update: PlatformUpdate },
-    /// Reports the answer to a background request of the platform's Sync
-    /// about one session's task.
-    PlatformTaskUpdated { update: PlatformTaskUpdate },
     /// Reports that `tmux` did not copy the screen `text` the user selected,
     /// so the foreground asks the terminal to copy it.
     ScreenCopyDeclined { text: String },
@@ -527,13 +522,6 @@ pub(super) struct AppEventBatch {
     /// Fixer nodes restacks added, in arrival order, whose graphs the reducer
     /// runs.
     pub(super) node_restack_fixers: Vec<NodeRestackFixer>,
-    /// Sessions whose turns started or ended, in arrival order, so each
-    /// reports its activity to the platform's Sync.
-    pub(super) platform_task_activity: Vec<SessionId>,
-    /// Sessions whose turns ended, in arrival order.
-    pub(super) platform_task_turn_ends: Vec<SessionId>,
-    /// Answers of the platform's Sync in arrival order.
-    pub(super) platform_task_updates: Vec<PlatformTaskUpdate>,
     pub(super) prompt_image_paste_updates: Vec<PromptImagePasteUpdate>,
     pub(super) published_branch_sync_updates: Vec<(SessionId, PublishedBranchSyncUpdate)>,
     pub(super) review_progress_updates:
@@ -640,8 +628,6 @@ impl AppEventBatch {
             || self.latest_available_version_update.is_some()
             || self.platform_link_copy.is_some()
             || !self.platform_updates.is_empty()
-            || !self.platform_task_updates.is_empty()
-            || !self.platform_task_turn_ends.is_empty()
             || self.update_status.is_some()
             || !self.export_failure_notices.is_empty()
             || !self.applied_turns.is_empty()
@@ -755,7 +741,6 @@ impl AppEventBatch {
                 request_id,
             } => self.collect_platform_link_copied(request_id, is_copied),
             AppEvent::PlatformUpdated { update } => self.platform_updates.push(update),
-            AppEvent::PlatformTaskUpdated { update } => self.platform_task_updates.push(update),
             AppEvent::ScreenCopyDeclined { text } => self.screen_copies_declined.push(text),
             AppEvent::AgentCliVersionsUpdated { agent_clis } => {
                 self.agent_cli_updates = Some(agent_clis);
@@ -886,7 +871,6 @@ impl AppEventBatch {
             | AppEvent::VersionAvailabilityUpdated { .. }
             | AppEvent::PlatformLinkCopied { .. }
             | AppEvent::PlatformUpdated { .. }
-            | AppEvent::PlatformTaskUpdated { .. }
             | AppEvent::ScreenCopyDeclined { .. }
             | AppEvent::AgentCliVersionsUpdated { .. }
             | AppEvent::HarnessModelsUpdated { .. }
@@ -924,16 +908,13 @@ impl AppEventBatch {
         self.session_model_updates.insert(session_id, session_agent);
     }
 
-    /// Collects a turn start for analytics and for the activity of the
-    /// session's task on a platform's Sync.
+    /// Collects a turn start for analytics.
     fn collect_turn_started(&mut self, session_id: SessionId, turn: TurnSelection) {
         self.session_turn_starts.push(turn);
-        self.platform_task_activity.push(session_id.clone());
         self.session_turn_started_ids.insert(session_id);
     }
 
-    /// Collects a turn end for analytics, when it has an outcome, and for
-    /// the activity of the session's task on a platform's Sync.
+    /// Collects a turn end for analytics, when it has an outcome.
     fn collect_turn_ended(
         &mut self,
         outcome: Option<TurnOutcome>,
@@ -945,8 +926,7 @@ impl AppEventBatch {
         }
         // The turn's operation is finished by now, so an automatic turn
         // that its operation kept from starting is looked at again.
-        self.session_ids.insert(session_id.clone());
-        self.platform_task_turn_ends.push(session_id);
+        self.session_ids.insert(session_id);
     }
 
     /// Collects a session turn's end, live timeline, progress, and live
@@ -1987,16 +1967,6 @@ impl App {
         for update in std::mem::take(&mut event_batch.platform_updates) {
             self.apply_platform_update(update).await;
         }
-        for update in std::mem::take(&mut event_batch.platform_task_updates) {
-            self.apply_platform_task_update(update).await;
-        }
-        for session_id in std::mem::take(&mut event_batch.platform_task_activity) {
-            self.report_platform_task_activity(&session_id).await;
-        }
-        for session_id in std::mem::take(&mut event_batch.platform_task_turn_ends) {
-            self.report_platform_task_activity(&session_id).await;
-            self.settle_platform_task_notice(&session_id);
-        }
         if let Some(options) = event_batch.harness_model_updates.take() {
             match &mut self.mode {
                 AppMode::Prompt { slash_state, .. } => {
@@ -2507,8 +2477,6 @@ impl App {
             | AppMode::PreCommitHookWarning { .. }
             | AppMode::ProjectCatalog { .. }
             | AppMode::ProjectSwitcher { .. }
-            | AppMode::SyncProjectPicker { .. }
-            | AppMode::SyncQueuePicker { .. }
             | AppMode::ProjectRemoteConfirmation { .. }
             | AppMode::Confirmation { .. }
             | AppMode::SyncBlockedPopup { .. }
@@ -2927,15 +2895,8 @@ impl App {
                     )
                     .await;
                 }
-                self.report_platform_task_links(
-                    &session_id,
-                    vec![SyncTaskLink::branch(branch_name)],
-                    Vec::new(),
-                )
-                .await;
             }
             Ok(BranchPublishTaskSuccess::PullRequestPublished {
-                branch_name,
                 review_request,
                 upstream_reference,
             }) => {
@@ -2960,12 +2921,6 @@ impl App {
                     self.enable_published_review_watch(&session_id, &review_request)
                         .await;
                 }
-                let mut links = vec![SyncTaskLink::branch(branch_name)];
-                if !review_request.summary.web_url.trim().is_empty() {
-                    links.push(SyncTaskLink::pull_request(review_request.summary.web_url));
-                }
-                self.report_platform_task_links(&session_id, links, Vec::new())
-                    .await;
             }
             Err(failure) => {
                 let result_message = TransientMessageBody::Markdown(format!(
@@ -3002,16 +2957,6 @@ impl App {
             return;
         };
 
-        let previous_url = self
-            .sessions
-            .session_for_id(&session_id)
-            .and_then(|session| session.review_request.as_ref())
-            .map(|review_request| review_request.summary.web_url.clone());
-        let discovered_url = task_result
-            .summary
-            .as_ref()
-            .map(|summary| summary.web_url.clone());
-
         if let Some(summary) = task_result.summary {
             let _ = self
                 .sessions
@@ -3040,17 +2985,6 @@ impl App {
                 self.cancel_externally_closed_session(&session_id).await;
             }
             crate::app::session::SyncReviewRequestOutcome::Open { .. } => {
-                if let Some(web_url) = discovered_url
-                    && !web_url.trim().is_empty()
-                    && previous_url.as_deref() != Some(web_url.as_str())
-                {
-                    self.report_platform_task_links(
-                        &session_id,
-                        vec![SyncTaskLink::pull_request(web_url)],
-                        Vec::new(),
-                    )
-                    .await;
-                }
                 // A pull request that just entered the forge's merge queue
                 // moves its session to `Queued` first, so the attention
                 // fetched with it starts no follow-up during the merge.

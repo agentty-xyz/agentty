@@ -4,8 +4,7 @@ use ratatui::text::Line;
 
 use super::{PlatformPage, hint_lines};
 use crate::presentation::platform::{
-    PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformTabView,
-    PlatformView, SyncProjectRow,
+    PlatformAccess, PlatformAccountView, PlatformSignInView, PlatformState, PlatformView,
 };
 use crate::ui::render::Page;
 
@@ -27,23 +26,9 @@ fn signed_in(access: PlatformAccess) -> PlatformView {
 
 /// Renders the page on a `width` by `height` terminal and returns its text.
 fn rendered_text(platform: &PlatformView, width: u16, height: u16) -> String {
-    rendered_text_with(platform, SyncProjectRow::default(), width, height)
-}
-
-/// Renders the page like [`rendered_text`], with the active project's
-/// `sync_project`.
-fn rendered_text_with(
-    platform: &PlatformView,
-    sync_project: SyncProjectRow<'_>,
-    width: u16,
-    height: u16,
-) -> String {
     let backend = ratatui::backend::TestBackend::new(width, height);
     let mut terminal = ratatui::Terminal::new(backend).expect("failed to create terminal");
-    let mut page = PlatformPage::new(PlatformTabView {
-        platform,
-        sync_project,
-    });
+    let mut page = PlatformPage::new(platform);
     terminal
         .draw(|frame| {
             let area = frame.area();
@@ -76,8 +61,7 @@ fn signed_out_page_explains_what_signing_in_gives_and_offers_it() {
     assert!(text.contains("Agentty Platform"));
     assert!(text.contains("Address https://platform.example"));
     assert!(text.contains("Account Signed out"));
-    assert!(text.contains("Sign in to use the platform's Sync"));
-    assert!(text.contains("start no task"));
+    assert!(text.contains("Sign in to connect this Agentty to your platform account."));
     assert!(text.contains("Signed out."));
     assert!(text.contains("Enter: sign in"));
 }
@@ -134,7 +118,7 @@ fn signing_out_page_offers_no_sign_in_until_the_platform_answers() {
 fn signed_in_page_says_what_the_account_may_use_in_plain_words() {
     // Arrange
     let cases = [
-        (PlatformAccess::Admitted, "Sync    Off", true),
+        (PlatformAccess::Admitted, "Enter: check again", true),
         (PlatformAccess::Checking, "Checking the account...", false),
         (
             PlatformAccess::Waitlisted,
@@ -166,78 +150,9 @@ fn signed_in_page_says_what_the_account_may_use_in_plain_words() {
 }
 
 #[test]
-fn the_account_shows_in_one_line_whether_the_platform_records_first_messages() {
-    // Arrange
-    let account = |sync| {
-        platform(PlatformState::SignedIn(PlatformAccountView {
-            sync,
-            ..PlatformAccountView::checking(Some("octocat".to_string()))
-        }))
-    };
-
-    // Act
-    let on = rendered_text(&account(true), 200, 30);
-    let off = rendered_text(&account(false), 200, 30);
-
-    // Assert
-    assert!(on.contains("Sync    On"));
-    assert!(off.contains("Sync    Off"));
-    assert!(!off.contains("Project"));
-}
-
-#[test]
-fn the_sync_project_row_shows_the_choice_of_the_active_project() {
-    // Arrange
-    let account = platform(PlatformState::SignedIn(PlatformAccountView {
-        sync: true,
-        ..PlatformAccountView::checking(Some("octocat".to_string()))
-    }));
-    let rows = [
-        (
-            SyncProjectRow {
-                key: None,
-                is_stale: false,
-                project_name: "agentty",
-            },
-            "Project None",
-            "Sessions of agentty start no task on the platform. Press p to choose its Sync \
-             project.",
-        ),
-        (
-            SyncProjectRow {
-                key: Some("notes"),
-                is_stale: false,
-                project_name: "agentty",
-            },
-            "Project notes",
-            "Sessions of agentty record their work in this Sync project. Press p to change it.",
-        ),
-        (
-            SyncProjectRow {
-                key: Some("gone"),
-                is_stale: true,
-                project_name: "agentty",
-            },
-            "Project gone (unavailable)",
-            "so sessions of agentty start no task. Press p to choose another Sync project.",
-        ),
-    ];
-
-    for (row, value, hint) in rows {
-        // Act
-        let text = rendered_text_with(&account, row, 200, 30);
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-
-        // Assert
-        assert!(text.contains(value), "{value} in {text}");
-        assert!(text.contains(hint), "{hint} in {text}");
-    }
-}
-
-#[test]
 fn key_hints_break_only_between_hints() {
     // Arrange
-    let hints = ["p: sync project", "l: sign out", "Enter: check"].map(String::from);
+    let hints = ["r: refresh", "l: sign out", "Enter: check"].map(String::from);
     let texts =
         |lines: &[Line<'_>]| -> Vec<String> { lines.iter().map(ToString::to_string).collect() };
 
@@ -247,7 +162,7 @@ fn key_hints_break_only_between_hints() {
     let too_narrow = texts(&hint_lines(&hints, 5));
 
     // Assert
-    assert_eq!(one_row, ["p: sync project | l: sign out | Enter: check"]);
-    assert_eq!(wrapped, ["p: sync project | l: sign out", "Enter: check"]);
+    assert_eq!(one_row, ["r: refresh | l: sign out | Enter: check"]);
+    assert_eq!(wrapped, ["r: refresh | l: sign out", "Enter: check"]);
     assert_eq!(too_narrow, hints);
 }

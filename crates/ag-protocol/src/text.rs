@@ -43,7 +43,7 @@ pub fn is_hidden_character(character: char) -> bool {
 /// Returns `text` as a JSON string in which `<`, `>`, `&`, `@`, `[`, and
 /// `]` appear only as `\u` escapes, so the encoded text can close no tag
 /// and holds no path mention or image placeholder.
-pub fn escaped_json_string(text: &str) -> String {
+pub(crate) fn escaped_json_string(text: &str) -> String {
     let encoded = serde_json::Value::String(text.to_string()).to_string();
     let mut escaped = String::with_capacity(encoded.len());
     for character in encoded.chars() {
@@ -58,9 +58,10 @@ pub fn escaped_json_string(text: &str) -> String {
     escaped
 }
 
-/// Renders `value` as compact JSON in which every key and string, at any
-/// depth, is encoded by [`escaped_json_string`], so no part of it can close
-/// a tag or hold a path mention or image placeholder.
+/// Renders `value` as compact JSON in which `<`, `>`, `&`, `@`, `[`, and
+/// `]` appear inside every key and string, at any depth, only as `\u`
+/// escapes, so no part of it can close a tag or hold a path mention or image
+/// placeholder.
 pub fn escaped_json(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(fields) => {

@@ -436,7 +436,7 @@ async fn session_run_options(
         Some(req.session_turn_kind),
     )?;
 
-    let mut options = RunOptions::new(
+    let options = RunOptions::new(
         schema,
         req.permission_mode,
         environment,
@@ -445,18 +445,6 @@ async fn session_run_options(
         escape_approvals.is_some(),
     )?
     .with_delegation(req.delegation.is_on());
-    if let Some(server) = crate::agent::sync_mcp::effective_sync_mcp(
-        req.sync_mcp.as_ref(),
-        &req.execution_policy,
-        req.permission_mode,
-    ) {
-        let handlers = crate::agent::native::load_mcp_tool_handlers(
-            server,
-            req.permission_mode == ag_contracts::PermissionMode::ReadOnly,
-        )
-        .await;
-        options = options.extend_tools(handlers)?;
-    }
 
     Ok((options.with_cost_cap(config.cost_cap()), escape_approvals))
 }

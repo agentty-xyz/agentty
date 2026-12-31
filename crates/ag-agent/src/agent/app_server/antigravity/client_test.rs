@@ -37,7 +37,6 @@ fn request(folder: PathBuf) -> AppServerTurnRequest {
         session_id: "session-1".to_string(),
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
@@ -47,7 +46,7 @@ fn runtime_matching_includes_reasoning_and_attachment_access() {
     // Arrange
     let folder = tempfile::tempdir().expect("create runtime folder");
     let mut request = request(folder.path().to_path_buf());
-    let state = AntigravityRuntimeState::new(&request, None);
+    let state = AntigravityRuntimeState::new(&request);
 
     // Act
     let matching = state.matches_request(&request);
@@ -81,11 +80,7 @@ fn build_stopped_session_runtime(request: &AppServerTurnRequest) -> AntigravityS
     );
     transport.close_stdin();
 
-    AntigravitySessionRuntime::from_parts((
-        child,
-        transport,
-        AntigravityRuntimeState::new(request, None),
-    ))
+    AntigravitySessionRuntime::from_parts((child, transport, AntigravityRuntimeState::new(request)))
 }
 
 #[tokio::test]

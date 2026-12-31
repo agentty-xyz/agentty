@@ -10,7 +10,6 @@
 
 use std::time::Duration;
 
-use ag_store::PlatformTaskRepository;
 use serde::Deserialize;
 use tokio::time::{sleep, timeout};
 
@@ -152,24 +151,11 @@ pub(crate) async fn load_sign_in(
     (is_this_platform && !stored.access_token.is_empty()).then_some(stored)
 }
 
-/// Forgets the saved sign-in and every Sync claim the platform at
-/// `platform_url` issued here.
-///
-/// The claims are forgotten without a request, since the token they would
-/// be sent with is gone; the platform then reads their tasks as stale.
+/// Forgets the saved sign-in.
 ///
 /// # Errors
-/// Returns an error when the saved sign-in cannot be removed. The claims
-/// are forgotten as far as the database allows either way.
-pub(crate) async fn forget_sign_in(
-    settings: &dyn SettingRepository,
-    platform_tasks: &dyn PlatformTaskRepository,
-    platform_url: &str,
-) -> Result<(), DbError> {
-    let _ = platform_tasks
-        .forget_platform_task_claims(platform_url)
-        .await;
-
+/// Returns an error when the saved sign-in cannot be removed.
+pub(crate) async fn forget_sign_in(settings: &dyn SettingRepository) -> Result<(), DbError> {
     // An empty value leaves no token behind.
     settings
         .upsert_setting(SettingName::PlatformSignIn, "")

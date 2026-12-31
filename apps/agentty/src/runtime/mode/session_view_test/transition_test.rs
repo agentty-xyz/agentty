@@ -8,16 +8,14 @@ use mockall::predicate::eq;
 
 use super::super::{
     ViewActionState, ViewContext, ViewKeyContext, ViewPendingUpdate, ViewSessionSnapshot,
-    confirmation_view_mode, end_in_progress_turn, handle_platform_task_key,
-    handle_primary_view_key, handle_view_key, open_view_help_overlay,
-    open_worktree_for_view_session, show_diff_for_view_session, view_context,
-    view_session_snapshot,
+    confirmation_view_mode, end_in_progress_turn, handle_primary_view_key, handle_view_key,
+    open_view_help_overlay, open_worktree_for_view_session, show_diff_for_view_session,
+    view_context, view_session_snapshot,
 };
 use super::support::{
     apply_pending_session_diff, attach_open_review_request, handle, new_test_app_with_session,
     new_test_app_with_session_and_tmux_client, reply_enabled_review_snapshot, session_fixture,
 };
-use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::domain::session::{
     PublishBranchAction, ReviewRequestMergeAction, SessionDiffState, SessionId, Status,
 };
@@ -160,7 +158,6 @@ fn test_open_view_help_overlay_preserves_view_context() {
         merge_session_branch: ViewActionState::Enabled,
         open_worktree: ViewActionState::Enabled,
         remove_held_queued_messages: ViewActionState::Disabled,
-        platform_task_choice: None,
         review_comments: ViewActionState::Disabled,
         review_request_merge_action: Some(ReviewRequestMergeAction::BypassMerge),
         review_watch_toggle: None,
@@ -237,109 +234,6 @@ async fn question_mark_dispatches_to_view_help() {
             ..
         } if help_session_id == &session_id.to_string()
     ));
-}
-
-#[tokio::test]
-async fn a_session_held_back_by_the_platform_sync_offers_only_its_choices() {
-    // Arrange: the choice, the key, its modifiers, then whether the key
-    // answers it.
-    let plain = KeyModifiers::NONE;
-    let cases = [
-        (PlatformTaskChoice::Conflict, 't', plain, true),
-        (PlatformTaskChoice::Conflict, 'n', plain, true),
-        (PlatformTaskChoice::Conflict, 's', plain, false),
-        (PlatformTaskChoice::Interrupted, 's', plain, true),
-        (PlatformTaskChoice::Interrupted, 't', plain, false),
-        (PlatformTaskChoice::ChangedDecision, 'y', plain, true),
-        (PlatformTaskChoice::ChangedDecision, 't', plain, false),
-        (
-            PlatformTaskChoice::ChangedDecision,
-            'y',
-            KeyModifiers::CONTROL,
-            false,
-        ),
-        (
-            PlatformTaskChoice::ChangedDecision,
-            'y',
-            KeyModifiers::ALT,
-            false,
-        ),
-    ];
-    let (mut app, _base_dir) = new_test_app().await;
-    let session = session_fixture(Status::Draft, false);
-    let session_id = session.id.clone();
-    *app.sessions = session_manager_with_sessions(vec![session]);
-    app.mode = AppMode::View {
-        session_id: session_id.clone(),
-        scroll_offset: None,
-    };
-
-    for (choice, key, modifiers, expected) in cases {
-        app.platform.set_task_choice(&session_id, Some(choice));
-        let context = view_context(&mut app).expect("expected view context");
-        let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
-
-        // Act
-        let handled = handle_platform_task_key(
-            &mut app,
-            KeyEvent::new(KeyCode::Char(key), modifiers),
-            &context,
-            choice,
-        )
-        .await;
-
-        // Assert
-        assert_eq!(snapshot.platform_task_choice, Some(choice));
-        assert_eq!(handled, expected, "{choice:?} {modifiers:?} {key}");
-    }
-    app.platform
-        .set_task_choice(&session_id, Some(PlatformTaskChoice::Interrupted));
-    let context = view_context(&mut app).expect("expected view context");
-    let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
-    let mut pending_update = ViewPendingUpdate::from_context(&context);
-    let dispatched = handle_view_key(
-        &mut app,
-        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
-        ViewKeyContext {
-            context: &context,
-            session_snapshot: &snapshot,
-        },
-        &mut pending_update,
-    )
-    .await;
-    assert!(dispatched);
-    assert!(matches!(app.mode, AppMode::View { .. }));
-}
-
-#[tokio::test]
-async fn an_ended_session_offers_only_the_choice_of_a_changed_decision() {
-    // Arrange
-    let (mut app, _base_dir) = new_test_app().await;
-    let session = session_fixture(Status::Done, false);
-    let session_id = session.id.clone();
-    *app.sessions = session_manager_with_sessions(vec![session]);
-    app.mode = AppMode::View {
-        session_id: session_id.clone(),
-        scroll_offset: None,
-    };
-
-    for (choice, expected) in [
-        (PlatformTaskChoice::ChangedDecision, true),
-        (PlatformTaskChoice::Conflict, false),
-        (PlatformTaskChoice::Interrupted, false),
-    ] {
-        // Act
-        app.platform.set_task_choice(&session_id, Some(choice));
-        let context = view_context(&mut app).expect("expected view context");
-        let snapshot = view_session_snapshot(&app, &context).expect("expected session snapshot");
-
-        // Assert
-        assert_eq!(
-            snapshot.platform_task_choice,
-            expected.then_some(choice),
-            "{choice:?}"
-        );
-    }
 }
 
 #[tokio::test]

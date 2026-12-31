@@ -101,8 +101,6 @@ pub struct AppServerTurnRequest {
     pub session_turn_kind: Option<SessionTurnKind>,
     /// Response-speed preference for this turn.
     pub speed_mode: SpeedMode,
-    /// Optional session-scoped loopback Sync MCP server configuration.
-    pub sync_mcp: Option<ag_contracts::SessionMcpServer>,
     /// Host-chosen variables the runtime's tool commands receive, set when
     /// the runtime process starts.
     pub tool_environment: ag_contracts::ToolEnvironment,

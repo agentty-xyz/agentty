@@ -61,7 +61,6 @@ fn read_latest_replay_transcript_prefers_live_source() {
         replay_transcript: None,
         session_id: "test-session".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -93,7 +92,6 @@ fn read_latest_replay_transcript_falls_back_when_live_source_is_empty() {
         replay_transcript: Some("queued transcript".to_string()),
         session_id: "test-session".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -125,7 +123,6 @@ fn read_latest_replay_transcript_returns_none_when_no_replay_text() {
         replay_transcript: None,
         session_id: "test-session".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 
@@ -322,7 +319,6 @@ fn instruction_delivery_mode_for_runtime_reuses_matching_bootstrap_state() {
         replay_transcript: None,
         session_id: "test-session".to_string(),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
 

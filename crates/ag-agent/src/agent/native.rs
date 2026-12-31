@@ -8,7 +8,6 @@ mod command_exit;
 mod config;
 mod cost_cap;
 mod exchange_recording;
-mod mcp_tools;
 mod output;
 mod run_projector;
 mod sandbox;
@@ -31,7 +30,6 @@ pub(crate) use config::{
 pub use cost_cap::HarnessCostCap;
 pub use exchange_recording::flush_exchange_recordings;
 pub(crate) use exchange_recording::take_notices as take_exchange_recording_notices;
-pub(crate) use mcp_tools::load_mcp_tool_handlers;
 pub(crate) use run_projector::RunProjector;
 pub(crate) use sandbox::SESSION_SANDBOX;
 pub use sandbox::dispatch_sandbox_helper;

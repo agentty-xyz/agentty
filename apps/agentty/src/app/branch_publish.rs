@@ -144,11 +144,8 @@ pub(crate) enum BranchPublishTaskSuccess {
         /// Persisted upstream ref recorded after the successful push.
         upstream_reference: String,
     },
-    /// Carries the pushed branch name, linked review request, and upstream
-    /// ref.
+    /// Carries the linked review request and upstream ref.
     PullRequestPublished {
-        /// Remote branch name that was pushed successfully.
-        branch_name: String,
         /// Persisted review-request summary refreshed or created by the action.
         review_request: ReviewRequest,
         /// Persisted upstream ref recorded after the successful push.
@@ -502,7 +499,7 @@ async fn publish_pull_request(
                 review_request_client,
                 generator,
                 remote,
-                branch_name.clone(),
+                branch_name,
                 existing_display_id,
             ),
             BranchPublishTaskFailure::trace_outcome,
@@ -510,7 +507,6 @@ async fn publish_pull_request(
         .await?;
 
     Ok(BranchPublishTaskSuccess::PullRequestPublished {
-        branch_name,
         review_request,
         upstream_reference: push_outcome.upstream_reference,
     })

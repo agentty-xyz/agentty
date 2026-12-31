@@ -57,21 +57,11 @@ async fn runtime_reuse_requires_matching_execution_policy_and_tool_environment()
     let capped_matches = runtime.matches_request(&capped);
     request.execution_policy.max_concurrent_subagents = std::num::NonZeroUsize::new(4);
     let changed_matches = runtime.matches_request(&request);
-    request.execution_policy = ag_contracts::ExecutionPolicy::default();
-    request.sync_mcp = Some(ag_contracts::SessionMcpServer {
-        bearer_token: ag_contracts::McpBearerToken::new("codex-secret".to_string()),
-        client: None,
-        name: "agentty-sync".to_string(),
-        records_decisions: false,
-        url: "http://127.0.0.1:4321/mcp".to_string(),
-    });
-    let sync_mcp_matches = runtime.matches_request(&request);
     runtime.shutdown_runtime().await;
     // Assert
     assert!(original_matches);
     assert!(!capped_matches);
     assert!(!changed_matches);
-    assert!(!sync_mcp_matches);
 }
 
 #[tokio::test]
@@ -490,7 +480,6 @@ fn runtime_request(runtime: &CodexSessionRuntime) -> AppServerTurnRequest {
         session_id: "session-1".to_string(),
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

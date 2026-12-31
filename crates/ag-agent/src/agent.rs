@@ -24,7 +24,6 @@ pub(crate) mod replay;
 mod response_parser;
 pub(crate) mod submission;
 mod submission_pool;
-pub(crate) mod sync_mcp;
 mod tool_trace;
 pub(crate) mod trace;
 pub(crate) mod usage;

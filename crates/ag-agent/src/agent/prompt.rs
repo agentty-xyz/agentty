@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ag_contracts::{AgentDefinitionPromptUpdate, TaskContext, TaskMilestone, TurnRequest};
+use ag_contracts::{AgentDefinitionPromptUpdate, TurnRequest};
 use ag_protocol::{
     GraphDirective, GraphDirectiveKind, GraphDirectiveNode, OrchestratorBrief,
     ProtocolRequestProfile, ProtocolSchemaInstructionMode, TurnPrompt, TurnPromptAttachment,
-    TurnPromptContentPart, escaped_json, escaped_json_string, is_hidden_character,
+    TurnPromptContentPart, escaped_json, is_hidden_character,
     prepend_harness_protocol_instructions as protocol_prepend_harness_instructions,
     prepend_protocol_instructions as protocol_prepend_instructions,
     prepend_protocol_refresh_reminder as protocol_prepend_refresh_reminder,
@@ -90,30 +90,6 @@ impl OrchestratorBriefPromptTemplate<'_> {
     fn adds_nodes(&self) -> bool {
         self.kinds.iter().any(|kind| kind.is_structural())
     }
-}
-
-/// Askama view model for placing a task's milestone, fenced as reference
-/// data, before a turn.
-#[derive(Template)]
-#[template(path = "task_milestone_prompt.md", escape = "none")]
-struct TaskMilestonePromptTemplate<'a> {
-    /// The milestone as one JSON object that cannot close its block.
-    milestone: &'a str,
-    /// Remaining turn prompt content.
-    prompt: &'a str,
-}
-
-/// Askama view model for placing the claimed task's full context, fenced as
-/// reference data, before a turn.
-#[derive(Template)]
-#[template(path = "task_context_prompt.md", escape = "none")]
-struct TaskContextPromptTemplate<'a> {
-    /// The task context as one JSON object that cannot close its block.
-    context: &'a str,
-    /// Remaining turn prompt content.
-    prompt: &'a str,
-    /// Whether the turn's agent can record a decision on the task.
-    records_decisions: bool,
 }
 
 /// Shared prompt preparation input for one transport turn.
@@ -301,9 +277,8 @@ pub(crate) fn build_cli_prompt_text(
 }
 
 /// Returns the prompt of `request` with the standing context of interactive
-/// session turns prepended: the task's milestone, when the session's task
-/// has one, then the orchestrator brief, when the turn orchestrates the
-/// session's graphs, then response-style guidance. Every session turn
+/// session turns prepended: the orchestrator brief, when the turn orchestrates
+/// the session's graphs, then response-style guidance. Every session turn
 /// carries them, so they survive context compaction and resumed provider
 /// conversations; other request profiles keep their prompt unchanged.
 pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, AgentBackendError> {
@@ -315,7 +290,7 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
             prompt: &prompt_text,
         };
         let styled = render_template(&template)?;
-        let orchestrated = match request.orchestrator_brief.as_ref() {
+        prompt.text = match request.orchestrator_brief.as_ref() {
             Some(brief) => render_template(&OrchestratorBriefPromptTemplate {
                 brief: &fenced_brief(brief),
                 is_host_started: brief.is_host_started,
@@ -332,25 +307,6 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
             .map(|rendered| without_blank_runs_before_status(&rendered))?,
             None => styled,
         };
-        let records_decisions = request
-            .sync_mcp
-            .as_ref()
-            .is_some_and(|server| server.records_decisions);
-        let with_task_context = match request.task_context.as_ref().and_then(fenced_task_context) {
-            Some(context) => render_template(&TaskContextPromptTemplate {
-                context: &context,
-                prompt: &orchestrated,
-                records_decisions,
-            })?,
-            None => orchestrated,
-        };
-        prompt.text = match request.task_milestone.as_ref().and_then(fenced_milestone) {
-            Some(milestone) => render_template(&TaskMilestonePromptTemplate {
-                milestone: &milestone,
-                prompt: &with_task_context,
-            })?,
-            None => with_task_context,
-        };
     }
 
     Ok(prompt)
@@ -358,11 +314,11 @@ pub(crate) fn session_turn_prompt(request: &TurnRequest) -> Result<TurnPrompt, A
 
 /// Returns `brief` as the one-line JSON object its prompt block holds.
 ///
-/// Every string in it is untrusted, so each is normalized as a milestone
-/// goal is, keeping line breaks as `\n`, and every key and string is then
-/// encoded by [`escaped_json`]: nothing inside can close the block, forge a
-/// heading, or form a path mention or image placeholder. The host bounds
-/// the brief's size before it reaches the request.
+/// Every string in it is untrusted, so each is normalized by
+/// [`normalized_text`], keeping line breaks as `\n`, and every key and string
+/// is then encoded by [`escaped_json`]: nothing inside can close the block,
+/// forge a heading, or form a path mention or image placeholder. The host
+/// bounds the brief's size before it reaches the request.
 fn fenced_brief(brief: &OrchestratorBrief) -> String {
     let mut value = serde_json::to_value(brief).unwrap_or_default();
     normalize_strings(&mut value);
@@ -392,163 +348,28 @@ fn without_blank_runs_before_status(rendered: &str) -> String {
 /// Normalizes every string inside `value` with [`normalized_text`].
 fn normalize_strings(value: &mut serde_json::Value) {
     match value {
-        serde_json::Value::String(text) => *text = normalized_text(text, usize::MAX, '\n'),
+        serde_json::Value::String(text) => *text = normalized_text(text),
         serde_json::Value::Array(items) => items.iter_mut().for_each(normalize_strings),
         serde_json::Value::Object(fields) => fields.values_mut().for_each(normalize_strings),
         _ => {}
     }
 }
 
-/// Returns `milestone` as the one-line JSON object its prompt block holds,
-/// or `None` when its title has nothing printable.
-///
-/// The text is untrusted, so it is normalized and then encoded so that it
-/// cannot leave or forge the block: control and invisible formatting
-/// characters are dropped, line breaks are folded (into spaces in the
-/// title, into `\n` in the goal), and JSON encoding escapes quotes,
-/// backslashes, and line breaks. `<`, `>`, and `&` are escaped as well, so
-/// no tag can close the block, and `@`, `[`, and `]`, so prompt rendering
-/// finds no path mention or image placeholder inside it.
-fn fenced_milestone(milestone: &TaskMilestone) -> Option<String> {
-    let title = normalized_text(&milestone.title, TaskMilestone::MAX_TITLE_CHARS, ' ');
-    if title.is_empty() {
-        return None;
-    }
-    let goal = normalized_text(&milestone.goal, TaskMilestone::MAX_GOAL_CHARS, '\n');
-
-    Some(format!(
-        "{{\"number\":{},\"title\":{},\"goal\":{}}}",
-        milestone.number,
-        escaped_json_string(&title),
-        escaped_json_string(&goal)
-    ))
-}
-
-#[derive(serde::Serialize)]
-struct FencedTaskContext {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    number: Option<u64>,
-    brief: String,
-    acceptance_criteria: Vec<String>,
-    depends_on: Vec<FencedTaskDependency>,
-    links: Vec<FencedTaskLink>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    human_input: Option<FencedTaskHumanInput>,
-}
-
-#[derive(serde::Serialize)]
-struct FencedTaskDependency {
-    number: u64,
-    state: String,
-    title: String,
-}
-
-#[derive(serde::Serialize)]
-struct FencedTaskLink {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
-    target: String,
-}
-
-#[derive(serde::Serialize)]
-struct FencedTaskHumanInput {
-    recorded_at_ms: u64,
-    recorded_by: String,
-    text: String,
-}
-
-/// Returns `context` as the one-line JSON object its prompt block holds,
-/// or `None` when nothing but the number is printable.
-fn fenced_task_context(context: &TaskContext) -> Option<String> {
-    let brief = normalized_text(&context.brief, TaskContext::MAX_BRIEF_CHARS, '\n');
-    let acceptance_criteria: Vec<String> = context
-        .acceptance_criteria
-        .iter()
-        .map(|criterion| {
-            normalized_text(criterion, TaskContext::MAX_ACCEPTANCE_CRITERION_CHARS, ' ')
-        })
-        .filter(|criterion| !criterion.is_empty())
-        .take(TaskContext::MAX_ACCEPTANCE_CRITERIA)
-        .collect();
-    let depends_on: Vec<FencedTaskDependency> = context
-        .depends_on
-        .iter()
-        .take(TaskContext::MAX_DEPENDS_ON)
-        .map(|dep| FencedTaskDependency {
-            number: dep.number,
-            state: normalized_text(&dep.state, 40, ' '),
-            title: normalized_text(&dep.title, TaskContext::MAX_TITLE_CHARS, ' '),
-        })
-        .collect();
-    let links: Vec<FencedTaskLink> = context
-        .links
-        .iter()
-        .filter_map(|link| {
-            let target = normalized_text(&link.target, TaskContext::MAX_LINK_TARGET_CHARS, ' ');
-            if target.is_empty() {
-                return None;
-            }
-            let label = link
-                .label
-                .as_deref()
-                .map(|raw| normalized_text(raw, TaskContext::MAX_LINK_LABEL_CHARS, ' '))
-                .filter(|cleaned| !cleaned.is_empty());
-
-            Some(FencedTaskLink { label, target })
-        })
-        .take(TaskContext::MAX_LINKS)
-        .collect();
-    let human_input = context.human_input.as_ref().and_then(|input| {
-        let recorded_by = normalized_text(&input.recorded_by, TaskContext::MAX_LOGIN_CHARS, ' ');
-        let text = normalized_text(&input.text, TaskContext::MAX_HUMAN_INPUT_TEXT_CHARS, '\n');
-        if recorded_by.is_empty() && text.is_empty() {
-            return None;
-        }
-
-        Some(FencedTaskHumanInput {
-            recorded_at_ms: input.recorded_at_ms,
-            recorded_by,
-            text,
-        })
-    });
-    if brief.is_empty()
-        && acceptance_criteria.is_empty()
-        && depends_on.is_empty()
-        && links.is_empty()
-        && human_input.is_none()
-    {
-        return None;
-    }
-    let payload = FencedTaskContext {
-        number: context.number,
-        brief,
-        acceptance_criteria,
-        depends_on,
-        links,
-        human_input,
-    };
-    let value = serde_json::to_value(payload).ok()?;
-
-    Some(escaped_json(&value))
-}
-
-/// Returns `text` with every line break replaced by `line_break`, tabs by
-/// spaces, and other control or invisible formatting characters removed,
-/// without outer whitespace and cut to `max_chars` characters.
-fn normalized_text(text: &str, max_chars: usize, line_break: char) -> String {
+/// Returns `text` with every line break replaced by `\n`, tabs by spaces, and
+/// other control or invisible formatting characters removed, without outer
+/// whitespace.
+fn normalized_text(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
     let text: String = text
         .chars()
         .filter_map(|character| match character {
-            '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' => Some(line_break),
+            '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}' => Some('\n'),
             '\t' => Some(' '),
             character if is_hidden_character(character) => None,
             character => Some(character),
         })
         .collect();
-    let text: String = text.trim().chars().take(max_chars).collect();
-
-    text.trim_end().to_string()
+    text.trim().to_string()
 }
 
 /// Prepends current agent instructions to one full bootstrap prompt.

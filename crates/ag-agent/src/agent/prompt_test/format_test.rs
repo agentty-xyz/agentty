@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use ag_contracts::{AgentRequestKind, ResponseStyle, TaskMilestone};
+use ag_contracts::{AgentRequestKind, ResponseStyle};
 use ag_protocol::{TurnPrompt, TurnPromptAttachment, diff_fence};
 
 use super::support::{normalize_prompt, session_request};
@@ -26,7 +26,6 @@ fn response_style_prompt_wraps_session_turns_and_preserves_attachments() {
                 text_source: ag_protocol::TurnPromptTextSource::UserPrompt,
             },
             response_style,
-            None,
         ))
         .expect("response style prompt should render")
     });
@@ -48,15 +47,7 @@ fn response_style_prompt_wraps_session_turns_and_preserves_attachments() {
 fn response_style_prompt_leaves_utility_prompts_unchanged() {
     // Arrange
     let prompt = TurnPrompt::from_agent_data("Generate a title".to_string());
-    let mut request = session_request(
-        prompt.clone(),
-        ResponseStyle::Detailed,
-        Some(TaskMilestone {
-            goal: "Group tasks under goals.".to_string(),
-            number: 3,
-            title: "Ship milestones".to_string(),
-        }),
-    );
+    let mut request = session_request(prompt.clone(), ResponseStyle::Detailed);
     request.request_kind = AgentRequestKind::UtilityPrompt;
 
     // Act

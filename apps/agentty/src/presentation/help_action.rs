@@ -1,12 +1,11 @@
 //! Footer and help-popup shortcut entries, with the action sets available in
 //! list, settings, remote, session view, and diff contexts.
 
-use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::domain::session::{
     PublishBranchAction, ReviewRequestMergeAction, ReviewWatchToggle, Session, Status,
 };
 use crate::domain::session_order::ArchiveAction;
-use crate::presentation::platform::{PlatformAccess, PlatformState, PlatformTabView};
+use crate::presentation::platform::{PlatformAccess, PlatformState, PlatformView};
 
 /// Footer shortcut label for prompt image paste.
 ///
@@ -150,9 +149,6 @@ pub(crate) struct ViewHelpState {
     pub(crate) can_start_staged_session: ViewActionAvailability,
     /// Whether queued chat messages can join the running turn now.
     pub(crate) can_steer_queued_messages: ViewActionAvailability,
-    /// Choice the session offers about its task on the platform's Sync, when
-    /// that waits for the user.
-    pub(crate) platform_task_choice: Option<PlatformTaskChoice>,
     /// Pull-request publish action available for the current session, when
     /// any.
     pub(crate) publish_pull_request_action: Option<PublishBranchAction>,
@@ -268,7 +264,6 @@ pub(crate) fn session_list_actions(
         can_open_selected_session,
     );
     actions.push(HelpAction::new("project", "p", "Switch project"));
-    actions.push(HelpAction::new("queue", "t", "Open Sync queue"));
     actions.extend(SWITCH_TAB_ACTIONS);
     actions.push(HelpAction::new("help", "?", "Help"));
 
@@ -351,7 +346,7 @@ pub(crate) fn settings_actions() -> Vec<HelpAction> {
 /// Returns help actions for the Platform tab in the state `view` shows.
 /// These entries are used by the help overlay and include all available
 /// actions.
-pub(crate) fn platform_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
+pub(crate) fn platform_actions(view: &PlatformView) -> Vec<HelpAction> {
     let mut actions = list_base_actions();
     actions.extend(platform_tab_actions(view));
     actions.extend(SWITCH_TAB_ACTIONS);
@@ -362,10 +357,9 @@ pub(crate) fn platform_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
 
 /// Returns the Platform tab's own actions in the state `view` shows:
 /// sign-in actions while signed out or signing in, and, once signed in,
-/// sign-out, another account check once the last one answered, and the Sync
-/// project choice while Sync is on.
-pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction> {
-    match &view.platform.state {
+/// sign-out and another account check once the last one answered.
+pub(crate) fn platform_tab_actions(view: &PlatformView) -> Vec<HelpAction> {
+    match &view.state {
         PlatformState::SignedOut { .. } => {
             vec![HelpAction::new(
                 "sign in",
@@ -393,13 +387,6 @@ pub(crate) fn platform_tab_actions(view: PlatformTabView<'_>) -> Vec<HelpAction>
                     )]
                 }
             };
-            if account.sync {
-                actions.push(HelpAction::new(
-                    "sync project",
-                    "p",
-                    "Choose the platform's Sync project of the active project",
-                ));
-            }
             actions.push(HelpAction::new("sign out", "l", "Sign out of the platform"));
 
             actions
@@ -454,39 +441,10 @@ pub(crate) fn view_actions(state: ViewHelpState) -> Vec<HelpAction> {
         ));
     }
 
-    match state.platform_task_choice {
-        Some(PlatformTaskChoice::Conflict) => {
-            actions.push(HelpAction::new(
-                "take over",
-                "t",
-                "Take the platform's Sync task over from the session holding it",
-            ));
-            actions.push(HelpAction::new(
-                "separate work",
-                "n",
-                "Start as separate work on the platform's Sync",
-            ));
-        }
-        Some(PlatformTaskChoice::Interrupted) => {
-            actions.push(HelpAction::new(
-                "ask again",
-                "s",
-                "Ask the platform's Sync again whether another session works on this",
-            ));
-        }
-        Some(PlatformTaskChoice::ChangedDecision) => {
-            actions.push(HelpAction::new(
-                "work follows",
-                "y",
-                "Confirm that the work follows the changed decisions, and finish the task",
-            ));
-        }
-        None if state.can_start_staged_session.is_enabled()
-            && state.session_state == ViewSessionState::NewSession =>
-        {
-            actions.push(HelpAction::new("start", "s", "Start staged session"));
-        }
-        None => {}
+    if state.can_start_staged_session.is_enabled()
+        && state.session_state == ViewSessionState::NewSession
+    {
+        actions.push(HelpAction::new("start", "s", "Start staged session"));
     }
 
     append_view_open_action(&mut actions, action_set);

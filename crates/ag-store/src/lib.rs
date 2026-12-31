@@ -7,7 +7,6 @@ mod execution_graph;
 mod node_pull_request;
 mod operation;
 mod pending_input;
-mod platform_task;
 mod project;
 mod repository;
 mod review;
@@ -54,10 +53,6 @@ pub use operation::{
     OperationLivenessRepository, OperationRepository, SessionOperationRow, StalledOperationRow,
 };
 pub use pending_input::{ComposerDraftRow, PendingInputRepository};
-pub use platform_task::{
-    NewPlatformTask, PlatformTaskClaim, PlatformTaskName, PlatformTaskRepository, PlatformTaskRow,
-    PlatformTaskState, SettledPlatformTask,
-};
 pub use project::{ProjectListRow, ProjectRemote, ProjectRepository, ProjectRow};
 pub use repository::AppRepositories;
 pub use review::{

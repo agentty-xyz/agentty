@@ -1,4 +1,4 @@
-//! Platform tab page showing the sign-in, the account, and Sync.
+//! Platform tab page showing the sign-in and the account.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -9,7 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::presentation::help_action::platform_tab_actions;
 use crate::presentation::platform::{
-    PlatformAccess, PlatformAccountView, PlatformState, PlatformTabView, SyncProjectRow,
+    PlatformAccess, PlatformAccountView, PlatformState, PlatformView,
 };
 use crate::ui::style::palette;
 use crate::ui::{Page, layout, style};
@@ -20,15 +20,8 @@ const HINT_SEPARATOR: &str = " | ";
 /// Width of the left-hand field labels.
 const LABEL_WIDTH: usize = 8;
 
-/// Explains what signing in gives, while signed out.
-const SIGN_IN_PITCH: &str = "Sign in to use the platform's Sync, a shared record of the work your \
-                             sessions do: once you choose a Sync project for a project here, each \
-                             new session records its first message there as a task, so two \
-                             sessions do not start the same work. Sessions of a project without \
-                             one start no task.";
-
-/// Sync state while the account answer enables it.
-const SYNC_ON: &str = "On";
+/// Explains signing in, while signed out.
+const SIGN_IN_PITCH: &str = "Sign in to connect this Agentty to your platform account.";
 
 /// Title of the Platform tab, which names no project, since the account is
 /// the same for all of them.
@@ -36,24 +29,23 @@ const TITLE: &str = "Agentty Platform";
 
 /// Renders the Platform tab.
 pub struct PlatformPage<'a> {
-    view: PlatformTabView<'a>,
+    view: &'a PlatformView,
 }
 
 impl<'a> PlatformPage<'a> {
     /// Creates the page for one frame.
-    pub(crate) fn new(view: PlatformTabView<'a>) -> Self {
+    pub(crate) fn new(view: &'a PlatformView) -> Self {
         Self { view }
     }
 
     /// Returns the render lines for text `width` columns wide.
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
-        let platform = self.view.platform;
         let mut lines = vec![field_line(
             "Address",
-            &platform.platform_url,
+            &self.view.platform_url,
             palette::text(),
         )];
-        match &platform.state {
+        match &self.view.state {
             PlatformState::SignedOut { notice } => {
                 lines.push(field_line("Account", "Signed out", palette::text_muted()));
                 lines.push(Line::from(""));
@@ -91,46 +83,12 @@ impl<'a> PlatformPage<'a> {
                 }
             }
             PlatformState::SignedIn(account) => {
-                lines.extend(self.account_lines(account));
+                lines.extend(account_lines(account));
             }
         }
 
         lines.push(Line::from(""));
         lines.extend(hint_lines(&self.hints(), width));
-
-        lines
-    }
-
-    /// Returns the signed-in account, its Sync, and, unless the platform
-    /// admits it, where its check stands.
-    fn account_lines(&self, account: &PlatformAccountView) -> Vec<Line<'static>> {
-        let login = account.login.as_deref().unwrap_or("Signed in");
-        let mut lines = vec![field_line("Account", login, palette::text())];
-        lines.push(sync_line(account));
-        if account.sync {
-            lines.extend(sync_project_lines(self.view.sync_project));
-        }
-        match &account.access {
-            PlatformAccess::Admitted => {}
-            PlatformAccess::Checking => {
-                lines.push(Line::from(""));
-                lines.push(colored_line("Checking the account...", palette::warning()));
-            }
-            PlatformAccess::Unavailable { message } => {
-                lines.push(Line::from(""));
-                lines.push(colored_line(message, palette::danger()));
-                lines.push(Line::from(""));
-                lines.push(muted_line("Press Enter to try again."));
-            }
-            PlatformAccess::Waitlisted => {
-                lines.push(Line::from(""));
-                lines.push(colored_line(
-                    "This account is on the platform's waitlist and has no access yet. Press \
-                     Enter to check again.",
-                    palette::warning(),
-                ));
-            }
-        }
 
         lines
     }
@@ -165,49 +123,34 @@ impl Page for PlatformPage<'_> {
     }
 }
 
-/// Returns whether the platform's Sync is on for the account, which records
-/// the first message of every new session there.
-fn sync_line(account: &PlatformAccountView) -> Line<'static> {
-    if account.sync {
-        return field_line("Sync", SYNC_ON, palette::success());
+/// Returns the signed-in account and, unless the platform admits it, where
+/// its check stands.
+fn account_lines(account: &PlatformAccountView) -> Vec<Line<'static>> {
+    let login = account.login.as_deref().unwrap_or("Signed in");
+    let mut lines = vec![field_line("Account", login, palette::text())];
+    match &account.access {
+        PlatformAccess::Admitted => {}
+        PlatformAccess::Checking => {
+            lines.push(Line::from(""));
+            lines.push(colored_line("Checking the account...", palette::warning()));
+        }
+        PlatformAccess::Unavailable { message } => {
+            lines.push(Line::from(""));
+            lines.push(colored_line(message, palette::danger()));
+            lines.push(Line::from(""));
+            lines.push(muted_line("Press Enter to try again."));
+        }
+        PlatformAccess::Waitlisted => {
+            lines.push(Line::from(""));
+            lines.push(colored_line(
+                "This account is on the platform's waitlist and has no access yet. Press Enter to \
+                 check again.",
+                palette::warning(),
+            ));
+        }
     }
 
-    field_line("Sync", "Off", palette::text_muted())
-}
-
-/// Returns the Sync project row of the active project and what it means:
-/// a project without one starts no task, and one whose chosen project the
-/// platform answered as unavailable says so.
-fn sync_project_lines(row: SyncProjectRow<'_>) -> Vec<Line<'static>> {
-    let (value, color, hint) = match (row.key, row.is_stale) {
-        (None, _) => (
-            "None".to_string(),
-            palette::text_muted(),
-            format!(
-                "Sessions of {} start no task on the platform. Press p to choose its Sync project.",
-                row.project_name
-            ),
-        ),
-        (Some(key), false) => (
-            key.to_string(),
-            palette::text(),
-            format!(
-                "Sessions of {} record their work in this Sync project. Press p to change it.",
-                row.project_name
-            ),
-        ),
-        (Some(key), true) => (
-            format!("{key} (unavailable)"),
-            palette::warning(),
-            format!(
-                "The platform has no such project for this account, so sessions of {} start no \
-                 task. Press p to choose another Sync project.",
-                row.project_name
-            ),
-        ),
-    };
-
-    vec![field_line("Project", &value, color), muted_line(&hint)]
+    lines
 }
 
 /// Builds one `label  value` row with the value in `color`.

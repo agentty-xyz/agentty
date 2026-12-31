@@ -23,7 +23,6 @@ For session states and behavior, see [Workflow](@/docs/usage/workflow.md).
 | `s`                 | Sync active project branch                                                                       |
 | `r`                 | Sync all running and review-ready sessions                                                       |
 | `c`                 | Cancel selected session after confirmation                                                       |
-| `t`                 | Open the Sync queue                                                                              |
 | `Enter`             | Open session, or load more / show less archive rows                                              |
 | `j` / `k`           | Navigate sessions                                                                                |
 | `p`                 | Open project switcher popup                                                                      |
@@ -42,18 +41,6 @@ cancels. See [Session Types](@/docs/usage/workflow.md#session-types) and
 most-recently-opened order, marks the active one with `* `, and shows `▶ N` for projects
 with running sessions. Use `j` / `k` to move, `Enter` to switch projects, and `Esc` or
 `q` to close.
-
-<a id="usage-session-list-sync-queue"></a> `t` opens the Sync queue; see
-[Take tasks from the queue](@/docs/usage/platform.md#usage-platform-sync-queue). Its
-keys:
-
-| Key                       | Action                                                              |
-| ------------------------- | ------------------------------------------------------------------- |
-| `j` / `k` / `Up` / `Down` | Move between ready tasks                                            |
-| `Space`                   | Select or deselect the highlighted task                             |
-| `f`                       | Show or hide tasks of other repositories                            |
-| `Enter`                   | Start a session for each selected task, or for the highlighted task |
-| `Esc` / `q`               | Close the queue                                                     |
 
 ## Project List
 
@@ -109,16 +96,11 @@ See [Agentty Platform](@/docs/usage/platform.md).
 | `Enter`             | Sign in, cancel a sign-in, or check the account again                                            |
 | `o`                 | Open the sign-in page in this browser                                                            |
 | `c`                 | Copy the sign-in page link                                                                       |
-| `p`                 | Choose the active project's Sync project while Sync is on                                        |
 | `l`                 | Sign out                                                                                         |
 | `Tab` / `Shift+Tab` | Switch to next / previous tab                                                                    |
 | `?`                 | Help                                                                                             |
 
 `o` and `c` work while a sign-in waits for your approval.
-
-In the Sync project picker that `p` opens, `j` / `k` or the arrow keys move, `Enter`
-chooses the highlighted row, and `Esc` or `q` closes it; see
-[Choose a Sync project](@/docs/usage/platform.md#usage-platform-sync-project).
 
 ## Session View
 
@@ -165,17 +147,10 @@ State-specific differences:
   [Active Turns](@/docs/usage/workflow.md#active-turns-and-the-message-queue).
 - **Rebasing**: `Enter` and `p` queue work; cancellation is unavailable.
 - **Draft**: `Enter` stages, `s` starts, and image-paste keys open the composer.
-- **Waiting on the platform's Sync**: after a conflict, `t` takes the task over and `n`
-  starts separate work; after a restart that interrupted the check, `s` asks again. See
-  [Sync](@/docs/usage/platform.md#usage-platform-sync).
-- **Ended with a changed decision**: `y` confirms that the work follows the answers the
-  session shows, so its task on the platform's Sync finishes. See
-  [Sync](@/docs/usage/platform.md#usage-platform-sync-change).
 - **Question**: Answer through the question panel; `r` is hidden.
 - **Several graph items waiting for a reply**: `n` moves the reply the composer title
   names to the next waiting item, wrapping around; see
-  [Several Graphs](@/docs/usage/graph-proposals.md#several-graphs-in-a-session). After a
-  Sync conflict, `n` starts separate work instead.
+  [Several Graphs](@/docs/usage/graph-proposals.md#several-graphs-in-a-session).
 - **Linked review request**: `c` opens comments. `m` merges the pull request instead of
   adding the session to the local merge queue, only while it shows `[ready]` or
   `[ready (bypass)]`; see

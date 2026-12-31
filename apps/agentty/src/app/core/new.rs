@@ -12,7 +12,6 @@ use super::state::{App, AppClients};
 use crate::app::chatgpt_sign_in::ChatGptSignIn;
 use crate::app::graph_question::GraphQuestionState;
 use crate::app::platform::Platform;
-use crate::app::platform_sync::SyncAccessSlot;
 use crate::app::review_watch::ReviewWatchState;
 use crate::app::service::{AppServiceDeps, AppServices};
 use crate::app::session::{
@@ -161,7 +160,7 @@ impl App {
             Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
         let app = Self {
             // Borrows `clients` before its fields move into the struct.
-            platform: Self::platform(&clients, services.sync_access_slot()),
+            platform: Self::platform(&clients),
             mode: crate::presentation::app_mode::AppMode::List,
             project_catalog: Box::new(crate::app::project_catalog::ProjectCatalog::new(
                 clients.project_discovery_client,
@@ -253,11 +252,10 @@ impl App {
 
     /// Builds a disabled platform sign-in that shares the browser and
     /// terminal clipboard clients with screen links and mouse selections.
-    fn platform(clients: &AppClients, sync_access: SyncAccessSlot) -> Platform {
+    fn platform(clients: &AppClients) -> Platform {
         Platform::new(
             Arc::clone(&clients.browser_client),
             Arc::clone(&clients.terminal_clipboard),
-            sync_access,
         )
     }
 
@@ -625,13 +623,6 @@ impl App {
             // No automatic turn a previous run left queued or running runs
             // late: its events go to the user's next turn.
             Self::release_leftover_automatic_turns(&repositories)
-                .await
-                .map_err(Self::startup_recovery_error)?;
-            // A start the platform's Sync did not answer before the quit is
-            // never repeated without the user.
-            repositories
-                .platform_tasks()
-                .recover_platform_tasks()
                 .await
                 .map_err(Self::startup_recovery_error)?;
             SessionManager::fail_unfinished_operations_from_previous_run(

@@ -18,7 +18,7 @@ use crate::infra::clock::{self, Clock};
 use crate::presentation::app_mode::{AppMode, HelpContext};
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
-use crate::presentation::platform::PlatformTabView;
+use crate::presentation::platform::PlatformView;
 use crate::presentation::session_document::SessionDocumentRestore;
 use crate::presentation::setting::SettingsScreenSnapshot;
 
@@ -66,7 +66,7 @@ pub(crate) struct AppViewSnapshot<'a> {
     pub(crate) mru_project_order: &'a [usize],
     /// Platform sign-in and account state, or `None` unless the
     /// launch offers the Platform tab.
-    pub(crate) platform: Option<PlatformTabView<'a>>,
+    pub(crate) platform: Option<&'a PlatformView>,
     /// Latest totals for the Agentty process and all of its descendants.
     pub(crate) process_resources: Option<SessionResources>,
     pub(crate) project_selected_index: Option<usize>,
@@ -134,10 +134,7 @@ impl App {
             local_harness_models: self.services.harness_models().local_models(),
             mode: &self.mode,
             mru_project_order: project.mru_project_order,
-            platform: self.platform.is_enabled().then(|| PlatformTabView {
-                platform: self.platform.view(),
-                sync_project: self.sync_project_row(),
-            }),
+            platform: self.platform.is_enabled().then(|| self.platform.view()),
             process_resources: sessions.process_resources,
             project_selected_index: project.selected_index,
             project_sync_status: self.active_project_sync_status(),
@@ -199,8 +196,6 @@ pub(super) fn visible_review_session_id(mode: &AppMode) -> Option<&str> {
         | AppMode::PreCommitHookWarning { .. }
         | AppMode::ProjectCatalog { .. }
         | AppMode::ProjectSwitcher { .. }
-        | AppMode::SyncProjectPicker { .. }
-        | AppMode::SyncQueuePicker { .. }
         | AppMode::ProjectRemoteConfirmation { .. }
         | AppMode::Confirmation { .. }
         | AppMode::SyncBlockedPopup { .. }

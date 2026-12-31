@@ -235,7 +235,7 @@ async fn a_cleared_empty_or_unreadable_sign_in_reads_as_none() {
     save_sign_in(settings, PLATFORM_URL, &token())
         .await
         .expect("sign-in should save");
-    forget_sign_in(settings, repositories.platform_tasks(), PLATFORM_URL)
+    forget_sign_in(settings)
         .await
         .expect("sign-in should clear");
     assert!(load_sign_in(settings, PLATFORM_URL).await.is_none());
@@ -249,12 +249,7 @@ async fn forgetting_a_sign_in_that_cannot_be_written_reports_it() {
     let repositories = AppRepositories::from(database);
 
     // Act
-    let forgotten = forget_sign_in(
-        repositories.settings(),
-        repositories.platform_tasks(),
-        PLATFORM_URL,
-    )
-    .await;
+    let forgotten = forget_sign_in(repositories.settings()).await;
 
     // Assert
     assert!(forgotten.is_err());

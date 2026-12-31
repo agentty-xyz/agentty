@@ -26,11 +26,10 @@ use crate::test_support;
 /// Name this Agentty asks to be shown as.
 const INSTANCE_NAME: &str = "Agentty on box";
 
-/// Returns the account, with Sync when `sync` is set.
-fn account(sync: bool) -> PlatformAccount {
+/// Returns the account.
+fn account() -> PlatformAccount {
     PlatformAccount {
         login: "octocat".to_string(),
-        sync,
     }
 }
 
@@ -42,11 +41,7 @@ async fn platform_app_with(
     clipboard: MockTerminalClipboard,
 ) -> (App, tempfile::TempDir) {
     let (mut app, base_dir) = test_support::new_test_app().await;
-    app.platform = Platform::new(
-        Arc::new(browser),
-        Arc::new(clipboard),
-        app.services.sync_access_slot(),
-    );
+    app.platform = Platform::new(Arc::new(browser), Arc::new(clipboard));
     app.enable_platform(
         Arc::new(client),
         PLATFORM_URL.to_string(),
@@ -100,7 +95,6 @@ async fn stored_sign_in(app: &App) -> Option<String> {
 /// Signs `app` in with the test token and `access`.
 fn sign_in_directly(app: &mut App, login: Option<&str>, access: PlatformAccess) {
     app.platform.token = Some(token());
-    app.platform.publish_sync_access();
     app.platform.view.state = PlatformState::SignedIn(PlatformAccountView {
         access,
         ..PlatformAccountView::checking(login.map(str::to_string))
@@ -203,9 +197,7 @@ async fn enabling_without_a_sign_in_for_this_platform_shows_signed_out_and_calls
     );
     // The frame renders the Platform tab from this state.
     assert_eq!(
-        app.view_snapshot()
-            .platform
-            .map(|view| view.platform.state.clone()),
+        app.view_snapshot().platform.map(|view| view.state.clone()),
         Some(PlatformState::SignedOut { notice: None })
     );
 }
@@ -277,7 +269,7 @@ async fn a_sign_in_saved_by_v0_25_0_with_keep_on_is_checked_at_launch_and_stays(
         .expect_account()
         .withf(|token| token.expose() == TOKEN)
         .times(1)
-        .returning(|_| Ok(account(false)));
+        .returning(|_| Ok(account()));
     let (mut app, _base_dir) = test_support::new_test_app().await;
     store_sign_in_value(
         &app,
@@ -413,7 +405,7 @@ async fn cancelling_a_sign_in_stops_its_polling_and_drops_its_late_results() {
         .await;
         app.apply_platform_update(PlatformUpdate::Refreshed {
             request_id,
-            result: Ok(account(false)),
+            result: Ok(account()),
         })
         .await;
     }
@@ -526,7 +518,7 @@ async fn a_revoked_token_signs_this_agentty_out_and_forgets_the_token() {
 async fn enter_checks_an_admitted_account_again_and_shows_each_answer() {
     // Arrange
     let answers = Mutex::new(VecDeque::from([
-        Ok(account(true)),
+        Ok(account()),
         Err(PlatformError::Unreachable),
         Err(PlatformError::Waitlisted),
     ]));
@@ -551,21 +543,18 @@ async fn enter_checks_an_admitted_account_again_and_shows_each_answer() {
             account_view(app).is_some_and(|account| account.access != PlatformAccess::Checking)
         })
         .await;
-        shown.push(account_view(&app).map(|account| (account.access.clone(), account.sync)));
+        shown.push(account_view(&app).map(|account| account.access.clone()));
     }
 
-    // Assert: a check without an account answer turns Sync off.
+    // Assert
     assert_eq!(
         shown,
         [
-            Some((PlatformAccess::Admitted, true)),
-            Some((
-                PlatformAccess::Unavailable {
-                    message: PlatformError::Unreachable.to_string(),
-                },
-                false
-            )),
-            Some((PlatformAccess::Waitlisted, false)),
+            Some(PlatformAccess::Admitted),
+            Some(PlatformAccess::Unavailable {
+                message: PlatformError::Unreachable.to_string(),
+            }),
+            Some(PlatformAccess::Waitlisted),
         ]
     );
 }
@@ -750,60 +739,11 @@ async fn an_account_answer_while_signed_out_signs_nobody_in() {
     // Act
     app.apply_platform_update(PlatformUpdate::Refreshed {
         request_id: 0,
-        result: Ok(account(false)),
+        result: Ok(account()),
     })
     .await;
 
     // Assert
     assert!(matches!(signed_out, PlatformState::SignedOut { .. }));
     assert_eq!(app.platform.view().state, signed_out);
-}
-
-#[tokio::test]
-async fn sync_access_slot_tracks_sign_in_and_sync_state() {
-    // Arrange
-    let (mut app, _base_dir) = platform_app_with(
-        MockPlatformClient::new(),
-        MockBrowserClient::new(),
-        MockTerminalClipboard::new(),
-    )
-    .await;
-    let slot = app.services.sync_access_slot();
-    let initial = slot.lock().expect("slot lock").is_some();
-
-    // Act
-    sign_in_directly(&mut app, Some("octocat"), PlatformAccess::Checking);
-    let before_sync = slot.lock().expect("slot lock").is_some();
-    app.apply_platform_update(PlatformUpdate::Refreshed {
-        request_id: 0,
-        result: Ok(account(true)),
-    })
-    .await;
-    let ticket = slot
-        .lock()
-        .expect("slot lock")
-        .as_ref()
-        .expect("sync access")
-        .ticket;
-    app.platform.disable_sync(ticket);
-    let after_disable = slot.lock().expect("slot lock").is_some();
-    app.apply_platform_update(PlatformUpdate::Refreshed {
-        request_id: 0,
-        result: Ok(account(true)),
-    })
-    .await;
-    let after_reenable = slot.lock().expect("slot lock").is_some();
-    app.apply_platform_update(PlatformUpdate::Refreshed {
-        request_id: 0,
-        result: Err(PlatformError::InvalidToken),
-    })
-    .await;
-    let after_sign_out = slot.lock().expect("slot lock").is_some();
-
-    // Assert
-    assert!(!initial);
-    assert!(!before_sync);
-    assert!(!after_disable);
-    assert!(after_reenable);
-    assert!(!after_sign_out);
 }

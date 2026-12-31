@@ -115,8 +115,6 @@ fn build_request<'a>(
         request_kind,
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp_config_path: None,
-        sync_mcp_name: None,
         tool_environment: &NO_TOOL_ENVIRONMENT,
         replay_transcript: None,
     }

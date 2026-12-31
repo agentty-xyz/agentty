@@ -17,8 +17,6 @@ pub mod input;
 /// What a graph node's automatic commit is doing, shown beside the node.
 pub(crate) mod node_commit;
 /// Persisted project entities and project-list ordering.
-/// What a session tells a platform's Sync about its work.
-pub mod platform_sync;
 pub mod project;
 pub mod question;
 /// Validation of web page and platform addresses.

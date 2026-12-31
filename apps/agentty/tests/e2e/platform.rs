@@ -17,7 +17,7 @@ const USER_CODE: &str = "BCDF-GHJK";
 
 /// Starts a fake platform that issues a sign-in code, answers the first
 /// token poll as pending and the next with a token, and answers account
-/// requests with an admitted account whose Sync is on.
+/// requests with an admitted account.
 async fn fake_platform() -> MockServer {
     let server = MockServer::start().await;
     let uri = server.uri();
@@ -56,7 +56,6 @@ async fn fake_platform() -> MockServer {
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "account": { "login": "octocat" },
-            "services": { "sync": {} },
         })))
         .mount(&server)
         .await;
@@ -133,7 +132,7 @@ async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
                     assertion::assert_text_in_region(&signed_out, "Settings | Platform", &full);
                     assertion::assert_text_in_region(
                         &signed_out,
-                        "Sign in to use the platform's Sync",
+                        "Sign in to connect this Agentty to your platform account.",
                         &full,
                     );
                     assertion::assert_text_in_region(&signed_out, "Enter: sign in", &full);
@@ -145,7 +144,6 @@ async fn platform_tab_sign_in() -> Result<(), Box<dyn std::error::Error>> {
 
                     let signed_in = common::frame_from_capture(&report.captures[2]);
                     assertion::assert_text_in_region(&signed_in, "Account octocat", &full);
-                    assertion::assert_text_in_region(&signed_in, "Sync    Off", &full);
                     assertion::assert_text_in_region(&signed_in, "l: sign out", &full);
 
                     let checked_again = common::frame_from_capture(&report.captures[3]);
@@ -207,7 +205,10 @@ async fn platform_tab_waitlist() -> Result<(), Box<dyn std::error::Error>> {
                     .wait_for_text("waitlist", 10000)
                     .capture_labeled("waitlisted", "The account waits for access")
                     .press_key("Enter")
-                    .wait_for_text("Sync    On", 5000)
+                    .step(common::wait_for_frame_text(
+                        &["Enter: check again"],
+                        &["waitlist", "Checking the account"],
+                    ))
                     .capture_labeled("checked_again", "Enter checks again")
             },
             |_frame, report| {

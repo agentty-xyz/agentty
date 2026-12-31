@@ -14,7 +14,7 @@ sort_by = "weight"
 - [Forge Authentication](@/docs/usage/forge-authentication.md) - GitHub and GitLab CLI
   setup for branch publishing and review-request publishing.
 - [Agentty Platform](@/docs/usage/platform.md) - Sign in and out in the terminal UI or
-  with `agentty auth login` and `agentty auth logout`, for the Sync a platform offers.
+  with `agentty auth login` and `agentty auth logout`.
 - [Headless Runs](@/docs/usage/headless-runs.md) - Run one session from a script with
   `agentty run` and read its outcome.
 - [Graph Proposals](@/docs/usage/graph-proposals.md) - Generate, approve, and follow a

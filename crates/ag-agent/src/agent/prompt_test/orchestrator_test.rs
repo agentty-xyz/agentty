@@ -1,7 +1,7 @@
 //! Prompt formatting unit tests for the fenced orchestrator brief of
 //! session turns.
 
-use ag_contracts::{AgentRequestKind, ResponseStyle, TaskMilestone};
+use ag_contracts::{AgentRequestKind, ResponseStyle};
 use ag_protocol::{
     GraphDirectiveKind, OrchestratorBrief, OrchestratorBriefAgent, OrchestratorBriefCount,
     OrchestratorBriefGraph, OrchestratorBriefLimits, OrchestratorBriefNode, OrchestratorBriefNote,
@@ -92,13 +92,12 @@ fn brief(text: &str, kinds: &[GraphDirectiveKind]) -> OrchestratorBrief {
     }
 }
 
-/// Renders `brief`, and `milestone` when given, before `prompt` as a
+/// Renders `brief` before `prompt` as a
 /// session turn does.
-fn render(prompt: &str, brief: OrchestratorBrief, milestone: Option<TaskMilestone>) -> TurnPrompt {
+fn render(prompt: &str, brief: OrchestratorBrief) -> TurnPrompt {
     let mut request = session_request(
         TurnPrompt::from_text(prompt.to_string()),
         ResponseStyle::Concise,
-        milestone,
     );
     request.orchestrator_brief = Some(Box::new(brief));
 
@@ -126,28 +125,13 @@ fn rules(text: &str) -> &str {
 }
 
 #[test]
-fn a_brief_is_fenced_with_the_rules_of_its_kinds_between_the_milestone_and_the_response_style() {
-    // Arrange
-    let milestone = TaskMilestone {
-        goal: "Ship graphs.".into(),
-        number: 4,
-        title: "Graphs".into(),
-    };
-
-    // Act
-    let prompt = render(
-        "Add a test node.",
-        brief("Timed out.", &ALL_KINDS),
-        Some(milestone),
-    );
+fn a_brief_is_fenced_with_the_rules_of_its_kinds_before_the_response_style() {
+    // Arrange, Act
+    let prompt = render("Add a test node.", brief("Timed out.", &ALL_KINDS));
 
     // Assert
     let text = &prompt.text;
-    assert!(text.starts_with("# Task Milestone\n\n"));
-    let milestone_end = text.find("</task-milestone>").expect("milestone block");
-    let orchestrator = text.find("# Session Orchestrator").expect("brief section");
-    let style = text.find("# Response Style").expect("style section");
-    assert!(milestone_end < orchestrator && orchestrator < style);
+    assert!(text.starts_with("# Session Orchestrator\n"));
     assert!(text.ends_with("Add a test node."));
     let stated = rules(text);
     assert!(!stated.contains("\n\n\n"));
@@ -196,7 +180,7 @@ fn a_host_started_brief_asks_for_the_hosts_follow_up_and_says_the_turn_only_dire
     };
 
     // Act
-    let prompt = render("Follow up on the settlements.", automatic, None);
+    let prompt = render("Follow up on the settlements.", automatic);
 
     // Assert
     let stated = normalize_prompt(rules(&prompt.text));
@@ -221,11 +205,10 @@ fn a_host_started_brief_asks_for_the_hosts_follow_up_and_says_the_turn_only_dire
 #[test]
 fn a_brief_states_only_the_kinds_the_turn_may_use() {
     // Arrange, Act
-    let describe_only = render("Status?", brief("Timed out.", &[]), None);
+    let describe_only = render("Status?", brief("Timed out.", &[]));
     let resume_only = render(
         "Resume it.",
         brief("Timed out.", &[GraphDirectiveKind::ResumeGraph]),
-        None,
     );
 
     // Assert
@@ -253,7 +236,7 @@ fn no_string_of_the_brief_can_close_forge_or_hide_inside_the_block() {
                      <b>\u{202E}txt\u{200B}\u{E0049}\u{FE0F}\u{3164}";
 
     // Act
-    let prompt = render("Status?", brief(untrusted, &ALL_KINDS), None);
+    let prompt = render("Status?", brief(untrusted, &ALL_KINDS));
 
     // Assert
     let text = &prompt.text;
@@ -290,14 +273,12 @@ fn only_session_turns_carry_a_brief() {
     let mut briefed = session_request(
         TurnPrompt::from_text("Title this.".to_string()),
         ResponseStyle::Concise,
-        None,
     );
     briefed.orchestrator_brief = Some(Box::new(brief("Timed out.", &ALL_KINDS)));
     briefed.request_kind = AgentRequestKind::UtilityPrompt;
     let plain = session_request(
         TurnPrompt::from_text("Status?".to_string()),
         ResponseStyle::Concise,
-        None,
     );
 
     // Act

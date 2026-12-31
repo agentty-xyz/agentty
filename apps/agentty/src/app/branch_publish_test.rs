@@ -49,7 +49,6 @@ fn a_plain_branch_push_completes_no_review_request() {
 fn a_published_review_request_completes_its_publish_action() {
     // Arrange
     let published = Ok(BranchPublishTaskSuccess::PullRequestPublished {
-        branch_name: "wt/session-1".to_string(),
         review_request: published_review_request(),
         upstream_reference: "origin/wt/session-1".to_string(),
     });
@@ -876,7 +875,6 @@ async fn publish_pull_request_returns_pushed_upstream_and_persists_review_reques
     assert_eq!(
         result,
         BranchPublishTaskSuccess::PullRequestPublished {
-            branch_name: "review/topic".to_string(),
             review_request: expected_review_request.clone(),
             upstream_reference: "origin/review/topic".to_string(),
         }

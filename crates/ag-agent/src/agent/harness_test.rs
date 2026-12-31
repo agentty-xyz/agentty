@@ -60,8 +60,6 @@ fn test_harness_build_command_fails_closed() {
         request_kind: &AgentRequestKind::SessionStart,
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::Normal,
-        sync_mcp_config_path: None,
-        sync_mcp_name: None,
         tool_environment: &ag_contracts::ToolEnvironment::default(),
     });
 

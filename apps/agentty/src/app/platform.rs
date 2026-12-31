@@ -7,7 +7,6 @@
 //! the result of a cancelled or replaced request is dropped. The access
 //! token goes only to the platform.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
@@ -17,14 +16,10 @@ use crate::app::platform_sign_in::{
     forget_sign_in, load_sign_in, save_sign_in, sign_in_failure_text, sign_in_link,
     sign_in_with_device_code, sign_out_text,
 };
-use crate::app::platform_sync::{SyncAccess, SyncAccessSlot, SyncTicket, TaskSettlement};
-use crate::app::sync_project::{SyncProjectChoices, load_saved_sync_projects};
 use crate::app::{App, AppEvent, spawn};
-use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::infra::browser::BrowserClient;
 use crate::infra::platform::{
     AccessToken, DeviceAuthorization, PlatformAccount, PlatformClient, PlatformError, SignIn,
-    SyncError, SyncProjects, SyncQueue, SyncStart,
 };
 use crate::infra::terminal_clipboard::TerminalClipboard;
 use crate::presentation::platform::{
@@ -75,35 +70,6 @@ pub(crate) enum PlatformUpdate {
         /// Whether the platform revoked the token.
         result: Result<(), PlatformError>,
     },
-    /// The platform listed the account's Sync projects for a picker.
-    SyncProjectsListed {
-        /// List request this answers.
-        request_id: u64,
-        /// The projects, or why they could not be listed.
-        result: Result<SyncProjects, SyncError>,
-        /// Sign-in and account answer the request was sent under.
-        ticket: SyncTicket,
-    },
-    /// The platform returned the Sync project's queue for the queue picker.
-    SyncQueueLoaded {
-        /// Queue request this answers.
-        request_id: u64,
-        /// Loaded queue, or why it failed.
-        result: Result<SyncQueue, SyncError>,
-        /// Sign-in and account answer the request was sent under.
-        ticket: SyncTicket,
-    },
-    /// Explicit claim attempts finished for selected tasks in the queue picker.
-    SyncQueueClaimed {
-        /// Results for each selected task in queue order.
-        outcomes: Vec<(u64, Result<SyncStart, SyncError>)>,
-        /// Agentty project owning the sessions to spawn.
-        project_id: i64,
-        /// Claim batch request this answers.
-        request_id: u64,
-        /// Sign-in and account answer the request was sent under.
-        ticket: SyncTicket,
-    },
 }
 
 /// Platform client, sign-in state, and the token while signed in.
@@ -119,11 +85,6 @@ pub(crate) struct Platform {
     link_copy: LinkCopy,
     /// Identifies the latest background request.
     request_id: u64,
-    /// The platform's Sync as this launch sees it.
-    sync: SyncState,
-    /// Shared snapshot published to session workers whenever Sync access
-    /// changes.
-    sync_access: SyncAccessSlot,
     /// Running sign-in poll or account check, aborted when a later request
     /// replaces it.
     task: Option<JoinHandle<()>>,
@@ -134,12 +95,10 @@ pub(crate) struct Platform {
 
 impl Platform {
     /// Creates a disabled platform that opens and copies sign-in pages
-    /// through `browser` and `clipboard`, publishing active Sync access to
-    /// `sync_access`.
+    /// through `browser` and `clipboard`.
     pub(crate) fn new(
         browser: Arc<dyn BrowserClient>,
         clipboard: Arc<dyn TerminalClipboard>,
-        sync_access: SyncAccessSlot,
     ) -> Self {
         Self {
             browser,
@@ -153,120 +112,10 @@ impl Platform {
                 }
             }),
             request_id: 0,
-            sync: SyncState::default(),
-            sync_access,
             task: None,
             token: None,
             view: PlatformView::new(String::new()),
         }
-    }
-
-    /// Publishes the current `sync_access()` state to background session
-    /// workers.
-    pub(crate) fn publish_sync_access(&self) {
-        let next = self.sync_access();
-        *self
-            .sync_access
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
-    }
-
-    /// Returns what a Sync request needs while the latest account answer
-    /// enables the platform's Sync: the client, the token, and the
-    /// platform's address.
-    pub(crate) fn sync_access(&self) -> Option<SyncAccess> {
-        self.signed_in_access().filter(|_| self.sync.is_on)
-    }
-
-    /// Returns the client, token, and platform address of the current
-    /// sign-in, whether or not its latest account answer enables Sync, for
-    /// matching an answer to the sign-in it was sent under.
-    pub(crate) fn signed_in_access(&self) -> Option<SyncAccess> {
-        let (Some(client), Some(token)) = (&self.client, &self.token) else {
-            return None;
-        };
-
-        Some(SyncAccess {
-            client: Arc::clone(client),
-            platform_url: self.view.platform_url.clone(),
-            ticket: SyncTicket {
-                account_answer: self.sync.account_answers,
-                sign_in: self.sync.sign_ins,
-            },
-            token: token.clone(),
-        })
-    }
-
-    /// Treats the platform's Sync as off until the next account answer, as
-    /// a `sync_disabled` answer to a request sent under `ticket` asks. An
-    /// answer to a request sent before the latest account answer changes
-    /// nothing.
-    pub(crate) fn disable_sync(&mut self, ticket: SyncTicket) {
-        if ticket.account_answer != self.sync.account_answers {
-            return;
-        }
-        self.sync.is_on = false;
-        self.view.set_sync(false);
-        self.publish_sync_access();
-    }
-
-    /// Returns the Sync project each project names.
-    pub(crate) fn sync_projects(&self) -> &SyncProjectChoices {
-        &self.sync.projects
-    }
-
-    /// Returns the Sync project each project names, to change it.
-    pub(crate) fn sync_projects_mut(&mut self) -> &mut SyncProjectChoices {
-        &mut self.sync.projects
-    }
-
-    /// Returns the choice the session `session_id` offers about its platform
-    /// task. The one of an ended session follows from the refusal it shows, so
-    /// it goes with that refusal.
-    pub(crate) fn task_choice(&self, session_id: &str) -> Option<PlatformTaskChoice> {
-        if self
-            .task_settlement(session_id)
-            .is_some_and(|settlement| !settlement.changed_answers().is_empty())
-        {
-            return Some(PlatformTaskChoice::ChangedDecision);
-        }
-
-        self.sync.choices.get(session_id).copied()
-    }
-
-    /// Replaces the choice the session `session_id` offers.
-    pub(crate) fn set_task_choice(&mut self, session_id: &str, choice: Option<PlatformTaskChoice>) {
-        match choice {
-            Some(choice) => {
-                self.sync.choices.insert(session_id.to_string(), choice);
-            }
-            None => {
-                self.sync.choices.remove(session_id);
-            }
-        }
-    }
-
-    /// Returns how the settlement of the ended session `session_id` stands,
-    /// once it was sent.
-    pub(crate) fn task_settlement(&self, session_id: &str) -> Option<&TaskSettlement> {
-        self.sync.settlements.get(session_id)
-    }
-
-    /// Records how the settlement of the ended session `session_id` stands.
-    pub(crate) fn set_task_settlement(&mut self, session_id: &str, settlement: TaskSettlement) {
-        self.sync
-            .settlements
-            .insert(session_id.to_string(), settlement);
-    }
-
-    /// Forgets and returns how the settlement of `session_id` stood.
-    pub(crate) fn end_task_settlement(&mut self, session_id: &str) -> Option<TaskSettlement> {
-        self.sync.settlements.remove(session_id)
-    }
-
-    /// Forgets and returns how every settlement stood, by session.
-    pub(crate) fn take_task_settlements(&mut self) -> HashMap<String, TaskSettlement> {
-        std::mem::take(&mut self.sync.settlements)
     }
 
     /// Returns whether the launch enabled the tab, as every launch from the
@@ -278,11 +127,6 @@ impl Platform {
     /// Returns the state projected into the Platform tab.
     pub(crate) fn view(&self) -> &PlatformView {
         &self.view
-    }
-
-    /// Returns the name this Agentty asks to be shown as.
-    pub(crate) fn instance_name(&self) -> &str {
-        &self.instance_name
     }
 
     /// Stops any running request and returns the identifier the next one
@@ -314,28 +158,6 @@ impl Platform {
             _ => None,
         }
     }
-}
-
-/// The platform's Sync as this launch sees it.
-#[derive(Default)]
-struct SyncState {
-    /// Account answers applied, so an older request's `sync_disabled`
-    /// cannot undo a newer answer.
-    account_answers: u64,
-    /// Choices offered in the sessions whose platform task holds them
-    /// back, by session.
-    choices: HashMap<String, PlatformTaskChoice>,
-    /// Whether the latest account answer enables the platform's Sync, until
-    /// a Sync answer says the platform no longer does.
-    is_on: bool,
-    /// The Sync project each project names.
-    projects: SyncProjectChoices,
-    /// How the finish or release of each ended session's task stands, by
-    /// session, from when it is sent until Sync accepts it.
-    settlements: HashMap<String, TaskSettlement>,
-    /// Sign-ins ended, so an answer to a request of an ended sign-in never
-    /// stores its claim.
-    sign_ins: u64,
 }
 
 impl Drop for Platform {
@@ -378,9 +200,7 @@ impl App {
         self.platform.client = Some(client);
         self.platform.instance_name = instance_name;
         self.platform.view = PlatformView::new(platform_url);
-        self.platform.publish_sync_access();
         self.tabs.enable_platform();
-        self.platform.sync.projects = load_saved_sync_projects(self.services.db()).await;
         if let Some(stored) = load_sign_in(
             self.services.db().settings(),
             &self.platform.view.platform_url,
@@ -388,7 +208,6 @@ impl App {
         .await
         {
             self.platform.token = Some(AccessToken::new(stored.access_token));
-            self.platform.publish_sync_access();
             self.platform.view.state = PlatformState::SignedIn(PlatformAccountView::checking(None));
             self.refresh_platform();
         }
@@ -541,29 +360,8 @@ impl App {
             }
             PlatformUpdate::Refreshed { request_id, result } => {
                 if request_id == self.platform.request_id {
-                    let sync = result.as_ref().is_ok_and(|account| account.sync);
-                    self.apply_platform_sync(sync).await;
                     self.apply_platform_refresh(result).await;
                 }
-            }
-            PlatformUpdate::SyncProjectsListed {
-                request_id,
-                result,
-                ticket,
-            } => self.apply_sync_projects_listed(request_id, ticket, result),
-            PlatformUpdate::SyncQueueLoaded {
-                request_id,
-                result,
-                ticket,
-            } => self.apply_sync_queue_loaded(request_id, ticket, result),
-            PlatformUpdate::SyncQueueClaimed {
-                outcomes,
-                project_id,
-                request_id,
-                ticket,
-            } => {
-                self.apply_sync_queue_claimed(request_id, project_id, ticket, outcomes)
-                    .await;
             }
             PlatformUpdate::SignedOut { request_id, result } => {
                 let is_waiting =
@@ -604,7 +402,6 @@ impl App {
         )
         .await;
         self.platform.token = Some(sign_in.access_token);
-        self.platform.publish_sync_access();
         self.platform.view.state =
             PlatformState::SignedIn(PlatformAccountView::checking(Some(sign_in.login)));
         if saved.is_err() {
@@ -645,45 +442,12 @@ impl App {
         self.set_platform_access(access);
     }
 
-    /// Applies whether the latest account answer enables the platform's
-    /// Sync, and once it does, settles the tasks of sessions that ended
-    /// while it did not, and those whose settlement was refused, again.
-    async fn apply_platform_sync(&mut self, sync: bool) {
-        for settlement in self.platform.sync.settlements.values_mut() {
-            if matches!(settlement, TaskSettlement::Refused { .. }) {
-                *settlement = TaskSettlement::Due;
-            }
-        }
-        self.platform.sync.account_answers += 1;
-        self.platform.sync.is_on = sync;
-        self.platform.view.set_sync(sync);
-        self.platform.publish_sync_access();
-        if sync {
-            self.settle_platform_tasks().await;
-        }
-    }
-
-    /// Forgets the token and every Sync claim this platform issued here,
-    /// and shows `notice`. Returns the request a sign-out reports under.
-    ///
-    /// The claims are forgotten without a request, since the token they
-    /// would be sent with is gone; the platform then reads their tasks as
-    /// stale. A start request still on its way stores no claim when it is
-    /// answered: its session starts without a task.
+    /// Forgets the token and shows `notice`. Returns the request a sign-out
+    /// reports under.
     async fn forget_platform_sign_in(&mut self, notice: Option<String>) -> u64 {
         let request_id = self.platform.next_request();
         self.platform.token = None;
-        self.platform.sync.is_on = false;
-        self.platform.sync.sign_ins += 1;
-        self.platform.sync.projects.clear_stale();
-        self.forget_task_settlements();
-        self.platform.publish_sync_access();
-        let cleared = forget_sign_in(
-            self.services.db().settings(),
-            self.services.db().platform_tasks(),
-            &self.platform.view.platform_url,
-        )
-        .await;
+        let cleared = forget_sign_in(self.services.db().settings()).await;
         self.platform.is_saved_sign_in_kept = cleared.is_err();
         self.platform.view.state = PlatformState::SignedOut {
             notice: notice.map(|notice| self.platform.with_kept_sign_in_warning(notice)),

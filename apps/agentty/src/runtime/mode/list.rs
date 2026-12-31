@@ -15,7 +15,6 @@ use crate::presentation::help_action::{
     HelpAction, archive_action, insert_restart_action, platform_actions, project_list_actions,
     session_list_actions, settings_actions,
 };
-use crate::presentation::platform::PlatformTabView;
 use crate::presentation::setting::{SettingsAction, SettingsInput, SettingsPresentationState};
 use crate::runtime::mode::confirmation::DEFAULT_OPTION_INDEX;
 use crate::runtime::mode::{input_key, platform, restart};
@@ -72,11 +71,6 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
             if app.tabs.current() == Tab::Sessions && key.modifiers == KeyModifiers::NONE =>
         {
             open_session_creation_flow(app).await;
-        }
-        KeyCode::Char('t')
-            if app.tabs.current() == Tab::Sessions && key.modifiers == KeyModifiers::NONE =>
-        {
-            app.open_sync_queue_picker().await;
         }
         KeyCode::Char('a') if app.tabs.current() == Tab::Projects => {
             app.open_project_path_input(false);
@@ -371,10 +365,7 @@ fn tab_keybindings(app: &App) -> Vec<HelpAction> {
     }
 
     if app.tabs.current() == Tab::Platform {
-        return platform_actions(PlatformTabView {
-            platform: app.platform.view(),
-            sync_project: app.sync_project_row(),
-        });
+        return platform_actions(app.platform.view());
     }
 
     let is_sessions_tab = app.tabs.current() == Tab::Sessions;

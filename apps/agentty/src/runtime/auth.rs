@@ -162,7 +162,7 @@ pub async fn logout(
         return Ok(0);
     };
     let token = AccessToken::new(saved.access_token);
-    let forgotten = forget_sign_in(settings, repositories.platform_tasks(), platform_url).await;
+    let forgotten = forget_sign_in(settings).await;
     let revoked = client.revoke_token(&token).await;
     if forgotten.is_err() {
         return Err(AppError::Workflow(format!(

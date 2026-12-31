@@ -8,8 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use ag_contracts::{
     AgentDefinitionPrompt, AgentError, AgentRequestKind, HostCacheSharing, LiveTranscript,
-    SandboxEscapes, TaskContext, TaskMilestone, TurnContinuation, TurnEvent, TurnRequest,
-    TurnResult, UsagePurpose,
+    SandboxEscapes, TurnContinuation, TurnEvent, TurnRequest, TurnResult, UsagePurpose,
 };
 use ag_protocol::ProtocolRequestProfile;
 use ag_session::ResolvedEnv;
@@ -31,7 +30,7 @@ use crate::app::cargo_cache::Announcement;
 use crate::app::orchestrator_brief::{ForwardableMessage, OrchestratorTurn};
 use crate::app::service::HarnessModels;
 use crate::app::session::SessionError;
-use crate::app::{AppEvent, SessionManager, platform_sync, setting, spawn};
+use crate::app::{AppEvent, SessionManager, setting, spawn};
 use crate::domain::agent::{AgentKind, AgentSelection, ReasoningLevel, ResponseStyle, SpeedMode};
 use crate::domain::permission::PermissionMode;
 use crate::domain::session::{SessionId, Status};
@@ -436,8 +435,6 @@ struct ResolvedTurnSettings {
     reasoning_level: ReasoningLevel,
     response_style: ResponseStyle,
     speed_mode: SpeedMode,
-    task_context: Option<TaskContext>,
-    task_milestone: Option<TaskMilestone>,
 }
 
 /// Settings plus continuation and host bookkeeping read for one request.
@@ -461,8 +458,6 @@ impl ResolvedTurnContext {
         let speed_mode = load_session_speed_mode(&context.db, &context.session_id).await;
         let host_caches =
             SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id).await;
-        let (task_milestone, task_context) =
-            platform_sync::load_task_context(&context.db, &context.session_id).await;
         let continuation = load_turn_continuation(context, replay_transcript, prompt).await;
         let agent_profile = AgentDefinitionPrompt::cleared(
             continuation.persisted_instruction_conversation_id()
@@ -478,8 +473,6 @@ impl ResolvedTurnContext {
                 reasoning_level,
                 response_style,
                 speed_mode,
-                task_context,
-                task_milestone,
             },
         }
     }
@@ -528,9 +521,6 @@ async fn prepare_turn_request(
             } else {
                 PermissionMode::AutoEdit
             };
-            let sync_mcp = context
-                .session_sync_mcp(session_project_id, permission_mode)
-                .await;
             let base_commit = base_branch_scope(context)
                 .fork_point(turn_metadata.session_agent.kind())
                 .await;
@@ -567,9 +557,6 @@ async fn prepare_turn_request(
                     sandbox_escapes,
                     session_turn_kind: turn_metadata.session_turn_kind(has_review_request),
                     speed_mode: settings.speed_mode,
-                    sync_mcp,
-                    task_context: settings.task_context,
-                    task_milestone: settings.task_milestone,
                     tool_environment: ag_contracts::ToolEnvironment::default(),
                 },
                 session_project_id,
@@ -757,7 +744,6 @@ pub(super) fn restrict_automatic_turn(request: &mut TurnRequest) {
     request.provider_call_budget = Some(ag_contracts::ProviderCallBudget::new(
         usize::try_from(SessionOrchestration::AUTOMATIC_TURN_CALLS).unwrap_or(usize::MAX),
     ));
-    request.sync_mcp = None;
 }
 
 /// Returns whether the model of a turn of `turn_metadata` and
