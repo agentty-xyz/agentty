@@ -5,8 +5,9 @@ description: Create, build in, and collect the worktrees of agents that a harnes
 
 # Manage Worktrees
 
-The deprecated Agentty app stays installed on some machines. It keeps worktrees of its
-own in `~/.agentty/wt`, on branches under `wt/`, which this skill leaves alone.
+The deprecated Agentty app stays installed on some machines. It manages worktrees of its
+own, in `~/.agentty/wt` unless configured otherwise, on branches under `wt/`: this skill
+leaves them alone, and an agent that app runs skips this skill.
 
 ## Place and Name
 
@@ -139,7 +140,7 @@ These rules bind collection and everything that is not your own task's work:
 - Never delete from, clean, or switch the main checkout or any other checkout the user
   made outside `.claude/worktrees/`, and never delete its branches or its `target/`.
 - Never create, change, or remove the Agentty app's worktrees: the branches under `wt/`
-  and the directories in `~/.agentty/wt`.
+  and the directories in the app's own worktree directory.
 - Never touch a worktree outside the main checkout's `.claude/worktrees/`, or
   uncommitted, untracked, or unlanded work, with the worktree, branch, and lock that
   hold it, whichever session made it.

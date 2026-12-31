@@ -149,7 +149,8 @@ Read and follow `skills/deliver-changes/SKILL.md` before running checks, Git, pu
 request, or review steps, and `skills/manage-worktrees/SKILL.md` before creating,
 building in, or removing a worktree. The deprecated Agentty app, still installed on some
 machines, keeps worktrees under `~/.agentty/wt` on `wt/` branches: never create, change,
-or remove one. The worktree collector here is
+or remove one. An agent that app runs skips both skills, because the app runs those
+steps itself. The worktree collector here is
 `cargo run -q --locked -p xtask -- worktree-gc`, with `--dry-run`, `--build-output`
 while free disk is below the budget, and `--offline`, which skips asking GitHub whether
 a branch's pull request merged.

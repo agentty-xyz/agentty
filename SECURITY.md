@@ -4,7 +4,7 @@
 
 This policy covers the maintained tools of this repository: Agentty Harness and its
 router, Agentty Sync, Agentty Vision and its GitHub Action, Testty, Agentty Usage, and
-Agentty Release, with the libraries and the Python client they are built on.
+Agentty Release, with their libraries and the Harness's Python client.
 
 Security fixes are developed on the `main` branch and released for the latest stable
 version. A tool without a release gets them on `main`. Older releases do not receive
@@ -34,10 +34,10 @@ A security vulnerability is behavior that compromises the confidentiality, integ
 availability of a tool, or of the repositories and records it works on. Examples
 include:
 
-- a Harness tool or command that escapes its sandbox, or reads or writes outside the
-  repository it was given;
+- a Harness tool call that gets past an enforced sandbox, or reaches files or network
+  that no grant or approval covers;
 - access to a Sync project, its records, or its tokens without the right to them;
-- pull request content that makes Vision run code, or post or send what it must not;
+- pull request content that makes Vision run code or disclose data it must not;
 - exposing credentials, tokens, prompts, file contents, or model-provider data;
 - untrusted repository, model, or terminal content that causes command injection or code
   execution; and
@@ -73,10 +73,11 @@ already public, or active exploitation is suspected. It may be extended by agree
 with the reporter when remediation or downstream coordination requires more time.
 
 Maintainers will validate the report, determine its severity and affected versions,
-develop and test a fix privately, and publish a patched release. When appropriate, the
-project will also publish a GitHub security advisory, request a CVE, credit the reporter
-if desired, and document mitigations. Please keep vulnerability details confidential
-until coordinated disclosure or until the 90-day timeline has elapsed.
+develop and test a fix privately, and publish a patched release, or land the fix on
+`main` for a tool without a release. When appropriate, the project will also publish a
+GitHub security advisory, request a CVE, credit the reporter if desired, and document
+mitigations. Please keep vulnerability details confidential until coordinated disclosure
+or until the 90-day timeline has elapsed.
 
 ## Safe Harbor
 
