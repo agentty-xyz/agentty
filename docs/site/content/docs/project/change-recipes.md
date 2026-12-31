@@ -26,5 +26,10 @@ lists them in order. For which package owns a change, read
 
 1. Add a new `NNN_description.sql` migration in the owning crate's `migrations/`
    directory; the `check-migrations` hook rejects an edited or misnumbered one.
-1. Keep query changes in the owning crate's store module.
-1. Update user-facing docs affected by status or model behavior changes.
+1. `ag-sync` has a Postgres and a SQLite store. Change both: Postgres migrations are in
+   `crates/ag-sync/migrations/` and SQLite ones in `crates/ag-sync/migrations/sqlite/`.
+1. Keep query changes in the owning crate's store module. After changing a checked query
+   or a migration of `ag-harness`, regenerate its query metadata as the
+   [metadata skill](https://github.com/agentty-xyz/agentty/blob/main/skills/regenerate-sqlx-metadata/SKILL.md)
+   says.
+1. Update the documentation of the tool whose stored data or behavior changed.

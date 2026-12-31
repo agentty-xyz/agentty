@@ -57,7 +57,6 @@ documentation maintainable as it grows.
   becomes the search snippet and social preview text.
 - Set `extra.seo_title` only when the generated `<page> | Agentty <Section>` title does
   not fit, and keep it under 60 characters.
-- Set `extra.sitemap_exclude = true` on sections that only redirect.
 - `static/social-card.png` is the 1200x630 link preview for every page. It shows the
   home page glyph art and hero text. Regenerate it from the repository root with
   `bun docs/site/scripts/social-card.mjs` when the hero text, `static/glyph-art.js`

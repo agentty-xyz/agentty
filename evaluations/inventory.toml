@@ -1530,7 +1530,7 @@ id = "guide-docs-site"
 kind = "guide"
 source = "docs/site/AGENTS.md"
 owner = "docs"
-sha256 = "3314ddbb6212ca0238ae1053cc77260c178165ce0970d2c5edc494c9bdb9c89d"
+sha256 = "98dc7ee050099f310277391904940773773c314dd30bddadf7960d1058e5b428"
 cases = [
     "guide-docs-site-design-tokens-are-edited-in-the-source-not-the-generated-sass",
     "guide-docs-site-the-star-count-stays-hidden-until-the-request-succeeds",

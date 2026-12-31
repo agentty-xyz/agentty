@@ -52,5 +52,5 @@ Applies to site configuration, templates, content, and static assets.
 
 - `docs/site/templates/partials/seo.html` owns titles, descriptions, canonical URLs,
   social tags, and structured data; templates must not emit their own.
-- List each canonical URL once in the generated sitemap; keep redirecting sections out.
+- List each canonical URL once in the generated sitemap, and no URL that redirects.
 - Give every page and section a specific `description`.

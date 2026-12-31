@@ -32,11 +32,11 @@ function destination(route) {
 
 test('every old documentation and feature URL leads to its page', () => {
   // Arrange
-  const ways = new Set(oldUrls.map(([, target]) => target));
+  const targets = new Set(oldUrls.map(([, target]) => target));
 
   // Act
   const reached = oldUrls.map(([route]) => [route, destination(route)]);
-  const forwarding = [...ways].filter((target) => destination(target) !== target);
+  const forwarding = [...targets].filter((target) => destination(target) !== target);
 
   // Assert
   assert.deepEqual(reached, oldUrls);
