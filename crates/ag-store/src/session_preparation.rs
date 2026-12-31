@@ -8,6 +8,10 @@ use crate::session::SqliteSessionRepository;
 use crate::session_message::SessionMessageStore;
 use crate::{DbError, PersistedSessionCreation};
 
+/// Reason recovery gives a first prompt whose turn never started.
+const UNSTARTED_PROMPT: &str =
+    "Agentty quit before this session's first turn started. Your saved prompt is retained.";
+
 /// Workspace readiness, independent of the session's conversation status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, sqlx::Type)]
 #[sqlx(rename_all = "lowercase")]
@@ -97,7 +101,9 @@ pub trait SessionPreparationRepository: Send + Sync {
     /// Acknowledges recovered execution of a saved prompt.
     async fn clear_preparation_prompt(&self, session_id: &str) -> Result<(), DbError>;
     /// Makes interrupted setup retryable without automatically replaying a
-    /// turn.
+    /// turn, also for an unstarted session whose first prompt an earlier
+    /// version kept in `session_platform_task`: the prompt moves to its
+    /// setup, so the user can still start it.
     async fn recover_session_preparations(&self) -> Result<(), DbError>;
 }
 
@@ -285,21 +291,65 @@ impl SessionPreparationRepository for SqliteSessionRepository {
     }
 
     async fn recover_session_preparations(&self) -> Result<(), DbError> {
+        let mut transaction = begin_write(&self.0, "recover session preparations").await?;
         sqlx::query(
             "UPDATE session_preparation SET state = 'failed', error = 'Workspace setup was \
              interrupted. Your saved prompt is retained.' WHERE state = 'preparing' OR (state = \
              'ready' AND prompt IS NOT NULL)",
         )
-        .execute(&self.0)
+        .execute(&mut *transaction)
         .await?;
+        recover_kept_prompts(&mut transaction).await?;
+        transaction.commit().await?;
 
         Ok(())
     }
 }
 
+/// Moves the first prompt that an earlier version kept in
+/// `session_platform_task` to the setup of each unstarted session, failed
+/// for a retry. A setup that was canceled or holds a prompt already leaves
+/// it where it is.
+async fn recover_kept_prompts(
+    transaction: &mut sqlx::Transaction<'static, sqlx::Sqlite>,
+) -> Result<(), DbError> {
+    let kept: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT session.id, session.base_branch, task.pending_prompt FROM session_platform_task \
+         AS task JOIN session ON session.id = task.session_id WHERE task.pending_prompt IS NOT \
+         NULL AND session.status = 'Draft' ORDER BY session.id",
+    )
+    .fetch_all(&mut **transaction)
+    .await?;
+    for (session_id, start_ref, prompt) in kept {
+        insert_preparation(
+            &mut **transaction,
+            &session_id,
+            &start_ref,
+            SessionPreparationState::Failed,
+        )
+        .await?;
+        if !save_prompt(&mut **transaction, &session_id, &prompt).await? {
+            continue;
+        }
+        update_preparation(
+            &mut **transaction,
+            &session_id,
+            SessionPreparationState::Failed,
+            Some(UNSTARTED_PROMPT),
+        )
+        .await?;
+        sqlx::query("UPDATE session_platform_task SET pending_prompt = NULL WHERE session_id = ?")
+            .bind(&session_id)
+            .execute(&mut **transaction)
+            .await?;
+    }
+
+    Ok(())
+}
+
 /// Registers setup for `session_id` from `start_ref` in `state` through
 /// `executor`, without replacing an existing attempt.
-pub(crate) async fn insert_preparation<'executor>(
+async fn insert_preparation<'executor>(
     executor: impl sqlx::SqliteExecutor<'executor>,
     session_id: &str,
     start_ref: &str,
@@ -321,7 +371,7 @@ pub(crate) async fn insert_preparation<'executor>(
 /// Saves `prompt` as the first prompt of `session_id`'s setup through
 /// `executor`, unless one is saved already or setup was canceled. Returns
 /// whether it was saved.
-pub(crate) async fn save_prompt<'executor>(
+async fn save_prompt<'executor>(
     executor: impl sqlx::SqliteExecutor<'executor>,
     session_id: &str,
     prompt: &str,
@@ -340,7 +390,7 @@ pub(crate) async fn save_prompt<'executor>(
 
 /// Moves `session_id`'s setup to `state` with `error` through `executor`,
 /// unless cancellation already won. Returns whether it moved.
-pub(crate) async fn update_preparation<'executor>(
+async fn update_preparation<'executor>(
     executor: impl sqlx::SqliteExecutor<'executor>,
     session_id: &str,
     state: SessionPreparationState,

@@ -153,7 +153,6 @@ impl AgentChannel for AppServerAgentChannel {
                 session_id,
                 session_turn_kind: Some(req.session_turn_kind),
                 speed_mode: req.speed_mode,
-                sync_mcp: req.sync_mcp,
                 tool_environment: req.tool_environment,
             };
             let protocol_profile = request.request_kind.protocol_profile();
@@ -316,7 +315,6 @@ async fn parse_or_repair_app_server_response(
                 session_id: repair_request.session_id,
                 session_turn_kind: repair_request.session_turn_kind,
                 speed_mode: repair_request.speed_mode,
-                sync_mcp: repair_request.sync_mcp,
                 tool_environment: repair_request.tool_environment,
             };
             let (repair_stream_tx, mut repair_stream_rx) = mpsc::unbounded_channel();

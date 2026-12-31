@@ -49,7 +49,6 @@ fn request(folder: PathBuf) -> AppServerTurnRequest {
         session_id: "session-1".to_string(),
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
@@ -62,7 +61,7 @@ fn restored_state_exposes_conversation_and_matches_original_request() {
     request.provider_conversation_id = Some("conversation-1".to_string());
 
     // Act
-    let state = AntigravityRuntimeState::new(&request, None);
+    let state = AntigravityRuntimeState::new(&request);
 
     // Assert
     assert_eq!(state.conversation_id(), Some("conversation-1"));
@@ -76,7 +75,7 @@ fn runtime_rejects_changed_launch_settings_and_new_attachment_roots() {
     let folder = tempdir().expect("create runtime folder");
     let attachment_folder = tempdir().expect("create attachment folder");
     let request = request(folder.path().to_path_buf());
-    let state = AntigravityRuntimeState::new(&request, None);
+    let state = AntigravityRuntimeState::new(&request);
     let mut changed_model = request.clone();
     changed_model.model = "different-model".to_string();
     let mut changed_permission = request.clone();
@@ -127,7 +126,7 @@ async fn prebuilt_runtime_starts_with_restored_state() {
 
     // Act
     let (mut child, mut transport, state) =
-        start_runtime_with_built_command(Command::new("cat"), &request, None)
+        start_runtime_with_built_command(Command::new("cat"), &request)
             .expect("`cat` should start as an Antigravity runtime stand-in");
 
     // Assert
@@ -198,7 +197,7 @@ async fn turn_writes_user_event_and_returns_step_usage() {
     );
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let written_payload = Arc::new(Mutex::new(None));
     let mut transport = MockAppServerRuntimeTransport::new();
     let mut sequence = Sequence::new();
@@ -312,7 +311,7 @@ async fn turn_reports_runtime_eof_before_result() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let mut transport = MockAppServerRuntimeTransport::new();
     transport
         .expect_write_json_line()
@@ -339,7 +338,7 @@ async fn turn_timeout_reports_configured_seconds() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let mut transport = MockAppServerRuntimeTransport::new();
     transport
         .expect_write_json_line()
@@ -372,7 +371,7 @@ async fn turn_surfaces_provider_result_error() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let mut transport = MockAppServerRuntimeTransport::new();
     transport
         .expect_write_json_line()
@@ -404,7 +403,7 @@ async fn turn_reports_missing_result_response() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let mut transport = MockAppServerRuntimeTransport::new();
     transport
         .expect_write_json_line()
@@ -440,7 +439,7 @@ async fn turn_rejects_non_utf8_attachment_path_before_writing() {
     // Arrange
     let folder = tempdir().expect("create runtime folder");
     let request = request(folder.path().to_path_buf());
-    let mut state = AntigravityRuntimeState::new(&request, None);
+    let mut state = AntigravityRuntimeState::new(&request);
     let prompt = TurnPrompt {
         attachments: vec![TurnPromptAttachment {
             placeholder: "[Image #1]".to_string(),
@@ -461,50 +460,4 @@ async fn turn_rejects_non_utf8_attachment_path_before_writing() {
         error.to_string(),
         "Antigravity prompt image path is not valid UTF-8"
     );
-}
-
-#[tokio::test]
-async fn start_runtime_creates_and_matches_sync_mcp_dir() {
-    // Arrange
-    let folder = tempdir().expect("create runtime folder");
-    let mut request = request(folder.path().to_path_buf());
-    request.sync_mcp = Some(ag_contracts::SessionMcpServer {
-        bearer_token: ag_contracts::McpBearerToken::new("agy-secret".to_string()),
-        client: None,
-        name: "agentty-sync".to_string(),
-        records_decisions: false,
-        url: "http://127.0.0.1:4321/mcp".to_string(),
-    });
-    let mut mock_backend = crate::agent::MockAgentBackend::new();
-    let captured_dir = std::sync::Arc::new(std::sync::Mutex::new(None));
-    mock_backend.expect_build_command().once().returning({
-        let captured_dir = std::sync::Arc::clone(&captured_dir);
-        move |build_req| {
-            *captured_dir.lock().expect("dir lock") = build_req
-                .sync_mcp_config_path
-                .map(std::path::Path::to_path_buf);
-            Ok(Command::new("cat"))
-        }
-    });
-
-    // Act
-    let (mut child, mut transport, state) = start_runtime_with_backend(&request, &mock_backend)
-        .expect("runtime with sync mcp should start");
-    let config_dir = captured_dir
-        .lock()
-        .expect("dir lock")
-        .clone()
-        .expect("sync_mcp_config_path passed to backend");
-
-    // Assert
-    assert!(config_dir.join(".agents/mcp_config.json").exists());
-    assert!(state.matches_request(&request));
-    let mut changed = request.clone();
-    changed.sync_mcp = None;
-    assert!(!state.matches_request(&changed));
-
-    transport.close_stdin();
-    app_server_transport::shutdown_child(&mut child).await;
-    drop(state);
-    assert!(!config_dir.exists());
 }

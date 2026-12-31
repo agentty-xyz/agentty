@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ag_contracts::{
     AgentDefinitionPrompt, AgentRequestKind, ContextCompaction, Delegation, ExecutionPolicy,
     HostCacheSharing, PermissionMode, ReasoningLevel, ResponseStyle, SandboxEscapes, SpeedMode,
-    TaskMilestone, TurnContinuation, TurnRequest,
+    TurnContinuation, TurnRequest,
 };
 use ag_protocol::TurnPrompt;
 
@@ -20,13 +20,8 @@ pub(super) fn normalize_prompt(prompt: &str) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Returns a session-start request for `prompt` in `response_style`, whose
-/// session's task belongs to `task_milestone`.
-pub(super) fn session_request(
-    prompt: TurnPrompt,
-    response_style: ResponseStyle,
-    task_milestone: Option<TaskMilestone>,
-) -> TurnRequest {
+/// Returns a session-start request for `prompt` in `response_style`.
+pub(super) fn session_request(prompt: TurnPrompt, response_style: ResponseStyle) -> TurnRequest {
     TurnRequest {
         agent_profile: AgentDefinitionPrompt::default(),
         base_commit: None,
@@ -48,9 +43,6 @@ pub(super) fn session_request(
         sandbox_escapes: SandboxEscapes::Unavailable,
         session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
-        task_context: None,
-        task_milestone,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

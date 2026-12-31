@@ -141,7 +141,6 @@ fn make_request() -> AppServerTurnRequest {
         session_id: "session-1".to_string(),
         session_turn_kind: Some(SessionTurnKind::Chat),
         speed_mode: SpeedMode::default(),
-        sync_mcp: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

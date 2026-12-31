@@ -1603,7 +1603,6 @@ fn publish_completed_event(
 ) -> AppEvent {
     let result = if is_published {
         Ok(BranchPublishTaskSuccess::PullRequestPublished {
-            branch_name: "wt/session".to_string(),
             review_request: review_request(ForgeKind::GitHub, ReviewRequestState::Open),
             upstream_reference: "origin/wt/session".to_string(),
         })
@@ -1785,7 +1784,6 @@ async fn finished_publication_does_not_watch_a_review_request_that_is_not_open()
     app.apply_app_events(AppEvent::BranchPublishActionCompleted {
         operation_id: Some("published".to_string()),
         result: Box::new(Ok(BranchPublishTaskSuccess::PullRequestPublished {
-            branch_name: "wt/session".to_string(),
             review_request: review_request(ForgeKind::GitHub, ReviewRequestState::Merged),
             upstream_reference: "origin/wt/session".to_string(),
         })),

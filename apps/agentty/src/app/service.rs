@@ -19,7 +19,6 @@ use tracing::{debug, warn};
 
 use crate::analytics::{Analytics, SessionType, TurnOutcome, TurnSelection};
 use crate::app::cargo_cache::CargoCacheWarmer;
-use crate::app::platform_sync::SyncAccessSlot;
 use crate::app::prompt_intent::PromptImagePasteUpdate;
 use crate::app::session::SessionManager;
 use crate::app::session_usage::UsageReportingRunRepository;
@@ -95,7 +94,6 @@ pub struct AppServices {
     session_run_factory: Arc<dyn SessionRunFactory>,
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
-    sync_access: SyncAccessSlot,
     telemetry_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// Closed while a restart waits for running work, and for good once a
     /// restart is confirmed.
@@ -199,7 +197,6 @@ impl AppServices {
             session_delegations: Arc::default(),
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
-            sync_access: Arc::default(),
             telemetry_task_handles: Arc::default(),
             work_hold: WorkHold::default(),
             work_stopped: Arc::default(),
@@ -406,12 +403,6 @@ impl AppServices {
     /// Returns the application repository bundle.
     pub(crate) fn db(&self) -> &AppRepositories {
         &self.repositories
-    }
-
-    /// Returns the shared Sync access slot published by
-    /// [`super::platform::Platform`].
-    pub(crate) fn sync_access_slot(&self) -> SyncAccessSlot {
-        Arc::clone(&self.sync_access)
     }
 
     /// Returns the shared wall-clock used by session workflows.
@@ -782,7 +773,6 @@ impl AppServices {
             AppEvent::VersionAvailabilityUpdated { .. } => "VersionAvailabilityUpdated",
             AppEvent::PlatformLinkCopied { .. } => "PlatformLinkCopied",
             AppEvent::PlatformUpdated { .. } => "PlatformUpdated",
-            AppEvent::PlatformTaskUpdated { .. } => "PlatformTaskUpdated",
             AppEvent::ScreenCopyDeclined { .. } => "ScreenCopyDeclined",
             AppEvent::AgentCliVersionsUpdated { .. } => "AgentCliVersionsUpdated",
             AppEvent::HarnessModelsUpdated { .. } => "HarnessModelsUpdated",

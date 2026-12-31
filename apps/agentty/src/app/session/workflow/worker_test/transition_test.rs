@@ -80,7 +80,6 @@ async fn test_should_skip_worker_command_without_cancel_request() {
         .returning(|_| Box::pin(async { Ok(()) }));
 
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -163,7 +162,6 @@ async fn test_should_skip_worker_command_when_cancel_is_requested() {
         .returning(|_| Box::pin(async { Ok(()) }));
 
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -260,7 +258,6 @@ async fn test_should_skip_worker_command_allows_new_operation_after_cancel() {
         .returning(|_| Box::pin(async { Ok(()) }));
 
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -378,7 +375,6 @@ async fn test_apply_turn_result_reports_background_push_failures() {
             })
         });
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -531,7 +527,6 @@ async fn test_run_channel_turn_finalizes_workspace_setup_failure() {
     let transcript = empty_transcript();
     let status = Arc::new(Mutex::new(Status::Question));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -653,7 +648,6 @@ async fn test_run_channel_turn_returns_stopped_when_cancel_token_fires() {
 
     let cancel_token = Arc::new(Mutex::new(CancellationToken::new()));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -781,7 +775,6 @@ async fn test_run_channel_turn_proceeds_after_previous_cancellation() {
     let session_agent = AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash);
 
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -891,7 +884,6 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_is_clean_after_t
 
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -990,7 +982,6 @@ async fn test_run_channel_turn_skips_warning_when_main_checkout_stays_dirty() {
 
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1095,7 +1086,6 @@ async fn test_run_channel_turn_skips_main_checkout_snapshot_for_bare_repo() {
 
     let transcript = empty_transcript();
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1172,9 +1162,6 @@ fn cancellation_turn_request(folder: PathBuf) -> TurnRequest {
         sandbox_escapes: ag_contracts::SandboxEscapes::Unavailable,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: crate::domain::agent::SpeedMode::default(),
-        sync_mcp: None,
-        task_context: None,
-        task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }
@@ -1207,7 +1194,6 @@ async fn test_run_turn_with_cancellation_honours_pre_turn_cancel() {
         .returning(|_| Box::pin(async { Ok(()) }));
 
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -1317,7 +1303,6 @@ async fn test_run_turn_with_cancellation_returns_stopped_after_drain_timeout() {
             .returning(|_| Box::pin(async { Ok(()) }));
 
         let context = SessionWorkerContext {
-            sync_mcp: super::super::SessionSyncMcp::default(),
             app_event_tx: mpsc::unbounded_channel().0,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),

@@ -42,7 +42,7 @@ integration tests exercise supported APIs without exposing private implementatio
 | Process sampling               | `ResourceClient`                |
 | Restart into an update         | `ProcessReplacer`               |
 | Trusted Cargo cache fetches    | `CargoCacheClient`              |
-| Agentty Platform API and Sync  | `PlatformClient`                |
+| Agentty Platform API           | `PlatformClient`                |
 | Persistence                    | Repository traits in `ag-store` |
 | Storage timestamps             | `TimestampSource`               |
 

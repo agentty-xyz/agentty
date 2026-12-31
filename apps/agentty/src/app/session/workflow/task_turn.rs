@@ -17,7 +17,7 @@ use super::worker::{SessionWorkerContext, TurnMetadata};
 use super::{SessionTaskService, StatusTransition, isolation, post_turn, turn};
 use crate::app::service::SessionRunFactory;
 use crate::app::session::SessionError;
-use crate::app::{AppEvent, platform_sync, spawn};
+use crate::app::{AppEvent, spawn};
 use crate::domain::permission::PermissionMode;
 use crate::domain::session::Status;
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
@@ -273,15 +273,9 @@ async fn prepare(
             .get_session_usage_checkpoint(&context.session_id)
             .await?,
     );
-    let (task_milestone, task_context) =
-        platform_sync::load_task_context(&context.db, &context.session_id).await;
     let permission_mode = assignment
         .definition
         .permission_mode(assignment.role.permission_mode(PermissionMode::AutoEdit));
-    let session_project_id = turn::load_session_project_id(&context.db, &context.session_id).await;
-    let sync_mcp = context
-        .session_sync_mcp(session_project_id, permission_mode)
-        .await;
     let base_commit = turn::base_branch_scope(context)
         .fork_point(assignment.agent.kind())
         .await;
@@ -315,9 +309,6 @@ async fn prepare(
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
-        sync_mcp,
-        task_context,
-        task_milestone,
         orchestrator_brief: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };

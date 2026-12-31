@@ -11,7 +11,6 @@ use crate::agent::instruction::{
 fn changing_a_standing_turn_template_changes_the_bootstrap_key() {
     // Arrange
     let standing = [
-        include_str!("template/task_milestone_prompt.md"),
         include_str!("template/orchestrator_brief_prompt.md"),
         include_str!("template/response_style_prompt.md"),
     ];

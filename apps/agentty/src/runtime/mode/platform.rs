@@ -7,8 +7,7 @@ use crate::presentation::platform::PlatformState;
 
 /// Handles the Platform tab keys that list mode does not share with the
 /// other tabs. While a sign-in waits, `o` and `c` open and copy its page.
-/// Once signed in, `l` signs out, and `p` opens the Sync project picker
-/// while Sync is on.
+/// Once signed in, `l` signs out.
 pub(crate) async fn handle(app: &mut App, key: KeyEvent) {
     match &app.platform.view().state {
         PlatformState::SigningIn(_) => match key.code {
@@ -18,9 +17,6 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) {
         },
         PlatformState::SignedIn(_) if key.code == KeyCode::Char('l') => {
             app.sign_out_platform().await;
-        }
-        PlatformState::SignedIn(account) if account.sync && key.code == KeyCode::Char('p') => {
-            app.open_sync_project_picker();
         }
         PlatformState::SignedOut { .. }
         | PlatformState::SigningOut { .. }

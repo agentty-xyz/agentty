@@ -192,7 +192,6 @@ async fn repository_parts_support_focused_adapter_injection() {
             operation: Arc::new(operation),
             operation_liveness: Arc::clone(&baseline.repositories.operation_liveness),
             pending_input: Arc::clone(&baseline.repositories.pending_input),
-            platform_task: Arc::clone(&baseline.repositories.platform_task),
             project: Arc::clone(&baseline.repositories.project),
             review: Arc::clone(&baseline.repositories.review),
             run: Arc::clone(&baseline.repositories.run),

@@ -180,8 +180,6 @@ async fn test_execute_cli_repair_turn_cleans_up_stdin_writer_after_timeout() {
         request_kind: &request_kind,
         session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp_config_path: None,
-        sync_mcp_name: None,
         tool_environment: &ag_contracts::ToolEnvironment::default(),
     };
     let mut backend = MockAgentBackend::new();

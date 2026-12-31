@@ -27,7 +27,7 @@ use super::{StatusTransition, isolation, post_turn, session_document, turn};
 use crate::app::node_commit::NodeCommitSteps;
 use crate::app::service::SessionRunFactory;
 use crate::app::session::SessionError;
-use crate::app::{AppEvent, platform_sync, spawn};
+use crate::app::{AppEvent, spawn};
 use crate::domain::session::Status;
 use crate::domain::session_message::{SessionMessage, SessionMessageKind, SessionTranscript};
 use crate::domain::session_usage::LiveUsageRun;
@@ -738,12 +738,6 @@ async fn prepare(
         continuation_prompt,
     );
     let effects_prompt = graph_prompt(request, None, &reply_attachments, continuation_prompt);
-    let (task_milestone, task_context) =
-        platform_sync::load_task_context(&context.db, &context.session_id).await;
-    let session_project_id = turn::load_session_project_id(&context.db, &context.session_id).await;
-    let sync_mcp = context
-        .session_sync_mcp(session_project_id, request.permission_mode)
-        .await;
     // A task worktree recorded the commit it started from; the session
     // worktree forked from its base branch.
     let base_commit = match task.task_worktree() {
@@ -787,9 +781,6 @@ async fn prepare(
         host_caches: SessionTaskService::load_host_cache_sharing(&context.db, &context.session_id)
             .await,
         speed_mode: turn::load_session_speed_mode(&context.db, &context.session_id).await,
-        sync_mcp,
-        task_context,
-        task_milestone,
         // Nodes never orchestrate, so their directives are never honoured.
         orchestrator_brief: None,
         tool_environment: task.tool_environment.clone(),

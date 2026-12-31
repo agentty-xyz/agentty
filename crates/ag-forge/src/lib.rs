@@ -39,4 +39,4 @@ pub use model::{
     StackUnavailable, UpdateReviewRequestInput, is_github_host, is_gitlab_host,
 };
 pub(crate) use remote::parse_remote_url;
-pub use remote::{detect_remote, remote_repository_path, strip_port};
+pub use remote::{detect_remote, strip_port};

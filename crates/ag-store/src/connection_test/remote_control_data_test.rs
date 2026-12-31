@@ -1,69 +1,18 @@
 //! Tests of the migration that deletes what remote control stored, on
 //! database files as v0.25.0 left them.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ag_session::SettingName;
 use sqlx::SqlitePool;
-use sqlx::migrate::Migrator;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use tempfile::TempDir;
 
-use crate::connection::{Database, MIGRATOR};
+use super::legacy_support::{legacy_pool, v0_25_0_file};
+use crate::connection::Database;
 
-/// The newest migration v0.25.0 applied.
-const V0_25_0_MIGRATION: i64 = 150;
 /// The private half of a stored instance key, as v0.25.0 wrote it in hex.
 const PRIVATE_KEY: &str = "5ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2";
 /// The token hash of a paired device.
 const DEVICE_TOKEN_HASH: &str = "de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce00";
-
-/// A database file on the schema of v0.25.0, removed with the value.
-struct LegacyFile {
-    /// Keeps the directory until the test ends.
-    _directory: TempDir,
-    path: PathBuf,
-}
-
-/// Creates a database file with the migrations of v0.25.0 and runs `seed`.
-async fn v0_25_0_file(seed: &'static str) -> LegacyFile {
-    let directory = tempfile::tempdir().expect("database directory");
-    let path = directory.path().join("agentty.sqlite");
-    let pool = legacy_pool(&path).await;
-    let migrations = MIGRATOR
-        .iter()
-        .filter(|migration| migration.version <= V0_25_0_MIGRATION)
-        .cloned()
-        .collect::<Vec<_>>();
-    Migrator::with_migrations(migrations)
-        .run(&pool)
-        .await
-        .expect("v0.25.0 schema");
-    sqlx::raw_sql(seed)
-        .execute(&pool)
-        .await
-        .expect("v0.25.0 rows");
-    pool.close().await;
-
-    LegacyFile {
-        _directory: directory,
-        path,
-    }
-}
-
-/// Opens `path` without migrating it, in the journal mode the app uses.
-async fn legacy_pool(path: &Path) -> SqlitePool {
-    SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect_with(
-            SqliteConnectOptions::new()
-                .filename(path)
-                .journal_mode(SqliteJournalMode::Wal)
-                .create_if_missing(true),
-        )
-        .await
-        .expect("legacy pool")
-}
 
 /// Returns every setting in name order.
 async fn settings(pool: &SqlitePool) -> Vec<(String, String)> {

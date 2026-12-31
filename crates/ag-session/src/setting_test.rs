@@ -65,7 +65,6 @@ fn test_as_str_returns_persisted_keys() {
         (SettingName::ProjectCatalogVisible, "ProjectCatalogVisible"),
         (SettingName::PlatformSignIn, "PlatformSignIn"),
         (SettingName::ShareHostCaches, "ShareHostCaches"),
-        (SettingName::SyncProject, "SyncProject"),
         (SettingName::Theme, "Theme"),
     ];
 
@@ -103,7 +102,6 @@ fn test_display_matches_as_str() {
         SettingName::PlatformSignIn,
         SettingName::ProjectCatalogVisible,
         SettingName::ShareHostCaches,
-        SettingName::SyncProject,
         SettingName::TelemetryInstallationId,
         SettingName::Theme,
     ];

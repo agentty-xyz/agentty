@@ -23,8 +23,8 @@ pub mod fs;
 pub mod home;
 /// Shell-installer receipt interpretation for analytics and updates.
 pub(crate) mod install_receipt;
-/// Agentty Platform HTTP boundary: device sign-in, account and service
-/// discovery, and the tasks of the platform's Sync.
+/// Agentty Platform HTTP boundary: device sign-in, the account, and
+/// sign-out.
 pub mod platform;
 /// Restart boundary that replaces the running process with the installed
 /// binary.
@@ -35,9 +35,6 @@ pub mod project_discovery;
 pub(crate) mod resource;
 /// Total provider-call deadline for focused reviews.
 pub(crate) mod review_deadline;
-/// Session-scoped loopback Sync MCP proxy with credential isolation and claim
-/// coordination.
-pub mod sync_mcp_proxy;
 /// Terminal clipboard boundary for copying text with OSC 52.
 pub(crate) mod terminal_clipboard;
 /// Tmux process boundary used by app orchestration.

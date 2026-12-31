@@ -67,9 +67,6 @@ pub enum SettingName {
     /// Persists whether a project's sandboxed harness sessions use the
     /// host's own dependency caches instead of per-session copies.
     ShareHostCaches,
-    /// Persists the key of the platform Sync project a project's sessions
-    /// record their work in. Empty or absent while the project names none.
-    SyncProject,
     /// Persists the random installation ID attached to telemetry events.
     TelemetryInstallationId,
     /// Persists the active terminal color theme.
@@ -107,7 +104,6 @@ impl SettingName {
             Self::ProjectCatalogVisible => "ProjectCatalogVisible",
             Self::ProjectDiscoveryPromptSeen => "ProjectDiscoveryPromptSeen",
             Self::ShareHostCaches => "ShareHostCaches",
-            Self::SyncProject => "SyncProject",
             Self::TelemetryInstallationId => "TelemetryInstallationId",
             Self::Theme => "Theme",
         }

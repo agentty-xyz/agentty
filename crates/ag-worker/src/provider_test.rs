@@ -261,10 +261,7 @@ async fn native_harness_configuration_runs_harness_work_in_process() {
         session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         host_caches: HostCacheSharing::PerSession,
         speed_mode: SpeedMode::Normal,
-        sync_mcp: None,
         orchestrator_brief: None,
-        task_context: None,
-        task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     };
     let utility = OneShotRequest {

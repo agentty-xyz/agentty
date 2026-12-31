@@ -31,10 +31,7 @@ pub(super) fn make_turn_request() -> TurnRequest {
         session_turn_kind: ag_protocol::SessionTurnKind::Chat,
         host_caches: ag_contracts::HostCacheSharing::PerSession,
         speed_mode: ag_contracts::SpeedMode::default(),
-        sync_mcp: None,
         orchestrator_brief: None,
-        task_context: None,
-        task_milestone: None,
         tool_environment: ag_contracts::ToolEnvironment::default(),
     }
 }

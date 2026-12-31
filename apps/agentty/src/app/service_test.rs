@@ -1223,22 +1223,6 @@ fn app_event_label_names_turn_ends() {
 }
 
 #[test]
-fn app_event_label_names_platform_task_updates() {
-    // Arrange
-    let event = AppEvent::PlatformTaskUpdated {
-        update: crate::app::platform_sync::PlatformTaskUpdate::Disabled {
-            ticket: crate::app::platform_sync::SyncTicket::default(),
-        },
-    };
-
-    // Act
-    let label = AppServices::app_event_label(&event);
-
-    // Assert
-    assert_eq!(label, "PlatformTaskUpdated");
-}
-
-#[test]
 fn app_event_label_names_generated_turn_updates() {
     // Arrange
     let event = AppEvent::SessionGeneratedTurnUpdated {

@@ -8,13 +8,9 @@ use uuid::Uuid;
 use crate::app::session::{self, SessionCreationSettings};
 use crate::app::{App, AppError, AppEvent, SessionManager, spawn};
 use crate::domain::input::InputState;
-use crate::domain::platform_sync::{work_brief, work_title};
 use crate::domain::session::Status;
 use crate::domain::turn_prompt::TurnPrompt;
-use crate::infra::db::{
-    AppRepositories, NewPlatformTask, PlatformTaskName, SessionPreparationState,
-};
-use crate::infra::platform::SyncStart;
+use crate::infra::db::SessionPreparationState;
 use crate::presentation::app_mode::{AppMode, ChatFocus};
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState};
 
@@ -104,45 +100,6 @@ impl App {
         self.spawn_workspace_preparation(request_id, session_id, "session.create");
     }
 
-    /// Reserves an isolated session and worktree for an explicitly claimed Sync
-    /// task, persists its milestone and context, and queues the initial turn
-    /// prompt without switching modes.
-    ///
-    /// # Errors
-    /// Returns a readable error if session reservation or persistence fails.
-    pub(crate) async fn spawn_claimed_sync_session(
-        &mut self,
-        project_id: i64,
-        platform_url: &str,
-        start: &SyncStart,
-    ) -> Result<String, AppError> {
-        let (base_branch, settings) = self
-            .prepare_sync_session_creation(project_id)
-            .await
-            .map_err(|error| AppError::Workflow(error.to_string()))?;
-        let session_id =
-            SessionManager::reserve_session(&self.services, project_id, &base_branch, settings)
-                .await?;
-        let persisted =
-            persist_claimed_sync_session(self.services.db(), &session_id, platform_url, start)
-                .await;
-        rollback_failed_session(self.services.db(), &session_id, persisted).await?;
-        self.finish_api_session_creation(&session_id).await;
-
-        let request_id = Uuid::new_v4().to_string();
-        self.pending_session_creations.insert(
-            request_id.clone(),
-            PendingSessionCreation {
-                project_id,
-                response_tx: None,
-                session_id: Some(session_id.clone()),
-            },
-        );
-        self.spawn_workspace_preparation(request_id, session_id.clone(), "session.create");
-
-        Ok(session_id)
-    }
-
     /// Selects the newly reserved conversation once, before accepting input.
     fn open_created_session_composer(&mut self, session_id: &str) {
         let index = self.session_index_for_id(session_id);
@@ -217,11 +174,8 @@ impl App {
         };
         if let Some(session_id) = &pending.session_id {
             self.refresh_workspace_preparation(session_id).await;
-            if result.is_ok() {
-                self.report_platform_task_branch(session_id).await;
-                if self.sessions.session_for_id(session_id).is_some() {
-                    self.dispatch_prepared_prompt(session_id).await;
-                }
+            if result.is_ok() && self.sessions.session_for_id(session_id).is_some() {
+                self.dispatch_prepared_prompt(session_id).await;
             }
         }
         if let Some(response_tx) = pending.response_tx {
@@ -306,9 +260,6 @@ impl App {
                 "Workspace setup was canceled".to_string(),
             ));
         }
-        // A first message asks the platform's Sync while the workspace is
-        // set up, so an account with Sync does not wait twice.
-        self.begin_platform_task(session_id, prompt).await;
         if preparation.state == SessionPreparationState::Failed {
             self.retry_workspace_preparation(session_id, "session.create")
                 .await?;
@@ -373,13 +324,9 @@ impl App {
 
     /// Resumes the ready prompts of the active project's sessions when they
     /// reload, so a prompt whose workspace became ready while the terminal
-    /// showed another project starts once the user opens this one. It also
-    /// shows the platform Sync tasks that hold the sessions back and settles
-    /// the tasks of sessions that ended.
+    /// showed another project starts once the user opens this one.
     pub(crate) async fn resume_ready_workspace_prompts(&mut self) {
         let project_id = self.active_project_id();
-        self.show_waiting_platform_tasks(project_id).await;
-        self.settle_platform_tasks().await;
         let Ok(preparations) = self
             .services
             .db()
@@ -464,17 +411,9 @@ impl App {
             ));
         }
         if status == Status::Draft {
-            // The saved prompt stays until the platform's Sync answers.
-            if self.platform_task_holds_start(session_id, &prompt).await {
-                return Ok(());
-            }
-            let was_available =
-                self.sessions.state().session_worktree_available(session_id) == Some(true);
             self.sessions
                 .start_session(&self.services, session_id, prompt)
                 .await?;
-            self.report_platform_task_branch_if_newly_ready(session_id, was_available)
-                .await;
         } else if matches!(status, Status::Review | Status::Watching) {
             if !self
                 .sessions
@@ -566,74 +505,6 @@ impl App {
         }
         Ok(false)
     }
-}
-
-/// Writes the held Sync task record, context snapshot, and initial prompt for
-/// a newly reserved session, rejecting any silent `false` persistence result.
-async fn persist_claimed_sync_session(
-    db: &AppRepositories,
-    session_id: &str,
-    platform_url: &str,
-    start: &SyncStart,
-) -> Result<(), AppError> {
-    let prompt_text = format!(
-        "Work on Sync task #{}: {}",
-        start.task.number, start.task.title
-    );
-    let prompt = TurnPrompt::from_text(prompt_text);
-    let title = work_title(&prompt.text).unwrap_or_default();
-    let brief = work_brief(&prompt.text);
-    let tasks = db.platform_tasks();
-    let began = tasks
-        .begin_platform_task(NewPlatformTask {
-            brief: &brief,
-            platform_url,
-            session_id,
-            title: &title,
-        })
-        .await?;
-    let held = began
-        && tasks
-            .hold_platform_task(
-                session_id,
-                PlatformTaskName {
-                    milestone: start.task.milestone.as_ref(),
-                    number: start.task.number,
-                    project: &start.task.project,
-                    task_context: start.task.context.as_ref(),
-                    title: &start.task.title,
-                    url: start.task.url.as_deref(),
-                },
-                start.claim_id.expose(),
-            )
-            .await?;
-    let prompt_json = serialize_preparation_prompt(&prompt)?;
-    let saved = held
-        && db
-            .sessions()
-            .save_preparation_prompt(session_id, &prompt_json)
-            .await?;
-    if !saved {
-        return Err(AppError::Workflow(
-            "Could not persist claimed Sync session metadata".to_string(),
-        ));
-    }
-
-    Ok(())
-}
-
-/// Deletes a newly reserved session row when follow-up persistence fails so no
-/// half-initialized Draft session remains on disk.
-async fn rollback_failed_session<T>(
-    db: &AppRepositories,
-    session_id: &str,
-    result: Result<T, AppError>,
-) -> Result<T, AppError> {
-    if result.is_err() {
-        let _ = db.sessions().delete_session(session_id).await;
-    }
-
-    result
 }
 
 /// Serializes `prompt` for durable storage ahead of workspace readiness.

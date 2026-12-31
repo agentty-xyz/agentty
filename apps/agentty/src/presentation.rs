@@ -31,9 +31,5 @@ pub(crate) mod review_comment;
 /// Session notes panel, its clear confirmation, and the page it restores.
 pub mod session_document;
 pub(crate) mod setting;
-/// Picker that chooses the platform Sync project of a project.
-pub mod sync_project_picker;
-/// Picker that lists Sync queue tasks for multi-select session spawning.
-pub mod sync_queue_picker;
 /// Trajectory page of a harness session: tree, inspector, and filter.
 pub mod trajectory;

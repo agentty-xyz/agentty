@@ -60,8 +60,6 @@ fn build_command_builds_app_server_runtime_for_start_requests() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -100,8 +98,6 @@ fn build_command_builds_app_server_runtime_for_resume_requests() {
             request_kind: &session_resume_request_kind(Some("previous assistant output")),
             session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -149,8 +145,6 @@ fn build_command_accepts_gpt_56_luna_model() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -198,8 +192,6 @@ fn build_command_builds_app_server_runtime_for_utility_prompts() {
             request_kind: &AgentRequestKind::UtilityPrompt,
             session_turn_kind: Some(ag_protocol::SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )

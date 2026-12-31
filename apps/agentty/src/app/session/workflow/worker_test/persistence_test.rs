@@ -65,7 +65,6 @@ async fn test_apply_turn_result_refreshes_when_turn_metadata_persistence_fails()
         .expect("failed to delete session");
     let (app_event_tx, mut app_event_rx) = mpsc::unbounded_channel();
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -174,7 +173,6 @@ async fn test_apply_turn_result_persists_only_assistant_answer() {
         "Hey! How can I help you today?",
     )));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -302,7 +300,6 @@ async fn test_apply_turn_result_persists_harness_turn_report_and_usage() {
         .returning(|_| Box::pin(async { Ok(true) }));
     let session_agent = AgentSelection::new(AgentKind::Harness, AgentModel::MuseSpark13);
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),
@@ -429,7 +426,6 @@ async fn test_apply_turn_result_adds_a_recorded_harness_answer_only_once() {
                 .append_message(kind, "Next task");
         }
         let context = SessionWorkerContext {
-            sync_mcp: super::super::SessionSyncMcp::default(),
             app_event_tx: mpsc::unbounded_channel().0,
             available_agent_kinds: Arc::from(AgentKind::ALL),
             graph_activity: GraphActivityRegistry::default(),
@@ -530,7 +526,6 @@ async fn test_apply_turn_result_persists_instruction_conversation_id_for_app_ser
         .times(1)
         .returning(|_| Box::pin(async { Ok(true) }));
     let context = SessionWorkerContext {
-        sync_mcp: super::super::SessionSyncMcp::default(),
         app_event_tx: mpsc::unbounded_channel().0,
         available_agent_kinds: Arc::from(AgentKind::ALL),
         graph_activity: GraphActivityRegistry::default(),

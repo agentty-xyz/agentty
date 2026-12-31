@@ -35,7 +35,6 @@ pub(super) fn apply_claude_tools(
     command: &mut std::process::Command,
     policy: &ToolPolicy,
     permission_mode: PermissionMode,
-    sync_mcp_name: Option<&str>,
 ) {
     const READ_ONLY: &[&str] = &["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
     const OFFLINE: &[&str] = &["Read", "Glob", "Grep"];
@@ -56,15 +55,11 @@ pub(super) fn apply_claude_tools(
             }
         };
         let tools_arg = tools.join(",");
-        let mcp_wildcard = (permission_mode == PermissionMode::ReadOnly)
-            .then_some(sync_mcp_name)
-            .flatten();
-        let allowed_arg = join_allowed_tools(tools, mcp_wildcard);
         command
             .arg("--tools")
-            .arg(tools_arg)
+            .arg(&tools_arg)
             .arg("--allowedTools")
-            .arg(allowed_arg)
+            .arg(&tools_arg)
             .arg("--permission-mode")
             .arg("plan");
         return;
@@ -72,34 +67,17 @@ pub(super) fn apply_claude_tools(
     match policy {
         ToolPolicy::AllowOnly(tools) => {
             let tools_arg = tools.join(",");
-            let allowed_arg = join_allowed_tools(tools.clone(), sync_mcp_name);
             command
                 .arg("--tools")
-                .arg(tools_arg)
+                .arg(&tools_arg)
                 .arg("--allowedTools")
-                .arg(allowed_arg);
+                .arg(&tools_arg);
         }
         ToolPolicy::AutoApprove(tools) => {
-            command
-                .arg("--allowedTools")
-                .arg(join_allowed_tools(tools.clone(), sync_mcp_name));
+            command.arg("--allowedTools").arg(tools.join(","));
         }
-        ToolPolicy::Inherit => {
-            if let Some(server_name) = sync_mcp_name {
-                command
-                    .arg("--allowedTools")
-                    .arg(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
-            }
-        }
+        ToolPolicy::Inherit => {}
     }
-}
-
-fn join_allowed_tools(mut allowed: Vec<String>, sync_mcp_name: Option<&str>) -> String {
-    if let Some(server_name) = sync_mcp_name {
-        allowed.push(super::sync_mcp::claude_allowed_mcp_wildcard(server_name));
-    }
-
-    allowed.join(",")
 }
 
 #[cfg(test)]

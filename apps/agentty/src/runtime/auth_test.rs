@@ -45,7 +45,6 @@ fn request(force: bool, open_browser: bool) -> LoginRequest<'static> {
 fn account() -> PlatformAccount {
     PlatformAccount {
         login: "octocat".to_string(),
-        sync: false,
     }
 }
 

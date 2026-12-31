@@ -478,25 +478,6 @@ impl App {
         })
     }
 
-    /// Validates and prepares materialized creation inputs for a regular Sync
-    /// queue session in `project_id`.
-    pub(super) async fn prepare_sync_session_creation(
-        &mut self,
-        project_id: i64,
-    ) -> Result<(String, SessionCreationSettings), ApiSessionError> {
-        let request = CreateSessionRequest {
-            inherit_from_session_id: None,
-            mode: CreateSessionMode::Regular,
-            project_id,
-        };
-        let (base_branch, creation_settings) = self.prepare_creation_context(&request).await?;
-        let settings = self
-            .materialize_session_settings(project_id, false, creation_settings)
-            .await?;
-
-        Ok((base_branch, settings))
-    }
-
     /// Validates `request`, loads inherited settings if any, prepares the
     /// project checkout, and resolves the session base branch.
     async fn prepare_creation_context(

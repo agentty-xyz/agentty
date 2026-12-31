@@ -20,7 +20,7 @@ Agentty restores the last tab on startup.
   `p` to switch projects. Each row shows a short model name, such as `opus-5.5`, and its
   reasoning level.
 - **Settings**: Configure appearance, model defaults, and launch commands.
-- **Platform**: Sign in to an Agentty Platform for the Sync it offers; see
+- **Platform**: Sign in to an Agentty Platform; see
   [Agentty Platform](@/docs/usage/platform.md).
 
 Press `?`, shown as `?: help` in the top bar, to list the shortcuts available on the
@@ -107,14 +107,10 @@ minutes is checked about every five minutes until it changes.
 | **Canceled**    | Canceled; worktree removed.                              |
 
 New sessions open the composer while their workspace is prepared; submit right away and
-the prompt waits for setup. When the platform you are signed in to offers
-[Sync](@/docs/usage/platform.md#usage-platform-sync) and the project names its
-[Sync project](@/docs/usage/platform.md#usage-platform-sync-project), the first message
-also waits for the platform's answer, which holds the session back while another session
-works on the same task. If setup fails, press `s` in session view to retry. Prompts and
-images whose turns never began survive restart; review the transcript before retrying a
-turn interrupted during dispatch. Startup restores interrupted rebases to **Review**;
-storage or Git cleanup failures must be resolved before startup finishes.
+the prompt waits for setup. If setup fails, press `s` in session view to retry. Prompts
+and images whose turns never began survive restart; review the transcript before
+retrying a turn interrupted during dispatch. Startup restores interrupted rebases to
+**Review**; storage or Git cleanup failures must be resolved before startup finishes.
 
 ### Typical Transitions
 

@@ -14,7 +14,6 @@ use super::prompt::{
     PromptSlashState,
 };
 use crate::domain::input::InputState;
-use crate::domain::platform_sync::PlatformTaskChoice;
 use crate::domain::question::{QuestionAttachmentState, QuestionItem};
 use crate::domain::session::{
     PublishBranchAction, ReviewRequestMergeAction, ReviewWatchToggle, Session, SessionId,
@@ -826,18 +825,6 @@ pub enum AppMode {
         /// guidance.
         message: String,
     },
-    /// Displays the picker that chooses the platform Sync project of the
-    /// active project, opened from the Platform tab.
-    SyncProjectPicker {
-        /// Choices, highlight, and the request the list waits for.
-        picker: Box<crate::presentation::sync_project_picker::SyncProjectPicker>,
-    },
-    /// Displays the active Sync project's work queue with multi-select task
-    /// spawning, opened from the Sessions list.
-    SyncQueuePicker {
-        /// Queue items, highlight, selection set, and filter state.
-        picker: Box<crate::presentation::sync_queue_picker::SyncQueuePicker>,
-    },
     /// Displays the MRU-ordered project switcher popup above the sessions
     /// list.
     ProjectSwitcher {
@@ -1204,9 +1191,6 @@ pub enum HelpContext {
         can_steer_queued_messages: bool,
         /// Whether linked forge review comments may be opened.
         can_view_review_comments: bool,
-        /// Choice the session offers about its task on the platform's Sync,
-        /// when that waits for the user.
-        platform_task_choice: Option<PlatformTaskChoice>,
         /// Pull-request publication action currently available.
         publish_pull_request_action: Option<PublishBranchAction>,
         /// Pull-request merge currently available on the forge.
@@ -1264,7 +1248,6 @@ impl HelpContext {
                 can_start_staged_session,
                 can_steer_queued_messages,
                 can_view_review_comments,
-                platform_task_choice,
                 publish_pull_request_action,
                 review_request_merge_action,
                 review_watch_toggle,
@@ -1286,7 +1269,6 @@ impl HelpContext {
                     can_steer_queued_messages: ViewActionAvailability::from_bool(
                         *can_steer_queued_messages,
                     ),
-                    platform_task_choice: *platform_task_choice,
                     publish_pull_request_action: *publish_pull_request_action,
                     review_request_merge_action: *review_request_merge_action,
                     session_state: *session_state,

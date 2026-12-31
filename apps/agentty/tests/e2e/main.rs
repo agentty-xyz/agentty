@@ -15,7 +15,6 @@ mod freshness;
 mod mouse;
 mod navigation;
 mod platform;
-mod platform_sync;
 mod project;
 mod resource;
 mod selection;

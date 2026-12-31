@@ -62,8 +62,6 @@ fn transcript_replay_is_independent_of_claude_native_resume() {
             request_kind: &request_kind,
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         };
 
@@ -119,8 +117,6 @@ fn test_claude_fast_mode_sets_workspace_setting() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::Fast,
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -167,8 +163,6 @@ fn test_claude_command_sets_anthropic_model_to_claude_opus_55() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -217,8 +211,6 @@ fn test_claude_command_passes_effort_flag_for_each_reasoning_level() {
                 request_kind: &session_start_request_kind(),
                 session_turn_kind: Some(SessionTurnKind::Chat),
                 speed_mode: ag_contracts::SpeedMode::default(),
-                sync_mcp_config_path: None,
-                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
         )
@@ -277,8 +269,6 @@ fn test_claude_command_adds_attachment_access_directories() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -321,8 +311,6 @@ fn test_claude_prompt_stdin_payload_includes_repo_root_path_instructions() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -359,8 +347,6 @@ fn text_generation_prompt_omits_workspace_policy() {
                 request_kind,
                 session_turn_kind: Some(SessionTurnKind::Chat),
                 speed_mode: ag_contracts::SpeedMode::default(),
-                sync_mcp_config_path: None,
-                sync_mcp_name: None,
                 tool_environment: &ag_contracts::ToolEnvironment::default(),
             },
             ProtocolSchemaInstructionMode::TransportSchema,
@@ -418,8 +404,6 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             request_kind: &utility_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -441,8 +425,6 @@ fn test_claude_one_shot_command_enforces_json_schema() {
             request_kind: &utility_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -492,8 +474,6 @@ fn test_claude_start_command_includes_json_schema() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::ReviewComments),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
     )
@@ -525,8 +505,6 @@ fn test_claude_start_command_includes_json_schema() {
             request_kind: &session_start_request_kind(),
             session_turn_kind: Some(SessionTurnKind::Chat),
             speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: None,
-            sync_mcp_name: None,
             tool_environment: &ag_contracts::ToolEnvironment::default(),
         },
         ProtocolSchemaInstructionMode::TransportSchema,
@@ -548,156 +526,54 @@ fn test_claude_start_command_includes_json_schema() {
 }
 
 #[test]
-fn test_claude_sync_mcp_config_adds_flag_and_omits_in_strict_modes() {
-    // Arrange
-    let temp_directory = tempdir().expect("failed to create temp dir");
-    let config_file = temp_directory.path().join("mcp.json");
-    let backend = ClaudeBackend;
-    let policy_auto = ag_contracts::ExecutionPolicy {
-        tools: ag_contracts::ToolPolicy::AutoApprove(vec!["Bash".into()]),
-        ..ag_contracts::ExecutionPolicy::default()
-    };
-    let policy_disabled = ag_contracts::ExecutionPolicy {
-        mcp: ag_contracts::McpPolicy::Disabled,
-        ..ag_contracts::ExecutionPolicy::default()
-    };
+fn an_mcp_server_the_user_configured_for_claude_code_reaches_an_online_session_turn() {
+    // Arrange: Claude Code finds the user's servers through its own
+    // configuration directory and the `.mcp.json` of its working directory.
+    let folder = tempdir().expect("create session folder");
+    let request_kind = session_start_request_kind();
+    let execution_policy = ag_contracts::ExecutionPolicy::default();
+    let agent_profile_update = ag_contracts::AgentDefinitionPromptUpdate::Unchanged;
+    let tool_environment = ag_contracts::ToolEnvironment::default();
 
-    // Act
-    let active = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &policy_auto,
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: None,
-            replay_transcript: None,
-            model: "claude-sonnet-5-5",
-            permission_mode: ag_contracts::PermissionMode::AutoEdit,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Run checks",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            session_turn_kind: Some(SessionTurnKind::Chat),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: Some(&config_file),
-            sync_mcp_name: Some("agentty-sync"),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("active command");
-    let offline = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &policy_auto,
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: None,
-            replay_transcript: None,
-            model: "claude-sonnet-5-5",
-            permission_mode: ag_contracts::PermissionMode::ReadOnlyOffline,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Run checks",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            session_turn_kind: Some(SessionTurnKind::Chat),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: Some(&config_file),
-            sync_mcp_name: Some("agentty-sync"),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("offline command");
-    let disabled = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &policy_disabled,
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: None,
-            replay_transcript: None,
-            model: "claude-sonnet-5-5",
-            permission_mode: ag_contracts::PermissionMode::AutoEdit,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Run checks",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            session_turn_kind: Some(SessionTurnKind::Chat),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: Some(&config_file),
-            sync_mcp_name: Some("agentty-sync"),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("disabled command");
+    for permission_mode in [
+        ag_contracts::PermissionMode::AutoEdit,
+        ag_contracts::PermissionMode::ReadOnly,
+    ] {
+        // Act
+        let command = ClaudeBackend
+            .build_command(BuildCommandRequest {
+                execution_policy: &execution_policy,
+                attachments: &[],
+                folder: folder.path(),
+                main_checkout_root: None,
+                replay_transcript: None,
+                model: "claude-sonnet-5-5",
+                permission_mode,
+                agent_profile_prompt: None,
+                agent_profile_update: &agent_profile_update,
+                prompt: "Look the issue up",
+                reasoning_level: ReasoningLevel::default(),
+                request_kind: &request_kind,
+                session_turn_kind: Some(SessionTurnKind::Chat),
+                speed_mode: ag_contracts::SpeedMode::default(),
+                tool_environment: &tool_environment,
+            })
+            .expect("Claude command");
 
-    // Assert
-    let active_args = active
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    assert!(
-        active_args
-            .windows(2)
-            .any(|pair| pair[0] == "--mcp-config" && pair[1] == config_file.to_string_lossy())
-    );
-    assert!(
-        active_args
-            .iter()
-            .any(|arg| arg == "Bash,mcp__agentty-sync__*")
-    );
-    assert!(!offline.get_args().any(|arg| arg == "--mcp-config"));
-    assert!(!disabled.get_args().any(|arg| arg == "--mcp-config"));
-}
-
-#[test]
-fn test_claude_readonly_sync_mcp_allows_mcp_wildcard_only_online() {
-    // Arrange
-    let temp_directory = tempdir().expect("failed to create temp dir");
-    let config_file = temp_directory.path().join("mcp.json");
-    let backend = ClaudeBackend;
-    let policy = ag_contracts::ExecutionPolicy::default();
-
-    // Act
-    let readonly = AgentBackend::build_command(
-        &backend,
-        BuildCommandRequest {
-            execution_policy: &policy,
-            attachments: &[],
-            folder: temp_directory.path(),
-            main_checkout_root: None,
-            replay_transcript: None,
-            model: "claude-sonnet-5-5",
-            permission_mode: ag_contracts::PermissionMode::ReadOnly,
-            agent_profile_prompt: None,
-            agent_profile_update: &ag_contracts::AgentDefinitionPromptUpdate::Unchanged,
-            prompt: "Run checks",
-            reasoning_level: ReasoningLevel::default(),
-            request_kind: &session_start_request_kind(),
-            session_turn_kind: Some(SessionTurnKind::Chat),
-            speed_mode: ag_contracts::SpeedMode::default(),
-            sync_mcp_config_path: Some(&config_file),
-            sync_mcp_name: Some("agentty-sync"),
-            tool_environment: &ag_contracts::ToolEnvironment::default(),
-        },
-    )
-    .expect("readonly command");
-
-    // Assert
-    let readonly_args = readonly
-        .get_args()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    assert!(
-        readonly_args
-            .windows(2)
-            .any(|pair| pair[0] == "--mcp-config" && pair[1] == config_file.to_string_lossy())
-    );
-    assert!(
-        readonly_args
-            .iter()
-            .any(|arg| arg == "Read,Glob,Grep,WebSearch,WebFetch,mcp__agentty-sync__*")
-    );
+        // Assert: nothing hides, replaces, or denies a configured server.
+        assert_eq!(command.get_current_dir(), Some(folder.path()));
+        for hidden_by in ["--strict-mcp-config", "--mcp-config", "--setting-sources"] {
+            assert!(
+                command.get_args().all(|argument| argument != hidden_by),
+                "{permission_mode:?} passes {hidden_by}"
+            );
+        }
+        for moved_by in ["HOME", "CLAUDE_CONFIG_DIR"] {
+            assert!(
+                command.get_envs().all(|(name, _)| name != moved_by),
+                "{permission_mode:?} sets {moved_by}"
+            );
+        }
+        assert!(!settings_argument(&command).to_string().contains("mcp"));
+    }
 }

@@ -383,23 +383,7 @@ work; it does not submit an empty reply.
 | Title and commit-message generation | Session input and changed turns                       |
 | Focused review                      | Eligible changed diff or manual request               |
 | Publish, sync, merge                | User request or ordered workflow                      |
-| Platform Sync task requests         | First message, turns, session end                     |
 | Node worktree publishing check      | Pass settling a graph with a standalone node; startup |
-
-<a id="architecture-runtime-flow-platform-sync"></a> While the account answer enables a
-platform's Sync and the session's project names a Sync project, a session's first
-message records a `checking` row and sends its start request in the background, beside
-workspace preparation. Every start of a first turn holds its prompt until that request
-resolves: a held task or a failure starts the session, and a conflict waits for the
-user. Each request runs in the background and reports through
-`AppEvent::PlatformTaskUpdated`, none repeats after a failure, and none delays or fails
-the user's action. Startup marks unanswered starts `interrupted` instead of repeating
-them. The row also keeps the milestone and context of the task the session took, which
-every session, task-agent, and task-conversation graph-node turn carries fenced as
-reference data. Those turns, except automatic orchestrator turns, also reach the
-platform's Sync tools through a loopback MCP proxy that the session's worker starts and
-keeps between turns; see
-[Agentty Platform](@/docs/usage/platform.md#usage-platform-sync-tools).
 
 The node worktree publishing check runs once per session at a time; a request while it
 runs makes it go once more. A read it needs that fails is a wait saying so, never an
