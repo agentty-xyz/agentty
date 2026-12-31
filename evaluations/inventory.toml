@@ -170,7 +170,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "cb19be598d1584feec668a345581c155aac69ffef11f29952b331c4842f89d8d"
+sha256 = "01fb724153132de41b4861e41858a5c6b32dbd6c50a58454b830631153f5de7c"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -202,7 +202,7 @@ id = "guide-crates-ag-harness"
 kind = "guide"
 source = "crates/ag-harness/AGENTS.md"
 owner = "ag-harness"
-sha256 = "3711d0368ebd42bc0028316468c4f510cabd4962de3bab04facd45c3d7aa6c68"
+sha256 = "c5b28ba377a5ab61c32de93046b69f365b6956a3348c94d1b14ec2b3a83ead89"
 cases = ["guide-crates-ag-harness-tools-are-denied-until-a-trusted-git-is-given"]
 
 [[instruction]]
@@ -259,7 +259,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/continued_summary_prefix.txt"
 owner = "ag-harness"
 sha256 = "11128171d7c8c976a612556bd468c74d659926ef0bb435543fa069c34c87b164"
-unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+  "harness-round-summary-keeps-what-earlier-calls-found",
+]
 
 [[instruction]]
 id = "delegate_child_prompt"
@@ -327,7 +329,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/delegate_model_requests_hint.txt"
 owner = "ag-harness"
 sha256 = "226d1df30d3249fda8b6b00406d3246545776afe74df3cdb6e077120e3b78dfe"
-unreachable = "Agentty sets no model-request limit on a native Harness turn, so only an embedder of the public Harness API that sets one sends this hint; no Agentty request can reach it"
+cases = [
+  "harness-run-answers-after-a-delegate-call-reaches-the-cap",
+]
 
 [[instruction]]
 id = "delegate_not_found_hint"
@@ -365,7 +369,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/delegate_tool_calls_hint.txt"
 owner = "ag-harness"
 sha256 = "788c3bc5f9508e1a805fa971c334e6b2e0005b085cf64074199b6faaa782db17"
-unreachable = "Agentty sets no tool-call limit on a native Harness turn, so only an embedder of the public Harness API that sets one sends this hint; no Agentty request can reach it"
+cases = [
+  "harness-run-answers-after-a-delegate-call-reaches-the-cap",
+]
 
 [[instruction]]
 id = "delegate_turn_limit_hint"
@@ -457,7 +463,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/output_continuation_feedback.txt"
 owner = "ag-harness"
 sha256 = "d601e0eb1dc6bbe1ab31e2c608105048adb4f96ce97dd1c60e49b88b33f5437f"
-unreachable = "Agentty sends every request with an output schema, which gets the structured variant of this note; only a schema-less embedder request reaches this one"
+cases = [
+  "harness-cut-text-is-continued-after-the-note",
+]
 
 [[instruction]]
 id = "reasoning_carried_summary_heading"
@@ -495,7 +503,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/reasoning_cleared_placeholder.txt"
 owner = "ag-harness"
 sha256 = "e16dad37b6804da474b5b0e3d62f4ff601e9bee1722de97ccdd95e57ac56e7d0"
-unreachable = "replays only to a model that takes reasoning text in a window small enough to clear it; no catalog model has one, so no scripted Agentty turn reaches it"
+cases = [
+  "harness-removed-results-are-not-fetched-again",
+]
 
 [[instruction]]
 id = "reasoning_cut_suffix"
@@ -564,7 +574,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_continued_instruction.txt"
 owner = "ag-harness"
 sha256 = "cfbc0aba02985d076b5fd622964adbc12fb7fe895657a6d0613c66b73b48b0ae"
-unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+  "harness-round-summary-keeps-what-earlier-calls-found",
+]
 
 [[instruction]]
 id = "round_summary_guidance"
@@ -572,7 +584,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_guidance.txt"
 owner = "ag-harness"
 sha256 = "284485d3bcd1e245cf582899fa279cc46153676350b16b51d76e02c9939b238d"
-unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+  "harness-round-summary-keeps-what-earlier-calls-found",
+]
 
 [[instruction]]
 id = "round_summary_instructions"
@@ -580,7 +594,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/round_summary_instructions.txt"
 owner = "ag-harness"
 sha256 = "f768de9e7e1023787d120b9b34155accd8efd974361d270cb1614f8b1fcd5da5"
-unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+  "harness-round-summary-keeps-what-earlier-calls-found",
+]
 
 [[instruction]]
 id = "structured_output_continuation_feedback"
@@ -598,7 +614,9 @@ kind = "template"
 source = "crates/ag-harness/src/template/summary_tool_call_feedback.txt"
 owner = "ag-harness"
 sha256 = "0f879b641fdffee49da726cbaf1c672c617e3ee42b265dc2a848e6d4a6210852"
-unreachable = "Agentty's native channel never turns on in-turn round summaries, so only an embedder of the public Harness API sends this text; no Agentty request can reach it"
+cases = [
+  "harness-round-summary-keeps-what-earlier-calls-found",
+]
 
 [[instruction]]
 id = "truncated_call_feedback"
@@ -822,7 +840,9 @@ kind = "template"
 source = "crates/ag-router/src/template/anthropic_output_tool_description.txt"
 owner = "ag-router"
 sha256 = "88cee02f82077f7094140b6401f2e87a602cc743e94c4cd276acabcfd41a80dd"
-unreachable = "Agentty's Anthropic requests use the prompted or the native JSON Schema mode, never the output tool this describes, which only the public router API selects"
+cases = [
+  "harness-final-output-tool-carries-the-answer",
+]
 
 [[instruction]]
 id = "anthropic_prompted_output_instruction"
@@ -890,7 +910,9 @@ kind = "template"
 source = "crates/ag-router/src/template/turn_instructions_heading.txt"
 owner = "ag-router"
 sha256 = "b1a49f3a5be946267713aa7a8971fdcbf38541199393b4885c29d53269516b0f"
-unreachable = "Agentty sends no per-turn instructions to the Harness, so only an embedder of the public Harness API sends this heading"
+cases = [
+  "harness-turn-instructions-are-followed",
+]
 
 [[instruction]]
 id = "guide-crates-ag-runtime"
@@ -2385,7 +2407,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "b5c47ad12e8c1cf5f215c198ab0adfb11fc9201535ea3f67a2413753bdcb9f6c"
+sha256 = "7781f114ff65a3dc3065c7e565bf68c990e0f6fca8a59b5c388aa21dc66db970"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
@@ -2462,7 +2484,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "621f129815e4588ce0977d5b26cc70fd471a1d626cdbd19bbf6be69626ae88b8"
+sha256 = "33a16e99047df7b52478a287942348059727bc361ad4850a9574692a7f378ad3"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",

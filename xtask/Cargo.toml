@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+ag-evaluation.workspace = true
 ag-instruction.workspace = true
 ag-layout.workspace = true
 ag-worktree.workspace = true

@@ -6337,6 +6337,7 @@ dependencies = [
 name = "xtask"
 version = "0.25.0"
 dependencies = [
+ "ag-evaluation",
  "ag-instruction",
  "ag-layout",
  "ag-worktree",

@@ -10,6 +10,7 @@ mod cc_wrapper;
 mod check_coverage;
 mod check_execution_boundary;
 mod check_instruction;
+mod check_inventory;
 mod check_layout;
 mod check_manifest;
 mod check_migration;
