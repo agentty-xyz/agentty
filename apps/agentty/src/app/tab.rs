@@ -22,18 +22,11 @@ pub enum Tab {
     Sessions,
     /// Settings for the active project.
     Settings,
-    /// Sign-in to an Agentty Platform, the account, and its Sync.
-    Platform,
 }
 
 impl Tab {
     /// Every tab in the order they are rendered.
-    pub const ALL: [Self; 4] = [
-        Self::Projects,
-        Self::Sessions,
-        Self::Settings,
-        Self::Platform,
-    ];
+    pub const ALL: [Self; 3] = [Self::Projects, Self::Sessions, Self::Settings];
 
     /// Returns the tab's name: its persisted value and its header label.
     pub fn title(self) -> &'static str {
@@ -41,7 +34,6 @@ impl Tab {
             Tab::Projects => "Projects",
             Tab::Sessions => "Sessions",
             Tab::Settings => "Settings",
-            Tab::Platform => "Platform",
         }
     }
 
@@ -60,7 +52,7 @@ impl Tab {
     pub fn scope(self) -> TabScope {
         match self {
             Tab::Projects => TabScope::Global,
-            Tab::Sessions | Tab::Settings | Tab::Platform => TabScope::Project,
+            Tab::Sessions | Tab::Settings => TabScope::Project,
         }
     }
 }
@@ -68,62 +60,33 @@ impl Tab {
 /// Manages selection state for top-level tabs.
 ///
 /// The derived `Default` initializes `current` to `Tab::default()`, which
-/// selects `Tab::Projects` on a freshly constructed manager, and leaves
-/// [`Tab::Platform`] out of the cycle.
+/// selects `Tab::Projects` on a freshly constructed manager.
 #[derive(Default)]
 pub struct TabManager {
     current: Tab,
-    /// Whether this launch offers [`Tab::Platform`].
-    is_platform_available: bool,
 }
 
 impl TabManager {
-    /// Builds a manager with an explicit starting tab and without
-    /// [`Tab::Platform`].
+    /// Builds a manager with an explicit starting tab.
     #[must_use]
     pub fn new(current: Tab) -> Self {
-        Self {
-            current,
-            is_platform_available: false,
-        }
+        Self { current }
     }
 
-    /// Adds [`Tab::Platform`] to the tabs this launch offers.
-    pub fn enable_platform(&mut self) {
-        self.is_platform_available = true;
-    }
-
-    /// Returns the tabs this launch offers, in display order.
-    #[must_use]
-    pub fn available_tabs(&self) -> Vec<Tab> {
-        Tab::ALL
-            .into_iter()
-            .filter(|tab| match tab {
-                Tab::Platform => self.is_platform_available,
-                Tab::Projects | Tab::Sessions | Tab::Settings => true,
-            })
-            .collect()
-    }
-
-    /// Returns the currently selected tab. A selected tab this launch does
-    /// not offer reads as [`Tab::Sessions`].
+    /// Returns the currently selected tab.
     #[must_use]
     pub fn current(&self) -> Tab {
-        if self.available_tabs().contains(&self.current) {
-            self.current
-        } else {
-            Tab::Sessions
-        }
+        self.current
     }
 
-    /// Cycles selection to the next offered tab.
+    /// Cycles selection to the next tab.
     pub fn next(&mut self) {
         self.current = self.offset_tab(1);
     }
 
-    /// Cycles selection to the previous offered tab.
+    /// Cycles selection to the previous tab.
     pub fn previous(&mut self) {
-        self.current = self.offset_tab(self.available_tabs().len() - 1);
+        self.current = self.offset_tab(Tab::ALL.len() - 1);
     }
 
     /// Sets the currently selected tab.
@@ -131,17 +94,14 @@ impl TabManager {
         self.current = tab;
     }
 
-    /// Returns the offered tab `offset` places after the current one,
-    /// wrapping around.
+    /// Returns the tab `offset` places after the current one, wrapping around.
     fn offset_tab(&self, offset: usize) -> Tab {
-        let tabs = self.available_tabs();
-        let current = self.current();
-        let current_index = tabs
+        let current_index = Tab::ALL
             .iter()
-            .position(|tab| *tab == current)
+            .position(|tab| *tab == self.current)
             .unwrap_or_default();
 
-        tabs[(current_index + offset) % tabs.len()]
+        Tab::ALL[(current_index + offset) % Tab::ALL.len()]
     }
 }
 

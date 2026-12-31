@@ -61,7 +61,7 @@ pub(super) const SESSIONS_STEPS: &[Step] = &[
 ];
 
 /// The `tab_tour` journey: a cycle through every tab, Projects, Sessions,
-/// Settings, and Platform, for a complete overview of the interface.
+/// and Settings, for a complete overview of the interface.
 pub(super) const TAB_TOUR_STEPS: &[Step] = &[
     Step::Sleep(2000),
     Step::Capture("projects", Settle::Startup),
@@ -71,9 +71,6 @@ pub(super) const TAB_TOUR_STEPS: &[Step] = &[
     Step::Key("Tab"),
     Step::Sleep(2000),
     Step::Capture("settings", Settle::Text(&["Default Smart Model"])),
-    Step::Key("Tab"),
-    Step::Sleep(2000),
-    Step::Capture("platform", Settle::Text(&["Address "])),
 ];
 
 /// Deterministic CLI versions rendered in the Projects dashboard.

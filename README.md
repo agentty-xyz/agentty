@@ -77,8 +77,7 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 
 - [Getting started](https://agentty.xyz/docs/getting-started/): installation and
   concepts.
-- [Usage](https://agentty.xyz/docs/usage/): workflow, keybindings, headless runs, and
-  signing in to a platform.
+- [Usage](https://agentty.xyz/docs/usage/): workflow, keybindings, and headless runs.
 - [Agents & Models](https://agentty.xyz/docs/agents/backends/): backends, permissions,
   authentication, and models, with the built-in
   [harness agent](https://agentty.xyz/docs/agents/harness-agent/).

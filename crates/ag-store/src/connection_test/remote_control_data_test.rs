@@ -1,35 +1,13 @@
 //! Tests of the migration that deletes what remote control stored, on
 //! database files as v0.25.0 left them.
 
-use std::path::Path;
-
-use ag_session::SettingName;
-use sqlx::SqlitePool;
-
-use super::legacy_support::{legacy_pool, v0_25_0_file};
+use super::legacy_support::{file_holds, settings, v0_25_0_file};
 use crate::connection::Database;
 
 /// The private half of a stored instance key, as v0.25.0 wrote it in hex.
 const PRIVATE_KEY: &str = "5ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2";
 /// The token hash of a paired device.
 const DEVICE_TOKEN_HASH: &str = "de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce00";
-
-/// Returns every setting in name order.
-async fn settings(pool: &SqlitePool) -> Vec<(String, String)> {
-    sqlx::query_as("SELECT name, value FROM setting ORDER BY name")
-        .fetch_all(pool)
-        .await
-        .expect("settings")
-}
-
-/// Returns whether the file at `path` holds `text` anywhere, its free space
-/// included.
-fn file_holds(path: &Path, text: &str) -> bool {
-    std::fs::read(path)
-        .expect("database file")
-        .windows(text.len())
-        .any(|window| window == text.as_bytes())
-}
 
 #[tokio::test]
 async fn updating_from_v0_25_0_deletes_only_the_remote_control_data() {
@@ -40,8 +18,6 @@ INSERT INTO remote_device (id, name, token_hash, created_at, last_seen_at)
 VALUES ('device', 'Phone',
         'de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce0de71ce00', 1, 2);
 INSERT INTO setting (name, value) VALUES
-    ('PlatformSignIn',
-     '{"access_token":"token","keep_on":true,"platform_url":"https://platform.example"}'),
     ('RemoteInstanceKey',
      '5ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2e75ec2:ab12'),
     ('SyncProject', '{"keep_on":true}'),
@@ -72,15 +48,8 @@ VALUES ('session', 'resolved', 'https://platform.example', 'Title', 'Brief', 'to
     assert_eq!(remote_tables, 0);
     assert_eq!(
         settings(pool).await,
-        [
-            (
-                "PlatformSignIn",
-                r#"{"access_token":"token","platform_url":"https://platform.example"}"#
-            ),
-            ("SyncProject", r#"{"keep_on":true}"#),
-            ("Theme", "green"),
-        ]
-        .map(|(name, value)| (name.to_string(), value.to_string()))
+        [("SyncProject", r#"{"keep_on":true}"#), ("Theme", "green"),]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
     );
     let kept = sqlx::query_as::<_, (String, String, String, String, i64, String, String)>(
         r"
@@ -111,41 +80,6 @@ JOIN session_platform_task AS task ON task.session_id = session.id
     pool.close().await;
     let held_after = [PRIVATE_KEY, DEVICE_TOKEN_HASH].map(|text| file_holds(&file.path, text));
     assert_eq!((held_before, held_after), ([true; 2], [false; 2]));
-}
-
-#[tokio::test]
-async fn updating_without_a_device_or_key_keeps_a_sign_in_that_holds_no_keep_on() {
-    // Arrange: signed out, damaged in two ways, JSON of another shape, and
-    // a sign-in without `keep_on`, whose spacing shows it was not rewritten.
-    let values = [
-        "",
-        "not json",
-        r#"{"access_token":"token","keep_on":true"#,
-        "[true]",
-        r#"{ "access_token": "token", "platform_url": "https://platform.example" }"#,
-    ];
-
-    for value in values {
-        let file = v0_25_0_file("").await;
-        let pool = legacy_pool(&file.path).await;
-        sqlx::query("INSERT INTO setting (name, value) VALUES ('PlatformSignIn', ?)")
-            .bind(value)
-            .execute(&pool)
-            .await
-            .expect("v0.25.0 sign-in");
-        pool.close().await;
-
-        // Act
-        let database = Database::open(&file.path).await.expect("updated database");
-
-        // Assert
-        let kept = database
-            .settings()
-            .get_setting(SettingName::PlatformSignIn)
-            .await
-            .expect("sign-in");
-        assert_eq!(kept.as_deref(), Some(value));
-    }
 }
 
 #[tokio::test]

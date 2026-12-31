@@ -243,6 +243,24 @@ async fn startup_tab_uses_saved_choice_or_first_run_projects() {
 }
 
 #[tokio::test]
+async fn startup_tab_ignores_a_saved_value_that_names_no_tab() {
+    // Arrange: v0.25.0 saved this value when it was closed on that tab.
+    let database = AppRepositories::in_memory().await.expect("db");
+    database
+        .settings()
+        .upsert_setting(SettingName::ActiveTab, "Platform")
+        .await
+        .expect("saved tab");
+
+    // Act
+    let first_run_tab = AppStartup::load_startup_tab(&database, false).await;
+    let later_tab = AppStartup::load_startup_tab(&database, true).await;
+
+    // Assert
+    assert_eq!([first_run_tab, later_tab], [Tab::Projects, Tab::Sessions]);
+}
+
+#[tokio::test]
 async fn catalog_visibility_batch_preserves_order_and_legacy_rows() {
     // Arrange
     let database = AppRepositories::in_memory().await.expect("db");

@@ -10,7 +10,7 @@ fn test_tab_title() {
     let titles = Tab::ALL.map(Tab::title);
 
     // Assert
-    assert_eq!(titles, ["Projects", "Sessions", "Settings", "Platform"]);
+    assert_eq!(titles, ["Projects", "Sessions", "Settings"]);
 }
 
 #[test]
@@ -23,23 +23,19 @@ fn test_tab_scope_marks_only_projects_as_global() {
     // Assert
     assert_eq!(
         scopes,
-        [
-            TabScope::Global,
-            TabScope::Project,
-            TabScope::Project,
-            TabScope::Project
-        ]
+        [TabScope::Global, TabScope::Project, TabScope::Project]
     );
 }
 
 #[test]
 fn test_tab_from_str_parses_persisted_values() {
-    // Arrange: an older release may have saved `Remote`, which names no tab.
+    // Arrange: an older release may have saved `Platform` or `Remote`,
+    // which name no tab.
     let values = [
         ("Projects", Some(Tab::Projects)),
         ("Sessions", Some(Tab::Sessions)),
         ("Settings", Some(Tab::Settings)),
-        ("Platform", Some(Tab::Platform)),
+        ("Platform", None),
         ("Remote", None),
         ("Invalid", None),
     ];
@@ -58,65 +54,7 @@ fn test_tab_as_str_matches_persisted_values() {
     let values = Tab::ALL.map(Tab::as_str);
 
     // Assert
-    assert_eq!(values, ["Projects", "Sessions", "Settings", "Platform"]);
-}
-
-#[test]
-fn test_tab_manager_offers_platform_only_once_enabled() {
-    // Arrange
-    let mut manager = TabManager::default();
-
-    // Act
-    let default_tabs = manager.available_tabs();
-    manager.enable_platform();
-    let platform_tabs = manager.available_tabs();
-
-    // Assert
-    assert_eq!(default_tabs, [Tab::Projects, Tab::Sessions, Tab::Settings]);
-    assert_eq!(platform_tabs, Tab::ALL);
-}
-
-#[test]
-fn test_tab_manager_cycles_through_platform_once_enabled() {
-    // Arrange
-    let mut manager = TabManager::new(Tab::Settings);
-    manager.enable_platform();
-
-    // Act
-    manager.next();
-    let after_settings = manager.current();
-    manager.next();
-    let after_platform = manager.current();
-    manager.previous();
-    let before_projects = manager.current();
-
-    // Assert
-    assert_eq!(after_settings, Tab::Platform);
-    assert_eq!(after_platform, Tab::Projects);
-    assert_eq!(before_projects, Tab::Platform);
-}
-
-#[test]
-fn test_tab_manager_reads_unoffered_platform_as_sessions() {
-    // Arrange
-    let mut manager = TabManager::new(Tab::Platform);
-
-    // Act
-    let restored_tab = manager.current();
-    manager.next();
-    let next_tab = manager.current();
-    manager.set(Tab::Platform);
-    manager.previous();
-    let previous_tab = manager.current();
-    manager.set(Tab::Platform);
-    manager.enable_platform();
-    let enabled_tab = manager.current();
-
-    // Assert
-    assert_eq!(restored_tab, Tab::Sessions);
-    assert_eq!(next_tab, Tab::Settings);
-    assert_eq!(previous_tab, Tab::Projects);
-    assert_eq!(enabled_tab, Tab::Platform);
+    assert_eq!(values, ["Projects", "Sessions", "Settings"]);
 }
 
 #[test]

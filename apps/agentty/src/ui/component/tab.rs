@@ -21,8 +21,6 @@ const PROCESS_STATS_GAP: usize = 2;
 /// row, and its bottom rule.
 pub struct Tabs {
     current_tab: Tab,
-    /// Whether this launch offers the Platform tab.
-    has_platform_tab: bool,
     process_resources: Option<SessionResources>,
 }
 
@@ -35,18 +33,8 @@ impl Tabs {
     pub fn new(current_tab: Tab) -> Self {
         Self {
             current_tab,
-            has_platform_tab: false,
             process_resources: None,
         }
-    }
-
-    /// Shows the Platform tab after the others when `has_platform_tab` is
-    /// set; otherwise leaves it out.
-    #[must_use]
-    pub fn platform_tab(mut self, has_platform_tab: bool) -> Self {
-        self.has_platform_tab = has_platform_tab;
-
-        self
     }
 
     /// Sets the Agentty process-tree totals shown at the right edge of the
@@ -63,7 +51,7 @@ impl Component for Tabs {
     /// Renders the tabs and right-aligns the process stats in the space left
     /// beside them. Tabs keep priority on narrow terminals.
     fn render(&self, frame: &mut Frame, area: Rect) {
-        let line = Line::from(tab_spans(self.current_tab, self.has_platform_tab));
+        let line = Line::from(tab_spans(self.current_tab));
         let block = Block::default()
             .borders(Borders::BOTTOM)
             .border_style(style::border_style())
@@ -113,15 +101,11 @@ fn process_stats_label(
         .find(|label| Line::raw(label.as_str()).width() <= max_width)
 }
 
-/// Returns styled tab spans with separators between the top-level tabs. The
-/// Platform tab comes last when `has_platform_tab` offers it.
-fn tab_spans(current_tab: Tab, has_platform_tab: bool) -> Vec<Span<'static>> {
+/// Returns styled tab spans with separators between the top-level tabs.
+fn tab_spans(current_tab: Tab) -> Vec<Span<'static>> {
     let mut spans = Vec::with_capacity(2 * Tab::ALL.len() - 1);
 
     for tab in Tab::ALL {
-        if tab == Tab::Platform && !has_platform_tab {
-            continue;
-        }
         if !spans.is_empty() {
             spans.push(tab_separator_span());
         }

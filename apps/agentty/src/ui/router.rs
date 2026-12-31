@@ -28,7 +28,6 @@ use crate::presentation::chatgpt_sign_in::{
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
 use crate::presentation::node_publish_consent::NodePublishConsentPrompt;
-use crate::presentation::platform::PlatformView;
 use crate::presentation::remote_confirmation::RemotePrompt;
 use crate::presentation::session_document::{SessionDocumentPanel, SessionDocumentRestore};
 use crate::presentation::setting::SettingsScreenSnapshot;
@@ -61,9 +60,6 @@ struct RouteSharedContext<'a> {
     is_archive_expanded: bool,
     /// Cached most-recently-opened ordering over `projects`.
     mru_project_order: &'a [usize],
-    /// Platform sign-in and account state for the Platform tab,
-    /// when this launch offers it.
-    platform: Option<&'a PlatformView>,
     /// Latest Agentty process-tree totals shown in the tab header.
     process_resources: Option<SessionResources>,
     project_table_state: &'a mut TableState,
@@ -280,7 +276,6 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
         local_harness_models,
         mode,
         mru_project_order,
-        platform,
         process_resources,
         render_cache_store,
         project_table_state,
@@ -310,7 +305,6 @@ pub(crate) fn route_frame(frame: &mut Frame, area: Rect, context: RenderContext<
         has_more_archived_sessions,
         is_archive_expanded,
         mru_project_order,
-        platform,
         process_resources,
         project_table_state,
         projects,
@@ -1087,7 +1081,6 @@ fn render_list_background(
 
     component::tab::Tabs::new(shared.current_tab)
         .process_stats(shared.process_resources)
-        .platform_tab(shared.platform.is_some())
         .render(frame, chunks[0]);
 
     match shared.current_tab {
@@ -1124,11 +1117,6 @@ fn render_list_background(
             if let Some(settings_screen) = shared.settings_screen {
                 page::setting::SettingsPage::new(settings_screen, active_project_name)
                     .render(frame, chunks[1]);
-            }
-        }
-        Tab::Platform => {
-            if let Some(platform) = shared.platform {
-                page::platform::PlatformPage::new(platform).render(frame, chunks[1]);
             }
         }
     }

@@ -21,7 +21,6 @@ use crate::domain::session::{DailyActivity, Session, SessionId};
 use crate::presentation::app_mode::{AppMode, ConfirmationViewMode, HelpContext};
 use crate::presentation::frame_time::FrameTime;
 use crate::presentation::graph_chat::{GraphChatSnapshot, GraphReplyTitle};
-use crate::presentation::platform::PlatformView;
 use crate::ui::{RenderCacheStore, component, layout, router, style};
 
 /// Focused-review display state projected from the app cache for one visible
@@ -91,9 +90,6 @@ pub struct RenderContext<'a> {
     /// Cached most-recently-opened ordering over `projects`, reused by the
     /// project switcher popup instead of re-sorting each frame.
     pub mru_project_order: &'a [usize],
-    /// Platform sign-in and account state, or `None` when this
-    /// launch does not offer the Platform tab.
-    pub platform: Option<&'a PlatformView>,
     /// Table selection state for the projects list.
     pub project_table_state: &'a mut TableState,
     /// Project rows available for rendering.

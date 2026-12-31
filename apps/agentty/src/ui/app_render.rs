@@ -55,7 +55,6 @@ pub(crate) fn render_app(
             restart_notice: snapshot.restart_notice.as_deref(),
             mode: snapshot.mode,
             mru_project_order: snapshot.mru_project_order,
-            platform: snapshot.platform,
             process_resources: snapshot.process_resources,
             render_cache_store,
             project_table_state,

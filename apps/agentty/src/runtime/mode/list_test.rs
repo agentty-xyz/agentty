@@ -1,7 +1,5 @@
 //! List mode key tests for tabs, session and project selection, settings,
-//! the platform, sync, and archive pagination.
-
-use std::sync::Arc;
+//! sync, and archive pagination.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -18,12 +16,10 @@ use crate::domain::session::Status;
 use crate::domain::session_order::ArchiveAction;
 use crate::domain::subagent::SubagentLimit;
 use crate::domain::theme::ColorTheme;
-use crate::infra::platform::{MockPlatformClient, PlatformError};
 use crate::presentation::app_mode::{
     AppMode, ChatFocus, ConfirmationIntent, HelpContext, PromptModeSnapshot,
 };
-use crate::presentation::help_action::{platform_actions, settings_actions};
-use crate::presentation::platform::PlatformState;
+use crate::presentation::help_action::settings_actions;
 use crate::presentation::prompt::{PromptAttachmentState, PromptHistoryState, PromptSlashState};
 use crate::presentation::setting::{
     SettingsAction, SettingsInput, SettingsOperation, SettingsPresentationState, SettingsView,
@@ -2135,20 +2131,14 @@ async fn press(app: &mut App, code: KeyCode) {
 }
 
 #[tokio::test]
-async fn test_handle_tab_keys_reach_the_platform_tab_once_enabled() {
+async fn test_handle_tab_key_cycles_tabs_forward_and_persists_the_tab() {
     // Arrange
     let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-    app.enable_platform(
-        Arc::new(MockPlatformClient::new()),
-        "https://platform.example".to_string(),
-        "Agentty on box".to_string(),
-    )
-    .await;
-    app.tabs.set(Tab::Settings);
+    app.tabs.set(Tab::Sessions);
 
     // Act
     press(&mut app, KeyCode::Tab).await;
-    let after_settings = app.tabs.current();
+    let after_sessions = app.tabs.current();
     let persisted_tab = app
         .services
         .db()
@@ -2157,55 +2147,9 @@ async fn test_handle_tab_keys_reach_the_platform_tab_once_enabled() {
         .await
         .expect("failed to read active tab");
     press(&mut app, KeyCode::Tab).await;
-    let after_platform = app.tabs.current();
-    handle(
-        &mut app,
-        KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
-    )
-    .await
-    .expect("failed to handle key");
 
     // Assert
-    assert_eq!(after_settings, Tab::Platform);
-    assert_eq!(persisted_tab.as_deref(), Some("Platform"));
-    assert_eq!(after_platform, Tab::Projects);
-    assert_eq!(app.tabs.current(), Tab::Platform);
-}
-
-#[tokio::test]
-async fn test_handle_platform_tab_keys_start_sign_in_and_open_help() {
-    // Arrange
-    let mut client = MockPlatformClient::new();
-    client
-        .expect_start_device_authorization()
-        .returning(|_| Err(PlatformError::Unreachable));
-    let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-    app.enable_platform(
-        Arc::new(client),
-        "https://platform.example".to_string(),
-        "Agentty on box".to_string(),
-    )
-    .await;
-    app.tabs.set(Tab::Platform);
-
-    // Act
-    press(&mut app, KeyCode::Char('?')).await;
-    let expected_help = platform_actions(app.platform.view());
-    let shows_platform_help = matches!(
-        app.mode,
-        AppMode::Help {
-            context: HelpContext::List { ref keybindings },
-            scroll_offset: 0,
-        } if *keybindings == expected_help
-    );
-    app.mode = AppMode::List;
-    press(&mut app, KeyCode::Char('j')).await;
-    press(&mut app, KeyCode::Down).await;
-    press(&mut app, KeyCode::Char('k')).await;
-    press(&mut app, KeyCode::Up).await;
-    press(&mut app, KeyCode::Enter).await;
-
-    // Assert
-    assert!(shows_platform_help);
-    assert_eq!(app.platform.view().state, PlatformState::Requesting);
+    assert_eq!(after_sessions, Tab::Settings);
+    assert_eq!(persisted_tab.as_deref(), Some("Settings"));
+    assert_eq!(app.tabs.current(), Tab::Projects);
 }

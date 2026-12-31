@@ -14,7 +14,6 @@ mod confirmation;
 mod freshness;
 mod mouse;
 mod navigation;
-mod platform;
 mod project;
 mod resource;
 mod selection;

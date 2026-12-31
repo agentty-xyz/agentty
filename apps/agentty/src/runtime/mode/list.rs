@@ -1,5 +1,4 @@
-//! Key handling for list mode across the projects, sessions, settings, and
-//! platform tabs.
+//! Key handling for list mode across the projects, sessions, and settings tabs.
 
 use std::io;
 
@@ -12,12 +11,12 @@ use crate::domain::session::{Session, Status};
 use crate::domain::session_order::ArchiveAction;
 use crate::presentation::app_mode::{AppMode, ConfirmationIntent, HelpContext};
 use crate::presentation::help_action::{
-    HelpAction, archive_action, insert_restart_action, platform_actions, project_list_actions,
-    session_list_actions, settings_actions,
+    HelpAction, archive_action, insert_restart_action, project_list_actions, session_list_actions,
+    settings_actions,
 };
 use crate::presentation::setting::{SettingsAction, SettingsInput, SettingsPresentationState};
 use crate::runtime::mode::confirmation::DEFAULT_OPTION_INDEX;
-use crate::runtime::mode::{input_key, platform, restart};
+use crate::runtime::mode::{input_key, restart};
 use crate::runtime::{EventResult, key_handler};
 
 /// Handles key input while the app is in list mode.
@@ -29,9 +28,7 @@ use crate::runtime::{EventResult, key_handler};
 /// sessions, sessions waiting on questions and unstarted draft sessions, `r`
 /// asks to sync every running or review-ready session of the active project,
 /// `R` asks to restart into an installed update on every tab, and `Tab`
-/// cycles tabs forward while `Shift+Tab` cycles backward. On the `Platform`
-/// tab, `Enter` runs the sign-in state's main action, and keys no other arm
-/// takes go to the tab's own handler.
+/// cycles tabs forward while `Shift+Tab` cycles backward.
 pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResult> {
     if app.tabs.current() == Tab::Settings
         && (app
@@ -89,13 +86,11 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
             Tab::Projects => app.next_project(),
             Tab::Sessions => app.next(),
             Tab::Settings => apply_settings_action(app, SettingsAction::Next).await,
-            Tab::Platform => {}
         },
         KeyCode::Char('k') | KeyCode::Up => match app.tabs.current() {
             Tab::Projects => app.previous_project(),
             Tab::Sessions => app.previous(),
             Tab::Settings => apply_settings_action(app, SettingsAction::Previous).await,
-            Tab::Platform => {}
         },
         KeyCode::Enter => return handle_enter_key(app).await,
         KeyCode::Char('c') if app.tabs.current() == Tab::Sessions => {
@@ -113,7 +108,6 @@ pub(crate) async fn handle(app: &mut App, key: KeyEvent) -> io::Result<EventResu
         KeyCode::Char('R') => restart::open(app).await,
         KeyCode::Char(character) if character.eq_ignore_ascii_case(&'s') => start_sync(app).await,
         KeyCode::Char('?') => open_list_help_overlay(app),
-        _ if app.tabs.current() == Tab::Platform => platform::handle(app, key).await,
         _ => {}
     }
 
@@ -305,7 +299,6 @@ async fn handle_enter_key(app: &mut App) -> io::Result<EventResult> {
         Tab::Settings => {
             apply_settings_action(app, SettingsAction::Activate).await;
         }
-        Tab::Platform => app.activate_platform(),
     }
 
     Ok(EventResult::Continue)
@@ -362,10 +355,6 @@ fn tab_keybindings(app: &App) -> Vec<HelpAction> {
 
     if app.tabs.current() == Tab::Settings {
         return settings_actions();
-    }
-
-    if app.tabs.current() == Tab::Platform {
-        return platform_actions(app.platform.view());
     }
 
     let is_sessions_tab = app.tabs.current() == Tab::Sessions;

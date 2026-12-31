@@ -73,11 +73,6 @@ operation [stopped reporting](@/docs/usage/headless-runs.md#stalled-work): the s
 judges its heartbeat on the clock that writes heartbeats, so a clock jump does not end a
 run.
 
-<a id="architecture-runtime-flow-auth-login"></a> `agentty auth login` and
-`agentty auth logout` build no `App`: they take the Agentty root, open the database, and
-run the `Platform` tab's sign-in and sign-out from `app/platform_sign_in.rs`, so a
-sign-in either one saved is the other's.
-
 ## Data Channels
 
 <a id="architecture-runtime-flow-channels"></a>

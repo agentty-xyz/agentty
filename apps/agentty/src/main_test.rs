@@ -11,10 +11,9 @@ use std::{env, fs};
 use ag_contracts::{Delegation, ReasoningLevel};
 use ag_telemetry::otlp::{OtlpExport, Service};
 use agentty::analytics::Analytics;
-use agentty::app::{App, AppError, Tab};
+use agentty::app::{App, AppError};
 use agentty::domain::agent::AgentKind;
 use agentty::infra::db::{DB_DIR, DB_FILE, acquire_instance_lock};
-use agentty::infra::platform::DEFAULT_PLATFORM_URL;
 use agentty::runtime::headless::QuestionPolicy;
 use clap::Parser;
 use clap::error::ErrorKind;
@@ -26,8 +25,8 @@ use uuid::Uuid;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::{
-    AuthCommand, Cli, Command, ItselfCommand, RunArgs, host_name, interactive_export_routes,
-    report_export_failures, run, run_with_analytics,
+    Cli, Command, ItselfCommand, RunArgs, interactive_export_routes, report_export_failures, run,
+    run_with_analytics,
 };
 
 const LOCK_FAILURE_CHILD_ENV: &str = "AGENTTY_LOCK_FAILURE_CHILD";
@@ -53,11 +52,6 @@ async fn root_working_dir_runtime(app: &mut App) -> Result<(), AppError> {
 }
 
 async fn traced_closed_runtime(app: &mut App) -> Result<(), AppError> {
-    let available_tabs = app.tabs.available_tabs();
-    assert!(
-        available_tabs.contains(&Tab::Platform),
-        "{available_tabs:?}"
-    );
     assert_eq!(
         ag_telemetry::Context::current()
             .get::<ag_telemetry::CaptureToolContent>()
@@ -76,7 +70,7 @@ async fn traced_closed_runtime(app: &mut App) -> Result<(), AppError> {
 fn run_args(cli: &Cli) -> Option<&RunArgs> {
     match &cli.command {
         Some(Command::Run(args)) => Some(args),
-        Some(Command::Auth(_) | Command::Itself(_)) | None => None,
+        Some(Command::Itself(_)) | None => None,
     }
 }
 
@@ -122,101 +116,6 @@ fn cli_defaults_to_automatic_updates() {
     // Assert
     assert!(!cli.no_update);
     assert!(!cli.otlp_capture_content);
-}
-
-#[test]
-fn cli_parses_auth_login_with_its_options_and_a_platform_after_it() {
-    // Arrange / Act
-    let plain = Cli::try_parse_from(["agentty", "auth", "login"]).expect("a plain login");
-    let full = Cli::try_parse_from([
-        "agentty",
-        "auth",
-        "login",
-        "--force",
-        "--open",
-        "--platform-url",
-        "http://127.0.0.1:8080",
-    ])
-    .expect("a login with every option");
-    let unknown = Cli::try_parse_from(["agentty", "auth", "login", "--token", "x"])
-        .expect_err("a login takes no token");
-    let missing = Cli::try_parse_from(["agentty", "auth"]).expect_err("an auth action is required");
-
-    // Assert
-    let login_of = |cli: &Cli| match &cli.command {
-        Some(Command::Auth(auth)) => match &auth.command {
-            AuthCommand::Login(args) => Some((args.force, args.open)),
-            AuthCommand::Logout => None,
-        },
-        Some(Command::Run(_) | Command::Itself(_)) | None => None,
-    };
-    assert_eq!(login_of(&plain), Some((false, false)));
-    assert_eq!(login_of(&full), Some((true, true)));
-    assert_eq!(full.platform_url, "http://127.0.0.1:8080");
-    assert_eq!(plain.platform_url, DEFAULT_PLATFORM_URL);
-    assert!(plain.headless_project().is_none());
-    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
-    assert_eq!(
-        missing.kind(),
-        ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-    );
-}
-
-#[test]
-fn cli_parses_auth_logout_with_a_platform_after_it_and_no_other_option() {
-    // Arrange / Act
-    let plain = Cli::try_parse_from(["agentty", "auth", "logout"]).expect("a plain logout");
-    let platform = Cli::try_parse_from([
-        "agentty",
-        "auth",
-        "logout",
-        "--platform-url",
-        "http://127.0.0.1:8080",
-    ])
-    .expect("a logout of another platform");
-    let unknown = Cli::try_parse_from(["agentty", "auth", "logout", "--force"])
-        .expect_err("a logout takes no options of its own");
-
-    // Assert
-    let is_logout = |cli: &Cli| {
-        matches!(
-            &cli.command,
-            Some(Command::Auth(auth)) if matches!(auth.command, AuthCommand::Logout)
-        )
-    };
-    assert!(is_logout(&plain));
-    assert!(is_logout(&platform));
-    assert_eq!(platform.platform_url, "http://127.0.0.1:8080");
-    assert!(plain.headless_project().is_none());
-    assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
-}
-
-#[test]
-fn cli_parses_the_platform_url_with_a_default() {
-    // Arrange / Act
-    let default = Cli::try_parse_from(["agentty"]).expect("default arguments");
-    let custom = Cli::try_parse_from(["agentty", "--platform-url", "https://platform.example"])
-        .expect("a platform URL should parse");
-    let local = Cli::try_parse_from(["agentty", "--platform-url", "http://127.0.0.1:8080/"])
-        .expect("a loopback platform should parse");
-    let plain_remote =
-        Cli::try_parse_from(["agentty", "--platform-url", "http://platform.example"])
-            .expect_err("plain http needs a loopback host");
-
-    // Assert
-    assert_eq!(default.platform_url, "https://platform.agentty.xyz");
-    assert_eq!(custom.platform_url, "https://platform.example");
-    assert_eq!(local.platform_url, "http://127.0.0.1:8080");
-    assert_eq!(plain_remote.kind(), ErrorKind::ValueValidation);
-}
-
-#[test]
-fn host_name_reads_this_computer_name_as_text() {
-    // Arrange / Act
-    let name = host_name();
-
-    // Assert
-    assert!(!name.contains('\0'));
 }
 
 #[test]
@@ -617,7 +516,6 @@ async fn run_reports_instance_lock_parent_creation_failure() {
             no_update: false,
             otlp_capture_content: false,
             otlp_endpoint: None,
-            platform_url: DEFAULT_PLATFORM_URL.to_string(),
         };
 
         // Act
@@ -667,7 +565,6 @@ async fn run_rejects_an_incomplete_otlp_endpoint_before_startup() {
         no_update: false,
         otlp_capture_content: false,
         otlp_endpoint: Some("http://localhost:4318".to_string()),
-        platform_url: DEFAULT_PLATFORM_URL.to_string(),
     };
 
     // Act
@@ -690,7 +587,6 @@ async fn run_exports_nothing_when_startup_fails_before_the_database_opens() {
             no_update: false,
             otlp_capture_content: false,
             otlp_endpoint: env::var("AGENTTY_TEST_OTLP_ENDPOINT").ok(),
-            platform_url: DEFAULT_PLATFORM_URL.to_string(),
         };
 
         // Act
@@ -753,7 +649,6 @@ async fn run_rejects_an_owned_root_before_opening_the_database() {
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
-                platform_url: DEFAULT_PLATFORM_URL.to_string(),
             },
             closed_runtime,
         )
@@ -807,7 +702,6 @@ async fn run_releases_instance_lock_after_database_open_failure() {
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
-                platform_url: DEFAULT_PLATFORM_URL.to_string(),
             },
             closed_runtime,
         )
@@ -860,7 +754,6 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
-                platform_url: DEFAULT_PLATFORM_URL.to_string(),
             },
             root_working_dir_runtime,
         )
@@ -904,8 +797,7 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
 }
 
 /// Builds the launch options the telemetry startup child reads from its
-/// environment. The full launch offers the Platform tab, which contacts no
-/// platform without a saved sign-in.
+/// environment.
 fn telemetry_child_cli() -> Cli {
     Cli {
         command: None,
@@ -913,7 +805,6 @@ fn telemetry_child_cli() -> Cli {
         no_update: true,
         otlp_capture_content: env::var_os("AGENTTY_TEST_CAPTURE_CONTENT").is_some(),
         otlp_endpoint: env::var("AGENTTY_TEST_OTLP_ENDPOINT").ok(),
-        platform_url: DEFAULT_PLATFORM_URL.to_string(),
     }
 }
 

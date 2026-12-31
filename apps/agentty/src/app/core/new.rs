@@ -11,7 +11,6 @@ use super::event::AppEvent;
 use super::state::{App, AppClients};
 use crate::app::chatgpt_sign_in::ChatGptSignIn;
 use crate::app::graph_question::GraphQuestionState;
-use crate::app::platform::Platform;
 use crate::app::review_watch::ReviewWatchState;
 use crate::app::service::{AppServiceDeps, AppServices};
 use crate::app::session::{
@@ -159,8 +158,6 @@ impl App {
         let update_gate =
             Self::spawn_startup_background_tasks(auto_update, &event_tx, &services, &clients);
         let app = Self {
-            // Borrows `clients` before its fields move into the struct.
-            platform: Self::platform(&clients),
             mode: crate::presentation::app_mode::AppMode::List,
             project_catalog: Box::new(crate::app::project_catalog::ProjectCatalog::new(
                 clients.project_discovery_client,
@@ -247,15 +244,6 @@ impl App {
         (
             projects,
             crate::app::tab::TabManager::new(startup.initial_tab),
-        )
-    }
-
-    /// Builds a disabled platform sign-in that shares the browser and
-    /// terminal clipboard clients with screen links and mouse selections.
-    fn platform(clients: &AppClients) -> Platform {
-        Platform::new(
-            Arc::clone(&clients.browser_client),
-            Arc::clone(&clients.terminal_clipboard),
         )
     }
 

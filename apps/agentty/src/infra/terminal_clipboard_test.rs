@@ -24,13 +24,13 @@ fn copy_writes_one_osc52_request_with_base64_text() {
     let clipboard = Osc52Clipboard::new(Box::new(buffer.clone()));
 
     // Act
-    let is_written = clipboard.copy("https://platform.example/device");
+    let is_written = clipboard.copy("https://docs.example/guide");
 
     // Assert
     assert!(is_written);
     assert_eq!(
         buffer.text(),
-        "\x1b]52;c;aHR0cHM6Ly9wbGF0Zm9ybS5leGFtcGxlL2RldmljZQ==\x07"
+        "\x1b]52;c;aHR0cHM6Ly9kb2NzLmV4YW1wbGUvZ3VpZGU=\x07"
     );
 }
 

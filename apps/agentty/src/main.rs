@@ -5,7 +5,6 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use ag_contracts::{Delegation, ReasoningLevel};
@@ -16,18 +15,14 @@ use ag_telemetry::otlp::{
 use ag_telemetry::{CaptureToolContent, Context, FutureExt as _, KeyValue, Outcome, Span};
 use ag_worker::HarnessCostCap;
 use agentty::analytics::Analytics;
-use agentty::app::{App, AppError, platform_instance_name};
+use agentty::app::{App, AppError};
 use agentty::domain::agent::AgentKind;
-use agentty::domain::remote_url::parse_platform_url;
-use agentty::infra::browser::RealBrowserClient;
 use agentty::infra::db::{
     AppRepositories, DB_DIR, DB_FILE, Database, acquire_instance_lock,
     timestamp_source_from_environment as environment_timestamp_source,
 };
 use agentty::infra::home::agentty_home;
-use agentty::infra::platform::{DEFAULT_PLATFORM_URL, HttpPlatformClient};
 use agentty::infra::process_restart::{Exit, RestartCommand};
-use agentty::runtime::auth::{self, LoginRequest};
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
@@ -59,16 +54,6 @@ struct Cli {
     /// Exports traces using OTLP HTTP/protobuf to this complete traces URL.
     #[arg(long, global = true, value_name = "URL")]
     otlp_endpoint: Option<String>,
-    /// Agentty Platform the Platform tab signs in to. Plain `http://` is
-    /// accepted only for this computer.
-    #[arg(
-        long,
-        global = true,
-        value_name = "URL",
-        default_value = DEFAULT_PLATFORM_URL,
-        value_parser = parse_platform_url
-    )]
-    platform_url: String,
 }
 
 impl Cli {
@@ -77,7 +62,7 @@ impl Cli {
     fn headless_project(&self) -> Option<&Path> {
         match &self.command {
             Some(Command::Run(args)) => Some(&args.project),
-            Some(Command::Auth(_) | Command::Itself(_)) | None => None,
+            Some(Command::Itself(_)) | None => None,
         }
     }
 
@@ -114,7 +99,7 @@ impl Cli {
     fn harness_cost_cap(&self) -> Option<HarnessCostCap> {
         match &self.command {
             Some(Command::Run(args)) => args.max_cost_usd.clone(),
-            Some(Command::Auth(_) | Command::Itself(_)) | None => None,
+            Some(Command::Itself(_)) | None => None,
         }
     }
 }
@@ -122,8 +107,6 @@ impl Cli {
 /// Commands that run instead of the terminal UI.
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Signs in to the Agentty Platform.
-    Auth(AuthArgs),
     /// Runs one session, on the native harness or an agent CLI, without the
     /// terminal UI and leaves it in review, for the terminal UI to open
     /// later.
@@ -162,60 +145,6 @@ enum ItselfCommand {
     /// arguments are invalid, 3 when this installation cannot be updated in
     /// place and needs a manual update, and 4 when its installer failed.
     Update,
-}
-
-/// Options of `agentty auth`.
-#[derive(Debug, Args)]
-struct AuthArgs {
-    /// The sign-in action to run.
-    #[command(subcommand)]
-    command: AuthCommand,
-}
-
-/// Sign-in actions of `agentty auth`.
-#[derive(Debug, Subcommand)]
-enum AuthCommand {
-    /// Signs in to the platform with a code you approve in a browser, as the
-    /// `Platform` tab does, and saves the sign-in for the terminal UI.
-    ///
-    /// Prints the sign-in page and the code to approve, then waits for the
-    /// approval until the code expires. A saved sign-in the platform still
-    /// accepts is kept unless `--force` asks for a new one, which revokes
-    /// the one it replaces. Needs the Agentty root to itself, so close the
-    /// terminal UI first.
-    ///
-    /// Exits 0 when this computer is signed in, including an account on the
-    /// platform's waitlist, 1 when the sign-in failed, could not be saved, or
-    /// a saved sign-in could not be confirmed, or the Agentty root is in use, 2
-    /// when the arguments are invalid, 3 when it was denied in the browser, and
-    /// 4 when its code expired before it was approved.
-    Login(LoginArgs),
-    /// Signs out of the platform, as the `Platform` tab does: forgets the
-    /// saved sign-in, then asks the platform to revoke the token.
-    ///
-    /// The sign-in is removed from this computer first, so a platform that
-    /// cannot be reached or refuses leaves it signed out all the same; the
-    /// token may then stay valid on the platform until you revoke it from
-    /// your account page there. Does nothing when not signed in. Needs the
-    /// Agentty root to itself, so close the terminal UI first.
-    ///
-    /// Exits 0 when this computer is signed out, including when it was not
-    /// signed in, 1 when the saved sign-in could not be removed, the Agentty
-    /// root is in use, or the platform address or database could not be
-    /// opened, 2 when the arguments are invalid, and 3 when it is signed out
-    /// but the platform did not confirm revoking the token.
-    Logout,
-}
-
-/// Options of `agentty auth login`.
-#[derive(Debug, Args)]
-struct LoginArgs {
-    /// Signs in again even when a saved sign-in is still accepted.
-    #[arg(long)]
-    force: bool,
-    /// Opens the sign-in page in this computer's browser.
-    #[arg(long)]
-    open: bool,
 }
 
 /// Options of `agentty run`.
@@ -385,11 +314,6 @@ async fn application() -> Exit {
         error.exit();
     }
     let result = match &cli.command {
-        Some(Command::Auth(auth)) => match &auth.command {
-            AuthCommand::Login(args) => run_login(args, &cli.platform_url).await,
-            AuthCommand::Logout => run_logout(&cli.platform_url).await,
-        }
-        .map(Exit::Code),
         Some(Command::Run(args)) => run_headless(args.request(), args.json_out.clone(), cli)
             .await
             .map(Exit::Code),
@@ -440,79 +364,6 @@ async fn run_headless(
     Ok(ExitCode::from(report.exit_code))
 }
 
-/// Signs in to the platform at `platform_url` for `agentty auth login`,
-/// printing its steps to standard output, and returns the exit code of its
-/// outcome.
-///
-/// The command holds the Agentty root while it runs, as the terminal UI
-/// does, since it writes the sign-in the terminal UI reads.
-///
-/// # Errors
-/// Returns an error when the Agentty root or its database cannot be
-/// opened, or the sign-in failed or could not be saved.
-async fn run_login(args: &LoginArgs, platform_url: &str) -> Result<ExitCode, AppError> {
-    let client = HttpPlatformClient::new(platform_url)?;
-    let (_instance_lock, repositories) = open_sign_in_root().await?;
-    let client_name = platform_instance_name(&host_name());
-    let request = LoginRequest {
-        client_name: &client_name,
-        force: args.force,
-        open_browser: args.open,
-        platform_url,
-    };
-    let code = auth::login(
-        request,
-        &client,
-        &RealBrowserClient::new(),
-        repositories.settings(),
-        &mut io::stdout(),
-        &mut io::stderr(),
-    )
-    .await?;
-
-    Ok(ExitCode::from(code))
-}
-
-/// Signs out of the platform at `platform_url` for `agentty auth logout`,
-/// printing its steps to standard output, and returns the exit code of its
-/// outcome.
-///
-/// The command holds the Agentty root while it runs, as the terminal UI
-/// does, since it removes the sign-in the terminal UI reads.
-///
-/// # Errors
-/// Returns an error when the Agentty root or its database cannot be
-/// opened, or the saved sign-in could not be removed.
-async fn run_logout(platform_url: &str) -> Result<ExitCode, AppError> {
-    let client = HttpPlatformClient::new(platform_url)?;
-    let (_instance_lock, repositories) = open_sign_in_root().await?;
-    let code = auth::logout(
-        platform_url,
-        &client,
-        &repositories,
-        &mut io::stdout(),
-        &mut io::stderr(),
-    )
-    .await?;
-
-    Ok(ExitCode::from(code))
-}
-
-/// Takes the Agentty root and opens its database for a command that reads
-/// or writes the saved sign-in without the terminal UI. The root stays
-/// taken until the returned file is dropped.
-///
-/// # Errors
-/// Returns an error when another instance owns the root or the database
-/// cannot be opened.
-async fn open_sign_in_root() -> Result<(File, AppRepositories), AppError> {
-    let home = agentty_home();
-    let instance_lock = acquire_root(&home).await?;
-    let (db, _) = open_database(&home).await?;
-
-    Ok((instance_lock, AppRepositories::from(db)))
-}
-
 /// Builds startup dependencies, then launches the `agentty` runtime.
 ///
 /// # Errors
@@ -528,15 +379,6 @@ async fn run<Output>(
     let context = Context::current().with_value(CaptureToolContent(cli.otlp_capture_content));
 
     run_application(cli, runtime).with_context(context).await
-}
-
-/// Returns this computer's name, which the platform shows for this
-/// Agentty, or an empty name when the system reports none.
-fn host_name() -> String {
-    rustix::system::uname()
-        .nodename()
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// Reports an OTLP setup failure using its bounded, credential-free message.
@@ -598,7 +440,7 @@ async fn run_with_analytics<Output>(
 /// runtime loop.
 ///
 /// A headless run works in its `--project` instead of the launch directory,
-/// and neither updates the application nor connects to the platform.
+/// and never updates the application.
 async fn run_application<Output>(
     cli: Cli,
     runtime: impl for<'a> AsyncFnOnce(&'a mut App) -> Result<Output, AppError>,
@@ -672,15 +514,6 @@ async fn run_application<Output>(
             }
             if let Some(routes) = &export_routes {
                 app.show_export_routes(routes);
-            }
-            if !headless {
-                let client = HttpPlatformClient::new(&cli.platform_url)?;
-                app.enable_platform(
-                    Arc::new(client),
-                    cli.platform_url,
-                    platform_instance_name(&host_name()),
-                )
-                .await;
             }
 
             runtime(&mut app).await

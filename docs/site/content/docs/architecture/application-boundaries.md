@@ -40,7 +40,6 @@ package follows; this page adds what is specific to the ADE.
 | Process sampling               | `ResourceClient`                |
 | Restart into an update         | `ProcessReplacer`               |
 | Trusted Cargo cache fetches    | `CargoCacheClient`              |
-| Agentty Platform API           | `PlatformClient`                |
 | Persistence                    | Repository traits in `ag-store` |
 | Storage timestamps             | `TimestampSource`               |
 

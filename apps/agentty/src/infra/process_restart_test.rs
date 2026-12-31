@@ -55,7 +55,7 @@ fn relative_program_joins_the_launch_directory() {
 fn bare_program_is_found_on_path_without_resolving_links() {
     // Arrange, Act
     let command = resolve(
-        &["agentty", "--platform-url", "https://example.test"],
+        &["agentty", "--otlp-endpoint", "https://example.test"],
         Some("/opt/homebrew/Cellar/agentty/0.1.0/bin/agentty"),
         &["relative/agentty", "/opt/homebrew/bin/agentty"],
     );

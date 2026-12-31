@@ -11,7 +11,6 @@ pub(crate) mod help;
 pub(crate) mod input_key;
 pub(crate) mod list;
 pub(crate) mod node_publish_consent;
-pub(crate) mod platform;
 pub(crate) mod project_catalog;
 pub(crate) mod prompt;
 pub(crate) mod question;

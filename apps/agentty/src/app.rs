@@ -31,7 +31,6 @@ mod graph_reply;
 mod graph_reply_decision;
 mod graph_snapshot;
 pub(crate) mod graph_view;
-mod link_copy;
 mod merge_queue;
 mod message_admission;
 mod node_check_follow_up;
@@ -45,8 +44,6 @@ mod orchestration_event;
 mod orchestration_reconcile;
 pub(crate) mod orchestrator;
 pub(crate) mod orchestrator_brief;
-pub(crate) mod platform;
-pub(crate) mod platform_sign_in;
 mod poll_schedule;
 mod project;
 mod project_catalog;
@@ -90,7 +87,6 @@ pub(crate) use core::{AppEvent, AppRuntimeEvent, DirectiveBatch, NodeRestackFixe
 
 pub use error::AppError;
 pub(crate) use graph_activity::is_graph_lease_kind;
-pub use platform::platform_instance_name;
 pub use project::ProjectManager;
 pub(crate) use review::ReviewCacheEntry;
 pub use service::AppServices;
