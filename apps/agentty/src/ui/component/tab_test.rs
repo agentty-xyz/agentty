@@ -1,10 +1,11 @@
-//! Header tab spacing, highlighting, and process-stats rendering unit tests.
+//! Header tab spacing, end-of-development notice, highlighting, and
+//! process-stats rendering unit tests.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Modifier;
 
-use super::{Tabs, process_stats_label, tab_spans};
+use super::{Tabs, notice_line, process_stats_label, tab_spans};
 use crate::app::Tab;
 use crate::domain::resource::SessionResources;
 use crate::ui::{Component, style};
@@ -122,7 +123,7 @@ fn test_tabs_omit_process_stats_before_the_first_sample() {
 }
 
 #[test]
-fn test_tabs_fill_their_height_with_spacer_tab_row_and_bottom_rule() {
+fn test_tabs_fill_their_height_with_notice_tab_row_and_bottom_rule() {
     // Arrange
     let tabs = Tabs::new(Tab::Sessions);
 
@@ -131,9 +132,25 @@ fn test_tabs_fill_their_height_with_spacer_tab_row_and_bottom_rule() {
 
     // Assert
     assert_eq!(rows.len(), usize::from(Tabs::HEIGHT));
-    assert_eq!(rows[0], " ".repeat(40));
+    assert_eq!(rows[0].trim_end(), " Agentty app development has ended");
     assert_eq!(rows[1].trim_end(), " Projects | Sessions | Settings");
     assert_eq!(rows[2], "─".repeat(40));
+}
+
+#[test]
+fn test_notice_links_the_repository_only_when_the_address_fits() {
+    // Arrange
+    let full = " Agentty app development has ended: https://github.com/agentty-xyz/agentty";
+    let full_width = u16::try_from(full.len()).expect("notice width");
+
+    // Act
+    let fitting = notice_line(full_width);
+    let narrow = notice_line(full_width - 1);
+
+    // Assert
+    assert_eq!(fitting.to_string(), full);
+    assert_eq!(narrow.to_string(), " Agentty app development has ended");
+    assert_eq!(fitting.style.fg, Some(style::palette::warning()));
 }
 
 /// Renders tabs at `width` columns and returns the tab-label row.

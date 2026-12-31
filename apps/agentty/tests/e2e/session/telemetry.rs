@@ -407,7 +407,7 @@ async fn run_timing_scenario(capture: bool) -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// Checks that usage events mirror the `PostHog` allowlist without turn
+/// Checks that usage events carry only allowlisted properties, without turn
 /// content, and that the launch reports the PTY as interactive and the
 /// scenario's `CI` variable.
 fn assert_usage_events(events: &[LogRecord]) {

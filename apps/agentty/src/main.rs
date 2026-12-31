@@ -23,6 +23,7 @@ use agentty::infra::db::{
 };
 use agentty::infra::home::agentty_home;
 use agentty::infra::process_restart::{Exit, RestartCommand};
+use agentty::presentation::end_of_development::NOTICE;
 use agentty::runtime::headless::{self, HeadlessRequest, QuestionPolicy};
 use agentty::runtime::self_update;
 use clap::builder::{PossibleValuesParser, TypedValueParser as _};
@@ -35,15 +36,11 @@ const DATABASE_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Command-line options for launching Agentty.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version, about, before_help = NOTICE)]
 struct Cli {
     /// Runs a command instead of the terminal UI.
     #[command(subcommand)]
     command: Option<Command>,
-    /// Disables `PostHog` usage telemetry; OTLP export to `--otlp-endpoint` is
-    /// unaffected.
-    #[arg(long, global = true)]
-    disable_telemetry: bool,
     /// Disables automatic application updates.
     #[arg(long)]
     no_update: bool,
@@ -386,42 +383,21 @@ fn otlp_startup_error(error: OtlpError) -> AppError {
     AppError::Workflow(error.to_string())
 }
 
+/// Runs `application`, recording its launch and a failure that ends it.
 async fn run_with_analytics<Output>(
     application: impl Future<Output = Result<Output, AppError>>,
     analytics: Option<&Analytics>,
 ) -> Result<Output, AppError> {
-    let launch = async {
-        if let Some(analytics) = analytics {
-            analytics.record_launch().await;
-        }
-    };
-    tokio::pin!(application);
-    tokio::pin!(launch);
-    let mut launch_completed = false;
-    let result = tokio::select! {
-        result = &mut application => result,
-        () = &mut launch => {
-            launch_completed = true;
-            application.await
-        }
-    };
+    if let Some(analytics) = analytics {
+        analytics.record_launch();
+    }
 
-    let _ = tokio::time::timeout(Duration::from_millis(200), async {
-        let finish_launch = async {
-            if !launch_completed {
-                launch.await;
-            }
-        };
-        let report_failure = async {
-            if let Err(error) = &result
-                && let Some(analytics) = analytics
-            {
-                analytics.record_failure(error).await;
-            }
-        };
-        tokio::join!(finish_launch, report_failure);
-    })
-    .await;
+    let result = application.await;
+    if let Err(error) = &result
+        && let Some(analytics) = analytics
+    {
+        analytics.record_failure(error);
+    }
 
     result
 }
@@ -456,17 +432,11 @@ async fn run_application<Output>(
         working_dir,
     } = Launch::open(cli.headless_project()).await?;
     let database = db.clone();
-    // Debug builds, including tests, never report to the public project.
-    let reports_to_posthog = cfg!(not(debug_assertions)) && !cli.disable_telemetry;
-    let installation_id = if reports_to_posthog || cli.otlp_endpoint.is_some() {
+    let installation_id = if cli.otlp_endpoint.is_some() {
         Some(Analytics::installation_id(&AppRepositories::from(db.clone())).await)
     } else {
         None
     };
-    let posthog = installation_id
-        .as_deref()
-        .filter(|_| reports_to_posthog)
-        .and_then(Analytics::posthog);
     let telemetry = OtlpExport::start_with_events(
         cli.otlp_endpoint.as_deref(),
         Service {
@@ -498,7 +468,10 @@ async fn run_application<Output>(
         launch_started,
     );
     let trace = startup.context();
-    let analytics = Analytics::mirror(posthog, telemetry.as_ref().and_then(OtlpExport::event_log));
+    let analytics = telemetry
+        .as_ref()
+        .and_then(OtlpExport::event_log)
+        .map(Analytics::new);
 
     let result = run_with_analytics(
         Box::pin(async {

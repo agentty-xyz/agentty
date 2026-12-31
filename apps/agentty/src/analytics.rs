@@ -1,15 +1,12 @@
-//! Optional application events sent to `PostHog` and mirrored to a local
-//! OTLP event log.
+//! Usage events recorded in the local OTLP event log.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, IsTerminal as _};
 use std::path::Path;
-use std::time::Duration;
 
 use ag_telemetry::otlp::EventLog;
-use reqwest::Client;
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::app::AppError;
@@ -17,12 +14,6 @@ use crate::domain::agent::{AgentModel, AgentSelection, AgentSelectionMetadata, S
 use crate::domain::setting::SettingName;
 use crate::infra::db::AppRepositories;
 use crate::infra::install_receipt::ShellInstallReceipt;
-
-/// Public, write-only ingestion token shared with the documentation site.
-const POSTHOG_PROJECT_TOKEN: &str = "phc_DoaheXXuZ8t7jnkvb9SYuhhpvYFmYr8AMaAHJraKRtGW";
-
-/// Ingestion host for the Agentty `PostHog` project.
-const POSTHOG_API_HOST: &str = "https://us.i.posthog.com";
 
 /// Environment variables that mark a CI run. Most providers, including
 /// GitHub Actions, GitLab CI/CD, `CircleCI`, Buildkite, and Bitbucket
@@ -36,14 +27,13 @@ const CI_ENVIRONMENT_VARIABLES: [&str; 5] = [
     "CODEBUILD_BUILD_ID",
 ];
 
-/// A telemetry sender for `PostHog`, a local OTLP event log, or both.
-/// Callers skip the `PostHog` destination when `--disable-telemetry` is set.
+/// Records usage events in the event log of the collector the user named with
+/// `--otlp-endpoint`.
 #[derive(Clone)]
 pub struct Analytics {
     environment: LaunchEnvironment,
-    event_log: Option<EventLog>,
+    event_log: EventLog,
     install_method: InstallMethod,
-    posthog: Option<PostHog>,
 }
 
 /// Bounded creation types reported without session or project identifiers.
@@ -228,16 +218,18 @@ impl LaunchEnvironment {
 }
 
 impl Analytics {
-    /// Builds a sender for the bundled Agentty `PostHog` project, identified
-    /// by this installation's [`Self::installation_id`].
-    pub fn posthog(installation_id: &str) -> Option<Self> {
-        Self::new(POSTHOG_PROJECT_TOKEN, POSTHOG_API_HOST, installation_id)
+    /// Builds a recorder that writes to `event_log`.
+    pub fn new(event_log: EventLog) -> Self {
+        Self {
+            environment: LaunchEnvironment::detect(),
+            event_log,
+            install_method: InstallMethod::detect(),
+        }
     }
 
     /// Returns the random installation ID, creating and saving it on first
     /// use. A failed save leaves the new ID in use for this launch only.
-    /// `PostHog` events use it as their distinct ID and OTLP export as its
-    /// `user.id` resource attribute.
+    /// OTLP export carries it as its `user.id` resource attribute.
     pub async fn installation_id(repositories: &AppRepositories) -> String {
         let settings = repositories.settings();
         let stored_id = settings
@@ -258,77 +250,42 @@ impl Analytics {
         installation_id
     }
 
-    /// Builds a sender for an explicit project token, ingestion host, and
-    /// event identity.
-    pub fn new(token: &str, host: &str, distinct_id: &str) -> Option<Self> {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let client = Client::builder()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .ok();
-
-        Self::with_client(token, host, distinct_id, client)
-    }
-
-    /// Adds a local OTLP event log that receives every event with the same
-    /// name and properties, whether or not `PostHog` is enabled.
-    pub fn mirror(analytics: Option<Self>, event_log: Option<EventLog>) -> Option<Self> {
-        let Some(event_log) = event_log else {
-            return analytics;
-        };
-
-        Some(match analytics {
-            Some(analytics) => Self {
-                event_log: Some(event_log),
-                ..analytics
-            },
-            None => Self {
-                environment: LaunchEnvironment::detect(),
-                event_log: Some(event_log),
-                install_method: InstallMethod::detect(),
-                posthog: None,
-            },
-        })
-    }
-
     /// Records one application launch attempt with whether it runs in CI and
     /// at an interactive terminal.
-    pub async fn record_launch(&self) {
-        self.send("agentty_launch", &self.environment.properties())
-            .await;
+    pub fn record_launch(&self) {
+        self.record("agentty_launch", &self.environment.properties());
     }
 
     /// Records a newly reserved session's creation type, provider, and model.
-    pub async fn record_session_start(&self, session_type: SessionType, agent: AgentSelection) {
-        self.send(
+    pub fn record_session_start(&self, session_type: SessionType, agent: AgentSelection) {
+        self.record(
             "agentty_session_start",
             &[
                 ("session_type", session_type.as_str()),
                 ("agent", agent.kind().name()),
                 ("model", reported_model(agent)),
             ],
-        )
-        .await;
+        );
     }
 
     /// Records an accepted first or follow-up message without its contents,
     /// including the provider and model it runs with.
-    pub async fn record_turn_start(&self, turn: TurnSelection) {
-        self.send("agentty_turn_start", &turn.properties()).await;
+    pub fn record_turn_start(&self, turn: TurnSelection) {
+        self.record("agentty_turn_start", &turn.properties());
     }
 
     /// Records a successful or user-interrupted turn with its queued selection.
-    pub async fn record_turn_end(&self, turn: TurnSelection, outcome: TurnOutcome) {
-        self.send(outcome.event_name(), &turn.properties()).await;
+    pub fn record_turn_end(&self, turn: TurnSelection, outcome: TurnOutcome) {
+        self.record(outcome.event_name(), &turn.properties());
     }
 
     /// Records a launch-ending failure using only its bounded category and
     /// stage plus the launch environment, never its message.
-    pub async fn record_failure(&self, error: &AppError) {
+    pub fn record_failure(&self, error: &AppError) {
         let (category, stage) = Self::failure_classification(error);
         let [ci, interactive] = self.environment.properties();
 
-        self.send(
+        self.record(
             "agentty_failure",
             &[
                 ("failure_category", category),
@@ -336,32 +293,10 @@ impl Analytics {
                 ci,
                 interactive,
             ],
-        )
-        .await;
+        );
     }
 
-    fn with_client(
-        token: &str,
-        host: &str,
-        distinct_id: &str,
-        client: Option<Client>,
-    ) -> Option<Self> {
-        let client = client?;
-
-        Some(Self {
-            environment: LaunchEnvironment::detect(),
-            event_log: None,
-            install_method: InstallMethod::detect(),
-            posthog: Some(PostHog {
-                client,
-                distinct_id: distinct_id.to_string(),
-                endpoint: format!("{}/i/v0/e/", host.trim_end_matches('/')),
-                token: token.to_string(),
-            }),
-        })
-    }
-
-    async fn send(&self, name: &'static str, event_properties: &[(&'static str, &'static str)]) {
+    fn record(&self, name: &'static str, event_properties: &[(&'static str, &'static str)]) {
         let mut properties = vec![
             ("app_source", "cli"),
             ("app_version", env!("CARGO_PKG_VERSION")),
@@ -369,12 +304,7 @@ impl Analytics {
         ];
         properties.extend_from_slice(event_properties);
 
-        if let Some(event_log) = &self.event_log {
-            event_log.emit(name, &properties);
-        }
-        if let Some(posthog) = &self.posthog {
-            posthog.send(name, &properties).await;
-        }
+        self.event_log.emit(name, &properties);
     }
 
     /// Returns the fixed category and stage for each error kind.
@@ -404,32 +334,6 @@ fn reported_model(agent: AgentSelection) -> &'static str {
     match agent.model() {
         AgentModel::OpenAiCompatible(_) => ServedModel::CONFIGURED.id(),
         model => model.as_str(),
-    }
-}
-
-/// The bundled or explicitly configured `PostHog` ingestion destination.
-#[derive(Clone)]
-struct PostHog {
-    client: Client,
-    distinct_id: String,
-    endpoint: String,
-    token: String,
-}
-
-impl PostHog {
-    async fn send(&self, name: &str, event_properties: &[(&str, &str)]) {
-        let mut properties = json!({ "$process_person_profile": false });
-        for &(key, value) in event_properties {
-            properties[key] = Value::String(value.to_string());
-        }
-
-        let event = json!({
-            "api_key": self.token,
-            "distinct_id": self.distinct_id,
-            "event": name,
-            "properties": properties,
-        });
-        let _ = self.client.post(&self.endpoint).json(&event).send().await;
     }
 }
 

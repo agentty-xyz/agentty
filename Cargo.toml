@@ -3,7 +3,7 @@ resolver = "2"
 members = ["apps/*", "crates/*", "xtask"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 authors = [
   "Vladimir Minev <minev.dev@gmail.com>",
   "Andrei Agaev <andagaev@gmail.com>",
@@ -14,30 +14,30 @@ description = "Open-source tools for agentic development: an ADE, an agent harne
 repository = "https://github.com/agentty-xyz/agentty"
 
 [workspace.dependencies]
-ag-agent = { path = "crates/ag-agent", version = "0.25.0" }
-ag-contracts = { path = "crates/ag-contracts", version = "0.25.0" }
+ag-agent = { path = "crates/ag-agent", version = "0.26.0" }
+ag-contracts = { path = "crates/ag-contracts", version = "0.26.0" }
 ag-evaluation = { path = "crates/ag-evaluation" }
-ag-clipboard = { path = "crates/ag-clipboard", version = "0.25.0" }
-ag-forge = { path = "crates/ag-forge", version = "0.25.0" }
-ag-git = { path = "crates/ag-git", version = "0.25.0" }
-ag-harness = { path = "crates/ag-harness", version = "0.25.0", default-features = false }
+ag-clipboard = { path = "crates/ag-clipboard", version = "0.26.0" }
+ag-forge = { path = "crates/ag-forge", version = "0.26.0" }
+ag-git = { path = "crates/ag-git", version = "0.26.0" }
+ag-harness = { path = "crates/ag-harness", version = "0.26.0", default-features = false }
 ag-instruction = { path = "crates/ag-instruction" }
 ag-layout = { path = "crates/ag-layout" }
-ag-protocol = { path = "crates/ag-protocol", version = "0.25.0" }
-ag-runtime = { path = "crates/ag-runtime", version = "0.25.0" }
-ag-router = { path = "crates/ag-router", version = "0.25.0" }
-ag-scheduler = { path = "crates/ag-scheduler", version = "0.25.0" }
-ag-session = { path = "crates/ag-session", version = "0.25.0" }
-ag-sqlite = { path = "crates/ag-sqlite", version = "0.25.0" }
-ag-sync = { path = "crates/ag-sync", version = "0.25.0" }
-ag-store = { path = "crates/ag-store", version = "0.25.0" }
-ag-sync-types = { path = "crates/ag-sync-types", version = "0.25.0" }
-ag-telemetry = { path = "crates/ag-telemetry", version = "0.25.0", default-features = false }
-ag-tui-text = { path = "crates/ag-tui-text", version = "0.25.0" }
+ag-protocol = { path = "crates/ag-protocol", version = "0.26.0" }
+ag-runtime = { path = "crates/ag-runtime", version = "0.26.0" }
+ag-router = { path = "crates/ag-router", version = "0.26.0" }
+ag-scheduler = { path = "crates/ag-scheduler", version = "0.26.0" }
+ag-session = { path = "crates/ag-session", version = "0.26.0" }
+ag-sqlite = { path = "crates/ag-sqlite", version = "0.26.0" }
+ag-sync = { path = "crates/ag-sync" }
+ag-store = { path = "crates/ag-store", version = "0.26.0" }
+ag-sync-types = { path = "crates/ag-sync-types" }
+ag-telemetry = { path = "crates/ag-telemetry", version = "0.26.0", default-features = false }
+ag-tui-text = { path = "crates/ag-tui-text", version = "0.26.0" }
 ag-vision = { path = "crates/ag-vision" }
-ag-worker = { path = "crates/ag-worker", version = "0.25.0" }
+ag-worker = { path = "crates/ag-worker", version = "0.26.0" }
 ag-worktree = { path = "crates/ag-worktree" }
-testty = { path = "apps/testty", version = "0.25.0" }
+testty = { path = "apps/testty", version = "0.26.0" }
 async-trait = "0.1"
 anyhow = "1"
 assert_cmd = "2"
@@ -188,12 +188,6 @@ homebrew-description = "Chat with models through a repository-aware, durable ter
 # Releases publish it to neither crates.io, where only old versions remain, nor
 # npm, so `cargo binstall` and npm cannot install a current build.
 installers = ["shell", "homebrew"]
-
-# The self-hosted Sync server installs as `sync-server`; its local embedding model
-# is downloaded after installation with `sync-server model fetch`, not archived.
-[workspace.metadata.release.apps.sync-server]
-homebrew-description = "Self-hosted record of the work in a project, served to agents over MCP"
-installers = ["shell", "homebrew", "binstall"]
 
 [workspace.metadata.release.apps.agentty]
 homebrew-description = "Open-source tools for agentic development, led by a terminal ADE"

@@ -28,10 +28,11 @@ ______________________________________________________________________
 ### Apps
 
 - **[Agentty ADE](https://agentty.xyz/docs/getting-started/overview/)** (`agentty`): the
-  terminal ADE (Agentic Development Environment). It runs AI coding agents in sessions,
-  each on its own Git worktree branch, and shows every session's output and diff for
-  review before you merge. It needs [Git](https://git-scm.com/) and a signed-in agent
-  CLI (Codex, Claude, or Antigravity) or a model for its built-in harness agent.
+  terminal ADE (Agentic Development Environment). **Its development has ended, and
+  v0.26.0 is its last release.** It runs AI coding agents in sessions, each on its own
+  Git worktree branch, and shows every session's output and diff for review before you
+  merge. It needs [Git](https://git-scm.com/) and a signed-in agent CLI (Codex, Claude,
+  or Antigravity) or a model for its built-in harness agent.
   [Install it](https://agentty.xyz/docs/getting-started/installation/) with
   `npm install -g agentty`, then see its
   [workflow](https://agentty.xyz/docs/usage/workflow/),
@@ -101,9 +102,10 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 
 > [!WARNING]
 >
-> Agentty is in active development. Releases follow Semantic Versioning, but the current
-> `0.y.z` series may still introduce breaking changes. Always review and verify the
-> changes Agentty proposes or applies in your repositories before you rely on them.
+> The tools other than Agentty ADE are in active development. Releases follow Semantic
+> Versioning, but the current `0.y.z` series may still introduce breaking changes.
+> Always review and verify the changes Agentty proposes or applies in your repositories
+> before you rely on them.
 
 ## Contributing
 

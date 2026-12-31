@@ -302,7 +302,7 @@ async fn apply_turn_started_clears_saved_diff_comments() {
 async fn turn_telemetry_counts_each_event_before_batch_coalescing() {
     // Arrange
     let (mut app, _directory) = crate::test_support::new_test_app().await;
-    let (analytics, receiver) = capture_events(2);
+    let (analytics, capture) = capture_events().await;
     app.set_analytics(Some(analytics));
     let turn = TurnSelection {
         agent: AgentSelection::new(AgentKind::Antigravity, AgentModel::Gemini38Flash),
@@ -318,14 +318,13 @@ async fn turn_telemetry_counts_each_event_before_batch_coalescing() {
         turn,
     })
     .await;
-    app.services.wait_for_cleanup_tasks(None).await;
     app.set_analytics(None);
     app.apply_app_events(AppEvent::SessionTurnStarted {
         session_id: "private-session".into(),
         turn,
     })
     .await;
-    let events = receiver.join().expect("telemetry receiver");
+    let events = capture.finish().await;
 
     // Assert
     assert_eq!(events.len(), 2);
@@ -336,7 +335,7 @@ async fn turn_telemetry_counts_each_event_before_batch_coalescing() {
         assert!(!event.to_string().contains("private-session"));
         assert_eq!(
             event["properties"].as_object().map(serde_json::Map::len),
-            Some(6)
+            Some(5)
         );
     }
 }
@@ -689,7 +688,7 @@ async fn test_new_with_clients_starts_harness_sessions_on_the_remembered_local_m
 async fn turn_end_telemetry_preserves_each_outcome_and_queued_selection() {
     // Arrange
     let (mut app, _directory) = crate::test_support::new_test_app().await;
-    let (analytics, receiver) = capture_events(3);
+    let (analytics, capture) = capture_events().await;
     app.set_analytics(Some(analytics));
     let turns = [
         (AgentKind::Claude, AgentModel::ClaudeSonnet55),
@@ -722,7 +721,6 @@ async fn turn_end_telemetry_preserves_each_outcome_and_queued_selection() {
         turn: turns[2],
     })
     .await;
-    app.services.wait_for_cleanup_tasks(None).await;
     app.set_analytics(None);
     app.apply_app_events(AppEvent::SessionTurnEnded {
         outcome: Some(TurnOutcome::Interrupted),
@@ -730,7 +728,7 @@ async fn turn_end_telemetry_preserves_each_outcome_and_queued_selection() {
         turn: turns[2],
     })
     .await;
-    let events = receiver.join().expect("telemetry receiver");
+    let events = capture.finish().await;
 
     // Assert
     assert_eq!(events.len(), 3);
@@ -747,7 +745,7 @@ async fn turn_end_telemetry_preserves_each_outcome_and_queued_selection() {
         assert_eq!(event["properties"]["model"], turn.agent.model().as_str());
         assert_eq!(
             event["properties"].as_object().map(serde_json::Map::len),
-            Some(6)
+            Some(5)
         );
     }
 }

@@ -120,6 +120,12 @@ async fn startup_shows_sessions_tab_for_active_project() -> E2eResult {
                     assertion::assert_text_in_region(frame, "Agentty", &full);
                     assertion::assert_text_in_region(frame, "test-project", &full);
                     assertion::assert_text_in_region(frame, "No sessions", &full);
+                    let above_tabs = Region::new(0, 1, frame.cols(), 1);
+                    assertion::assert_text_in_region(
+                        frame,
+                        "Agentty app development has ended: https://github.com/agentty-xyz/agentty",
+                        &above_tabs,
+                    );
                 })
             },
         )

@@ -22,5 +22,5 @@ aliases = [ "/docs/usage/platform/"]
   and implementer agents of graph proposals.
 - [Updates](@/docs/usage/updates.md) - How Agentty updates itself and restarts into a
   new version.
-- [Telemetry](@/docs/usage/telemetry.md) - What Agentty sends to PostHog and how to
-  export traces to your own collector.
+- [Telemetry](@/docs/usage/telemetry.md) - Export session traces, metrics, and usage
+  events to your own collector.

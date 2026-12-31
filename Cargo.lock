@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "ag-agent"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-contracts",
  "ag-git",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "ag-clipboard"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "image",
  "mockall",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "ag-contracts"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-protocol",
  "async-trait",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "ag-evaluation"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "axum",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "ag-forge"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-telemetry",
  "mockall",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "ag-git"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-telemetry",
  "mockall",
@@ -120,7 +120,7 @@ dependencies = [
 
 [[package]]
 name = "ag-harness"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "ag-router",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "ag-harness-cli"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-harness",
  "ag-telemetry",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "ag-instruction"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "mockall",
  "percent-encoding",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "ag-layout"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "mockall",
  "serde",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "ag-protocol"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "askama",
  "jsonschema",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "ag-release"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "askama",
  "clap",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "ag-router"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "ag-runtime"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-agent",
  "ag-contracts",
@@ -280,14 +280,14 @@ dependencies = [
 
 [[package]]
 name = "ag-scheduler"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "ag-session"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-contracts",
  "ag-forge",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "ag-sqlite"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "sqlx",
  "tempfile",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "ag-store"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-contracts",
  "ag-protocol",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "ag-sync"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "ag-harness",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "ag-sync-types"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "ag-telemetry"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-router",
  "async-trait",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "ag-tui-text"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ratatui",
  "rustc-hash",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "ag-usage"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-sync-types",
  "assert_cmd",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "ag-vision"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "ag-harness",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "ag-worker"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-contracts",
  "ag-protocol",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "ag-worktree"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -478,7 +478,7 @@ dependencies = [
 
 [[package]]
 name = "agentty"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-clipboard",
  "ag-contracts",
@@ -507,7 +507,6 @@ dependencies = [
  "prost",
  "pulldown-cmark",
  "ratatui",
- "reqwest",
  "rustc-hash",
  "rustix",
  "rustls",
@@ -531,7 +530,7 @@ dependencies = [
 
 [[package]]
 name = "agentty-vision"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "ag-vision",
@@ -4931,7 +4930,7 @@ dependencies = [
 
 [[package]]
 name = "sync-server"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-router",
  "ag-sync",
@@ -5097,7 +5096,7 @@ dependencies = [
 
 [[package]]
 name = "testty"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6330,7 +6329,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.25.0"
+version = "0.26.0"
 dependencies = [
  "ag-evaluation",
  "ag-instruction",

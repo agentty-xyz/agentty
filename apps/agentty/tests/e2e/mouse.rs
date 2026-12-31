@@ -20,6 +20,9 @@ const LINK: &str = "https://example.com/docs/usage/keybindings/mouse";
 /// Terminal size the scenario runs at, in cells.
 const TERMINAL_SIZE: (u16, u16) = (80, 24);
 
+/// Rows of the status bar, the notice, the tabs, and the rule below them.
+const HEADER_ROWS: u16 = 4;
+
 /// Installs `tmux`, `open`, and `xdg-open` stand-ins into `directory`, using
 /// only Bash built-ins. The fake `tmux` saves a loaded clipboard buffer to
 /// `clipboard`, and the fake URL openers save their argument to `link_file`.
@@ -49,17 +52,18 @@ fn left_button_report(action: u8, column: u16, row: u16, is_release: bool) -> St
     format!("\x1b[<{action};{column};{row}{suffix}")
 }
 
-/// Clicks the middle column of every row, which hits [`LINK`] on whichever
-/// row the dialog draws it.
+/// Clicks the middle column of every row below the header, which hits
+/// [`LINK`] on whichever row the dialog draws it. The header's
+/// end-of-development notice holds a link of its own.
 ///
 /// The reports stay well under one kilobyte. On Linux the terminal reader
 /// takes at most that much pending input per wake-up and leaves the rest
 /// until more input arrives, so a larger burst would strand its last clicks.
-fn click_middle_column() -> String {
+fn click_middle_column_below_header() -> String {
     let (columns, rows) = TERMINAL_SIZE;
     let column = columns / 2;
 
-    (1..=rows)
+    (HEADER_ROWS + 1..=rows)
         .flat_map(|row| {
             [
                 left_button_report(0, column, row, false),
@@ -144,7 +148,7 @@ async fn mouse_selection_copies_text_and_opens_links_inside_tmux() -> E2eResult 
                     .capture_labeled("selecting", "Dragging highlights the screen text")
                     .write_text(release)
                     .wait_for_stable_frame(300, 5000)
-                    .write_text(click_middle_column())
+                    .write_text(click_middle_column_below_header())
                     .step(wait_for_opened_link(scenario_opened))
             },
             |frame, report| {

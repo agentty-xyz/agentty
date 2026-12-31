@@ -124,7 +124,7 @@ async fn successful_reservations_report_creation_types() {
         speed_mode: source.speed_mode,
     };
     let mut manager = session_manager_with_one_session(source);
-    let (analytics, receiver) = capture_events(3);
+    let (analytics, capture) = capture_events().await;
     services.set_analytics(Some(analytics));
 
     // Act
@@ -145,7 +145,7 @@ async fn successful_reservations_report_creation_types() {
         .await
         .expect("regular reservation");
     services.wait_for_cleanup_tasks(None).await;
-    let events = receiver.join().expect("telemetry receiver");
+    let events = capture.finish().await;
 
     // Assert
     let mut types = events

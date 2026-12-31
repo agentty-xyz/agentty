@@ -1,4 +1,4 @@
-//! Analytics destinations, installation identity, install-method and
+//! Usage event records, installation identity, install-method and
 //! launch-environment detection, failure classification, and model reporting
 //! unit tests.
 
@@ -39,31 +39,7 @@ const SERVICE: Service = Service {
 };
 
 #[tokio::test]
-async fn posthog_sender_uses_bundled_destination_and_stored_installation_id() {
-    // Arrange
-    let repositories = AppRepositories::in_memory().await.expect("repositories");
-
-    // Act
-    let installation_id = Analytics::installation_id(&repositories).await;
-    let analytics = Analytics::posthog(&installation_id).expect("bundled destination");
-
-    // Assert
-    let posthog = analytics.posthog.expect("PostHog destination");
-    assert!(analytics.event_log.is_none());
-    assert_eq!(posthog.endpoint, "https://us.i.posthog.com/i/v0/e/");
-    assert!(posthog.token.starts_with("phc_"));
-    assert_eq!(
-        repositories
-            .settings()
-            .get_setting(SettingName::TelemetryInstallationId)
-            .await
-            .expect("stored installation ID"),
-        Some(posthog.distinct_id)
-    );
-}
-
-#[tokio::test]
-async fn mirror_without_posthog_exports_every_event_with_posthog_properties() {
+async fn every_event_is_exported_with_its_exact_properties() {
     // Arrange
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -80,29 +56,22 @@ async fn mirror_without_posthog_exports_every_event_with_posthog_properties() {
             ci: true,
             interactive: false,
         },
-        ..Analytics::mirror(None, export.event_log()).expect("mirror-only sender")
+        ..Analytics::new(export.event_log().expect("event log"))
     };
     let agent = AgentSelection::new(AgentKind::Codex, AgentModel::Gpt61Sol);
     let turn = TurnSelection { agent };
 
     // Act
-    analytics.record_launch().await;
-    analytics
-        .record_session_start(SessionType::Fork, agent)
-        .await;
-    analytics.record_turn_start(turn).await;
-    analytics.record_turn_end(turn, TurnOutcome::Finished).await;
-    analytics
-        .record_turn_end(turn, TurnOutcome::Interrupted)
-        .await;
-    analytics
-        .record_failure(&AppError::Workflow("private failure".to_string()))
-        .await;
+    analytics.record_launch();
+    analytics.record_session_start(SessionType::Fork, agent);
+    analytics.record_turn_start(turn);
+    analytics.record_turn_end(turn, TurnOutcome::Finished);
+    analytics.record_turn_end(turn, TurnOutcome::Interrupted);
+    analytics.record_failure(&AppError::Workflow("private failure".to_string()));
     let warnings = export.shutdown().await;
 
     // Assert
     assert_eq!(warnings, 0);
-    assert!(analytics.posthog.is_none());
     let records = exported_log_records(&server.received_requests().await.expect("requests"));
     let common = [
         ("app_source", "cli"),
@@ -285,45 +254,6 @@ fn launch_environment_reports_ci_variables_and_interactive_terminals() {
     );
 }
 
-#[test]
-fn mirror_keeps_posthog_and_adds_only_a_supplied_event_log() {
-    // Arrange
-    let posthog = Analytics::new("token", "https://example.com", "installation");
-
-    // Act
-    let unchanged = Analytics::mirror(posthog, None).expect("PostHog sender");
-    let disabled = Analytics::mirror(None, None);
-
-    // Assert
-    assert!(unchanged.event_log.is_none());
-    assert_eq!(
-        unchanged.posthog.expect("PostHog destination").endpoint,
-        "https://example.com/i/v0/e/"
-    );
-    assert!(disabled.is_none());
-}
-
-#[tokio::test]
-async fn mirror_with_posthog_keeps_both_destinations() {
-    // Arrange
-    let export = OtlpExport::start_with_events(Some("http://127.0.0.1:9/v1/traces"), SERVICE)
-        .await
-        .expect("start")
-        .expect("enabled");
-    let posthog = Analytics::new("token", "https://example.com", "installation");
-
-    // Act
-    let analytics = Analytics::mirror(posthog, export.event_log()).expect("mirrored sender");
-
-    // Assert
-    assert!(analytics.event_log.is_some());
-    assert_eq!(
-        analytics.posthog.expect("PostHog destination").distinct_id,
-        "installation"
-    );
-    export.shutdown().await;
-}
-
 #[tokio::test]
 async fn installation_id_is_created_once_and_reused() {
     // Arrange
@@ -361,18 +291,6 @@ async fn empty_installation_id_is_replaced() {
             .expect("stored installation ID"),
         Some(installation_id)
     );
-}
-
-#[test]
-fn client_builder_failure_disables_analytics() {
-    // Arrange
-    let client = None;
-
-    // Act
-    let analytics = Analytics::with_client("token", "https://example.com", "installation", client);
-
-    // Assert
-    assert!(analytics.is_none());
 }
 
 #[test]
