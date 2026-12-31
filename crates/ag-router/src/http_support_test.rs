@@ -70,18 +70,47 @@ impl FakeProxy {
 /// the rest is not sent.
 pub(crate) fn serve_chunked(
     content_type: &'static str,
-    frames: Vec<String>,
+    frames: impl IntoIterator<Item = String> + Send + 'static,
     gap: Duration,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-    serve_chunked_status("200 OK", content_type, frames, gap)
+    let head = chunked_head("200 OK", content_type);
+
+    serve_chunked_after(head, frames, gap)
 }
 
-/// Serves `frames` as [`serve_chunked`] does, under the HTTP `status`, such
-/// as `400 Bad Request`.
+/// Serves a body as [`serve_chunked`] does, under the HTTP `status`, such as
+/// `400 Bad Request`, with `opening` as its first chunk, sent in one write
+/// with the head: a client that has the head has that chunk too.
 pub(crate) fn serve_chunked_status(
-    status: &'static str,
-    content_type: &'static str,
-    frames: Vec<String>,
+    status: &str,
+    content_type: &str,
+    opening: &str,
+    frames: impl IntoIterator<Item = String> + Send + 'static,
+    gap: Duration,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let head = chunked_head(status, content_type) + &chunk(opening);
+
+    serve_chunked_after(head, frames, gap)
+}
+
+/// Returns the head of a chunked response.
+fn chunked_head(status: &str, content_type: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nTransfer-Encoding: \
+         chunked\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// Returns `frame` as one chunk of a chunked body.
+fn chunk(frame: &str) -> String {
+    format!("{:x}\r\n{frame}\r\n", frame.len())
+}
+
+/// Serves `head` to the first request on a local listener, then `frames` as
+/// [`serve_chunked`] does.
+fn serve_chunked_after(
+    head: String,
+    frames: impl IntoIterator<Item = String> + Send + 'static,
     gap: Duration,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener should bind");
@@ -91,18 +120,13 @@ pub(crate) fn serve_chunked_status(
     let server = tokio::task::spawn_blocking(move || {
         let (mut stream, _) = listener.accept().expect("server should accept a request");
         read_request(&mut stream).expect("server should read request");
-        let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nTransfer-Encoding: \
-             chunked\r\nConnection: close\r\n\r\n"
-        );
         let mut chunks = frames
-            .iter()
-            .map(|frame| Some(format!("{:x}\r\n{frame}\r\n", frame.len())))
-            .chain([None]);
+            .into_iter()
+            .map(|frame| chunk(&frame))
+            .chain(["0\r\n\r\n".to_string()]);
         let _ = stream.write_all(head.as_bytes()).and_then(|()| {
             chunks.try_for_each(|chunk| {
                 std::thread::sleep(gap);
-                let chunk = chunk.unwrap_or_else(|| "0\r\n\r\n".to_string());
                 stream
                     .write_all(chunk.as_bytes())
                     .and_then(|()| stream.flush())

@@ -519,23 +519,46 @@ fn a_client_that_cannot_be_built_is_an_error_naming_why_instead_of_a_panic() {
 
 /// Pause between the chunks of a body that keeps streaming.
 const STREAM_CHUNK_GAP: Duration = Duration::from_millis(100);
-/// Chunks of a body that keeps streaming: ten gaps run for about a second.
+/// Chunks of a body that keeps streaming: ten gaps run for a second.
 const STREAM_CHUNKS: usize = 10;
 
-/// Serves one chunked JSON array of `chunks` zeros to the first request on
-/// a local listener, each of its chunks after `gap`.
-fn serve_streamed_body(
-    chunks: usize,
-    gap: Duration,
-) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let elements = (0..chunks).map(|index| if index == 0 { "0" } else { ",0" });
-    let frames = std::iter::once("[")
-        .chain(elements)
-        .chain(["]"])
-        .map(str::to_string)
-        .collect();
+/// Reads through `http` a body whose server is silent for each of `gaps`
+/// before it sends a `0`, returning the body once the last one arrived.
+///
+/// The gaps pass on Tokio's clock, which the caller must have paused, and
+/// each only once the chunk before it was read, so no delay of the machine
+/// counts as silence. The running server keeps the clock from advancing on
+/// its own, so the read stops before the server does, at the last chunk
+/// rather than at the end of the body.
+async fn read_with_gaps(
+    http: &HttpTransport,
+    gaps: impl IntoIterator<Item = Duration>,
+) -> Result<Vec<u8>, TransportError> {
+    let (sender, frames) = std::sync::mpsc::channel();
+    let (address, server) = serve_chunked("text/plain", frames, Duration::ZERO);
 
-    serve_chunked("application/json", frames, gap)
+    let read = async move {
+        let mut response = http
+            .send(&request(address), &mut RetryCount::default())
+            .await?;
+        let mut body = Vec::new();
+        for gap in gaps {
+            let (chunk, ()) = tokio::join!(response.chunk(), async {
+                tokio::time::advance(gap).await;
+                sender
+                    .send("0".to_string())
+                    .expect("server should wait for a chunk");
+            });
+            let chunk = chunk.map_err(TransportError::reqwest)?;
+            body.extend_from_slice(&chunk.expect("the body should not have ended"));
+        }
+
+        Ok(body)
+    }
+    .await;
+    server.await.expect("stream server should finish");
+
+    read
 }
 
 /// Returns whether `error` is a timed-out read or request.
@@ -549,29 +572,18 @@ fn is_timeout(error: &TransportError) -> bool {
     )
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time() {
     // Arrange
     let idle_timeout = STREAM_CHUNK_GAP * 4;
     let streaming =
         HttpTransport::streaming(idle_timeout, idle_timeout).expect("HTTP client builds");
-    let bounded = HttpTransport::with_builder(
-        || reqwest::Client::builder().read_timeout(idle_timeout),
-        idle_timeout,
-    )
-    .expect("HTTP client builds");
-    let (streamed_address, streamed_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
-    let (bounded_address, bounded_server) = serve_streamed_body(STREAM_CHUNKS, STREAM_CHUNK_GAP);
-
-    let (streamed_request, bounded_request) = (request(streamed_address), request(bounded_address));
+    let bounded = transport(idle_timeout);
+    let gaps = [STREAM_CHUNK_GAP; STREAM_CHUNKS];
 
     // Act
-    let (streamed, cut_off) = tokio::join!(
-        streaming.post_json::<Vec<u8>>(&streamed_request),
-        bounded.post_json::<Vec<u8>>(&bounded_request),
-    );
-    streamed_server.await.expect("stream server should finish");
-    bounded_server.await.expect("bounded server should finish");
+    let streamed = read_with_gaps(&streaming, gaps).await;
+    let cut_off = read_with_gaps(&bounded, gaps).await;
 
     // Assert
     assert_eq!(
@@ -582,24 +594,22 @@ async fn a_streamed_response_that_keeps_streaming_is_never_cut_off_by_wall_time(
         }
     );
     assert_eq!(
-        streamed.expect("a body that keeps streaming must be read to its end"),
-        vec![0; STREAM_CHUNKS]
+        streamed.expect("a body that keeps streaming must not be cut off"),
+        [b'0'; STREAM_CHUNKS]
     );
     let error = cut_off.expect_err("a whole-request bound cuts the same body off");
     assert!(is_timeout(&error), "expected a timeout, got {error}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_streamed_response_silent_past_its_idle_timeout_fails_as_timed_out() {
     // Arrange
     // Silence alone fails it, long before the progress timeout.
     let streaming = HttpTransport::streaming(STREAM_CHUNK_GAP, Duration::from_mins(30))
         .expect("HTTP client builds");
-    let (address, server) = serve_streamed_body(1, STREAM_CHUNK_GAP * 5);
 
     // Act
-    let result = streaming.post_json::<Vec<u8>>(&request(address)).await;
-    server.await.expect("stream server should finish");
+    let result = read_with_gaps(&streaming, [STREAM_CHUNK_GAP * 5]).await;
 
     // Assert
     let error = result.expect_err("a silent stream must fail");
@@ -608,11 +618,17 @@ async fn a_streamed_response_silent_past_its_idle_timeout_fails_as_timed_out() {
 
 /// Window the whole-body tests bound a trickled body with.
 const BODY_WINDOW: Duration = Duration::from_millis(300);
+/// Pause before each chunk of a trickled body.
+const TRICKLE_GAP: Duration = Duration::from_millis(50);
+/// Chunks of a trickled body: at least ten seconds of them, so the body is
+/// still arriving when the window of a client that reads it late ends. The
+/// server stops as soon as the client gives up.
+const TRICKLE_CHUNKS: usize = 200;
 
-/// Returns `frames` bytes of whitespace, the way a gateway keeps a slow
-/// body's connection busy, followed by `tail`.
-fn trickle(frames: usize, tail: &str) -> Vec<String> {
-    std::iter::repeat_n(" ".to_string(), frames)
+/// Returns the chunks of a trickled body: `frame` over and over, the way a
+/// gateway keeps a slow body's connection busy, followed by `tail`.
+fn trickle(frame: &str, tail: &str) -> Vec<String> {
+    std::iter::repeat_n(frame.to_string(), TRICKLE_CHUNKS)
         .chain([tail.to_string()])
         .collect()
 }
@@ -620,28 +636,31 @@ fn trickle(frames: usize, tail: &str) -> Vec<String> {
 #[tokio::test]
 async fn a_whole_body_read_through_a_streaming_transport_ends_at_its_progress_timeout() {
     // Arrange
+    // The idle timeout is far off, so only the window ends the trickled body.
     let streaming =
-        HttpTransport::streaming(BODY_WINDOW * 20, BODY_WINDOW).expect("HTTP client builds");
+        HttpTransport::streaming(REQUEST_TIMEOUT, BODY_WINDOW).expect("HTTP client builds");
+    // A body that ends is read under a bound no slow machine reaches.
+    let patient =
+        HttpTransport::streaming(REQUEST_TIMEOUT, REQUEST_TIMEOUT).expect("HTTP client builds");
     let bounded = transport(REQUEST_TIMEOUT);
-    // Whitespace arrives well within the idle timeout, for twice the window.
     let (trickled, trickled_server) =
-        serve_chunked("application/json", trickle(12, "[0]"), BODY_WINDOW / 6);
+        serve_chunked("application/json", trickle(" ", "[0]"), TRICKLE_GAP);
     let (quick, quick_server) =
-        serve_chunked("application/json", trickle(0, "[1]"), Duration::ZERO);
+        serve_chunked("application/json", ["[1]".to_string()], Duration::ZERO);
     let (whole, whole_server) =
-        serve_chunked("application/json", trickle(0, "[2]"), Duration::ZERO);
+        serve_chunked("application/json", ["[2]".to_string()], Duration::ZERO);
     let mut retries = RetryCount::default();
 
     // Act
     // The trickled body is read right after it starts, so no other request
-    // eats into its window.
+    // delays its read.
     let mut trickled = streaming
         .send(&request(trickled), &mut retries)
         .await
         .map_err(|error| error.to_string())
         .expect("the trickled body should start");
     let cut_off = streaming.decode_body::<Vec<u8>>(&mut trickled).await;
-    let mut quick = streaming
+    let mut quick = patient
         .send(&request(quick), &mut retries)
         .await
         .map_err(|error| error.to_string())
@@ -651,7 +670,7 @@ async fn a_whole_body_read_through_a_streaming_transport_ends_at_its_progress_ti
         .await
         .map_err(|error| error.to_string())
         .expect("the bounded body should start");
-    let read = streaming.decode_body::<Vec<u8>>(&mut quick).await;
+    let read = patient.decode_body::<Vec<u8>>(&mut quick).await;
     let bounded_read = bounded.decode_body::<Vec<u8>>(&mut whole).await;
     drop((trickled, quick, whole));
     for server in [trickled_server, quick_server, whole_server] {
@@ -671,12 +690,24 @@ async fn a_whole_body_read_through_a_streaming_transport_ends_at_its_progress_ti
 #[tokio::test]
 async fn an_error_body_read_through_a_streaming_transport_ends_at_its_idle_timeout() {
     // Arrange
-    let streaming =
-        HttpTransport::streaming(BODY_WINDOW, Duration::from_mins(30)).expect("HTTP client builds");
-    // Bytes arrive well within the idle timeout, for twice its length.
-    let frames = vec!["x ".to_string(); 12];
-    let (address, server) =
-        serve_chunked_status("400 Bad Request", "text/plain", frames, BODY_WINDOW / 6);
+    // The client itself has no idle timeout, so only the bound on the whole
+    // error body can end the read, however slowly the server gets to run.
+    let streaming = HttpTransport {
+        bound: RequestBound::Progress {
+            idle: BODY_WINDOW,
+            progress: Duration::from_mins(30),
+        },
+        ..transport(REQUEST_TIMEOUT)
+    };
+    // Only the opening is sure to arrive in time: no count of the chunks
+    // after it is.
+    let (address, server) = serve_chunked_status(
+        "400 Bad Request",
+        "text/plain",
+        "opening ",
+        trickle("x ", "end"),
+        TRICKLE_GAP,
+    );
 
     // Act
     let result = streaming
@@ -691,7 +722,7 @@ async fn an_error_body_read_through_a_streaming_transport_ends_at_its_idle_timeo
             &error,
             TransportError::Http { body, status, .. }
                 if *status == reqwest::StatusCode::BAD_REQUEST
-                    && body.starts_with("x x")
+                    && body.starts_with("opening ")
                     && body.ends_with("[error body read failed: the response body did not finish within 300ms]")
         ),
         "{error}"
