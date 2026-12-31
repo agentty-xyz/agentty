@@ -1,7 +1,7 @@
 +++
 title = "Managing Docs with Zola"
 description = "Recommended structure and front-matter conventions for maintaining docs in Zola."
-weight = 7
+weight = 8
 aliases = [ "/docs/contributing/managing-docs-with-zola/"]
 +++
 
@@ -14,8 +14,14 @@ documentation maintainable as it grows.
 
 - Keep documentation under the `content/docs/` section, whose directory name keeps the
   canonical route at `/docs/`.
-- When moving or renaming pages, add `aliases` in page front matter to preserve old
-  links.
+- Published READMEs keep their links for good, so an old URL must keep leading
+  somewhere. When moving or renaming a page, add its old URL to `aliases` in the page's
+  front matter.
+- When removing a page, move its URL and its aliases to `aliases` of the page that now
+  holds its content, or of the home page, `content/_index.md`.
+- `tests/old-urls.json` lists the old URLs and where each leads, and the
+  `docs-site-tests` hook builds the site and follows every one. Add each URL you move or
+  remove.
 - For paragraph-level deep links, add an explicit HTML anchor before the paragraph, such
   as `<a id="some-paragraph-id"></a>`. The page renders a `#` affordance next to it so
   readers can copy the link.
@@ -37,12 +43,8 @@ documentation maintainable as it grows.
   `template = "docs-page.html"` in its front matter and `overview = true` under
   `[extra]`. The first gives it the layout of the other pages, and the second adds it to
   the navigation as `Overview`.
-- A section whose pages stay published for the links to them, but that the site does not
-  present, sets `unlisted = true` under `[extra]`, which keeps it out of the navigation
-  and the `/docs/` index. Set `in_search_index = false` on it and on each section under
-  it, which keeps their pages out of search.
 - Keep `build_search_index = true`, use the `fuse_json` format in the `[search]`
-  configuration, and keep every listed documentation page in the index.
+  configuration, and keep every documentation page in the index.
 - The search in the page header covers documentation and blog posts. The documentation
   sidebar uses the same generated index and filters its results to `/docs/` routes.
 
@@ -56,11 +58,11 @@ documentation maintainable as it grows.
 - Set `extra.seo_title` only when the generated `<page> | Agentty <Section>` title does
   not fit, and keep it under 60 characters.
 - Set `extra.sitemap_exclude = true` on sections that only redirect.
-- `static/social-card.png` is the 1200x630 link preview for every page except feature
-  pages, which use their own poster. It shows the home page glyph art and hero text.
-  Regenerate it from the repository root with `bun docs/site/scripts/social-card.mjs`
-  when the hero text, `static/glyph-art.js` scenes, or the theme colors change. The
-  script needs network access for `bun x` and the glyph font.
+- `static/social-card.png` is the 1200x630 link preview for every page. It shows the
+  home page glyph art and hero text. Regenerate it from the repository root with
+  `bun docs/site/scripts/social-card.mjs` when the hero text, `static/glyph-art.js`
+  scenes, or the theme colors change. The script needs network access for `bun x` and
+  the glyph font.
 
 ## Preserve the Site Design System
 
@@ -85,9 +87,6 @@ documentation maintainable as it grows.
   hook builds the site and fails when the compiled stylesheet renders a component
   differently from the gallery; it needs a Chromium-based browser, found through
   `CHROME_PATH` or the usual install paths.
-- Keep animated feature images behind the `data-motion-demo` loader so off-screen media
-  remains deferred. Pair each GIF with a same-named PNG poster so
-  `prefers-reduced-motion` users receive a meaningful static preview.
 
 ## Scale with Nested Sections
 

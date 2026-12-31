@@ -1,7 +1,7 @@
 +++
 title = "Testability Boundaries"
 description = "How Agentty packages stay testable without live services: which external systems sit behind an interface, and what each kind of test proves."
-weight = 5
+weight = 6
 aliases = [ "/docs/architecture/testability-boundaries/"]
 +++
 

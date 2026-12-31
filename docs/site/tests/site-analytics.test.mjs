@@ -216,17 +216,16 @@ test('before_send passes exactly the allowlisted events before a choice', () => 
   // Arrange
   const sdk = loadSdk(openPage());
   const names = [
-    '$pageview', '$pageleave', 'github_clicked', 'install_method_selected',
-    'install_command_copied', 'platform_login_clicked', 'platform_waitlist_clicked',
-    '$web_vitals', '$snapshot', '$autocapture', '$exception', '$identify', '$set',
-    '$feature_flag_called', '$rageclick', 'get_started_clicked',
+    '$pageview', '$pageleave', 'github_clicked', 'platform_login_clicked',
+    'platform_waitlist_clicked', '$web_vitals', '$snapshot', '$autocapture', '$exception',
+    '$identify', '$set', '$feature_flag_called', '$rageclick', 'install_command_copied',
   ];
 
   // Act
   const passed = names.filter((event) => sdk.config.before_send({ event, properties: {} }));
 
   // Assert
-  assert.deepEqual(passed, names.slice(0, 7));
+  assert.deepEqual(passed, names.slice(0, 5));
 });
 
 test('before_send adds only replay and web vitals once the visitor allows analytics', () => {

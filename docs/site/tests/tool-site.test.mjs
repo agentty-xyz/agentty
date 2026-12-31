@@ -132,24 +132,21 @@ test('the documentation index is a page that lists the tool and project sections
   assert.deepEqual(cards, listedSections);
 });
 
-test('every page the site presents links only to presented pages and never to the archive', () => {
+test('every page belongs to a presented section, links only to such pages, and never to the archive', () => {
   // Arrange
-  const presented = [...files].filter(([path, html]) => {
-    const route = `/${path.split('\\').join('/').replace(/index\.html$/, '')}`;
-
-    return path.endsWith('.html')
-      && !/http-equiv="?refresh/i.test(html)
-      && (path === '404.html' || isPresented(route));
-  });
+  const pages = [...files].filter(([path, html]) => path.endsWith('.html')
+    && !/http-equiv="?refresh/i.test(html));
 
   // Act
-  const stray = presented.flatMap(([path, html]) => sitePaths(html)
+  const routes = pages.map(([path]) => `/${path.split('\\').join('/').replace(/index\.html$/, '')}`);
+  const stray = pages.flatMap(([path, html]) => sitePaths(html)
     .filter((href) => !isPresented(href))
     .map((href) => `${path} links to ${href}`));
   const archive = [...files].filter(([, content]) => content.includes('agentty-ade'));
 
   // Assert
-  assert.ok(presented.length > listedSections.length);
+  assert.ok(pages.length > listedSections.length);
+  assert.deepEqual(routes.filter((route) => route !== '/404.html' && !isPresented(route)), []);
   assert.deepEqual(stray, []);
   assert.deepEqual(archive.map(([path]) => path), []);
 });

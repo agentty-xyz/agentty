@@ -43,6 +43,7 @@ Agentty is in active development. Releases follow Semantic Versioning, but the c
 - [Packages](@/docs/project/packages.md): what each package in the repository owns.
 - [Hosted Platform](@/docs/project/hosted-platform.md): Vision and Sync run for you.
 - [Contributing](@/docs/project/contributing.md): how to propose a change.
+- [Change Recipes](@/docs/project/change-recipes.md): the steps of recurring changes.
 - [Testability Boundaries](@/docs/project/testability-boundaries.md): how the packages
   are tested without live services.
 - [Rule Enforcement](@/docs/project/rule-enforcement.md): where project rules are

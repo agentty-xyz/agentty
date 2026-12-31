@@ -1,7 +1,7 @@
 +++
 title = "Rule Enforcement"
 description = "How Agentty enforces project rules with Clippy, ast-grep, xtask checks, contract tests, and AGENTS.md guidance, and how to add exceptions."
-weight = 6
+weight = 7
 aliases = [ "/docs/contributing/rule-enforcement/"]
 +++
 

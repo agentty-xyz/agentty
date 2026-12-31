@@ -2,6 +2,7 @@
 title = "Hosted Platform"
 description = "Agentty Platform runs Vision and Sync for you. It is a preview with a waitlist; both tools also run on your own infrastructure without it."
 weight = 3
+aliases = [ "/docs/usage/platform/"]
 +++
 
 <a id="project-platform"></a> [Agentty Platform](https://platform.agentty.xyz) is the

@@ -28,8 +28,6 @@
             {% set seo_suffix = seo_suffix ~ " Docs" %}
         {% elif current_path is starting_with(pat="/blog/") %}
             {% set seo_suffix = seo_suffix ~ " Blog" %}
-        {% elif current_path is starting_with(pat="/features/") %}
-            {% set seo_suffix = seo_suffix ~ " Features" %}
         {% endif %}
     {% endif %}
     {% if seo_entry.extra.seo_title %}
@@ -42,13 +40,6 @@
     {% endif %}
     {% if page and page.date %}
         {% set seo_type = "article" %}
-    {% endif %}
-    {% if page and page.extra.gif %}
-        {% set seo_poster_path = "features/" ~ page.extra.gif | replace(from=".gif", to=".png") %}
-        {% set seo_image = get_url(path=seo_poster_path) %}
-        {% set seo_image_width = 1600 %}
-        {% set seo_image_height = 800 %}
-        {% set seo_image_alt = page.title ~ " in the Agentty terminal interface" %}
     {% endif %}
 {% endif %}
 <title>{{ seo_title }}</title>
