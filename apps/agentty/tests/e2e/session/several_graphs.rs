@@ -151,14 +151,15 @@ fn proposal(nodes: Vec<GraphProposalNode>, target: GraphProposalTarget) -> Graph
     }
 }
 
-/// Waits until the automatic turn that answered `answer` has ended and the
-/// session is review-ready again, so its composer takes `/graph`: the answer
-/// is shown before the session leaves its working state.
-fn review_ready(answer: &'static [&'static str]) -> Journey {
+/// Waits until the work that showed `text`, an automatic turn's answer or a
+/// graph node's waiting output, has ended and the session is review-ready
+/// again, so its composer takes `/graph`: the text is shown before the
+/// session leaves its working state.
+fn review_ready(text: &'static [&'static str]) -> Journey {
     Journey::new("review_ready")
-        .with_description("Wait until the automatic turn ended and the session is review-ready")
+        .with_description("Wait until the shown work ended and the session is review-ready")
         .step(common::wait_for_frame_text(
-            answer,
+            text,
             &["Working...", "Reviewing graph results"],
         ))
 }
@@ -371,7 +372,8 @@ async fn outputs_of_two_graphs_are_answered_in_the_order_they_arose() -> E2eResu
                     "new graph research",
                 );
                 let scenario = reply(scenario, "Approve it")
-                    .wait_for_text("survey of research awaits your approval", 10000);
+                    .wait_for_text("survey of research awaits your approval", 10000)
+                    .compose(&review_ready(&["survey of research awaits your approval"]));
                 let scenario = request_graph(
                     scenario,
                     "Implement the cache with a review gate",
