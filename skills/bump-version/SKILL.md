@@ -80,8 +80,8 @@ approvals the release waits for once its tag exists.
      show the fixed `v<test>` version label, so that label is current. Refresh stale
      images through their owning procedure: `skills/refresh-feature-recordings/SKILL.md`
      for feature recordings, or the `social-card.png` command in
-     `docs/site/content/docs/contributing/managing-docs-with-zola.md`. Report each image
-     you checked and each image you refreshed.
+     `docs/site/content/docs/project/managing-docs-with-zola.md`. Report each image you
+     checked and each image you refreshed.
 
 1. **Base Validation**
 

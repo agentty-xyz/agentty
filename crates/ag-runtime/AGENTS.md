@@ -15,6 +15,6 @@ Runtime composition, harness dispatch, and provider lifecycle.
 ## Documentation
 
 Keep `docs/site/content/docs/core-components/execution-components/` and
-`docs/site/content/docs/architecture/testability-boundaries.md` aligned with runtime
+`docs/site/content/docs/architecture/application-boundaries.md` aligned with runtime
 ownership. Update `docs/site/content/docs/architecture/runtime-flow.md` only for a new
 channel, owner, or ordering or recovery guarantee.

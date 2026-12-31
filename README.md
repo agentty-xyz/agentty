@@ -66,10 +66,10 @@ ______________________________________________________________________
 - **[`ag-vision`](crates/ag-vision/README.md)**: the review core of Agentty Vision, a
   read-only pull-request reviewer on any model, for embedding in your own program.
 
-Sync, Vision, and Agentty Usage have no release yet, so they install from source, as
-their guides describe. The
-[module map](https://agentty.xyz/docs/architecture/module-map/) lists the other `ag-*`
-crates these tools share.
+Sync, Vision, Agentty Usage, and Agentty Release have no release yet, so they install
+from source, as their guides describe. The
+[package list](https://agentty.xyz/docs/project/packages/) lists the other `ag-*` crates
+these tools share.
 
 ## Documentation
 
@@ -88,6 +88,12 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
   configuration, with guides to running it locally and on Fly.io.
 - [Agentty Vision](https://agentty.xyz/docs/vision/): setup, models, limits, and
   configuration of the pull-request reviewer.
+- [Testty](https://agentty.xyz/docs/testty/),
+  [Agentty Usage](https://agentty.xyz/docs/ag-usage/), and
+  [Agentty Release](https://agentty.xyz/docs/ag-release/): install each and try a first
+  example.
+- [Agentty Project](https://agentty.xyz/docs/project/): packages, installation, the
+  hosted platform, contributing, and security.
 - [Architecture](https://agentty.xyz/docs/architecture/) and
   [core components](https://agentty.xyz/docs/core-components/), including the
   programmatic session API's

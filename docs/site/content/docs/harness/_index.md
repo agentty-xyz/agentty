@@ -3,6 +3,9 @@ title = "Harness and Router"
 description = "Agentty Harness runs an LLM agent in your terminal, your Rust program, or behind a local protocol. ag-router is the model API under it, usable on its own."
 weight = 4
 sort_by = "weight"
+template = "docs-page.html"
+[extra]
+overview = true
 +++
 
 <a id="harness-overview"></a> **Agentty Harness** runs the loop of an LLM agent: it

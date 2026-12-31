@@ -1,31 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
-/** Build the site into a temporary directory and return its pages by path. */
-function buildPages() {
-  const directory = mkdtempSync(join(tmpdir(), 'docs-version-notice-'));
-  try {
-    const output = join(directory, 'public');
-    const build = spawnSync(
-      'zola',
-      ['--root', 'docs/site', 'build', '--output-dir', output],
-      { encoding: 'utf8' },
-    );
-    assert.equal(build.status, 0, build.error?.message ?? build.stderr);
-
-    return new Map(
-      readdirSync(output, { recursive: true })
-        .filter((path) => path.endsWith('index.html'))
-        .map((path) => [path, readFileSync(join(output, path), 'utf8')]),
-    );
-  } finally {
-    rmSync(directory, { force: true, recursive: true });
-  }
-}
+import { buildPages } from './build-pages.mjs';
 
 /** Return the text a reader sees in `html`, with its whitespace collapsed. */
 function visibleText(html) {

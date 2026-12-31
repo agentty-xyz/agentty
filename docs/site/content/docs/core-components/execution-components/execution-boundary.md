@@ -72,5 +72,5 @@ The `check-execution-boundary` hook enforces this boundary on every commit: depe
 rules cover all workspace dependencies, including test code, and source checks keep raw
 adapter use and agent CLI launches out of production code outside the execution crates.
 
-See [Module Map](@/docs/architecture/module-map.md) for ownership and
+See [Application Layers](@/docs/architecture/application-layers.md) for ownership and
 [Runtime Flow](@/docs/architecture/runtime-flow.md) for orchestration and recovery.

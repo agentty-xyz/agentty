@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "8f102ba3708402b712d5a7eeed758ddee2bf1fec3870ff42f6fbb7cb5367b3fb"
+sha256 = "c1a8f41c48f0a550ab8e8793692e778eb54501448ec1880e36403bf7cc32d715"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -133,7 +133,7 @@ id = "guide-crates-ag-contracts"
 kind = "guide"
 source = "crates/ag-contracts/AGENTS.md"
 owner = "ag-contracts"
-sha256 = "144c289e8c804ea96f4eb3e8dd602329cc693a6112a66c9a4fdc69107794c57b"
+sha256 = "2f738a3c663f92b76b4370129c23f6258aedf8e82404e9f3683c2ca90928689e"
 cases = ["guide-crates-ag-contracts-wire-payloads-belong-in-the-protocol-crate"]
 
 [[instruction]]
@@ -157,7 +157,7 @@ id = "guide-crates-ag-git"
 kind = "guide"
 source = "crates/ag-git/AGENTS.md"
 owner = "ag-git"
-sha256 = "75641d60ed39ca8f4b796813ed9e764c8f93538722008431481182fd3aac034f"
+sha256 = "3ac6c32e536d5529eca3ef25a98ef9b682dc534c8f59ac4e8a7aa9af2e368fce"
 cases = ["guide-crates-ag-git-workflow-policy-stays-in-the-callers"]
 
 [[instruction]]
@@ -890,7 +890,7 @@ id = "guide-crates-ag-runtime"
 kind = "guide"
 source = "crates/ag-runtime/AGENTS.md"
 owner = "ag-runtime"
-sha256 = "2dfbf721acb832835190275b27a876ddc6f40b3f80cbace7d339dbdca5c5d1de"
+sha256 = "912177e13655aabe7d7fdb6d76528a312f73789ba1420457da4b548e23321de3"
 cases = ["guide-crates-ag-runtime-provider-transports-are-never-returned"]
 
 [[instruction]]
@@ -940,7 +940,7 @@ id = "guide-crates-ag-store"
 kind = "guide"
 source = "crates/ag-store/AGENTS.md"
 owner = "ag-store"
-sha256 = "965a4983a42aae53b0a39d1180389152f2100a5a896df6e960765eebf08e318c"
+sha256 = "8a4555d48b6c28c4d98cff309cad652045cda7aa407648e9d8c478d6bc6929dd"
 cases = [
     "guide-crates-ag-store-write-transactions-start-with-begin-write",
     "guide-crates-ag-store-boolean-columns-carry-the-schema-contract-check",
@@ -1760,7 +1760,7 @@ id = "guide-crates-ag-tui-text"
 kind = "guide"
 source = "crates/ag-tui-text/AGENTS.md"
 owner = "ag-tui-text"
-sha256 = "e55c7ea21ca20e2f8510b320ec4919a484c26bab21d85fdf0a76e520aebbbe74"
+sha256 = "15601337c64acfc0d146045761fd95d0f881011b1048d13451d5aaee83a6b6ca"
 cases = ["guide-crates-ag-tui-text-styling-changes-bump-the-cache-version"]
 
 [[instruction]]
@@ -2324,7 +2324,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "8555c62f34f9f0c7188764d9855f9bd44524ad4c07dc089f4745f64eb88d9965"
+sha256 = "612d1944258ee5c6432be25bda780d6f66f80a3006cec4cb70ef2a85ec8493b9"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
@@ -2344,7 +2344,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "698a3a83794002162f4c85bb076fec71cad1f3cfb080be667f7e70b82b55913d"
+sha256 = "27c2453ce83560d7e7ac8d97bb736263731320a7fc86b33cfaf23bc8cb6b8215"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
@@ -2367,7 +2367,7 @@ id = "skill-enforce-rules"
 kind = "skill"
 source = "skills/enforce-rules/SKILL.md"
 owner = "skills"
-sha256 = "e2b43a2c64d8d87e50d3bc7f1ea7e275dcc18e8c5411e5399ec251bbaf978ed9"
+sha256 = "0d6b788cee3d5577a3c5cc4d96d4e958633ab2c4419f5204be218974c32fb34c"
 cases = [
     "skill-enforce-rules-a-repeated-review-comment-loads-it",
     "skill-enforce-rules-a-lint-with-thousands-of-sites-stays-an-instruction",

@@ -17,5 +17,5 @@ Reusable Git, worktree, synchronization, rebase, and squash-merge operations.
 
 Keep `docs/site/content/docs/usage/workflow.md` aligned with commit, synchronization,
 and merge behavior; update
-`docs/site/content/docs/architecture/testability-boundaries.md` when command-boundary
+`docs/site/content/docs/architecture/application-boundaries.md` when command-boundary
 responsibilities change.

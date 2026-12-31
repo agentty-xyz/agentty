@@ -103,6 +103,35 @@ and dispatch through the public API.
    `apps/agentty/src/presentation/help_action.rs` for help content.
 1. Update `docs/site/content/docs/usage/keybindings.md`.
 
+## Add a Feature Entry
+
+The `/features/` page lists every `.md` file in `content/features/`: the `features.html`
+template iterates `get_section(path="features/_index.md")` pages by `weight`, lower
+weights first. The homepage feature card in `index.html` is hardcoded and curated
+separately. To add a feature:
+
+1. Add an E2E test with the `FeatureTest` builder and `.zola(...)` in
+   `apps/agentty/tests/e2e/`, following `skills/write-feature-tests/SKILL.md`. Its first
+   run writes `content/features/<name>.md` with this front matter:
+   ```toml
+   +++
+   title = "Feature title"
+   description = "One-line description shown on the card."
+   weight = <ordering number>
+
+   [extra]
+   gif = "<name>.gif"
+   +++
+   ```
+1. Record the GIF into `static/features/` with the `e2e-container` hook described in
+   `skills/refresh-feature-recordings/references/recording.md`. Do not add or keep the
+   feature page until the matching GIF exists.
+1. Create the same-named PNG poster and inspect it. Successful GIF regeneration removes
+   the previous poster so it cannot go stale; recreate and inspect it whenever the GIF
+   changes.
+1. Run `prek run zola-check --all-files --hook-stage manual` to verify the features page
+   renders the new entry.
+
 ## Add or Change Database Schema
 
 1. Add a new `NNN_description.sql` migration in the owning crate's `migrations/`
@@ -133,9 +162,10 @@ and dispatch through the public API.
 
 ## Contributor Checklist for Architecture-Safe Changes
 
-1. Follow [Module Map](@/docs/architecture/module-map.md#layer-rules) for layer
-   ownership and [Testability Boundaries](@/docs/architecture/testability-boundaries.md)
-   for external-system injection.
+1. Follow [Application Layers](@/docs/architecture/application-layers.md#layer-rules)
+   for layer ownership and
+   [Application Boundaries](@/docs/architecture/application-boundaries.md) for
+   external-system injection.
 1. Update the relevant user guide for visible changes and the canonical architecture
    page when its contracts change, including the runtime key-types table and the
    boundary table.

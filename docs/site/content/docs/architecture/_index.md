@@ -1,7 +1,7 @@
 +++
 title = "Architecture"
 description = "Design and architecture references for Agentty internals."
-weight = 7
+weight = 11
 sort_by = "weight"
 +++
 
@@ -13,11 +13,11 @@ boundaries, orchestration, and change paths.
 
 - [Runtime Flow](@/docs/architecture/runtime-flow.md) explains the event loop, session
   execution, background work, and recovery.
-- [Module Map](@/docs/architecture/module-map.md) maps crates and `agentty` layers to
-  their responsibilities.
+- [Application Layers](@/docs/architecture/application-layers.md) maps the ADE's crates
+  and `agentty` layers to their responsibilities.
 - [Change Recipes](@/docs/architecture/change-recipes.md) gives architecture-safe change
   paths for common contribution scenarios.
-- [Testability Boundaries](@/docs/architecture/testability-boundaries.md) documents
+- [Application Boundaries](@/docs/architecture/application-boundaries.md) documents
   trait boundaries and deterministic testing guidance for external integrations.
 - [Harness Design](@/docs/harness/design.md) documents the native model loop, durable
   sessions, tools, and provider transports.

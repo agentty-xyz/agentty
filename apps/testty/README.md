@@ -155,6 +155,7 @@ The [`testty` binary](#command-line-binary) runs a scenario from a YAML file:
 # scenario.yaml
 session:
   bin: ./myapp
+  workdir: .
   size: [80, 24]
 steps:
   - wait_for_stable_frame: { stable_ms: 500, timeout_ms: 5000 }

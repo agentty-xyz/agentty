@@ -14,8 +14,8 @@ review, and validation evidence, regardless of how a change was authored.
   select checks with the [validation workflow](skills/validate-changes/SKILL.md), and
   regenerate checked-query metadata with the
   [SQLx metadata workflow](skills/regenerate-sqlx-metadata/SKILL.md).
-- Read [rule enforcement](docs/site/content/docs/contributing/rule-enforcement.md) to
-  learn where project rules are checked and how exceptions work.
+- Read [rule enforcement](docs/site/content/docs/project/rule-enforcement.md) to learn
+  where project rules are checked and how exceptions work.
 
 ## Preparing a Contribution
 

@@ -783,6 +783,12 @@ var renderCounter = 0;
     </script>
 {% endblock extra_scripts %}
 {% block content %}
+    {# A page, or a section whose `_index.md` names this template to be read as one. #}
+    {% if page %}
+        {% set doc = page %}
+    {% else %}
+        {% set doc = section %}
+    {% endif %}
     <aside class="docs-sidebar docs-sidebar--global"
            aria-label="Documentation navigation">
         <details class="docs-nav-disclosure" data-responsive-details open>
@@ -806,7 +812,7 @@ var renderCounter = 0;
                     <ul class="docs-search__results" data-docs-search-results hidden>
                     </ul>
                 </div>
-                {{ <render_docs_nav section_path="docs/_index.md" current_permalink={page.permalink} /> }}
+                {{ <render_docs_nav section_path="docs/_index.md" current_permalink={doc.permalink} /> }}
             </div>
         </details>
     </aside>
@@ -815,11 +821,11 @@ var renderCounter = 0;
         <nav class="docs-breadcrumbs" aria-label="Breadcrumb">
             <a href="/docs/">docs</a>
             <span aria-hidden="true">/</span>
-            <span aria-current="page">{{ page.title }}</span>
+            <span aria-current="page">{{ doc.title }}</span>
         </nav>
-        <h1 class="docs-page-title">{{ page.title }}</h1>
-        {% if page.description %}<p class="lead docs-page-lead">{{ page.description }}</p>{% endif %}
-        <div class="docs-content prose">{{ page.content | safe }}</div>
+        <h1 class="docs-page-title">{{ doc.title }}</h1>
+        {% if doc.description %}<p class="lead docs-page-lead">{{ doc.description }}</p>{% endif %}
+        <div class="docs-content prose">{{ doc.content | safe }}</div>
     </article>
     <aside class="docs-sidebar docs-sidebar--page"
            aria-label="Page table of contents">
@@ -827,8 +833,8 @@ var renderCounter = 0;
             <summary>On this page</summary>
             <div class="docs-nav-disclosure-content">
                 <h2 class="docs-sidebar-title">On this page</h2>
-                {% if page.toc and page.toc | length > 0 %}
-                    {{ <render_page_toc items={page.toc} /> }}
+                {% if doc.toc and doc.toc | length > 0 %}
+                    {{ <render_page_toc items={doc.toc} /> }}
                 {% else %}
                     <p class="docs-outline-empty">No headings in this document.</p>
                 {% endif %}

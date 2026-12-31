@@ -1,7 +1,8 @@
 +++
 title = "Managing Docs with Zola"
 description = "Recommended structure and front-matter conventions for maintaining docs in Zola."
-weight = 1
+weight = 7
+aliases = [ "/docs/contributing/managing-docs-with-zola/"]
 +++
 
 <a id="managing-docs-introduction"></a> Use these conventions to keep Agentty
@@ -32,6 +33,10 @@ documentation maintainable as it grows.
 
 - Set `sort_by = "weight"` and define page `weight` values for intentional ordering.
 - Keep `page_template` on the docs section so all guides share a consistent layout.
+- When a section's `_index.md` is a page to read, such as a tool's overview, set
+  `template = "docs-page.html"` in its front matter and `overview = true` under
+  `[extra]`. The first gives it the layout of the other pages, and the second adds it to
+  the navigation as `Overview`.
 - Keep `build_search_index = true`, use the `fuse_json` format in the `[search]`
   configuration, and keep documentation pages in the index.
 - The shared navigation searches documentation, feature pages, and blog posts. The
@@ -100,8 +105,8 @@ documentation maintainable as it grows.
 
 A page that sets `api_reference = true` under `[extra]` in its front matter can hold
 tables generated from a committed JSON Schema in a `crates/<crate>/schema/` directory,
-such as `crates/ag-protocol/schema/graph_proposal.all_properties.json`, or from the Rust
-sources of a crate, named by a file under its `src/`. To add one:
+such as `crates/ag-harness/schema/turn_record.json`, or from the Rust sources of a
+crate, named by a file under its `src/`. To add one:
 
 1. Set `api_reference = true` under `[extra]`, in the `+++` front matter the page starts
    with.
@@ -111,7 +116,7 @@ sources of a crate, named by a file under its `src/`. To add one:
    relative to the repository root, with an optional definition of its `$defs` and an
    optional `omit=` list of rows to leave out, which fails when it names a row the
    source does not have:
-   `<!-- api-docs:begin variants crates/ag-protocol/schema/graph_proposal.all_properties.json#GraphProposalGate omit=result_accepted (generated: edit the source, not this table) -->`.
+   `<!-- api-docs:begin variants crates/ag-harness/schema/turn_record.json#ErrorKind omit=cancelled (generated: edit the source, not this table) -->`.
 1. Run `cargo run -q --locked -p xtask -- api-docs`, then the `mdformat` hook, and
    commit the result.
 
@@ -123,15 +128,15 @@ of the schema's `description`, and a column that is empty in every row is left o
 shape a cell cannot show, such as `allOf`, `not`, a union with an inline object, or a
 reference that does not resolve, fails instead of rendering a guess.
 
-`methods`, as in `methods crates/ag-session/src/service.rs#SessionService`, lists the
-public methods of a type or trait its crate defines exactly once. It reads the crate's
-module tree as the compiler does: the files `mod` declarations reach from `src/lib.rs`,
-`src/main.rs`, and `src/bin/`, inline modules included, leaving out what only tests
-compile, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. The file a block names
-must be in that tree and hold the type or one of its `impl` blocks. The table lists
-every public method of every module-level inherent `impl` block of the type, or every
-method of the trait, default methods included; `hidden=include` adds the methods
-`#[doc(hidden)]` hides. It guarantees, for each method:
+`methods`, as in `methods crates/ag-router/src/embedding.rs#EmbeddingProvider`, lists
+the public methods of a type or trait its crate defines exactly once. It reads the
+crate's module tree as the compiler does: the files `mod` declarations reach from
+`src/lib.rs`, `src/main.rs`, and `src/bin/`, inline modules included, leaving out what
+only tests compile, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. The file a
+block names must be in that tree and hold the type or one of its `impl` blocks. The
+table lists every public method of every module-level inherent `impl` block of the type,
+or every method of the trait, default methods included; `hidden=include` adds the
+methods `#[doc(hidden)]` hides. It guarantees, for each method:
 
 - its name, generics, and whether it is `async`, `const`, `unsafe`, or compiled only
   under a `cfg` condition, set on the method, its `impl` block, its module, or a `mod`
@@ -173,7 +178,8 @@ Known limits:
   `prek run zola-check --all-files --hook-stage manual`.
 
 On the same pages, a number can follow a Rust constant: write the comment `<!--=Name-->`
-right after its digits, with no space, as in `8<!--=GraphDirective::MAX_NODES--> nodes`.
+right after its digits, with no space, as in
+`10<!--=ACCEPTANCE_CRITERIA_MAX--> criteria`.
 
 - `Name` is `CONSTANT` at the top level of one of the files that `api_constants` under
   `[extra]` lists, `Type::CONSTANT` in an inherent `impl` block in the listed file that
@@ -186,7 +192,7 @@ right after its digits, with no space, as in `8<!--=GraphDirective::MAX_NODES-->
   local item, and anything else fails instead of reading a constant of the same name.
 - `:KiB`, `:MiB`, or `:GiB` after the name divides the value, which must be a whole
   number of that unit, and the unit must follow the comment:
-  `2<!--=Brief::NOTES_MAX_BYTES:KiB--> KiB`. These three are the only units.
+  `64<!--=MAX_BODY_BYTES:KiB--> KiB`. These three are the only units.
 - A number written with thousands separators, such as `65,536`, keeps them when it is
   rewritten. `mdformat` never wraps the digits apart from the comment, and a line break
   between the comment and the unit is allowed in a paragraph, a list, and a block quote.
@@ -205,35 +211,6 @@ What a bound number does not guarantee:
   one name under other conditions fail as defined more than once.
 - A number in a code span, a code fence, or raw HTML is not bound; a `Duration`, a
   decimal unit, or milliseconds shown as seconds cannot be bound.
-
-## Add a Feature Entry
-
-The `/features/` page lists every `.md` file in `content/features/`: the `features.html`
-template iterates `get_section(path="features/_index.md")` pages by `weight`, lower
-weights first. The homepage feature card in `index.html` is hardcoded and curated
-separately. To add a feature:
-
-1. Add an E2E test with the `FeatureTest` builder and `.zola(...)` in
-   `apps/agentty/tests/e2e/`, following `skills/write-feature-tests/SKILL.md`. Its first
-   run writes `content/features/<name>.md` with this front matter:
-   ```toml
-   +++
-   title = "Feature title"
-   description = "One-line description shown on the card."
-   weight = <ordering number>
-
-   [extra]
-   gif = "<name>.gif"
-   +++
-   ```
-1. Record the GIF into `static/features/` with the `e2e-container` hook described in
-   `skills/refresh-feature-recordings/references/recording.md`. Do not add or keep the
-   feature page until the matching GIF exists.
-1. Create the same-named PNG poster and inspect it. Successful GIF regeneration removes
-   the previous poster so it cannot go stale; recreate and inspect it whenever the GIF
-   changes.
-1. Run `prek run zola-check --all-files --hook-stage manual` to verify the features page
-   renders the new entry.
 
 ## Authoring Workflow
 
