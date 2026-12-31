@@ -1,13 +1,12 @@
 ---
 name: deliver-changes
-description: Take a change in this checkout to a merged pull request when you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or review steps outside an Agentty session; covers rechecks, rebases, pull request descriptions, stacks, local review, and merging.
+description: Take a change in this checkout to a merged pull request when you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or review steps; covers rechecks, rebases, pull request descriptions, stacks, local review, and merging.
 ---
 
 # Deliver Changes
 
-Agentty sessions leave these steps to Agentty's own workflows and prompts. Follow them
-whenever you, or a harness such as Claude Code or Codex, run checks, Git, pull request,
-or review steps directly in a checkout.
+Follow these steps whenever you, or a harness such as Claude Code or Codex, run checks,
+Git, pull request, or review steps in a checkout.
 
 ## Checks
 

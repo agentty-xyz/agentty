@@ -53,7 +53,7 @@ exception in the check's configuration as that page describes, never at the call
 ## Writing ast-grep Rules
 
 - Name the file after the rule `id`, in kebab-case, and prefix rules scoped to one crate
-  with that crate, such as `agentty-layer-host-access`.
+  with that crate, such as `testty-module-qualified-api`.
 - Put a rule in `lint/rules/shared/` when it names no crate or path of this workspace
   and its `files` and `ignores` globs start with a pattern such as `**/src/**/*.rs`;
   `standards.toml` exports these rules to downstream workspaces, and `check-standards`

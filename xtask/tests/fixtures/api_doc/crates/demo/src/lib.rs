@@ -1,5 +1,3 @@
-//! A fixture crate whose module tree the reference page reads.
+//! A fixture crate whose constants the reference page states.
 
-mod more;
-mod request;
-mod service;
+mod limits;

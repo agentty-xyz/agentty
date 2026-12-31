@@ -6,8 +6,8 @@ description: Prepare an Agentty checkout for development, install the toolchain 
 # Set Up Development
 
 Use this skill when preparing a fresh checkout or worktree, when a hook fails because a
-tool is missing, or when reproducing CI tooling. `README.md` documents public runtime
-prerequisites and backend authentication; this skill covers contributor tooling only.
+tool is missing, or when reproducing CI tooling. The documentation covers installing the
+tools and their providers; this skill covers contributor tooling only.
 
 ## Install the Toolchain
 
@@ -91,8 +91,8 @@ with `mise exec -- prek run renovate-config-validator --files .github/renovate.j
 
 - **Timing collector:** changes under `.github/actions/test-timing/` or to the hook
   catalog also run `test-timing-action` on Bun. In CI, the JavaScript action itself runs
-  on the runner's Node.js 24. This is a repository tooling requirement, not an
-  application runtime dependency.
+  on the runner's Node.js 24. This is a repository tooling requirement, not a runtime
+  dependency of the tools.
 
 - **Vision smoke fakes:** changes under `.github/vision-smoke/` or to the hook catalog
   run `test-vision-smoke-fakes` on Bun, which also needs `openssl`. In CI, the

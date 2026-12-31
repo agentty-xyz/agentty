@@ -1,11 +1,9 @@
 //! Numbers in a page bound to constants: the digits right before a
-//! `<!--=Name-->` comment, such as `8<!--=GraphDirective::MAX_NODES-->`.
+//! `<!--=Name-->` comment, such as `8<!--=Limits::MAX_PROBES-->`.
 
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser};
-
-use crate::api_doc::block::line_of;
 
 /// Units a binding may divide its constant by, with the divisor.
 const UNITS: [(&str, u128); 3] = [("KiB", 1 << 10), ("MiB", 1 << 20), ("GiB", 1 << 30)];
@@ -234,6 +232,11 @@ fn separated(written: &str) -> bool {
         && first.bytes().all(|byte| byte.is_ascii_digit())
         && groups.all(|group| group.len() == 3 && group.bytes().all(|byte| byte.is_ascii_digit()))
         && (first.len() <= 3 || !written.contains(','))
+}
+
+/// Returns the line of the byte `offset` of `page`, counted from one.
+fn line_of(page: &str, offset: usize) -> usize {
+    page[..offset].matches('\n').count() + 1
 }
 
 #[cfg(test)]

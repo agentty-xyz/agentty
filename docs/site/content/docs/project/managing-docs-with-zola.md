@@ -101,85 +101,11 @@ documentation maintainable as it grows.
 - Keep node labels concise. The docs-page template handles theme-aware rendering and
   adds `fit`, zoom, and drag-to-pan controls, so no wrapper markup is needed.
 
-## Generate Reference Tables
+## Bind Numbers to Constants
 
-A page that sets `api_reference = true` under `[extra]` in its front matter can hold
-tables generated from a committed JSON Schema in a `crates/<crate>/schema/` directory,
-such as `crates/ag-harness/schema/turn_record.json`, or from the Rust sources of a
-crate, named by a file under its `src/`. To add one:
-
-1. Set `api_reference = true` under `[extra]`, in the `+++` front matter the page starts
-   with.
-1. Write a begin marker and `<!-- api-docs:end -->` with nothing between them, each on a
-   line of its own at the top level of the page, not in a list or a quote, and not
-   touching a hand-written table. The begin marker names the renderer and the source,
-   relative to the repository root, with an optional definition of its `$defs` and an
-   optional `omit=` list of rows to leave out, which fails when it names a row the
-   source does not have:
-   `<!-- api-docs:begin variants crates/ag-harness/schema/turn_record.json#ErrorKind omit=cancelled (generated: edit the source, not this table) -->`.
-1. Run `cargo run -q --locked -p xtask -- api-docs`, then the `mdformat` hook, and
-   commit the result.
-
-`fields` lists the properties of an object with their type and whether they are
-required, including those of a definition it references. `variants` lists the values of
-an `enum`, or of a `oneOf` or `anyOf` of constants or of objects tagged by their first
-constant property, with their other fields. A row's description is the first paragraph
-of the schema's `description`, and a column that is empty in every row is left out. A
-shape a cell cannot show, such as `allOf`, `not`, a union with an inline object, or a
-reference that does not resolve, fails instead of rendering a guess.
-
-`methods`, as in `methods crates/ag-router/src/embedding.rs#EmbeddingProvider`, lists
-the public methods of a type or trait its crate defines exactly once. It reads the
-crate's module tree as the compiler does: the files `mod` declarations reach from
-`src/lib.rs`, `src/main.rs`, and `src/bin/`, inline modules included, leaving out what
-only tests compile, such as `#[cfg(test)]` or `#[cfg(all(test, unix))]`. The file a
-block names must be in that tree and hold the type or one of its `impl` blocks. The
-table lists every public method of every module-level inherent `impl` block of the type,
-or every method of the trait, default methods included; `hidden=include` adds the
-methods `#[doc(hidden)]` hides. It guarantees, for each method:
-
-- its name, generics, and whether it is `async`, `const`, `unsafe`, or compiled only
-  under a `cfg` condition, set on the method, its `impl` block, its module, or a `mod`
-  declaration that reaches its file;
-- its receiver, or none for an associated function, and each parameter with its type,
-  written from the syntax tree; for a parameter whose type, behind a reference or an
-  `Option`, ends in `Request`, the public fields of the crate's struct of that name and
-  how many are private, or "fields not expanded" for an enum, a generic parameter, or a
-  type the crate does not define once;
-- the success type of a `Result`, an `impl Future`, or a boxed future, and the error
-  type, read through a type alias of the crate;
-- the `# Errors` section of a fallible method, which must exist and not be empty, and
-  the first paragraph of the doc comment, with the items of a list separated by `;`.
-
-It fails instead of guessing when the type or one of its methods is defined more than
-once, or sits where it cannot be read, such as an `impl` block inside a function or a
-macro call inside a matching `impl` block; the message names the case.
-
-It does not see an `impl` block a macro writes, a type a macro writes under another
-name, an `impl` through a type alias, `impl dyn Trait`, or a `#[path]` module outside
-the crate's `src/`. It does not guarantee that the doc text is true: a body that returns
-a new error, a later paragraph, `# Panics`, or a field's doc comment can change without
-the table changing.
-
-When the `check-api-docs` hook fails, a table no longer renders the same as its source:
-run the same command and commit what it writes. Never edit between the markers: a hand
-edit fails the hook, and the next write replaces it; change the source instead. The hook
-reads every page, and also fails on a marker it cannot read: a malformed one, or one on
-a page without the front matter flag. A marker shown as code is not read.
-
-Known limits:
-
-- A link reference definition elsewhere on the page can turn bracketed text in a
-  generated cell into a link.
-- Zola template syntax in a description, such as a component call in double braces,
-  breaks the site build. Pull-request CI catches it: it runs the default hooks on all
-  files, and the `design-gallery` hook builds the site. A local commit that changes only
-  content does not select that hook, so run
-  `prek run zola-check --all-files --hook-stage manual`.
-
-On the same pages, a number can follow a Rust constant: write the comment `<!--=Name-->`
-right after its digits, with no space, as in
-`10<!--=ACCEPTANCE_CRITERIA_MAX--> criteria`.
+On a page that sets `api_reference = true` under `[extra]` in its `+++` front matter, a
+number can follow a Rust constant: write the comment `<!--=Name-->` right after its
+digits, with no space, as in `10<!--=ACCEPTANCE_CRITERIA_MAX--> criteria`.
 
 - `Name` is `CONSTANT` at the top level of one of the files that `api_constants` under
   `[extra]` lists, `Type::CONSTANT` in an inherent `impl` block in the listed file that
@@ -196,9 +122,11 @@ right after its digits, with no space, as in
 - A number written with thousands separators, such as `65,536`, keeps them when it is
   rewritten. `mdformat` never wraps the digits apart from the comment, and a line break
   between the comment and the unit is allowed in a paragraph, a list, and a block quote.
-- `api-docs` rewrites a number that no longer equals its constant. The hook fails on
-  such a number, on a constant it cannot find or read, and on a marker it cannot bind,
-  and names the reason. `<!--=-->` marks a number as deliberately not bound.
+- `cargo run -q --locked -p xtask -- api-docs` rewrites a number that no longer equals
+  its constant. The `check-api-docs` hook fails on such a number, on a constant it
+  cannot find or read, on a marker it cannot bind, and on a marker on a page without the
+  front matter flag, and names the reason. `<!--=-->` marks a number as deliberately not
+  bound.
 
 What a bound number does not guarantee:
 

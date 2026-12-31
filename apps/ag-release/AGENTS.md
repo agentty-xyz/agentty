@@ -27,8 +27,9 @@ and decides and runs this repository's published-crate checks (`release-gate`,
   every configured value the workflow embeds in
   `apps/ag-release/src/release/workflow_config.rs`, and keep `${{ }}` expressions out of
   `run:` scripts by passing them through `env:`.
-- Installers record `ag-release` as their provider in the install receipt, and Agentty
-  matches it. Keep that name when changing the tool's own name or location.
+- Installers record `ag-release` as their provider in the install receipt, which
+  programs that read receipts match. Keep that name when changing the tool's own name or
+  location.
 - `semver-checks` runs from the `cargo-semver-checks` hook and `release-gate` from
   `.github/workflows/published-crates.yml`. List the sources of both in `CHECK_INPUTS`
   in `apps/ag-release/src/release_gate.rs`.

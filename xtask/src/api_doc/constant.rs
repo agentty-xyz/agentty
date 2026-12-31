@@ -6,9 +6,7 @@ use std::collections::BTreeMap;
 
 use syn::{BinOp, Expr, GenericParam, ImplItem, Item, Lit, Pat, Stmt, TraitItem, Type};
 
-use crate::api_doc::module_tree::test_only;
-use crate::api_doc::rust_text::{tokens_text, type_text};
-use crate::api_doc::source::type_name;
+use crate::api_doc::rust_source::{test_only, tokens_text};
 
 /// Deepest chain of constants defined by other constants that is followed.
 const MAX_DEPTH: usize = 16;
@@ -447,6 +445,18 @@ fn inline(module: &str) -> String {
     format!("is in the inline module `{module}`, which is not read")
 }
 
+/// Returns the name of the type a path type ends in.
+fn type_name(kind: &Type) -> Option<String> {
+    match kind {
+        Type::Path(path) => path
+            .path
+            .segments
+            .last()
+            .map(|segment| segment.ident.to_string()),
+        _ => None,
+    }
+}
+
 /// Returns `path` with its segments joined by `::`.
 fn path_text(path: &syn::Path) -> String {
     path.segments
@@ -516,7 +526,11 @@ fn expression_text(expression: &Expr) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        Expr::Cast(cast) => format!("{} as {}", expression_text(&cast.expr), type_text(&cast.ty)),
+        Expr::Cast(cast) => format!(
+            "{} as {}",
+            expression_text(&cast.expr),
+            tokens_text(&cast.ty)
+        ),
         Expr::Path(path) if path.qself.is_none() => path_text(&path.path),
         _ => tokens_text(expression),
     }

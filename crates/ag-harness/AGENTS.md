@@ -1,7 +1,7 @@
 # ag-harness
 
 Provider-neutral structured model turns, durable SQLite sessions, and bounded repository
-tools, independent of Agentty UI and orchestration.
+tools, independent of any host's UI and orchestration.
 
 ## Boundaries
 

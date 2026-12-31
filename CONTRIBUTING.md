@@ -25,9 +25,8 @@ definitions live in [.pre-commit-config.yaml](.pre-commit-config.yaml). Review y
 branch locally before you open its pull request, in the order
 [deliver-changes](skills/deliver-changes/SKILL.md) sets.
 
-For architecture changes, use the
-[change recipes](docs/site/content/docs/architecture/change-recipes.md) and the
-documentation routing in `AGENTS.md`.
+Update the documents a change makes wrong, as "Documentation" and "Canonical References"
+in `AGENTS.md` route them.
 
 ## Database Tests
 
@@ -50,5 +49,6 @@ replacing it removes every database. Tests read the address from
 `AGENTTY_TEST_DATABASE_URL` and default to
 `postgres://postgres:postgres@127.0.0.1:54330/postgres`; set the variable to use another
 server. CI starts the same server with `container/test-db.sh start` before the coverage
-and full-suite steps. Agentty's command sandbox cannot start or reach it, so the
-`local-sandbox` test profile skips these tests.
+and full-suite steps. A command sandbox cannot start or reach it, so the `local-sandbox`
+test profile, which the focused hooks select where `AGENTTY_SANDBOX` is set, skips these
+tests.

@@ -23,8 +23,8 @@ approvals the release waits for once its tag exists.
      - Prefer `patch` by default for fixes, small UX improvements, refactors, docs
        updates, model/config changes, and other incremental work within the current
        `0.y` line.
-     - Use `minor` for milestone cuts: new top-level workflows, pages, modes, or
-       cross-cutting runtime/protocol changes that feel like a new product phase.
+     - Use `minor` for milestone cuts: a new tool, a new top-level command, or
+       cross-cutting API or protocol changes that feel like a new product phase.
    - The published library crates share this version and depend on each other with caret
      requirements, so a patch release must not break their public API. Before bumping,
      run `prek run cargo-semver-checks --all-files --hook-stage manual`. It needs

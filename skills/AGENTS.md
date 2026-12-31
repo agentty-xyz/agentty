@@ -4,15 +4,14 @@ Select the smallest matching workflow and read its `SKILL.md` before acting.
 
 - `bump-version`: version selection, versioned site-image refresh, and
   release-preparation validation.
-- `deliver-changes`: checks, Git, pull request, review, and merge steps that a
-  standalone harness runs directly in a checkout.
+- `deliver-changes`: checks, Git, pull request, review, and merge steps in a checkout.
 - `enforce-rules`: placing a proposed or repeated rule in a Clippy lint, ast-grep rule,
   `xtask` check, contract test, or `AGENTS.md`, and moving rules between them.
-- `evaluate-prompts`: prompt template, response contract, and agent definition
-  ownership, contract tests, and repeated behavioral evaluation.
+- `evaluate-prompts`: prompt template and response contract ownership, contract tests,
+  and repeated behavioral evaluation.
 - `grilling`: user-requested stress testing of a plan or decision.
-- `manage-worktrees`: location, build output, disk budget, and collection of a
-  standalone harness's agent worktrees.
+- `manage-worktrees`: location, build output, disk budget, and collection of agent
+  worktrees.
 - `regenerate-sqlx-metadata`: offline SQLx metadata regeneration after checked query or
   migration changes.
 - `setup-development`: checkout setup, contributor tooling, build cache, and CI tooling

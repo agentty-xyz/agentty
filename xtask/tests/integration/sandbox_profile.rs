@@ -1,5 +1,5 @@
 //! The `local-sandbox` nextest profile, which the focused hooks select inside
-//! Agentty's command sandbox, must only leave out tests that exist where its
+//! a command sandbox, must only leave out tests that exist where its
 //! filter names them, each with a stated reason, and otherwise behave like
 //! `local`.
 

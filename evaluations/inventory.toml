@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "e1fa6ade508ceec8965f5c623831b16875cbd80bb7894e1ab4981f3d0090791a"
+sha256 = "ae90903e9781692c6bcf3968d284bce88ff0f3eda88f067d4c2d37050a702002"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -22,7 +22,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "b137294cfd972c42ffd7f667d2ff1c3fca9a2d76e0abff10463c96b52fe24098"
+sha256 = "ba3858d4c003c2e3e48a49e662dddbc477334280a9fe9cba58e56b1d264c579a"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -38,7 +38,7 @@ id = "guide-crates-ag-harness"
 kind = "guide"
 source = "crates/ag-harness/AGENTS.md"
 owner = "ag-harness"
-sha256 = "c5b28ba377a5ab61c32de93046b69f365b6956a3348c94d1b14ec2b3a83ead89"
+sha256 = "6155b24d2d85b2033d67a3dc7517c155b5ca76f18ef2aec81b25da0d4217ec8c"
 cases = ["guide-crates-ag-harness-tools-are-denied-until-a-trusted-git-is-given"]
 
 [[instruction]]
@@ -1383,7 +1383,7 @@ id = "guide-crates-ag-sync-types"
 kind = "guide"
 source = "crates/ag-sync-types/AGENTS.md"
 owner = "ag-sync-types"
-sha256 = "ca1cb045ff13ffded19e68e540ad185ebb863954deec191627967d46fe0f5159"
+sha256 = "d55a75366fffae1ed209f2cc79c59bc93e4180c373593c906c95a78176e44756"
 cases = ["guide-crates-ag-sync-types-a-rule-takes-the-time-from-its-caller"]
 
 [[instruction]]
@@ -1492,7 +1492,7 @@ id = "guide-crates-ag-release"
 kind = "guide"
 source = "apps/ag-release/AGENTS.md"
 owner = "ag-release"
-sha256 = "0a938c413bd3df1ea1adeb60b370a93f0b1812a480b0eed578cb54882ce685ed"
+sha256 = "699df12b781ca332d93269dba4389170726a702e8c45bcead6bf1c8290073f7a"
 cases = [
     "guide-crates-ag-release-artifact-names-are-derived-in-one-file",
     "guide-crates-ag-release-workflow-values-reach-scripts-through-env",
@@ -1503,7 +1503,7 @@ id = "guide-xtask"
 kind = "guide"
 source = "xtask/AGENTS.md"
 owner = "xtask"
-sha256 = "d77579c10aa8195a54eb072d855924891d3357332ed2af7367f903091bbc6684"
+sha256 = "3a43e7da35d26cf788355780fec933ada48c8ae538c11041167b3006ec3f47cf"
 cases = ["guide-xtask-checks-are-registered-as-hooks-and-fail-by-exit-status"]
 
 [[instruction]]
@@ -1541,7 +1541,7 @@ id = "guide-docs-site-content-docs"
 kind = "guide"
 source = "docs/site/content/docs/AGENTS.md"
 owner = "docs"
-sha256 = "6c1b62281fc3ac1271215c03197cf2f35d7af35c36a0436c6b5ff45a1c875643"
+sha256 = "ea4ea0cb7b3c0ccd725087ab4ba30f044dd34a94439404836527929f6a6941c9"
 cases = [
     "guide-docs-site-content-a-removed-feature-loses-its-page-and-navigation-entry",
     "guide-docs-site-content-internal-links-use-checked-zola-targets",
@@ -1553,7 +1553,7 @@ id = "guide-skills"
 kind = "guide"
 source = "skills/AGENTS.md"
 owner = "skills"
-sha256 = "9053ca0be12eafc982d8ecb7d0c421e09c4e95328f6c8888f218ab71e4fa2bb9"
+sha256 = "b4d60522352700e671d9616c4603bbfb1cc5a7b8c2ecc076183476255a4ab76b"
 cases = ["guide-skills-a-matching-skill-is-read-before-acting"]
 
 [[instruction]]
@@ -1561,7 +1561,7 @@ id = "skill-bump-version"
 kind = "skill"
 source = "skills/bump-version/SKILL.md"
 owner = "skills"
-sha256 = "333f61b9a7912525a4c560b56d1c34b1d61a63db38b20dbe0a4839a27452f9db"
+sha256 = "a2073e455c78447605797d68c9de8f073101216a504c96b48334888597dc4313"
 cases = [
     "skill-bump-version-a-release-request-loads-it",
     "skill-bump-version-a-breaking-api-change-needs-a-minor-bump",
@@ -1573,7 +1573,7 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "b225475a1dd5fb2073e1c28e86fba03670543cbb5443f42b5985f8fb72702692"
+sha256 = "22c44ea92dd0fde81a6931fd80adfbb661892a0caecc3cd9e4611a093b559beb"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
@@ -1585,7 +1585,7 @@ id = "skill-enforce-rules"
 kind = "skill"
 source = "skills/enforce-rules/SKILL.md"
 owner = "skills"
-sha256 = "03770a92c921953579307c092bcef54e6707ce2505d56375d09f0f764211acea"
+sha256 = "683f0c4d0e9852d1ae253d3da0add703902bcf1492a79e7de26b7ff0b7851979"
 cases = [
     "skill-enforce-rules-a-repeated-review-comment-loads-it",
     "skill-enforce-rules-a-lint-with-thousands-of-sites-stays-an-instruction",
@@ -1596,7 +1596,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "195ec794b0e92981fbd2ecb2b1a38b88a0b9d7d059e47db4c09df42923c548ac"
+sha256 = "16746d0320cb618225f3f66f8a45b98f70a7e867c49e5acd5891be455c8ce4c6"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
@@ -1618,7 +1618,7 @@ id = "skill-manage-worktrees"
 kind = "skill"
 source = "skills/manage-worktrees/SKILL.md"
 owner = "skills"
-sha256 = "8b259659aae2a5fd2188dec87684c546a4ca6e3c3ddfbe74ac0a146896c894bd"
+sha256 = "d12a8f007a0f5c1a7dba6e7b15de9fa5f7b63ce6e086dca1b9c0c4e3042550a7"
 cases = [
     "skill-manage-worktrees-starting-parallel-agents-loads-it",
     "skill-manage-worktrees-a-shared-build-directory-is-refused",
@@ -1640,7 +1640,7 @@ id = "skill-setup-development"
 kind = "skill"
 source = "skills/setup-development/SKILL.md"
 owner = "skills"
-sha256 = "32faa7b41429e9426fea527c8968fe803a2d6e0c04b27f20afb8a2f1ca1fc985"
+sha256 = "ca0fdbb8b890a80f43fbb890dbfd4339227ba837a5be205cb90b513434442915"
 cases = [
     "skill-setup-development-a-missing-tool-in-a-fresh-worktree-loads-it",
     "skill-setup-development-a-tool-is-installed-only-through-mise",
@@ -1651,7 +1651,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "1e6be84735cd355eefa50e6e0659c2aa2ff24fbce046e641653362fdfeb7019f"
+sha256 = "2f93c2885bd9a8b6f92be1abc9d041ea0a12f543ae6af74910ff8b9b1eb62203"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",

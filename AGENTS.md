@@ -25,14 +25,6 @@ Agentty is a Rust workspace of open-source tools for agentic development.
   heredocs. A mechanical change across files, such as a rename, may use `sed` or
   `ast-grep`; read the whole diff afterwards.
 
-## Product vs Repository Scope
-
-- Resolve scope from the request and conversation context. Requests to review or fix
-  this checkout authorize that work without requiring an explicit repository name.
-- Apply requirements about Agentty-managed projects to the product. Ask for
-  clarification only when product versus checkout scope remains ambiguous and would
-  change the action; continue independent work while awaiting the answer.
-
 ## Repository Layout
 
 - `apps/*` hold binaries: each package there builds at least one binary, and every
@@ -151,21 +143,21 @@ Follow the nearest documentation guide for exact routing and integrity rules.
   so it must keep that name and keep running on every pull request and merge-queue
   check.
 
-## Standalone Harnesses
+## Delivery and Worktrees
 
-When you, or a harness such as Claude Code or Codex, run checks, Git, pull request, or
-review steps directly in a checkout, read and follow `skills/deliver-changes/SKILL.md`
-first, and `skills/manage-worktrees/SKILL.md` before creating, building in, or removing
-a worktree; Agentty sessions skip both. Agentty keeps its own session worktrees under
-`~/.agentty/wt` on `wt/` branches: never create, change, or remove one. The worktree
-collector here is `cargo run -q --locked -p xtask -- worktree-gc`, with `--dry-run`,
-`--build-output` while free disk is below the budget, and `--offline`, which skips
-asking GitHub whether a branch's pull request merged.
+Read and follow `skills/deliver-changes/SKILL.md` before running checks, Git, pull
+request, or review steps, and `skills/manage-worktrees/SKILL.md` before creating,
+building in, or removing a worktree. The deprecated Agentty app, still installed on some
+machines, keeps worktrees under `~/.agentty/wt` on `wt/` branches: never create, change,
+or remove one. An agent that app runs skips both skills, because the app runs those
+steps itself. The worktree collector here is
+`cargo run -q --locked -p xtask -- worktree-gc`, with `--dry-run`, `--build-output`
+while free disk is below the budget, and `--offline`, which skips asking GitHub whether
+a branch's pull request merged.
 
-A standalone harness with a connected Sync MCP server
-(`docs/site/content/docs/sync/mcp.md`) reads its project context before changing code
-and follows its instructions and tool answers. A private Sync server is a private
-tracker under the first bullet of "Git and Releases".
+With a connected Sync MCP server (`docs/site/content/docs/sync/mcp.md`), read its
+project context before changing code and follow its instructions and tool answers. A
+private Sync server is a private tracker under the first bullet of "Git and Releases".
 
 ## Instruction Files
 
@@ -193,13 +185,9 @@ tracker under the first bullet of "Git and Releases".
 
 ## Canonical References
 
-Update these architecture pages when their subject changes; keep file-level detail in
-source routers and doc comments:
+Update these pages when their subject changes; keep file-level detail in source routers
+and doc comments:
 
 - `docs/site/content/docs/project/packages.md`: package ownership.
-- `docs/site/content/docs/architecture/application-layers.md`: the ADE's crates and
-  layer boundaries.
-- `docs/site/content/docs/architecture/runtime-flow.md`: orchestration and channels.
-- `docs/site/content/docs/project/testability-boundaries.md`: external boundaries, with
-  the ADE's in `docs/site/content/docs/architecture/application-boundaries.md`.
-- `docs/site/content/docs/architecture/change-recipes.md`: contributor change paths.
+- `docs/site/content/docs/harness/design.md`: the harness and router boundaries.
+- `docs/site/content/docs/project/testability-boundaries.md`: external boundaries.
