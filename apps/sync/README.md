@@ -8,24 +8,10 @@ library.
 
 ## Install
 
-From a checkout of the repository:
+Agentty Sync has no release yet. Install it from a checkout of the repository:
 
 ```sh
 cargo install --locked --path apps/sync
-```
-
-A release that carries `sync-server` also installs without a checkout:
-
-| Method         | Command                                        |
-| -------------- | ---------------------------------------------- |
-| Homebrew       | `brew install agentty-xyz/tap/sync-server`     |
-| Cargo          | `cargo install sync-server`                    |
-| cargo-binstall | `cargo binstall sync-server` (prebuilt binary) |
-
-or with its shell installer:
-
-```sh
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/agentty-xyz/agentty/releases/latest/download/sync-server-installer.sh | sh
 ```
 
 ## Run

@@ -2,10 +2,8 @@
 //! entry point.
 
 use std::collections::BTreeSet;
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
 use std::{env, fs};
 
 use ag_contracts::{Delegation, ReasoningLevel};
@@ -75,11 +73,37 @@ fn run_args(cli: &Cli) -> Option<&RunArgs> {
 }
 
 #[test]
+fn help_says_development_has_ended_and_links_the_repository() {
+    // Arrange / Act
+    let help = ["-h", "--help"].map(|flag| {
+        Cli::try_parse_from(["agentty", flag])
+            .expect_err("help is shown as an error")
+            .to_string()
+    });
+
+    // Assert
+    for help in help {
+        assert!(
+            help.starts_with(
+                "Agentty app development has ended: https://github.com/agentty-xyz/agentty\n"
+            ),
+            "{help}"
+        );
+    }
+}
+
+#[test]
 fn cli_parses_self_update_without_a_headless_project() {
     // Arrange / Act
     let update = Cli::try_parse_from(["agentty", "self", "update"]).expect("self update");
-    let with_flag = Cli::try_parse_from(["agentty", "self", "update", "--disable-telemetry"])
-        .expect("a global flag after the command");
+    let with_flag = Cli::try_parse_from([
+        "agentty",
+        "self",
+        "update",
+        "--otlp-endpoint",
+        "http://localhost:4318/v1/traces",
+    ])
+    .expect("a global flag after the command");
     let unknown = Cli::try_parse_from(["agentty", "self", "update", "--force"])
         .expect_err("an update takes no options");
     let missing = Cli::try_parse_from(["agentty", "self"]).expect_err("a self action is required");
@@ -91,7 +115,7 @@ fn cli_parses_self_update_without_a_headless_project() {
         &update.command,
         Some(Command::Itself(args)) if matches!(args.command, ItselfCommand::Update)
     ));
-    assert!(with_flag.disable_telemetry);
+    assert!(with_flag.otlp_endpoint.is_some());
     assert!(update.headless_project().is_none());
     assert_eq!(unknown.kind(), ErrorKind::UnknownArgument);
     assert_eq!(
@@ -350,18 +374,6 @@ fn cli_requires_an_explicit_otlp_endpoint() {
 }
 
 #[test]
-fn cli_enables_posthog_telemetry_unless_disabled() {
-    // Arrange / Act
-    let default = Cli::try_parse_from(["agentty"]).expect("default arguments");
-    let disabled =
-        Cli::try_parse_from(["agentty", "--disable-telemetry"]).expect("telemetry opt-out");
-
-    // Assert
-    assert!(!default.disable_telemetry);
-    assert!(disabled.disable_telemetry);
-}
-
-#[test]
 fn cli_rejects_unknown_arguments() {
     // Arrange / Act
     let error =
@@ -392,8 +404,22 @@ fn content_capture_requires_an_explicit_export_destination() {
 #[tokio::test]
 async fn telemetry_wrapper_preserves_application_results() {
     // Arrange
-    let analytics =
-        Analytics::new("token", "http://127.0.0.1:0", "installation").expect("enabled telemetry");
+    let collector = MockServer::start().await;
+    let export = OtlpExport::start_with_events(
+        Some(&format!("{}/v1/traces", collector.uri())),
+        Service {
+            name: "agentty-test",
+            user_id: None,
+            version: "0.0.0",
+        },
+    )
+    .await
+    .expect("export starts")
+    .expect("endpoint given");
+    let analytics = export
+        .event_log()
+        .map(Analytics::new)
+        .expect("enabled telemetry");
 
     // Act
     let success = run_with_analytics(async { Ok(()) }, Some(&analytics)).await;
@@ -483,36 +509,11 @@ async fn only_the_terminal_ui_receives_the_export_routes() {
 }
 
 #[tokio::test]
-async fn startup_failure_does_not_wait_for_unresponsive_telemetry_host() {
-    // Arrange
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
-    let host = format!(
-        "http://{}",
-        listener.local_addr().expect("listener address")
-    );
-    let analytics = Analytics::new("token", &host, "installation").expect("configured destination");
-
-    // Act
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(1),
-        run_with_analytics(
-            async { Err::<(), _>(AppError::Workflow("startup failure".to_string())) },
-            Some(&analytics),
-        ),
-    )
-    .await;
-
-    // Assert
-    assert!(matches!(outcome, Ok(Err(AppError::Workflow(_)))));
-}
-
-#[tokio::test]
 async fn run_reports_instance_lock_parent_creation_failure() {
     if env::var_os(LOCK_FAILURE_CHILD_ENV).is_some() {
         // Arrange
         let cli = Cli {
             command: None,
-            disable_telemetry: false,
             no_update: false,
             otlp_capture_content: false,
             otlp_endpoint: None,
@@ -561,7 +562,6 @@ async fn run_rejects_an_incomplete_otlp_endpoint_before_startup() {
     // Arrange
     let cli = Cli {
         command: None,
-        disable_telemetry: false,
         no_update: false,
         otlp_capture_content: false,
         otlp_endpoint: Some("http://localhost:4318".to_string()),
@@ -583,7 +583,6 @@ async fn run_exports_nothing_when_startup_fails_before_the_database_opens() {
         // Arrange
         let cli = Cli {
             command: None,
-            disable_telemetry: false,
             no_update: false,
             otlp_capture_content: false,
             otlp_endpoint: env::var("AGENTTY_TEST_OTLP_ENDPOINT").ok(),
@@ -645,7 +644,6 @@ async fn run_rejects_an_owned_root_before_opening_the_database() {
         let error = run(
             Cli {
                 command: None,
-                disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
@@ -698,7 +696,6 @@ async fn run_releases_instance_lock_after_database_open_failure() {
         let error = run(
             Cli {
                 command: None,
-                disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
@@ -750,7 +747,6 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
         let result = run(
             Cli {
                 command: None,
-                disable_telemetry: false,
                 no_update: true,
                 otlp_capture_content: false,
                 otlp_endpoint: None,
@@ -801,7 +797,6 @@ async fn startup_from_a_deleted_directory_falls_back_to_the_filesystem_root() {
 fn telemetry_child_cli() -> Cli {
     Cli {
         command: None,
-        disable_telemetry: true,
         no_update: true,
         otlp_capture_content: env::var_os("AGENTTY_TEST_CAPTURE_CONTENT").is_some(),
         otlp_endpoint: env::var("AGENTTY_TEST_OTLP_ENDPOINT").ok(),

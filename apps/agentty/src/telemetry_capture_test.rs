@@ -1,17 +1,20 @@
-//! Local HTTP capture fixture for lifecycle telemetry tests, and in-memory
-//! span capture for workflow trace tests.
+//! Local OTLP capture fixture for usage event tests, and in-memory span
+//! capture for workflow trace tests.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ag_telemetry::KeyValue;
+use ag_telemetry::otlp::{OtlpExport, Service};
 use opentelemetry::global;
 use opentelemetry::trace::SpanId;
+use opentelemetry_proto::tonic::collector::logs::v1::ExportLogsServiceRequest;
+use opentelemetry_proto::tonic::common::v1::any_value;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
-use serde_json::{Value, json};
+use prost::Message as _;
+use serde_json::{Map, Value, json};
 use tokio::sync::MutexGuard;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::analytics::Analytics;
 
@@ -98,112 +101,68 @@ pub(crate) fn assert_span_attributes(span: &SpanData, outcome: &str, expected: &
     assert_eq!(attributes, expected, "`{}` attributes", span.name);
 }
 
-/// Configures a local sender and captures exactly the expected event count.
-pub(crate) fn capture_events(count: usize) -> (Analytics, JoinHandle<Vec<Value>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("telemetry listener");
-    listener
-        .set_nonblocking(true)
-        .expect("nonblocking listener");
-    let host = format!(
-        "http://{}",
-        listener.local_addr().expect("telemetry address")
-    );
-    let analytics =
-        Analytics::new("test-token", &host, "test-installation").expect("local telemetry sender");
-    let receiver = thread::spawn(move || (0..count).map(|_| receive_event(&listener)).collect());
-
-    (analytics, receiver)
+/// Local collector that receives the usage events of one [`Analytics`].
+pub(crate) struct EventCapture {
+    collector: MockServer,
+    export: OtlpExport,
 }
 
-#[test]
-fn capture_response_disables_reuse_of_closed_connections() {
-    // Arrange
-    let listener = TcpListener::bind("127.0.0.1:0").expect("telemetry listener");
-    let address = listener.local_addr().expect("telemetry address");
-    let event = json!({ "event": "agentty_launch" });
-    let body = serde_json::to_vec(&event).expect("event JSON");
-    let receiver = thread::spawn(move || receive_event(&listener));
-    let mut client = TcpStream::connect(address).expect("telemetry connection");
-    client
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("response timeout");
+impl EventCapture {
+    /// Flushes the export and returns every recorded event in order, as its
+    /// `event` name and its `properties`.
+    pub(crate) async fn finish(self) -> Vec<Value> {
+        assert_eq!(self.export.shutdown().await, 0, "events are exported");
 
-    // Act
-    write!(
-        client,
-        "POST /i/v0/e/ HTTP/1.1\r\nHost: {address}\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    )
-    .expect("request headers");
-    client.write_all(&body).expect("request body");
-    let mut response = String::new();
-    client
-        .read_to_string(&mut response)
-        .expect("response followed by connection closure");
-    let captured_event = receiver.join().expect("telemetry receiver");
-
-    // Assert
-    let (headers, response_body) = response.split_once("\r\n\r\n").expect("HTTP response");
-    assert!(
-        headers
-            .lines()
-            .any(|line| line.eq_ignore_ascii_case("Connection: close")),
-        "a receiver that closes after one request must disable connection reuse"
-    );
-    assert_eq!(response_body, "{}");
-    assert_eq!(captured_event, event);
-}
-
-fn receive_event(listener: &TcpListener) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let (mut stream, _) = loop {
-        let connection = listener.accept();
-        if connection
-            .as_ref()
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
-            && Instant::now() < deadline
-        {
-            thread::sleep(Duration::from_millis(10));
-
-            continue;
-        }
-
-        break connection.expect("telemetry connection before deadline");
-    };
-    stream.set_nonblocking(false).expect("blocking stream");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("stream timeout");
-    let mut request = Vec::new();
-    let mut buffer = [0; 4096];
-
-    loop {
-        let count = stream.read(&mut buffer).expect("telemetry request");
-        assert!(count > 0, "telemetry request ended before body");
-        request.extend_from_slice(&buffer[..count]);
-        let Some(header_end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
-            continue;
-        };
-        let header_end = header_end + 4;
-        let headers = std::str::from_utf8(&request[..header_end]).expect("request headers");
-        let length = headers
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length: ")
-                    .and_then(|value| value.parse::<usize>().ok())
+        self.collector
+            .received_requests()
+            .await
+            .expect("collector requests")
+            .iter()
+            .filter(|request| request.url.path() == "/v1/logs")
+            .flat_map(|request| {
+                ExportLogsServiceRequest::decode(request.body.as_slice())
+                    .expect("OTLP logs")
+                    .resource_logs
             })
-            .expect("content length");
-        if request.len() >= header_end + length {
-            let event = serde_json::from_slice(&request[header_end..header_end + length])
-                .expect("event JSON");
-            // Each socket serves one request, so pooled senders must not reuse
-            // it.
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
-                .expect("telemetry response");
+            .flat_map(|resource| resource.scope_logs)
+            .flat_map(|scope| scope.log_records)
+            .map(|record| {
+                let properties = record
+                    .attributes
+                    .into_iter()
+                    .filter_map(|attribute| match attribute.value?.value? {
+                        any_value::Value::StringValue(value) => {
+                            Some((attribute.key, Value::String(value)))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Map<_, _>>();
 
-            return event;
-        }
+                json!({ "event": record.event_name, "properties": properties })
+            })
+            .collect()
     }
+}
+
+/// Starts a local collector and a recorder that exports its events there.
+pub(crate) async fn capture_events() -> (Analytics, EventCapture) {
+    let collector = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&collector)
+        .await;
+    let export = OtlpExport::start_with_events(
+        Some(&format!("{}/v1/traces", collector.uri())),
+        Service {
+            name: "agentty-test",
+            user_id: None,
+            version: "0.0.0",
+        },
+    )
+    .await
+    .expect("export starts")
+    .expect("endpoint given");
+    let analytics = Analytics::new(export.event_log().expect("event log"));
+
+    (analytics, EventCapture { collector, export })
 }

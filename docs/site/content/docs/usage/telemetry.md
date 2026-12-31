@@ -1,34 +1,30 @@
 +++
 title = "Telemetry"
-description = "What Agentty sends to PostHog, and how to export session traces, metrics, and usage events to your own OTLP collector."
+description = "Export session traces, metrics, and usage events from Agentty to your own OTLP collector. Without a collector, Agentty sends no telemetry."
 weight = 10
 +++
 
-Agentty has two independent telemetry channels:
-
-| Channel        | Default  | Destination                      | Contents                              | Control               |
-| -------------- | -------- | -------------------------------- | ------------------------------------- | --------------------- |
-| PostHog events | Enabled  | Agentty PostHog project          | The usage events below                | `--disable-telemetry` |
-| OTLP export    | Disabled | Your `--otlp-endpoint` collector | Session traces, metrics, usage events | `--otlp-endpoint URL` |
+Agentty sends no telemetry unless you name an OTLP collector with `--otlp-endpoint URL`.
+It then exports session traces, metrics, and usage events to that collector and nowhere
+else.
 
 <!-- more -->
 
-PostHog telemetry sends events to the Agentty PostHog project at
-`https://us.i.posthog.com`. Release builds bundle its public, write-only project token;
-debug builds, including tests, send nothing. Pass `--disable-telemetry` to turn it off
-for a launch:
-
-```bash
-agentty --disable-telemetry
+```sh
+agentty --otlp-endpoint http://localhost:4318/v1/traces
 ```
 
-`--disable-telemetry` does not affect OTLP export; see
-[Local Usage Events](#local-usage-events) and [Session Traces](#session-traces).
+## Local Usage Events
+
+When `--otlp-endpoint` ends in `/v1/traces`, Agentty exports each event below as an OTLP
+log record to the sibling `/v1/logs` URL, keeping any path prefix and query; for
+example, `http://localhost:4318/v1/traces` sends events to
+`http://localhost:4318/v1/logs`.
 
 Every event includes `app_source` (`cli`), `app_version`, and `install_method` (`npm`,
 `sh`, `cargo`, or `unknown`).
 
-| Event                    | When sent                                                      | Additional properties                            |
+| Event                    | When recorded                                                  | Additional properties                            |
 | ------------------------ | -------------------------------------------------------------- | ------------------------------------------------ |
 | `agentty_launch`         | After the database opens                                       | `ci`, `interactive`                              |
 | `agentty_failure`        | When startup after the database opens or the terminal UI fails | `failure_category`, `stage`, `ci`, `interactive` |
@@ -42,32 +38,21 @@ Every event includes `app_source` (`cli`), `app_version`, and `install_method` (
 - `interactive` is `true` when standard input and output are both terminals.
 - `failure_category` is `session`, `database`, `git`, `one_shot`, `no_agent`,
   `terminal`, or `workflow`; `stage` is `startup` or `runtime`. Failures before the
-  database opens send nothing.
+  database opens record nothing.
 - `session_type` is `regular`, `draft`, or `fork`.
-- `agent` and `model` identify the selected provider and model; any local model is sent
-  as `openai-compatible`, never by name.
+- `agent` and `model` identify the selected provider and model; any local model is
+  recorded as `openai-compatible`, never by name.
 
-Each event carries a random installation ID, created on the first launch with telemetry
-or `--otlp-endpoint` enabled and stored in Agentty's database, and sets
-`$process_person_profile=false`. PostHog receives the request's IP address and derives
-an approximate location from it. Agentty does not send error messages, stack traces,
-project paths, session IDs, or prompts. The install method is inferred from the npm
-package path, the shell install receipt, or Cargo install metadata, and describes
-launches, not installations.
+Events carry no error messages, stack traces, project paths, session IDs, prompts, token
+counts, or costs. The install method is inferred from the npm package path, the shell
+install receipt, or Cargo install metadata, and describes launches, not installations.
 
-## Local Usage Events
-
-When `--otlp-endpoint` ends in `/v1/traces`, Agentty also exports each event above as an
-OTLP log record to the sibling `/v1/logs` URL, keeping any path prefix and query; for
-example, `http://localhost:4318/v1/traces` sends events to
-`http://localhost:4318/v1/logs`. This mirror is independent of PostHog, so it also runs
-in debug builds and with `--disable-telemetry`.
-
-Records use the event name as their body, `INFO` severity, and the PostHog properties,
-plus `service.name`, `service.version`, a per-launch `service.instance.id`, and the
-installation ID as `user.id`. Collectors without a logs pipeline reject them. For
-authenticated endpoints, set `OTEL_EXPORTER_OTLP_LOGS_HEADERS`, falling back to
-`OTEL_EXPORTER_OTLP_HEADERS`.
+Records use the event name as their body, `INFO` severity, and the properties above,
+plus `service.name`, `service.version`, a per-launch `service.instance.id`, and as
+`user.id` a random installation ID, which the first launch with `--otlp-endpoint`
+creates and stores in Agentty's database. Collectors without a logs pipeline reject the
+records. For authenticated endpoints, set `OTEL_EXPORTER_OTLP_LOGS_HEADERS`, falling
+back to `OTEL_EXPORTER_OTLP_HEADERS`.
 
 With a collector that forwards logs to Loki, count turns by model in Grafana with:
 
@@ -143,16 +128,10 @@ response bodies.
 
 ## Session Traces
 
-Session traces are separate from PostHog analytics and disabled by default. Pass a
-complete OTLP HTTP/protobuf traces endpoint to enable them, including in debug builds:
-
-```sh
-agentty --otlp-endpoint http://localhost:4318/v1/traces
-```
-
-Agentty uses the URL as given, and endpoint environment variables cannot enable tracing.
-For authenticated endpoints, set `OTEL_EXPORTER_OTLP_TRACES_HEADERS`, falling back to
-`OTEL_EXPORTER_OTLP_HEADERS`.
+Session traces are disabled by default. Pass a complete OTLP HTTP/protobuf traces
+endpoint in `--otlp-endpoint` to enable them. Agentty uses the URL as given, and
+endpoint environment variables cannot enable tracing. For authenticated endpoints, set
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS`, falling back to `OTEL_EXPORTER_OTLP_HEADERS`.
 
 When the traces URL ends in `/v1/traces`, Agentty also exports content-free Harness
 request metrics, such as `gen_ai.client.operation.duration` and
@@ -206,7 +185,7 @@ Metrics add the `agentty.usage.cost` counter (`{micro_usd}`, by `gen_ai.request.
 count under the basis `api_equivalent`, and the `agentty.usage.cache_tokens` counter (by
 model and `agentty.cache.op`, `read` or `write`). `gen_ai.client.token.usage` keeps only
 the `input` and `output` token types. Costs are estimates; the provider bill is
-authoritative. PostHog usage events never include token counts or costs.
+authoritative.
 
 Git and forge CLI work inside a traced workflow appears as content-free spans:
 

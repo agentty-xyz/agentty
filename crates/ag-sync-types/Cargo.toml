@@ -7,6 +7,8 @@ license.workspace = true
 description = "Values, limits, and pure rules that Sync's stores and readers compute alike"
 repository.workspace = true
 readme = "README.md"
+# Programs depend on it from this repository; it has no crates.io release.
+publish = false
 keywords = ["sync", "tasks", "mcp", "agents"]
 categories = ["data-structures"]
 

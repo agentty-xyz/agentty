@@ -6,6 +6,8 @@ pub mod api_key;
 pub mod app_mode;
 /// `ChatGPT` plan sign-in popup opened from the prompt composer.
 pub mod chatgpt_sign_in;
+/// The notice that development of the app has ended.
+pub mod end_of_development;
 /// Snapshot-bound generic execution graph inspection and controls.
 pub mod execution_graph;
 /// Deterministic wall-clock snapshot shared by one rendered frame.

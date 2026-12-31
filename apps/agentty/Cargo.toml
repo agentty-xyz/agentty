@@ -85,7 +85,6 @@ crossterm.workspace = true
 ignore.workspace = true
 image.workspace = true
 ratatui.workspace = true
-reqwest.workspace = true
 rustls.workspace = true
 pulldown-cmark.workspace = true
 rustc-hash.workspace = true

@@ -7,6 +7,216 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [v0.26.0] - 2026-12-31
+
+**This is the last release of the Agentty app.** Development of `agentty` has ended, so
+the app gets no more updates or fixes after v0.26.0. The other tools in the
+[Agentty repository](https://github.com/agentty-xyz/agentty) go on.
+
+Before you update `agentty`:
+
+- **Turn off automatic updates until you are ready.** Agentty installs a new version by
+  itself and runs it from its next start. Start it with `--no-update` until you have
+  done the steps below.
+- **There is no way back.** v0.26.0 upgrades the database in Agentty's data directory
+  when it first starts, and earlier versions cannot open the database afterwards.
+- **Stored data is deleted and cannot be restored.** The upgrade permanently deletes the
+  saved platform sign-in, the paired devices, and the instance key that identified this
+  installation to them. Older copies of the instance key and of the sign-in may stay in
+  the free space of the database file.
+- **Finish or release the Sync tasks your sessions hold.** v0.26.0 no longer reports on
+  them, so a task that a session still holds stays held until you settle it in Sync.
+- **Sign out first if you signed in to a platform.** v0.26.0 neither revokes the
+  platform token nor removes the registration that remote control made for this
+  installation. If you have already updated, do both from the platform's account page.
+
+### Added
+
+- `agentty`: say in the list tabs and in `agentty --help` that development of the app
+  has ended, with a link to the Agentty repository.
+- `agentty`: ask you to confirm a project's remote before a session first pushes to or
+  fetches from it. A project sync and the background fetch use the confirmed remote. A
+  run of `agentty run` never asks: it refuses the push with a message.
+- `agentty`: publish graph nodes on GitLab as merge requests, with GitLab 15.6.0 and
+  `glab` 1.133.0 or later, and ask once per session before its node branches are
+  published.
+- `agentty`: resolve a conflict in a node's restack with a fixer node, and move a node's
+  pull request to the branch that its base merged into.
+- `agentty`: offer GPT-6.2 Sol and Astra, DeepSeek V4.1 Flash and V4 Pro, GLM 5.3 and
+  GLM 5.3 Flash, MiniMax M3.1 Flash, Hy4 Flash, and Gemini 4 Neon and Carbon in the
+  model picker.
+- `agentty`: restart into an installed update with `R`, at once when nothing runs or
+  with **Restart When Idle** after the running work ends.
+- `agentty`: keep queued prompts and unsent composer drafts across a restart. Pasted
+  images are not kept.
+- `agentty`: list each model request in the summary of `agentty run` with its tokens,
+  time, time to first output, attempts, retry wait, and cost, also for a failed turn,
+  and mark a cost that is only a lower bound.
+- `agentty`: add `--max-cost-usd` to `agentty run`, which stops a native harness run
+  before it passes the amount and exits 6, and the experimental `--delegate` and
+  `--delegate-model`, which let the model hand questions about the repository to a
+  read-only helper.
+- `agentty`: record every provider request and response in the directory that
+  `AG_HARNESS_EXCHANGE_DIR` names, without credentials.
+- `agentty`, `ag-harness-cli`: name the signal and the reason of each OTLP export
+  failure while the program runs and when it exits. `agentty run` states at startup
+  which signals it exports and where.
+- `agentty`: show titles, commits, rebases, pull-request text, and graph runs in usage
+  rows of their own.
+- `ag-harness`, `ag-router`: add the DeepSeek, Z.ai, MiniMax, Tencent, and Gemini
+  providers, and GPT-6.2 Sol and Astra and Kimi K3.1 Pro to the providers they had.
+- `ag-router`: add a provider-neutral embeddings interface, with OpenAI-compatible
+  endpoints and, behind the `local-onnx` feature, a local ONNX model.
+- `ag-router`: record exchanges to a directory, and report each response's time to first
+  output, attempts, and retry wait.
+- `ag-router`: send Gemini thought signatures and OpenRouter reasoning details back with
+  the step that returned them.
+- `ag-harness`: add an opt-in `delegate` tool, whose read-only child answers with
+  locations verified against the worktree.
+- `ag-harness`: accept a host's request ID for a turn, so that a repeated operation
+  returns the recorded answer without a second request.
+- `ag-harness`: let a sandboxed command on Linux reach the Unix sockets it was granted,
+  on kernels whose Landlock supports it.
+- `ag-harness`: export `ModelChoice`, `checked_base_url`, `is_loopback_host`,
+  `is_direct_url`, `agentty_data_dir`, and `ModelProvider::from_stored_name` for the
+  programs that embed it.
+- `ag-telemetry`: report export failures and routes to the host, and share their notice
+  text.
+- `ag-git`: apply a commit without committing it, reset a branch to a commit, and list
+  the files that hold conflict markers.
+
+### Changed
+
+- `agentty`, `ag-harness-cli`, `ag-harness`, `ag-router`: apply one base URL rule
+  everywhere. A model server on another machine needs `https://` when a key or a sign-in
+  goes with the request; plain `http://` still works without one and for a server on
+  this machine. The error names the variable or option to change.
+- `agentty`, `ag-harness-cli`, `ag-harness`, `ag-router`, `ag-telemetry`: reach a model
+  server or an OTLP collector on this machine directly when a proxy is configured.
+- `ag-router`: name a local model server by its origin in errors.
+- `agentty`: harden the data directory: the database files and their directory are
+  readable only by your user, and a start that cannot set this stops with an error that
+  names the path.
+- `agentty`: harden tool processes: the OTLP header variables are no longer passed to
+  them, and a session's offline restriction also holds under a read-only agent
+  definition.
+- `agentty`: decline the sandbox question in runs with `--answer-questions first`, and
+  exit 5 when the same command asks again.
+- `agentty`: end an `agentty run` whose operation stopped reporting, with exit code 3.
+- `agentty`: give the agents of a graph that write files a worktree of their own by
+  default.
+- `agentty`: make focused reviews and harness turns cheaper. Reviews send fewer
+  requests, share one cached prompt, and carry the text of small files; turns send
+  shorter instructions, smaller tool schemas, and only the answer fields they use.
+- `agentty`: move sessions and settings from the retired GPT-5.6 Terra, `chatgpt/`
+  GPT-5.6 Sol, Terra, and Luna, and Kimi K2.6 to their successors. Finished sessions
+  keep the model they recorded.
+- `agentty`: show token counts that a provider did not report as unknown instead of 0.
+- `ag-harness`, `ag-router`: end a streamed response after 5 minutes of silence or 30
+  minutes without progress, instead of after 30 minutes in all.
+- `ag-harness`: show the written lines in the result of the `write` tool.
+- `ag-session`: clean more link, reference, and Markdown forms out of titles and commit
+  messages before they reach GitHub or GitLab.
+- `ag-harness` (breaking): remove the constants `GPT_5_6_TERRA`, `CHATGPT_GPT_5_6_SOL`,
+  `CHATGPT_GPT_5_6_TERRA`, `CHATGPT_GPT_5_6_LUNA`, and `KIMI_K2_6`. `ModelMetadataError`
+  is no longer `Copy`, and `ModelProvider` gains variants that change its numeric
+  values. `ModelConfiguration`, `ModelClient`, and `ChatGptSignIn` return an error for a
+  base URL the rule above refuses.
+- `ag-router` (breaking): `Router::new` and `LocalServer::new` return a `Result`, since
+  an HTTP client may fail to build. `ProviderSpec::validate` applies the base URL rule
+  and refuses a URL with surrounding whitespace.
+- `ag-sqlite` (breaking): `OpenOptions` gains the field `private`.
+- `ag-contracts` (breaking): `TurnRequest` gains `base_commit`, `delegation`, and
+  `session_turn_kind` and loses `task_milestone`, `TaskMilestone` is removed, and
+  `OneShotRequest` gains `instruction`. `UsagePurpose`, `TranscriptTurn`, and
+  `TranscriptUsage` are now `#[non_exhaustive]`, and `UsagePurpose`, `TurnNotice`, and
+  `TurnEvent` gain variants. `TranscriptUsage::reasoning` is an `Option<u64>`, `None`
+  when the provider reported no count.
+- `ag-protocol` (breaking): remove `escaped_json_string`.
+- `ag-forge` (breaking): remove `remote_repository_path`. `CreateReviewRequestInput`
+  gains `for_graph_node`, and `ReviewRequestError` gains `UnsupportedVersion`.
+- `ag-agent` (breaking): `BuildCommandRequest` and `AppServerTurnRequest` gain
+  `session_turn_kind`.
+- `ag-session` (breaking): remove from `SessionService` and `SessionBackend` the methods
+  `supports`, `session_graphs`, `act_on_session_graph`, `list_projects`,
+  `host_context_for`, `project_status`, `project_sessions`, `sync_project`,
+  `sync_project_for`, `get_session_document`, `list_session_files`,
+  `list_project_files`, `list_project_files_for`, `list_sessions`,
+  `list_session_entries`, `is_session_listed`, `send_message_with_images`, `stop_turn`,
+  `rebase_session`, `create_review_request`, and `merge_review_request`.
+- `ag-session` (breaking): remove the types that only those methods used: `HostProject`,
+  `HostProjectStatus`, `HostProjectSync`, `HostProjectSyncPhase`, `HostSessionMode`,
+  `MessageImage`, `MessageImageFormat`, `ProjectScope`, `ProjectSessions`,
+  `ReviewRequestMerge`, `SessionFileEntry`, `SessionListEntry`, `SessionListStats`,
+  `SessionOperation`, `SessionSummary`, and `SessionGraph` with the other types whose
+  names start with it. `Session` loses `graph`, and `HostContext` loses `base_branch`,
+  `default_model`, `project_name`, and `session_modes`.
+- `ag-session` (breaking): `SettingName` loses `PlatformSignIn`, `RemoteInstanceKey`,
+  and `SyncProject`. `AgentModel` loses the variants of the retired models and gains
+  those of the new ones. `RestackPlan` gains `below`, and `RestackBase`,
+  `NodePublishProblem`, and `TranscriptNotice` gain variants. `NodePublishCheck::forge`
+  takes a `ForgeKind` and returns a `NodePublishOnForge`, neither optional. The crate no
+  longer re-exports `ReviewRequestMergeOutcome`, which stays in `ag-forge`.
+- `ag-store` (breaking): remove `RemoteDeviceRepository`, `RemoteDeviceRow`,
+  `PlatformTaskRepository`, `PlatformTaskClaim`, `PlatformTaskName`, `PlatformTaskRow`,
+  `PlatformTaskState`, `NewPlatformTask`, `SettledPlatformTask`, and the
+  `remote_devices` and `platform_tasks` accessors of `AppRepositories`.
+  `ProjectRepository`, `SessionRepository`, and `UsageRepository` gain required methods,
+  and `record_session_remote` takes one more argument.
+- `ag-store`: add migrations that store confirmed remotes, queued prompts, and drafts,
+  and that delete the data of the removed features. An older build cannot open a store
+  this version migrated.
+- `ag-agent`, `ag-clipboard`, `ag-contracts`, `ag-forge`, `ag-git`, `ag-protocol`,
+  `ag-runtime`, `ag-scheduler`, `ag-session`, `ag-store`, `ag-tui-text`, `ag-worker`:
+  these crates existed for the app and are no longer maintained. v0.26.0 is their last
+  release.
+
+### Removed
+
+- `agentty`: remove remote control: pairing, the relay connection, and paired devices.
+- `agentty`: remove Sync tasks from sessions: the project and task pickers, the task a
+  session holds, and the tools its agent had for it. Use Sync from an agent over MCP
+  instead. Rows about earlier tasks stay in the database, unread. A session whose first
+  prompt still waited for Sync offers it again: press `s` to retry its setup.
+- `agentty`: remove the `Platform` tab, `agentty auth login`, `agentty auth logout`, and
+  the `--platform-url` option.
+- `agentty`: remove the analytics sent to PostHog, and with them the
+  `--disable-telemetry` option: remove it from your scripts, since it is now an unknown
+  argument. Usage events go only to the collector you name with `--otlp-endpoint`.
+- `ag-remote`, `ag-noise`: remove the crates. v0.25.0 is their last release.
+
+### Fixed
+
+- `agentty`, `ag-harness-cli`, `testty`: start on Linux ARM64 systems with glibc 2.35 to
+  2.38, such as Ubuntu 22.04, where the v0.25.0 downloads failed to start.
+- `agentty`: start the saved first prompt of a draft after any reload of the session
+  list.
+- `agentty`: keep a focused review that finished while a read-only orchestrator turn
+  ran.
+- `agentty`: do not send the first turn of a new session as a resumed one.
+- `agentty`: do not repeat questions and answers when Claude Code sends several results.
+- `agentty`: keep a harness session's diffs on the commit it branched from.
+- `ag-git`: read the checked-out branch by its full reference, so a tag of the same name
+  does not change it.
+- `ag-router`: read the reasoning that a gateway sends as `reasoning`, and retry a
+  response that ends with an unexplained error.
+- `ag-router`: recognize a tool call that was cut off at the output limit when the
+  gateway reports a normal end. `ag-harness` tells the model what happened and counts
+  such calls apart from malformed ones.
+- `ag-harness`, `ag-router`: keep tool-call identifiers unique across a session and send
+  them in the form each provider accepts.
+- `ag-router`: ask for tool calls before the JSON answer when structured output is
+  requested in the prompt, so that small local models call their tools.
+- `ag-harness`, `ag-router`: give Gemini models named with a `google/` prefix their
+  catalog entry.
+- `ag-harness`, `ag-router`: return an error instead of panicking when an HTTP client
+  cannot be built.
+
+### Contributors
+
+- `@andagaev`
+- `@minev-dev`
+
 ## [v0.25.0] - 2026-12-03
 
 ### Added

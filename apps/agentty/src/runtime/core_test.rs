@@ -1004,7 +1004,7 @@ async fn run_with_backend_flushes_turn_telemetry_emitted_during_quit_cleanup() {
     ] {
         // Arrange
         let (mut app, _base_dir) = crate::test_support::new_test_app().await;
-        let (analytics, receiver) = capture_events(2);
+        let (analytics, capture) = capture_events().await;
         app.set_analytics(Some(analytics));
         let agent = AgentSelection::new(AgentKind::Codex, AgentKind::Codex.default_model());
         let backend = TestBackend::new(80, 24);
@@ -1046,7 +1046,7 @@ async fn run_with_backend_flushes_turn_telemetry_emitted_during_quit_cleanup() {
         }
         release_tx.send(()).expect("settle turn during shutdown");
         let result = run_future.await;
-        let events = receiver.join().expect("telemetry receiver");
+        let events = capture.finish().await;
 
         // Assert
         assert!(result.is_ok());

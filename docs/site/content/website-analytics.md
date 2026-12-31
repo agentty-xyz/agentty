@@ -27,6 +27,6 @@ Choose **No thanks** in the analytics notice to stop PostHog events and replay, 
 **Analytics settings** at the bottom of any page to change your choice later. Changing
 your choice affects future events and recordings; it does not erase data already sent.
 
-The website does not send search terms or Agentty CLI activity to PostHog. Public
-documentation, including code snippets and installation commands, can appear in replays.
-The Agentty CLI does not use this website setting.
+The website does not send search terms to PostHog. Public documentation, including code
+snippets and installation commands, can appear in replays. From v0.26.0, the Agentty app
+sends nothing to PostHog.

@@ -94,7 +94,6 @@ pub struct AppServices {
     session_run_factory: Arc<dyn SessionRunFactory>,
     session_update_versions: SessionUpdateVersionMap,
     session_worker_tasks: Arc<Mutex<Vec<(String, SessionWorkerTask)>>>,
-    telemetry_task_handles: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// Closed while a restart waits for running work, and for good once a
     /// restart is confirmed.
     work_hold: WorkHold,
@@ -197,7 +196,6 @@ impl AppServices {
             session_delegations: Arc::default(),
             session_update_versions: Arc::default(),
             session_worker_tasks: Arc::default(),
-            telemetry_task_handles: Arc::default(),
             work_hold: WorkHold::default(),
             work_stopped: Arc::default(),
             worktree_cleanup_lane: Arc::default(),
@@ -275,35 +273,29 @@ impl AppServices {
         self.harness_models.with_catalog(action)
     }
 
-    /// Replaces the optional telemetry sender before session work starts.
+    /// Replaces the optional usage event recorder before session work starts.
     pub(crate) fn set_analytics(&mut self, analytics: Option<Analytics>) {
         self.analytics = analytics;
     }
 
-    /// Reports a session reservation without delaying the lifecycle workflow.
+    /// Records a session reservation.
     pub(crate) fn record_session_start(&self, session_type: SessionType, agent: AgentSelection) {
-        if let Some(analytics) = self.analytics.clone() {
-            self.track_telemetry_task(spawn::spawn_detached(async move {
-                analytics.record_session_start(session_type, agent).await;
-            }));
+        if let Some(analytics) = &self.analytics {
+            analytics.record_session_start(session_type, agent);
         }
     }
 
-    /// Reports an accepted turn without delaying foreground event reduction.
+    /// Records an accepted turn.
     pub(crate) fn record_turn_start(&self, turn: TurnSelection) {
-        if let Some(analytics) = self.analytics.clone() {
-            self.track_telemetry_task(spawn::spawn_detached(async move {
-                analytics.record_turn_start(turn).await;
-            }));
+        if let Some(analytics) = &self.analytics {
+            analytics.record_turn_start(turn);
         }
     }
 
-    /// Reports a settled turn without delaying foreground event reduction.
+    /// Records a settled turn.
     pub(crate) fn record_turn_end(&self, turn: TurnSelection, outcome: TurnOutcome) {
-        if let Some(analytics) = self.analytics.clone() {
-            self.track_telemetry_task(spawn::spawn_detached(async move {
-                analytics.record_turn_end(turn, outcome).await;
-            }));
+        if let Some(analytics) = &self.analytics {
+            analytics.record_turn_end(turn, outcome);
         }
     }
 
@@ -708,8 +700,6 @@ impl AppServices {
             )
             .await;
         }
-
-        Self::wait_for_cleanup_task_handles(self.telemetry_task_handles.as_ref(), deadline).await;
     }
 
     /// Returns a clone of the app event sender.
@@ -746,15 +736,6 @@ impl AppServices {
     /// Returns the shared per-app session update version counters.
     pub(crate) fn session_update_versions(&self) -> SessionUpdateVersionMap {
         Arc::clone(&self.session_update_versions)
-    }
-
-    /// Reaps completed telemetry before retaining new work for graceful
-    /// shutdown.
-    fn track_telemetry_task(&self, join_handle: JoinHandle<()>) {
-        if let Ok(mut telemetry_task_handles) = self.telemetry_task_handles.lock() {
-            telemetry_task_handles.retain(|task| !task.is_finished());
-            telemetry_task_handles.push(join_handle);
-        }
     }
 
     /// Returns a stable instrumentation label for one app event variant.

@@ -19,4 +19,4 @@ builds the service on it.
 cargo add ag-sync-types --git https://github.com/agentty-xyz/agentty
 ```
 
-From a release that publishes the crate, `cargo add ag-sync-types` is enough.
+The crate has no crates.io release.

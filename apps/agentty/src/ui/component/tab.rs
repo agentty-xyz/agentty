@@ -1,5 +1,5 @@
-//! Header tabs for list-mode pages with right-aligned Agentty process-tree
-//! stats.
+//! Header tabs for list-mode pages with the end-of-development notice above
+//! them and right-aligned Agentty process-tree stats.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 
 use crate::app::Tab;
 use crate::domain::resource::SessionResources;
+use crate::presentation::end_of_development::{NOTICE, SHORT_NOTICE};
 use crate::ui::{Component, style};
 
 /// Minimum blank columns kept between the tabs and the process stats.
@@ -17,16 +18,16 @@ const PROCESS_STATS_GAP: usize = 2;
 /// Header tabs rendered below the status bar on list mode pages, with
 /// Agentty process-tree stats right-aligned on the tab row.
 ///
-/// The component occupies [`Tabs::HEIGHT`] rows: a blank spacer row, the tab
-/// row, and its bottom rule.
+/// The component occupies [`Tabs::HEIGHT`] rows: the end-of-development
+/// notice, the tab row, and its bottom rule.
 pub struct Tabs {
     current_tab: Tab,
     process_resources: Option<SessionResources>,
 }
 
 impl Tabs {
-    /// Rows the tab header occupies: a blank spacer row, the tab row, and its
-    /// bottom rule.
+    /// Rows the tab header occupies: the end-of-development notice, the tab
+    /// row, and its bottom rule.
     pub const HEIGHT: u16 = 3;
 
     /// Creates a tabs component with the provided active tab.
@@ -48,8 +49,8 @@ impl Tabs {
 }
 
 impl Component for Tabs {
-    /// Renders the tabs and right-aligns the process stats in the space left
-    /// beside them. Tabs keep priority on narrow terminals.
+    /// Renders the notice above the tabs and right-aligns the process stats in
+    /// the space left beside them. Tabs keep priority on narrow terminals.
     fn render(&self, frame: &mut Frame, area: Rect) {
         let line = Line::from(tab_spans(self.current_tab));
         let block = Block::default()
@@ -62,6 +63,13 @@ impl Component for Tabs {
         let stats = process_stats_label(self.process_resources, stats_width);
 
         frame.render_widget(Paragraph::new(line).block(block), area);
+        frame.render_widget(
+            Paragraph::new(notice_line(area.width)),
+            Rect {
+                height: area.height.min(1),
+                ..area
+            },
+        );
         if let Some(stats) = stats
             && inner_area.height > 0
         {
@@ -76,6 +84,19 @@ impl Component for Tabs {
             );
         }
     }
+}
+
+/// Returns the end-of-development notice, without the address when `width`
+/// columns cannot hold it, so the address is never cut.
+fn notice_line(width: u16) -> Line<'static> {
+    let full = Line::raw(format!(" {NOTICE}"));
+    let line = if full.width() <= usize::from(width) {
+        full
+    } else {
+        Line::raw(format!(" {SHORT_NOTICE}"))
+    };
+
+    line.style(Style::default().fg(style::palette::warning()))
 }
 
 /// Formats compact process-tree stats: `Processes`, `CPU`, and `RAM`

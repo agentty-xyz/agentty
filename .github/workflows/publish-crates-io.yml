@@ -54,21 +54,6 @@ jobs:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p ag-harness --token "$CRATES_IO_TOKEN"
 
-      - name: Publish `ag-sync-types` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-sync-types --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `ag-sync` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p ag-sync --token "$CRATES_IO_TOKEN"
-
-      - name: Publish `sync-server` to crates.io
-        env:
-          CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish -p sync-server --token "$CRATES_IO_TOKEN"
-
       - name: Publish `testty` to crates.io
         env:
           CRATES_IO_TOKEN: ${{ steps.auth.outputs.token }}
