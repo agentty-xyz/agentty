@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
-use std::process::Output;
+use std::process::{Command, Output};
 
 use flate2::read::GzDecoder;
 use serde_json::Value;
@@ -195,6 +195,70 @@ fn build_then_assemble_publishes_a_verified_release() -> Result<(), Box<dyn Erro
              missing `{archive}.sha256`\n"
         ))
     );
+
+    Ok(())
+}
+
+/// The workspace asks Cargo to unify features across all of its members, and
+/// `demo-tool` alone selects the feature of the library both apps use.
+#[test]
+fn build_gives_each_app_only_the_features_it_selects() -> Result<(), Box<dyn Error>> {
+    // Arrange
+    let manifest = demo_manifest().replace("members = [", "members = [\"demo-lib\", ");
+    let workspace = demo_workspace(&manifest, &["demo-app", "demo-lib", "demo-tool"])?;
+    let root = workspace.path();
+    fs::create_dir(root.join(".cargo"))?;
+    fs::write(
+        root.join(".cargo/config.toml"),
+        "[unstable]\nfeature-unification = true\n\n[resolver]\nfeature-unification = \
+         \"workspace\"\n",
+    )?;
+    let append = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::write(&path, fs::read_to_string(&path)? + text)
+    };
+    append("demo-lib/Cargo.toml", "\n[features]\nextra = []\n")?;
+    append(
+        "demo-app/Cargo.toml",
+        "\n[dependencies]\ndemo-lib = { path = \"../demo-lib\" }\n",
+    )?;
+    append(
+        "demo-tool/Cargo.toml",
+        "\n[dependencies]\ndemo-lib = { path = \"../demo-lib\", features = [\"extra\"] }\n",
+    )?;
+    let lock = fs::read_to_string(root.join("Cargo.lock"))?;
+    let locked = ["demo-app", "demo-tool"].iter().fold(lock, |lock, app| {
+        let package = format!("name = \"{app}\"\nversion = \"0.1.0\"\n");
+        lock.replace(
+            &package,
+            &format!("{package}dependencies = [\n \"demo-lib\",\n]\n"),
+        )
+    });
+    fs::write(root.join("Cargo.lock"), locked)?;
+    fs::write(
+        root.join("demo-lib/src/lib.rs"),
+        "pub const EXTRA: bool = cfg!(feature = \"extra\");\n",
+    )?;
+    for app in DEMO_APPS {
+        fs::write(
+            root.join(app).join("src/main.rs"),
+            "fn main() { println!(\"{}\", demo_lib::EXTRA); }\n",
+        )?;
+    }
+    let output = tempdir()?;
+    let target_dir = output.path().join("target");
+    let args = ["build", "--target", HOST_TARGET, "--profile", "dev"];
+
+    // Act
+    stdout(run(root, &target_dir, &args)?)?;
+
+    // Assert
+    let binaries = target_dir.join(HOST_TARGET).join("debug");
+    let extra = |app: &str| -> Result<String, Box<dyn Error>> {
+        Ok(stdout(Command::new(binaries.join(app)).output()?)?)
+    };
+    assert_eq!(extra("demo-app")?, "false\n");
+    assert_eq!(extra("demo-tool")?, "true\n");
 
     Ok(())
 }

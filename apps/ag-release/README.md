@@ -31,7 +31,7 @@ these steps. It is a small, project-agnostic replacement for a `dist` (`cargo-di
 ```toml
 [workspace.metadata.release]
 profile = "dist"                     # Cargo profile for release builds
-min-glibc = "2.35"                   # minimum glibc on *-linux-gnu targets
+min-glibc = "2.35"                   # newest glibc *-linux-gnu binaries may need
 installers = ["shell", "homebrew", "npm", "binstall"]  # installers to publish
 homebrew-tap = "my-org/tap"          # tap of the Homebrew formulas
 include = ["README.md", "LICENSE"]   # files added to every archive
@@ -194,14 +194,24 @@ app's `installers` include that installer (`homebrew_description` also when neit
 
 ### `build --target <triple> [--out-dir <dir>] [--profile <name>]`
 
-Runs
-`cargo build --locked --profile <profile> --target <triple> --package <app>... --bins`
-in the workspace root, streaming Cargo's output to stderr, then writes each app's
-`<app>-<target>.tar.gz` and `.sha256` into `<dir>` and prints their paths on stdout. The
-target must be configured, and its Rust target must already be installed (for example
-with `rustup target add`); `ag-release` does not install toolchains. `<dir>` defaults to
-`ag-release.out` in Cargo's target directory. `--profile` replaces the configured
-profile, for example `dev` for faster test builds.
+Runs `cargo build --locked --profile <profile> --target <triple> --package <app> --bins`
+for each app in the workspace root, streaming Cargo's output to stderr, then writes each
+app's `<app>-<target>.tar.gz` and `.sha256` into `<dir>` and prints their paths on
+stdout. The target must be configured, and its Rust target must already be installed
+(for example with `rustup target add`); `ag-release` does not install toolchains.
+`<dir>` defaults to `ag-release.out` in Cargo's target directory. `--profile` replaces
+the configured profile, for example `dev` for faster test builds.
+
+Each app is built alone and with `resolver.feature-unification` set to `selected`, so it
+gets only the features it selects, also in a workspace whose Cargo configuration unifies
+them across all members. Stable Cargo always builds this way, and warns that it ignores
+the setting.
+
+With `min-glibc` set, a `*-linux-gnu` build fails, before it writes an archive, when the
+dynamic loader would refuse a binary on that glibc. The error names the newer versions
+the binary needs. The check runs `readelf`, which every Linux C toolchain includes. A
+binary needs up to the glibc of the system that built it, so build on one no newer than
+`min-glibc`.
 
 ### `assemble --tag <tag> --artifacts-dir <dir> [--target <triple>]...`
 
@@ -290,13 +300,14 @@ install, and keep the workspace root at the repository root.
 
 Release tooling is the workflow file, the `[workspace.metadata.release` tables, the
 `ag-release` release sources (`src/release`) when the workspace builds them, and
-`smoke-paths`. A `workflow_dispatch` run is a dry run: it builds every target with the
-configured profile and keeps the files as workflow artifacts, but publishes nothing.
-Each job gets only the token permissions it needs and checks out without persisted
-credentials. Jobs install the toolchain that a `rust-toolchain.toml` pins, or use the
-runner's. With a musl target configured, `build` installs `musl-tools` with `apt-get` on
-that target's runner, which must be an Ubuntu runner of the target's architecture, and
-compiles C dependencies with `musl-gcc` through `CC_<target>`.
+`smoke-paths`. `smoke` leaves out the runner of a musl target when the glibc target of
+its architecture is configured. A `workflow_dispatch` run is a dry run: it builds every
+target with the configured profile and keeps the files as workflow artifacts, but
+publishes nothing. Each job gets only the token permissions it needs and checks out
+without persisted credentials. Jobs install the toolchain that a `rust-toolchain.toml`
+pins, or use the runner's. With a musl target configured, `build` installs `musl-tools`
+with `apt-get` on that target's runner, which must be an Ubuntu runner of the target's
+architecture, and compiles C dependencies with `musl-gcc` through `CC_<target>`.
 
 Configured `jobs` call reusable workflows at one of two stages:
 

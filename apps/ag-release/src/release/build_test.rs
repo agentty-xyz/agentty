@@ -39,25 +39,21 @@ fn options(target: &str, out_dir: Option<&str>) -> BuildOptions {
     }
 }
 
-/// Returns the `cargo build` call the demo workspace expects.
-fn demo_cargo_build() -> ProcessCommand {
-    cargo_build_with_profile("dist")
-}
-
-/// Returns the demo workspace's `cargo build` call with `profile`.
-fn cargo_build_with_profile(profile: &str) -> ProcessCommand {
+/// Returns the `cargo build` call of the demo workspace's `app` with
+/// `profile`.
+fn cargo_build(app: &str, profile: &str) -> ProcessCommand {
     ProcessCommand {
         args: [
             "build",
+            "--config",
+            "resolver.feature-unification=\"selected\"",
             "--locked",
             "--profile",
             profile,
             "--target",
             "x86_64-unknown-linux-gnu",
             "--package",
-            "demo-app",
-            "--package",
-            "demo-tool",
+            app,
             "--bins",
         ]
         .map(OsString::from)
@@ -67,17 +63,29 @@ fn cargo_build_with_profile(profile: &str) -> ProcessCommand {
     }
 }
 
-/// Returns a process runner for the demo workspace whose `cargo build`
-/// answers `result`.
-fn build_process(result: Result<(), String>) -> MockProcessRunner {
+/// Returns a process runner for the demo workspace that builds each app with
+/// `profile`, and whose `readelf` lists no glibc versions.
+fn build_process(profile: &'static str) -> MockProcessRunner {
     let mut process = metadata_process(&demo_metadata());
+    expect_builds(&mut process, profile);
     process
-        .expect_stream()
-        .withf(|command| *command == demo_cargo_build())
-        .once()
-        .return_once(move |_| result);
+        .expect_output()
+        .withf(|command| command.program == "readelf")
+        .times(3)
+        .returning(|_| Ok(Vec::new()));
 
     process
+}
+
+/// Expects one successful `cargo build` call per demo app with `profile`.
+fn expect_builds(process: &mut MockProcessRunner, profile: &'static str) {
+    for app in ["demo-app", "demo-tool"] {
+        process
+            .expect_stream()
+            .withf(move |command| *command == cargo_build(app, profile))
+            .once()
+            .return_once(|_| Ok(()));
+    }
 }
 
 /// Runs `build` and returns its result with the captured output.
@@ -135,9 +143,9 @@ fn file(archive: &[u8], path: &str) -> Vec<u8> {
 }
 
 #[test]
-fn build_runs_one_cargo_build_and_writes_each_app_archive_with_its_checksum() {
+fn build_builds_each_app_alone_and_writes_its_archive_with_its_checksum() {
     // Arrange
-    let process = build_process(Ok(()));
+    let process = build_process("dist");
     let files = demo_inputs();
     lock(&files).insert(
         PathBuf::from("/workspace/demo/crates/demo-tool/README.md"),
@@ -201,7 +209,7 @@ fn build_runs_one_cargo_build_and_writes_each_app_archive_with_its_checksum() {
 #[test]
 fn build_writes_into_the_requested_out_dir() {
     // Arrange
-    let process = build_process(Ok(()));
+    let process = build_process("dist");
     let files = demo_inputs();
     let file_system = memory_file_system(&files);
 
@@ -225,12 +233,7 @@ fn build_writes_into_the_requested_out_dir() {
 #[test]
 fn build_uses_the_requested_profile_and_its_output_directory() {
     // Arrange
-    let mut process = metadata_process(&demo_metadata());
-    process
-        .expect_stream()
-        .withf(|command| *command == cargo_build_with_profile("dev"))
-        .once()
-        .return_once(|_| Ok(()));
+    let process = build_process("dev");
     let debug_dir = "/workspace/demo/target/x86_64-unknown-linux-gnu/debug";
     let files = memory_files(&[
         ("/workspace/demo/README.md", b"# demo\n"),
@@ -301,9 +304,13 @@ fn build_rejects_invalid_inputs_before_running_cargo() {
 #[test]
 fn build_reports_cargo_read_and_write_failures() {
     // Arrange
-    let failed_build = build_process(Err("`cargo build` failed".to_string()));
-    let missing_binary = build_process(Ok(()));
-    let unwritable = build_process(Ok(()));
+    let mut failed_build = metadata_process(&demo_metadata());
+    failed_build
+        .expect_stream()
+        .once()
+        .return_once(|_| Err("`cargo build` failed".to_string()));
+    let missing_binary = build_process("dist");
+    let unwritable = build_process("dist");
     let inputs = demo_inputs();
     let without_binary = demo_inputs();
     lock(&without_binary).remove(Path::new(&format!("{BINARY_DIR}/demo-helper")));
@@ -340,6 +347,89 @@ fn build_reports_cargo_read_and_write_failures() {
                 .to_string()
         )
     );
+}
+
+#[test]
+fn build_rejects_every_binary_that_needs_a_newer_glibc_and_writes_nothing() {
+    // Arrange
+    let mut process = metadata_process(&demo_metadata());
+    expect_builds(&mut process, "dist");
+    process
+        .expect_output()
+        .withf(|command| command.program == "readelf")
+        .times(3)
+        .returning(|command| {
+            let binary = command.args.last().expect("binary path").to_string_lossy();
+            let version = if binary.ends_with("/demo-app") {
+                "2.34"
+            } else {
+                "2.38"
+            };
+
+            Ok(
+                format!("  0x01f0:   Name: GLIBC_{version}  Flags: none  Version: 31\n")
+                    .into_bytes(),
+            )
+        });
+    let files = demo_inputs();
+    let inputs = lock(&files).clone();
+
+    // Act
+    let (result, stdout) = run(
+        &options("x86_64-unknown-linux-gnu", None),
+        &process,
+        &memory_file_system(&files),
+        None,
+    );
+
+    // Assert
+    let error = result.expect_err("newer glibc");
+    let binaries = error
+        .lines()
+        .map(|line| line.split_once(" needs glibc 2.38, but ").expect(line).0)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        binaries,
+        ["demo-helper", "demo-tool"].map(|binary| format!("`{BINARY_DIR}/{binary}`"))
+    );
+    assert_eq!(stdout, "");
+    assert_eq!(*lock(&files), inputs);
+}
+
+#[test]
+fn build_checks_no_glibc_without_a_minimum_or_on_another_libc() {
+    // Arrange
+    let mut without_minimum = demo_metadata();
+    without_minimum["metadata"]["release"]
+        .as_object_mut()
+        .expect("release table")
+        .remove("min-glibc");
+    let cases = [
+        (without_minimum, "x86_64-unknown-linux-gnu"),
+        (demo_metadata(), "aarch64-apple-darwin"),
+    ];
+
+    for (metadata, target) in cases {
+        let mut process = metadata_process(&metadata);
+        process.expect_stream().times(2).returning(|_| Ok(()));
+        let binaries = ["demo-app", "demo-helper", "demo-tool"]
+            .map(|binary| format!("/workspace/demo/target/{target}/dist/{binary}"));
+        let files = demo_inputs();
+        for binary in binaries {
+            lock(&files).insert(PathBuf::from(binary), b"binary".to_vec());
+        }
+
+        // Act
+        let (result, _) = run(
+            &options(target, None),
+            &process,
+            &memory_file_system(&files),
+            None,
+        );
+
+        // Assert
+        assert_eq!(result, Ok(()), "{target}");
+    }
 }
 
 #[test]

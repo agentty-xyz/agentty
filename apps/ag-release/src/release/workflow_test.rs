@@ -513,6 +513,27 @@ fn render_installs_through_the_configured_installers_only() {
 }
 
 #[test]
+fn render_smokes_a_musl_runner_only_without_a_glibc_target_of_its_architecture() {
+    // Arrange
+    let mut metadata = metadata(None);
+    metadata["metadata"]["release"]["targets"] = json!({
+        "aarch64-unknown-linux-musl": "ubuntu-24.04-arm",
+        "x86_64-unknown-linux-gnu": "ubuntu-22.04",
+        "x86_64-unknown-linux-musl": "ubuntu-24.04",
+    });
+    let workspace = workspace(&metadata);
+
+    // Act
+    let (_, yaml) = render(&workspace, None);
+
+    // Assert
+    assert_eq!(
+        yaml["jobs"]["smoke"]["strategy"]["matrix"]["runner"],
+        json!(["ubuntu-22.04", "ubuntu-24.04-arm"])
+    );
+}
+
+#[test]
 fn render_quotes_hostile_values_so_that_yaml_reads_them_back() {
     // Arrange
     let label = "demo runner: [x] # y";

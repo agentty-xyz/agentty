@@ -14,6 +14,7 @@ mod checksum;
 mod cli;
 mod config;
 mod file_system;
+mod glibc;
 mod homebrew_formula;
 mod npm_package;
 mod plan;

@@ -65,8 +65,10 @@ RUN rustup toolchain install --profile minimal --no-self-update
 
 COPY . .
 
-# The `dist` profile is the one the release binaries use.
-RUN cargo build --locked --profile dist --package sync-server \
+# The `dist` profile is the one the release binaries use, and like them the
+# binary gets only the features it selects, not those of the whole workspace.
+RUN CARGO_RESOLVER_FEATURE_UNIFICATION=selected \
+    cargo build --locked --profile dist --package sync-server \
     && install -D -m 0755 target/dist/sync-server /out/sync-server
 
 # Download and verify the model with the binary just built.
