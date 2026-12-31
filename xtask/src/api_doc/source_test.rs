@@ -238,6 +238,28 @@ fn methods_are_collected_from_every_file_and_inline_module_of_the_crate() {
 }
 
 #[test]
+fn a_macro_that_writes_other_types_does_not_make_a_type_ambiguous() {
+    // Arrange
+    // Each macro call names `Service` after something that ends the definition
+    // before it: another name, a group, or punctuation.
+    let source = r"
+        pub struct Service;
+        impl Service {
+            pub fn open(&self) {}
+        }
+        define! { mod inner { pub struct Other Service } }
+        register!(struct { Service } Service);
+        convert!(struct => Service);
+    ";
+
+    // Act
+    let table = render_one("Service", source).expect("methods render");
+
+    // Assert
+    assert_eq!(row(&table, "open")[1], "`&self`");
+}
+
+#[test]
 fn a_type_that_is_missing_ambiguous_or_generated_by_a_macro_fails() {
     // Arrange
     let twice = parsed(&[
