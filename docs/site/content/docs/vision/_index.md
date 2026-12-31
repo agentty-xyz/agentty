@@ -1,7 +1,7 @@
 +++
 title = "Agentty Vision"
 description = "Vision reviews a pull request with a model of your choice and posts one read-only review, from a GitHub Actions job in your own repository."
-weight = 5
+weight = 6
 sort_by = "weight"
 template = "docs-page.html"
 [extra]

@@ -1,7 +1,7 @@
 +++
 title = "Testty"
 description = "Testty runs end-to-end tests of terminal apps through a real pseudo-terminal, from Rust or from a YAML scenario. Install it and write a first test."
-weight = 6
+weight = 7
 sort_by = "weight"
 template = "docs-page.html"
 [extra]

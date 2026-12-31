@@ -14,17 +14,20 @@ together. The others are built from source.
 <a id="project-installation-released"></a> Released programs run on 64-bit macOS and
 Linux.
 
-| Tool                    | Install                                                                                          |
-| ----------------------- | ------------------------------------------------------------------------------------------------ |
-| Agentty ADE             | [Installation](@/docs/getting-started/installation.md) lists every method                        |
-| Agentty Harness command | `brew install agentty-xyz/tap/ag-harness-cli`                                                    |
-| Agentty Harness library | `cargo add ag-harness`                                                                           |
-| Router library          | `cargo add ag-router`                                                                            |
-| Testty command          | `npm install --global @agentty-xyz/testty`, or [another method](@/docs/testty/_index.md#install) |
-| Testty library          | `cargo add --dev testty`                                                                         |
+| Tool                    | Install                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| Agentty ADE             | [Installation](@/docs/getting-started/installation.md) lists every method                               |
+| Agentty Harness command | `brew install agentty-xyz/tap/ag-harness-cli`, or [the installer script](@/docs/harness/cli.md#install) |
+| Agentty Harness library | `cargo add ag-harness`                                                                                  |
+| Router library          | `cargo add ag-router`                                                                                   |
+| Testty command          | `npm install --global @agentty-xyz/testty`, or [another method](@/docs/testty/_index.md#install)        |
+| Testty library          | `cargo add --dev testty`                                                                                |
 
 The Homebrew package `ag-harness-cli` installs the `ag-harness` command. Its version on
 crates.io is old, so do not install it with Cargo.
+
+The [library](@/docs/harness/library.md) and [router](@/docs/harness/router.md) guides
+describe `main` and install the crates from it.
 
 ## Tools Without a Release
 

@@ -1,7 +1,7 @@
 +++
 title = "Agentty Release"
 description = "ag-release plans, builds, and packages GitHub releases of the binaries in a Cargo workspace, and generates the workflow that runs them. Set up a first plan."
-weight = 8
+weight = 9
 sort_by = "weight"
 template = "docs-page.html"
 [extra]

@@ -1,7 +1,7 @@
 +++
 title = "Agentty Usage"
 description = "ag-usage reports the tokens and working time that Claude Code runs used to their Sync tasks. Install it from source and preview a report with a dry run."
-weight = 7
+weight = 8
 sort_by = "weight"
 template = "docs-page.html"
 [extra]

@@ -23,6 +23,7 @@ function sidebarLinks(html) {
 }
 
 const overviews = [
+  '/docs/harness/',
   '/docs/sync/',
   '/docs/vision/',
   '/docs/testty/',
