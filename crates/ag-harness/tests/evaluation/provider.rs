@@ -108,7 +108,7 @@ pub(crate) async fn play_with(
             .await;
     }
 
-    run(&server, setup, case, environment, &[(model, case.prompt)]).await
+    run(&server, setup, case, environment, &[(model, &case.prompt)]).await
 }
 
 /// Runs `turns`, each a model and a prompt, as one session of `case` against

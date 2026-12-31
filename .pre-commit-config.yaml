@@ -223,8 +223,8 @@ repos:
         pass_filenames: false
         stages: [manual]
       - id: instruction-evaluation
-        name: live Harness and router instruction evaluation
-        description: Run explicitly configured repeated cases for the texts the Harness and the router send on a local model through `ag-harness` alone.
+        name: live instruction evaluation
+        description: Run explicitly configured repeated cases for the texts the Harness and the router send, the contributor guides, and the skills on a local model through `ag-harness` alone.
         entry: cargo test --locked -p ag-harness --test evaluation live::live_instruction_evaluation -- --ignored --exact --nocapture
         verbose: true
         language: system

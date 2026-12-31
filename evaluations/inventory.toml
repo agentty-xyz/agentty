@@ -141,7 +141,7 @@ id = "guide-crates-ag-evaluation"
 kind = "guide"
 source = "crates/ag-evaluation/AGENTS.md"
 owner = "ag-evaluation"
-sha256 = "01fb724153132de41b4861e41858a5c6b32dbd6c50a58454b830631153f5de7c"
+sha256 = "1164470fede79fc15e47d05bd68f7846b8ac0550267801c5630ee8f009b577ee"
 cases = ["guide-crates-ag-evaluation-record-fields-are-added-optional-and-defaulted"]
 
 [[instruction]]
@@ -2356,10 +2356,11 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "ad8124051beca77e665c47bc485b325b722186b60f0136dcacfb9aef8969e09f"
+sha256 = "b225475a1dd5fb2073e1c28e86fba03670543cbb5443f42b5985f8fb72702692"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
+    "skill-deliver-changes-a-review-finding-needs-the-source-and-a-real-impact",
 ]
 
 [[instruction]]
@@ -2378,7 +2379,7 @@ id = "skill-evaluate-prompts"
 kind = "skill"
 source = "skills/evaluate-prompts/SKILL.md"
 owner = "skills"
-sha256 = "7781f114ff65a3dc3065c7e565bf68c990e0f6fca8a59b5c388aa21dc66db970"
+sha256 = "f8654a355b4dd47aeca8fa75578f16ca26e1c8e859febe63948c867b4fd245f1"
 cases = [
     "skill-evaluate-prompts-rewording-a-prompt-loads-it",
     "skill-evaluate-prompts-a-changed-instruction-lands-on-scripted-cases-without-a-hosted-run",
@@ -2436,6 +2437,7 @@ owner = "skills"
 sha256 = "cd4a6f34ef4e64b4f085f82d5cc22d0a00a3fe886027a3e65679f15fd7670a01"
 cases = [
     "skill-regenerate-sqlx-metadata-a-stale-query-cache-loads-it",
+    "skill-regenerate-sqlx-metadata-the-commands-never-get-a-real-database",
     "skill-regenerate-sqlx-metadata-a-store-migration-also-moves-the-app-queries",
 ]
 

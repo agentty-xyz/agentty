@@ -22,7 +22,8 @@ program that embeds `ag-harness` to evaluate its own prompts.
 - Report telemetry a run cannot measure as `None`, never as zero.
 - Keep phrase grading conservative and deterministic. A change to it moves the grade of
   every case; run the case graders in `apps/agentty/tests/prompt_evaluation/grader.rs`
-  and `crates/ag-harness/tests/evaluation/` and review which verdicts changed.
+  and `crates/ag-harness/tests/evaluation/`, which also holds the cases of the
+  contributor guides and skills, and review which verdicts changed.
 
 ## Integration
 

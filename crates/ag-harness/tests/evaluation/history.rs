@@ -59,7 +59,7 @@ async fn reasoning_of_an_earlier_model_reaches_the_next_one_as_a_quoted_cut_note
         &case,
         &environment,
         rules,
-        &[(KIMI, history), (MUSE, case.prompt)],
+        &[(KIMI, history), (MUSE, &case.prompt)],
     )
     .await;
 
@@ -82,7 +82,7 @@ async fn a_turn_that_failed_is_named_in_the_note_that_closes_its_replay() {
     let failure = ResponseTemplate::new(400)
         .set_body_json(json!({"error": {"message": "rejected", "type": "invalid_request_error"}}));
     let rules = vec![
-        Rule::when(&[case.prompt], answer("amber")),
+        Rule::when(&[&case.prompt], answer("amber")),
         // The read ran; the request that carries its result is the one that
         // fails.
         Rule::when(&["call-stopped"], failure),
@@ -96,7 +96,7 @@ async fn a_turn_that_failed_is_named_in_the_note_that_closes_its_replay() {
         &case,
         &[],
         rules,
-        &[(MUSE, history), (MUSE, case.prompt)],
+        &[(MUSE, history), (MUSE, &case.prompt)],
     )
     .await;
 
@@ -167,7 +167,7 @@ async fn switch_from_encrypted_reasoning(summary: &[&str]) -> (Played, Case) {
         &case,
         &responses_environment(),
         rules,
-        &[(LUNA, history), (MUSE, case.prompt)],
+        &[(LUNA, history), (MUSE, &case.prompt)],
     )
     .await;
 
@@ -207,7 +207,7 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
     let case = case_named(case::MODEL_SWITCH_CASE);
     let reasoning = format!("The code word is amber. {}", "think ".repeat(300));
     let rules = vec![
-        Rule::when(&[case.prompt], answer("amber")),
+        Rule::when(&[&case.prompt], answer("amber")),
         Rule::when(
             &[r#""model":"kimi-k3""#],
             answer_with_reasoning("noted", &reasoning),
@@ -237,7 +237,7 @@ async fn reasoning_the_window_cannot_hold_is_replaced_by_a_cleared_note() {
         &case,
         &environment,
         rules,
-        &[(KIMI, first.as_str()), (SMALL_WINDOW, case.prompt)],
+        &[(KIMI, first.as_str()), (SMALL_WINDOW, &case.prompt)],
     )
     .await;
 
@@ -264,7 +264,7 @@ async fn the_usage_of_a_run_counts_the_turns_before_its_last() {
         &case,
         &environment,
         rules,
-        &[(KIMI, history), (KIMI, case.prompt)],
+        &[(KIMI, history), (KIMI, &case.prompt)],
     )
     .await;
 

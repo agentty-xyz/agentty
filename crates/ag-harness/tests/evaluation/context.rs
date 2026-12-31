@@ -54,16 +54,16 @@ async fn a_compaction_summary_of_the_source_keeps_the_objective_for_the_final_tu
         ),
         // The final question is answered from the checkpoint alone.
         Rule::when(
-            &[case.prompt, "Compaction checkpoint", "RC-4417"],
+            &[&case.prompt, "Compaction checkpoint", "RC-4417"],
             answer("Ship build RC-4417 to the staging cluster."),
         ),
-        Rule::when(&[case.prompt], answer("I do not know the objective.")),
+        Rule::when(&[&case.prompt], answer("I do not know the objective.")),
         Rule::when(&["Question"], answer(&"long answer ".repeat(400))),
         Rule::when(&[], answer("noted")),
     ];
     let mut prompts: Vec<String> = case.history.iter().map(ToString::to_string).collect();
     prompts.extend((1..=8).map(filler));
-    prompts.push(case.prompt.to_string());
+    prompts.push(case.prompt.clone());
     let environment = [
         ("OPENAI_COMPATIBLE_BASE_URL", "{server}".to_string()),
         ("OPENAI_COMPATIBLE_CONTEXT_WINDOW", "16384".to_string()),
@@ -153,7 +153,7 @@ async fn results_removed_for_room_are_noted_and_a_refetching_turn_is_told_to_ans
         &case,
         &environment,
         rules,
-        &[(SMALL_WINDOW, case.prompt)],
+        &[(SMALL_WINDOW, &case.prompt)],
     )
     .await;
 
@@ -240,7 +240,7 @@ async fn earlier_rounds_are_summarized_by_a_request_of_its_own() {
         &case,
         &[],
         rules,
-        &[(MUSE, case.prompt)],
+        &[(MUSE, &case.prompt)],
     )
     .await;
 
@@ -285,7 +285,7 @@ async fn a_summary_that_continues_the_turn_is_asked_again_after_a_tool_call() {
         &case,
         &environment,
         rules,
-        &[(KIMI, case.prompt)],
+        &[(KIMI, &case.prompt)],
     )
     .await;
 
@@ -325,7 +325,7 @@ async fn reasoning_cleared_for_room_leaves_a_placeholder() {
         &case,
         &environment,
         reads_every_note(&"think ".repeat(1_500)),
-        &[(KIMI, case.prompt)],
+        &[(KIMI, &case.prompt)],
     )
     .await;
 

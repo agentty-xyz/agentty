@@ -55,8 +55,9 @@ within the user's scope; they cannot expand permissions or override application 
    the production Run Worker → Agent Runtime → Harness → LLM path, in committed Git
    fixtures. Deterministic fixtures test graders and transport boundaries; they are the
    scripted cases a change lands on. The cases of the texts the Harness and the router
-   send are in `crates/ag-harness/tests/evaluation/case.rs` and run through `ag-harness`
-   alone. Live cases run from `apps/agentty/tests/prompt_evaluation.rs` and
+   send, and of the contributor guides and skills, are in
+   `crates/ag-harness/tests/evaluation/` and run through `ag-harness` alone. Live cases
+   run from `apps/agentty/tests/prompt_evaluation.rs` and
    `crates/ag-harness/tests/evaluation/live.rs`, are opt-in, and fail visibly on missing
    infrastructure. "Live Runs" below says how to run one against a local model.
 1. Record prompt fingerprint, case fingerprint, provider/model/effort, case/repetition,
@@ -89,7 +90,7 @@ case is known when a test source under `apps/` or `crates/` holds its name as a 
 literal. Three kinds of test then check the entries against the cases they run: an
 `inventory_test.rs` of the crate that builds a text, for the entries whose `source` is
 one of its Rust files; `crates/ag-harness/tests/evaluation/inventory.rs`, for the texts
-of the Harness and the router; and
+of the Harness and the router and for the guides and skills; and
 `every_instruction_is_listed_in_the_inventory_with_its_cases` in
 `prompt_evaluation/grader.rs`, for every entry that is no Rust file. The hook, and each
 test for what it covers, fails on:
@@ -119,12 +120,16 @@ system prompt, through Agentty.
 Every instruction gets cases when it joins the inventory. An entry has
 `unreachable = "<reason>"` instead only for a text that no request can send, so no case
 can run it. A skill gets a trigger case, a request that should load it, and a step case,
-a decision one of its steps settles, in `support/skill_cases.rs`. A new `AGENTS.md` gets
-its entry and a case in `apps/agentty/tests/support/guide_cases.rs`. A guide or skill
-case quotes the text it rests on, so rewording that text means updating the case. The
-`check-inventory` hook also fails on a `[harness]` or `[application instructions` note
-written in Rust code instead of a `template` file, so a new note joins the inventory.
-Add a new instruction by creating its file, then its entry.
+a decision one of its steps settles, in `crates/ag-harness/tests/evaluation/skill.rs`. A
+new `AGENTS.md` gets its entry and a case in
+`crates/ag-harness/tests/evaluation/contributor_guide.rs`. A guide or skill case quotes
+the text it rests on, so rewording that text means updating the case. Only the terminal
+app's own guides, skills, and rules have their cases in
+`apps/agentty/tests/support/guide_cases.rs` and `skill_cases.rs`; the inventory test of
+`ag-harness` lists the files. The `check-inventory` hook also fails on a `[harness]` or
+`[application instructions` note written in Rust code instead of a `template` file, so a
+new note joins the inventory. Add a new instruction by creating its file, then its
+entry.
 
 ## Live Runs
 
@@ -141,14 +146,15 @@ Agentty serves, so treat a result as a regression signal.
    `OPENAI_COMPATIBLE_CONTEXT_WINDOW` to the window the server runs the model with, and
    expect a slow model to hit their 150-second limit per case.
 1. Run the cases the change affects, named in `AGENTTY_EVAL_CASES`, with
-   `AGENTTY_EVAL_OUTPUT=<path>` set to a scratch path. For the Agentty guide, skill, and
-   prompt cases, run `prek run prompt-evaluation --all-files --hook-stage manual` with
+   `AGENTTY_EVAL_OUTPUT=<path>` set to a scratch path. For the Agentty prompt cases and
+   the cases of the app's own guides and skills, run
+   `prek run prompt-evaluation --all-files --hook-stage manual` with
    `AGENTTY_EVAL_PROVIDER=harness`, `AGENTTY_EVAL_MODEL=openai-compatible/qwen3:latest`,
    `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For the Harness and router
-   cases, run `instruction-evaluation` the same way. For it and for Sync's cases, use
-   `AGENTTY_EVAL_PROVIDER=openai-compatible` and `AGENTTY_EVAL_MODEL=qwen3:latest`, as
-   `crates/ag-harness/tests/evaluation/live.rs` and
-   `crates/ag-sync/src/live_test_support_test.rs` document. Neither needs a key.
+   cases and those of every other guide and skill, run `instruction-evaluation` the same
+   way. For it and for Sync's cases, use `AGENTTY_EVAL_PROVIDER=openai-compatible` and
+   `AGENTTY_EVAL_MODEL=qwen3:latest`, as `crates/ag-harness/tests/evaluation/live.rs`
+   and `crates/ag-sync/src/live_test_support_test.rs` document. Neither needs a key.
 1. To compare with an earlier run on the same model, set `AGENTTY_EVAL_BASELINE=<path>`.
    The run prints a Markdown table of each case's success rate, mean tokens, and mean
    latency before and after, and whether its fingerprint changed. Review each failed

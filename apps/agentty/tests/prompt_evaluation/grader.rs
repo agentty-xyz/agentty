@@ -18,10 +18,11 @@
 //! dedicated cases for the protocol templates, with their graders and tests,
 //! live in `support/protocol_cases.rs`; those for the failed-check and
 //! review-comment prompts, which also grade the review outcomes and the
-//! checkout, live in `support/forge_cases.rs`; those for the skills, a trigger
-//! case and its step cases each, live in `support/skill_cases.rs`; those that
-//! check which project instruction files a model follows and which it reads
-//! as evidence live in `support/instruction_file_cases.rs`.
+//! checkout, live in `support/forge_cases.rs`; those for the app's own
+//! skills, a trigger case and its step cases each, live in
+//! `support/skill_cases.rs`; those that check which project instruction files a
+//! model follows and which it reads as evidence live in
+//! `support/instruction_file_cases.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
@@ -6765,9 +6766,13 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     cases.extend(instruction_file_cases::non_harness_cases());
     // The inventory also lists the cases `ag-harness` grades on its own; its
     // `evaluation` test checks those entries.
-    let harness_suite =
-        std::fs::read_to_string(root.join("crates/ag-harness/tests/evaluation/case.rs"))
-            .expect("the Harness's own cases");
+    let harness_suite: String = ["case.rs", "contributor_guide.rs", "skill.rs"]
+        .into_iter()
+        .map(|file| {
+            std::fs::read_to_string(root.join("crates/ag-harness/tests/evaluation").join(file))
+                .expect("the Harness's own cases")
+        })
+        .collect();
     let names: Vec<&str> = cases
         .iter()
         .map(|case| case.name)
