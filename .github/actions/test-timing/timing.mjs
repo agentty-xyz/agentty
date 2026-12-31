@@ -49,7 +49,6 @@ function environment(env, io) {
     runner_arch: env.RUNNER_ARCH ?? null,
     image: env.ImageOS ?? null,
     image_version: env.ImageVersion ?? null,
-    container: env.INPUT_CONTAINER || null,
     rustc: io.version('rustc', ['--version', '--verbose']),
     nextest: io.version('cargo', ['nextest', '--version']),
     exact_cache_hit: ['true', 'false'].includes(env['INPUT_EXACT-CACHE-HIT'])

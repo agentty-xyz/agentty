@@ -15,8 +15,6 @@ inputs:
     default: unknown
   exact-cache-hit:
     description: Raw rust-cache cache-hit output; false does not imply a cold build.
-  container:
-    description: Pinned container image when the job uses one.
 outputs:
   directory:
     description: Directory containing this suite's metadata and available reports.

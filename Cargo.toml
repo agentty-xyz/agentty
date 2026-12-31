@@ -76,7 +76,7 @@ syn = { version = "3", default-features = false, features = ["full", "parsing", 
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
 thiserror = "2"
-time = { version = "0.3", default-features = false, features = ["local-offset", "std"] }
+time = { version = "0.3", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }

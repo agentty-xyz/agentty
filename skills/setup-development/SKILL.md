@@ -72,10 +72,10 @@ for every locked platform), and the `mise` version in the `jdx/mise-action` step
 release must be seven days old first; security fixes skip the schedule and the wait, as
 long as the repository keeps Dependabot alerts enabled. The nightly moves with
 `cargo-semver-checks` and `cargo-public-api` in one pull request, because a release of
-either supports a range of rustdoc JSON formats. Renovate does not touch the runner
-images or the Node.js versions in the generated release workflow. The
-`renovate-config-validator` hook checks the file; run it with
-`mise exec -- prek run renovate-config-validator --files .github/renovate.json5`.
+either supports a range of rustdoc JSON formats. Renovate does not touch
+`container/sync-server.Containerfile`, the runner images, or the Node.js versions in the
+generated release workflow. The `renovate-config-validator` hook checks the file; run it
+with `mise exec -- prek run renovate-config-validator --files .github/renovate.json5`.
 
 ## Tooling for Specific Hooks
 

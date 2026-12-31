@@ -34,8 +34,7 @@ Interpret the metadata conservatively. `exact_cache_hit: false` may mean a parti
 restore or a miss, and `null` means unknown; neither proves a cold build. Hook time
 excludes setup and queueing, which come from Actions job and step timestamps, and can
 include scheduling between the collector steps. Cargo's rounded timing report cannot
-resolve subsecond warm-build differences. E2E caches remain isolated by their pinned
-container and Rust environment.
+resolve subsecond warm-build differences.
 
 Compare timings from the same final head and completed run attempt. A new PR push
 cancels that PR's obsolete Presubmit and Native Harness Sandbox runs; cancelled samples

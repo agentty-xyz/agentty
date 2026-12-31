@@ -22,11 +22,7 @@ async fn main() -> Result<(), DynError> {
     match env::var(SUITE_ENV).as_deref() {
         Ok("context") => context::run().await,
         Ok("estimate") => estimate::run().await,
-        _ => Err(format!(
-            "set {SUITE_ENV} to context or estimate; the compatibility benchmark is the agentty \
-             crate's live_benchmark test"
-        )
-        .into()),
+        _ => Err(format!("set {SUITE_ENV} to context or estimate").into()),
     }
 }
 
