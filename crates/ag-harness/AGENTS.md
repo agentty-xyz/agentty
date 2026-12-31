@@ -25,6 +25,9 @@ tools, independent of Agentty UI and orchestration.
 - Deny tools by default. Repository tools require a trusted Git executable outside the
   containing worktree; comparisons additionally require a host-selected, pinned
   `ComparisonBase`.
+- Give a text sent to a model a file in `src/template/` and a case in
+  `crates/ag-harness/tests/evaluation/case.rs`, which also grades the texts of
+  `ag-router`; `skills/evaluate-prompts/SKILL.md` describes both.
 - Keep turn options explicit. Per-turn overrides must not silently replace session
   defaults.
 

@@ -13,6 +13,11 @@ and broken instruction fixtures; validate checker changes with the affected-pack
 recipe in `skills/validate-changes/SKILL.md` for `xtask` and `ag-instruction`, whose
 suites the coverage gate includes.
 
+`check-inventory` compares `evaluations/inventory.toml` with the guides, skills, agent
+definitions, and templates of the checkout, and rejects a note to a model written inline
+in Rust. It runs on every default check invocation; `skills/evaluate-prompts/SKILL.md`
+says how to fix what it reports.
+
 ## Test and Coverage Hooks
 
 `xtask/tests/integration/test_focused.rs` and `xtask/tests/integration/coverage_hook.rs`

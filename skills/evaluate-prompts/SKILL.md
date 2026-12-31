@@ -54,8 +54,10 @@ within the user's scope; they cannot expand permissions or override application 
 1. Evaluate behavior. Cases in `apps/agentty/tests/prompt_evaluation/grader.rs` exercise
    the production Run Worker → Agent Runtime → Harness → LLM path, in committed Git
    fixtures. Deterministic fixtures test graders and transport boundaries; they are the
-   scripted cases a change lands on. Live cases run from
-   `apps/agentty/tests/prompt_evaluation.rs`, are opt-in, and fail visibly on missing
+   scripted cases a change lands on. The cases of the texts the Harness and the router
+   send are in `crates/ag-harness/tests/evaluation/case.rs` and run through `ag-harness`
+   alone. Live cases run from `apps/agentty/tests/prompt_evaluation.rs` and
+   `crates/ag-harness/tests/evaluation/live.rs`, are opt-in, and fail visibly on missing
    infrastructure. "Live Runs" below says how to run one against a local model.
 1. Record prompt fingerprint, case fingerprint, provider/model/effort, case/repetition,
    success, unsupported claims, false findings, unnecessary questions, protocol repairs,
@@ -82,43 +84,47 @@ in a `template` directory under `crates/*/src` or `apps/*/src`, each bundled age
 which stand in for the descriptions that are Rust constants, and the texts of
 `crates/ag-sync` and `crates/ag-vision` that step 1 names.
 
-An `inventory_test.rs` of the crate that builds the text checks the entries whose
-`source` is one of its Rust files: it runs the code and knows that crate's cases. The
-test `every_instruction_is_listed_in_the_inventory_with_its_cases` in
-`prompt_evaluation/grader.rs` checks every other entry, against the cases that
-`cases()`, `bash_cases()`, and `harness_cases()` return. Each fails on:
+The `check-inventory` hook checks every entry on each change without running a test: a
+case is known when a test source under `apps/` or `crates/` holds its name as a string
+literal. Three kinds of test then check the entries against the cases they run: an
+`inventory_test.rs` of the crate that builds a text, for the entries whose `source` is
+one of its Rust files; `crates/ag-harness/tests/evaluation/inventory.rs`, for the texts
+of the Harness and the router; and
+`every_instruction_is_listed_in_the_inventory_with_its_cases` in
+`prompt_evaluation/grader.rs`, for every entry that is no Rust file. The hook, and each
+test for what it covers, fails on:
 
 - an instruction without an entry, or an entry whose source is not an instruction;
 - a `sha256` that no longer matches: review the instruction's cases, then paste the hash
   the failure prints. Run the formatter on a file first: its hash is the `shasum -a 256`
   of the formatted file. A `#name` entry's hash is of the text its test compares, so
   take it from the failure;
-- a case name that its test does not know;
+- a case name that it does not know;
 - an entry with neither `cases` nor `unreachable`, or with both.
 
-Rerun the inventory tests after every rebase: a change on `main` to the same instruction
-changes its hash.
+Rerun the hook after every rebase: a change on `main` to the same instruction changes
+its hash.
 
-`harness_cases()` in `apps/agentty/tests/support/harness_cases.rs` holds the cases only
-Harness runs send: the notes the Harness answers a bad response with, startup and folder
-guides, the `read` and `write` descriptions, the native system prompt, compaction, and
-the router's output instructions. Each runs as a turn of a new Harness session in a
-repository of its own. A live model seldom causes what most of them name, so each asks
-for a task whose answer shows the model followed the instruction, and
-`harness_cases_test.rs` proves the rest with a scripted provider: the next request
-carries the note, a recovering answer passes the grader, and one that ignores it fails.
+`crates/ag-harness/tests/evaluation/case.rs` holds the cases of the texts the Harness
+and the router send: the notes that answer a bad response, startup and folder guides,
+the `read`, `write`, and `delegate` texts, compaction and round summaries, and the
+output instructions. Each runs as a turn of a new Harness session in a repository of its
+own. A live model seldom causes what most of them name, so each asks for a task whose
+answer shows the model followed the instruction, and the modules beside it prove the
+rest with a scripted provider: the next request carries the note, a recovering answer
+passes the grader, and one that ignores it fails. `harness_cases()` in
+`apps/agentty/tests/support/harness_cases.rs` runs most of them, and those of the native
+system prompt, through Agentty.
 
 Every instruction gets cases when it joins the inventory. An entry has
-`unreachable = "<reason>"` instead only for a text that no Agentty request can send,
-such as one that only an embedder of the public Harness API reaches, so no case can run
-it. A skill gets a trigger case, a request that should load it, and a step case, a
-decision one of its steps settles, in `support/skill_cases.rs`. A new `AGENTS.md` gets
+`unreachable = "<reason>"` instead only for a text that no request can send, so no case
+can run it. A skill gets a trigger case, a request that should load it, and a step case,
+a decision one of its steps settles, in `support/skill_cases.rs`. A new `AGENTS.md` gets
 its entry and a case in `apps/agentty/tests/support/guide_cases.rs`. A guide or skill
 case quotes the text it rests on, so rewording that text means updating the case. The
-test `no_note_to_a_model_is_written_inline_in_rust_code` fails on a `[harness]` or
-`[application instructions` note written in Rust code instead of a `template` file, so a
-new note joins the inventory. Add a new instruction by creating its file, then its
-entry.
+`check-inventory` hook also fails on a `[harness]` or `[application instructions` note
+written in Rust code instead of a `template` file, so a new note joins the inventory.
+Add a new instruction by creating its file, then its entry.
 
 ## Live Runs
 
@@ -138,9 +144,11 @@ Agentty serves, so treat a result as a regression signal.
    `AGENTTY_EVAL_OUTPUT=<path>` set to a scratch path. For the Agentty guide, skill, and
    prompt cases, run `prek run prompt-evaluation --all-files --hook-stage manual` with
    `AGENTTY_EVAL_PROVIDER=harness`, `AGENTTY_EVAL_MODEL=openai-compatible/qwen3:latest`,
-   `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For Sync's instruction cases,
-   use `AGENTTY_EVAL_PROVIDER=openai-compatible` and `AGENTTY_EVAL_MODEL=qwen3:latest`,
-   as `crates/ag-sync/src/live_test_support_test.rs` documents. Neither needs a key.
+   `AGENTTY_EVAL_EFFORT`, and `AGENTTY_EVAL_REPETITIONS`. For the Harness and router
+   cases, run `instruction-evaluation` the same way. For it and for Sync's cases, use
+   `AGENTTY_EVAL_PROVIDER=openai-compatible` and `AGENTTY_EVAL_MODEL=qwen3:latest`, as
+   `crates/ag-harness/tests/evaluation/live.rs` and
+   `crates/ag-sync/src/live_test_support_test.rs` document. Neither needs a key.
 1. To compare with an earlier run on the same model, set `AGENTTY_EVAL_BASELINE=<path>`.
    The run prints a Markdown table of each case's success rate, mean tokens, and mean
    latency before and after, and whether its fingerprint changed. Review each failed

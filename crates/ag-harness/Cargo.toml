@@ -67,6 +67,15 @@ name = "benchmark_summary"
 required-features = ["otel", "providers-compat"]
 
 [[test]]
+name = "evaluation"
+path = "tests/evaluation/main.rs"
+required-features = [
+  "providers-anthropic",
+  "providers-compat",
+  "providers-openai",
+]
+
+[[test]]
 name = "lifecycle"
 required-features = ["providers-compat", "sqlite"]
 

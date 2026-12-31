@@ -1,8 +1,9 @@
 # ag-evaluation
 
 Records, fingerprints, claim-aware phrase grading, baseline comparison, and the
-instruction inventory check for prompt evaluations. Agentty's `prompt_evaluation` uses
-it, and so can any program that embeds `ag-harness` to evaluate its own prompts.
+instruction inventory check for prompt evaluations. Agentty's `prompt_evaluation`, the
+`evaluation` test of `ag-harness`, and the `check-inventory` hook use it, and so can any
+program that embeds `ag-harness` to evaluate its own prompts.
 
 ## Boundaries
 
@@ -21,7 +22,7 @@ it, and so can any program that embeds `ag-harness` to evaluate its own prompts.
 - Report telemetry a run cannot measure as `None`, never as zero.
 - Keep phrase grading conservative and deterministic. A change to it moves the grade of
   every case; run the case graders in `apps/agentty/tests/prompt_evaluation/grader.rs`
-  and review which verdicts changed.
+  and `crates/ag-harness/tests/evaluation/` and review which verdicts changed.
 
 ## Integration
 

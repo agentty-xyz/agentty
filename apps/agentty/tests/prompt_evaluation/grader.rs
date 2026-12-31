@@ -7034,7 +7034,16 @@ fn every_instruction_is_listed_in_the_inventory_with_its_cases() {
     cases.extend(harness_cases::harness_cases());
     cases.extend(instruction_file_cases::harness_cases());
     cases.extend(instruction_file_cases::non_harness_cases());
-    let names: Vec<&str> = cases.iter().map(|case| case.name).collect();
+    // The inventory also lists the cases `ag-harness` grades on its own; its
+    // `evaluation` test checks those entries.
+    let harness_suite =
+        std::fs::read_to_string(root.join("crates/ag-harness/tests/evaluation/case.rs"))
+            .expect("the Harness's own cases");
+    let names: Vec<&str> = cases
+        .iter()
+        .map(|case| case.name)
+        .chain(harness_suite.split('"'))
+        .collect();
 
     // Act
     let report = ag_evaluation::inventory::check(&inventory, &discovered, &names);

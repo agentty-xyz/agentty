@@ -6,6 +6,7 @@ mod cargo_environment;
 mod check_coverage;
 mod check_execution_boundary;
 mod check_instruction;
+mod check_inventory;
 mod check_manifest;
 mod check_migration;
 mod check_module_router;
@@ -54,6 +55,11 @@ enum Command {
     /// Validates instruction references, aliases, and documented hook names.
     #[command(name = "check-instructions")]
     Instructions,
+    /// Validates that the instruction inventory lists every guide, skill, and
+    /// template with its current hash and a case, and that no Rust source
+    /// writes a note to a model inline.
+    #[command(name = "check-inventory")]
+    Inventory,
     /// Validates that `apps/` packages build binaries and `crates/` packages
     /// are libraries that build no undeclared binary and depend on no app.
     #[command(name = "check-layout")]
@@ -117,6 +123,7 @@ fn main() -> ExitCode {
         Some(Command::Coverage(options)) => check_coverage::run(&options),
         Some(Command::ExecutionBoundary) => check_execution_boundary::run(),
         Some(Command::Instructions) => check_instruction::run(),
+        Some(Command::Inventory) => check_inventory::run(),
         Some(Command::Layout) => ag_layout::check_workspace(),
         Some(Command::Manifests) => check_manifest::run(),
         None | Some(Command::Migrations) => check_migration::run(),
