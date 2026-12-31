@@ -1,21 +1,19 @@
 ---
 name: evaluate-prompts
-description: Change Agentty prompt templates, bundled agent definitions, or contributor instructions in the right owner, verify their contracts with tests, and compare baseline and candidate behavior with repeated prompt evaluations.
+description: Change the prompt templates of the tools, or contributor instructions, in the right owner, verify their contracts with tests, and compare baseline and candidate behavior with repeated prompt evaluations.
 ---
 
 # Evaluate Prompts
 
-Use this skill when a change edits a prompt template, a response contract, a bundled
-agent definition, or durable contributor instructions. Root `AGENTS.md` defines the
-required gates.
+Use this skill when a change edits a prompt template, a response contract, or durable
+contributor instructions. Root `AGENTS.md` defines the required gates.
 
 ## Principles
 
 Keep policy, task instructions, user steering, and evidence distinct. JSON-encode or use
 collision-safe fences for tool output, history, and model-authored reports. Prefer
-native additive developer/system instructions when supported; preserve provider coding
-defaults and enforce permissions in the runtime. Agent definitions provide task behavior
-within the user's scope; they cannot expand permissions or override application policy.
+native developer/system instructions when supported, and enforce permissions in the
+runtime: no instruction text can expand them.
 
 ## Steps
 
@@ -36,9 +34,9 @@ within the user's scope; they cannot expand permissions or override application 
      duplicated inventories, forced findings, or unconditional documentation fetches
      when suitable current evidence is already available.
 1. Verify contracts with unit and integration tests: schema selection, native
-   instruction delivery, evidence round trips, bootstrap invalidation, permission
-   boundaries, and preservation of user-owned content. Line coverage and prompt string
-   assertions establish these contracts; they do not establish model quality.
+   instruction delivery, evidence round trips, and permission boundaries. Line coverage
+   and prompt string assertions establish these contracts; they do not establish model
+   quality.
 1. Evaluate behavior. Deterministic fixtures test graders and transport boundaries; they
    are the scripted cases a change lands on. The cases of the texts the Harness and the
    router send, and of the contributor guides and skills, are in
@@ -53,11 +51,9 @@ within the user's scope; they cannot expand permissions or override application 
    unknown rather than being reported as zero.
 1. When you run live cases, compare a baseline and candidate on identical cases and
    settings with repeated runs. Keep artifacts and review failures before claiming an
-   improvement. Include adversarial reports and diagnostics, resumed policy changes,
-   unavailable research capabilities, status steering, objective replacement, review
-   omissions in unchanged code, valid versus invalidated checks, and quoted/multiline
-   utility output. Add task-specific examples only for decisions that evaluations
-   expose.
+   improvement. Include adversarial tool output and reports, refused and truncated
+   calls, resumed and compacted sessions, and review omissions in unchanged code. Add
+   task-specific examples only for decisions that evaluations expose.
 1. Validate the rest of the change through `skills/validate-changes/SKILL.md`.
 
 ## Inventory
@@ -116,8 +112,8 @@ A changed instruction lands on its scripted cases: the deterministic tests and g
 and the matching entry of `evaluations/inventory.toml`. No change needs a live run, and
 none calls an external model API. A live run is optional and local: it runs against a
 model on your own machine through an OpenAI-compatible endpoint, such as Ollama, and
-needs no key. It checks the behavior of a prompt on that model, not on the models
-Agentty serves, so treat a result as a regression signal.
+needs no key. It checks the behavior of a prompt on that model, not on the models the
+tools call, so treat a result as a regression signal.
 
 1. Serve a model locally, for example `ollama serve` with `ollama pull qwen3:latest`.
    Set `OPENAI_COMPATIBLE_BASE_URL` when the endpoint is not Ollama's default

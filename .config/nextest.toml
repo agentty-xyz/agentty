@@ -23,9 +23,10 @@ inherits = "ci"
 fail-fast = true
 
 # The focused hooks select this profile in place of `local` when
-# `AGENTTY_SANDBOX` is set, as it is for commands inside Agentty's command
-# sandbox. Its default filter leaves out the tests that cannot pass there,
-# and nextest reports how many it skipped. List a test here only for
+# `AGENTTY_SANDBOX` is set, which marks a command sandbox; the deprecated
+# Agentty app sets it for the commands its agents run. Its default filter
+# leaves out the tests that cannot pass there, and nextest reports how many
+# it skipped. List a test here only for
 # something the sandbox denies, one filter line per reason, in this order:
 #
 # 1. The real-sandbox suites of `ag-harness` start the native sandbox, which

@@ -11,14 +11,15 @@ from the custom properties instead of writing values by hand.
 
 ## Overview
 
-Agentty is a terminal application, and its web pages look like a well-kept terminal: a
-near-black field, one bright accent, monospace labels, and quiet panels framed like
-terminal windows. The tone is calm and precise. Pages are dark in every theme, keep
-decoration to the brand mark and the accent, and let content and status carry the color.
+Agentty is a set of tools for people who work in a terminal with coding agents, and its
+web pages look like a well-kept terminal: a near-black field, one bright accent,
+monospace labels, and quiet panels framed like terminal windows. The tone is calm and
+precise. Pages are dark in every theme, keep decoration to the brand mark and the
+accent, and let content and status carry the color.
 
-- **Terminal identity:** on the web, the brand mark, the brand name, navigation, labels,
-  code, prompts, and window chrome use the monospace stack, and prose and large headings
-  use the sans-serif stack.
+- **Terminal identity:** the brand mark, the brand name, navigation, labels, code,
+  prompts, and window chrome use the monospace stack, and prose and large headings use
+  the sans-serif stack.
 - **One accent:** the accent marks what to act on or follow. Everything else is text,
   muted text, borders, and surfaces.
 - **Restraint:** borders separate, surfaces lift, and a single shadow marks floating
@@ -102,8 +103,9 @@ applies one.
 
 ### Status Tones
 
-Session and task states use a dot and a short label in one tone. Name the tone after the
-state, then map it to a color token; the status component's modifier applies both:
+The states of a task or a run use a dot and a short label in one tone. Name the tone
+after the state, then map it to a color token; the status component's modifier applies
+both:
 
 | State                         | Modifier           | Tone token                | Dot              |
 | ----------------------------- | ------------------ | ------------------------- | ---------------- |
@@ -147,43 +149,6 @@ minimum in either theme, at standard or at high contrast, so a new color or a ne
 pairing must pass before it lands. Keep the shared focus ring on every focusable
 element, follow the system's reduced motion setting, and give every page a skip link to
 its main content.
-
-### Terminal Palette
-
-Agentty's terminal interface has its own palette with its own role names, because a
-terminal renders colors differently from a browser and some users keep their terminal's
-colors. It offers three themes:
-
-- **Agentty Default** uses the terminal's own ANSI colors, with a cyan accent, so it
-  follows whatever color scheme the terminal has.
-- **Agentty Green** is a green phosphor palette. It shares the web green theme's
-  identity, green on near-black, but its values are tuned for terminals and are not the
-  web values.
-- **Dark Horizon** is a warm dark palette with a cyan accent, inspired by the Horizon
-  editor theme.
-
-The web themes and the terminal palette agree on roles, not values. Never copy a value
-from one into the other; when a role changes meaning, change both. The roles correspond
-as follows:
-
-| Web token                     | Terminal role       |
-| ----------------------------- | ------------------- |
-| `--color-text`                | `text`              |
-| `--color-muted`               | `text_muted`        |
-| `--color-dim`                 | `text_subtle`       |
-| `--color-accent`              | `accent`            |
-| `--color-accent-dim`          | `accent_soft`       |
-| `--color-border`              | `border`            |
-| `--color-error`               | `danger`            |
-| `--color-roadmap-future`      | `warning`           |
-| `--color-roadmap-horizon`     | `question`          |
-| `--color-surface-raised`      | `surface_elevated`  |
-| `--color-surface-interactive` | `surface_selection` |
-
-The terminal also has success and info roles, and tinted surfaces for diffs and prompts,
-which the web pages do not use. Some of its status colors differ from the web tones:
-draft states use muted text where the web uses the dim tone, done states use success
-green, review states info blue, and syncing and merging the full accent.
 
 ## Typography
 

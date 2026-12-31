@@ -2,16 +2,26 @@
 
 ## Supported Versions
 
-Security fixes are developed on the `main` branch and released for the latest stable
-version. Older releases do not receive security updates; users should upgrade to the
-latest release before reporting a vulnerability that may already have been fixed.
+This policy covers the maintained tools of this repository: Agentty Harness and its
+router, Agentty Sync, Agentty Vision and its GitHub Action, Testty, Agentty Usage, and
+Agentty Release, with the libraries and the Python client they are built on.
 
-| Version                 | Supported |
-| ----------------------- | --------- |
-| `main` branch           | Yes       |
-| Latest stable release   | Yes       |
-| Older stable releases   | No        |
-| Development feature PRs | No        |
+Security fixes are developed on the `main` branch and released for the latest stable
+version. A tool without a release gets them on `main`. Older releases do not receive
+security updates; users should upgrade to the latest release before reporting a
+vulnerability that may already have been fixed.
+
+| Version                           | Supported |
+| --------------------------------- | --------- |
+| `main` branch                     | Yes       |
+| Latest stable release of a tool   | Yes       |
+| Older stable releases             | No        |
+| Development feature PRs           | No        |
+| Agentty terminal app, any version | No        |
+
+The Agentty terminal app (the `agentty` command and package) is deprecated: v0.26.0 is
+its last release, and it gets no more fixes, not even for security vulnerabilities.
+Published advisories about it stay available.
 
 ## Reporting a Vulnerability
 
@@ -21,24 +31,28 @@ Do not open a public issue, discussion, or pull request for an undisclosed secur
 vulnerability.
 
 A security vulnerability is behavior that compromises the confidentiality, integrity, or
-availability of Agentty or the projects it manages. Examples include:
+availability of a tool, or of the repositories and records it works on. Examples
+include:
 
-- executing commands or accessing paths outside the intended project or worktree;
-- exposing credentials, tokens, prompts, file contents, or agent-provider data;
-- allowing untrusted repository or terminal content to cause command injection or code
+- a Harness tool or command that escapes its sandbox, or reads or writes outside the
+  repository it was given;
+- access to a Sync project, its records, or its tokens without the right to them;
+- pull request content that makes Vision run code, or post or send what it must not;
+- exposing credentials, tokens, prompts, file contents, or model-provider data;
+- untrusted repository, model, or terminal content that causes command injection or code
   execution; and
-- compromising Agentty's installation, update, build, or release process.
+- compromising the installation, build, or release process of a tool.
 
-Reports about a third-party agent or service should normally be sent to that provider.
-Report them here when Agentty's integration exposes data, expands privileges, or
+Reports about a third-party model or service should normally be sent to that provider.
+Report them here when a tool's integration exposes data, expands privileges, or
 otherwise contributes to the vulnerability. Publicly known dependency vulnerabilities
-without an Agentty-specific impact and ordinary correctness bugs should use the public
+without an impact specific to a tool and ordinary correctness bugs should use the public
 issue tracker instead.
 
 Include as much of the following information as possible:
 
-- the affected Agentty version, operating system, installation method, and agent
-  backend;
+- the affected tool and version, operating system, installation method, and model
+  provider;
 - a description of the vulnerability and its potential impact;
 - reproducible steps or a minimal proof of concept;
 - relevant logs, configuration, or screenshots with secrets removed; and

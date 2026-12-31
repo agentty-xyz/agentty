@@ -5,11 +5,11 @@
 The focused hook writes test durations to `target/nextest/local/junit.xml`; CI hooks use
 `target/nextest/ci/junit.xml`. Cargo writes compilation timings to the build directory's
 `cargo-timings/cargo-timing.html`. CI retains both as artifacts for 14 days for
-workspace, source, coverage, native sandbox, and E2E jobs, including after failures.
-Artifact names include the run ID, attempt, and job; each `metadata.json` identifies the
-source SHA, suite, runner environment, cache-hit status, hook outcome and time, and
-report hashes. Only reports from the prepared invocation are accepted, and missing ones
-stay explicit. Cancelled jobs may have no artifact.
+workspace, source, coverage, and native sandbox jobs, including after failures. Artifact
+names include the run ID, attempt, and job; each `metadata.json` identifies the source
+SHA, suite, runner environment, cache-hit status, hook outcome and time, and report
+hashes. Only reports from the prepared invocation are accepted, and missing ones stay
+explicit. Cancelled jobs may have no artifact.
 
 ## Compare Two Revisions
 
@@ -61,7 +61,7 @@ second run is `target/nextest/ci-rerun/junit.xml`. A rerun that fails also fails
 check.
 
 An allowlist entry needs a reason. Allowlisted tests that are now fast or gone only
-warn; remove their entries. The PTY E2E suite is not checked.
+warn; remove their entries.
 
 ## Timing Collector
 

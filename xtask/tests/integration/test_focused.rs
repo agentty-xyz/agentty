@@ -32,7 +32,7 @@ impl Fixture {
         Ok(Self { directory, entry })
     }
 
-    /// Runs the hook outside Agentty's command sandbox, whatever this test
+    /// Runs the hook outside a command sandbox, whatever this test
     /// process itself runs in.
     fn run(
         &self,

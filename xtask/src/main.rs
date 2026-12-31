@@ -36,9 +36,9 @@ struct Cli {
 /// Supported maintenance subcommands.
 #[derive(Subcommand)]
 enum Command {
-    /// Writes the tables between `api-docs` markers in the documentation
-    /// pages that opt in, from committed JSON Schemas; with `--check`, fails
-    /// when one is stale.
+    /// Writes the numbers of the documentation pages that opt in from the
+    /// Rust constants they are bound to; with `--check`, fails when one is
+    /// stale.
     ApiDocs(api_doc::Options),
     /// Runs strict Clippy, or `cargo check` with `--check`, for the packages
     /// changed files can affect.

@@ -7,8 +7,8 @@ untrusted text, and the decisions that every store and front end must compute al
 ## Boundaries
 
 - Keep the crate to data, names, limits, and pure rules: no I/O, clock, storage,
-  transport, async runtime, or Agentty types. A caller passes in the time, the read of
-  the project, and every other input a rule decides by.
+  transport, or async runtime. A caller passes in the time, the read of the project, and
+  every other input a rule decides by.
 - Keep request bodies, routes, and account-keyed responses out. They belong to the
   program that serves them; this crate holds only what a store, a rule, or a reader of
   Sync's answers shares.

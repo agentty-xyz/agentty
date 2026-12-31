@@ -84,8 +84,8 @@ The full documentation is at [agentty.xyz/docs](https://agentty.xyz/docs/):
 >
 > The maintained tools are in active development. Releases follow Semantic Versioning,
 > but the current `0.y.z` series may still introduce breaking changes. Always review and
-> verify the changes Agentty proposes or applies in your repositories before you rely on
-> them.
+> verify the changes these tools propose or apply in your repositories before you rely
+> on them.
 
 ## Contributing
 

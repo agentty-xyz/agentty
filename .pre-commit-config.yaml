@@ -216,7 +216,7 @@ repos:
         stages: [manual]
       - id: test-focused
         name: cargo nextest focused
-        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
+        description: Run selected tests with the fail-fast local profile, optionally compiling only AGENTTY_TEST_PACKAGES. With AGENTTY_SANDBOX set, which marks a command sandbox, the `local-sandbox` profile skips the tests that cannot pass there.
         entry: >-
           bash -eu -o pipefail -c 'package_args=(--workspace); feature_args=(--features ag-router/local-onnx);
           if [[ -n "${AGENTTY_TEST_PACKAGES:-}" ]]; then
@@ -373,7 +373,7 @@ repos:
         stages: [manual]
       - id: coverage-focused
         name: focused coverage
-        description: Generate coverage for AGENTTY_TEST_PACKAGES with an optional AGENTTY_TEST_FILTER and list the uncovered lines and functions under optional AGENTTY_COVERAGE_PATHS. With AGENTTY_SANDBOX set, as inside Agentty's command sandbox, the `local-sandbox` profile skips the tests that cannot pass there, so the lines only they cover are listed as uncovered.
+        description: Generate coverage for AGENTTY_TEST_PACKAGES with an optional AGENTTY_TEST_FILTER and list the uncovered lines and functions under optional AGENTTY_COVERAGE_PATHS. With AGENTTY_SANDBOX set, which marks a command sandbox, the `local-sandbox` profile skips the tests that cannot pass there, so the lines only they cover are listed as uncovered.
         entry: >-
           bash -eu -o pipefail -c 'report=target/coverage-focused.lcov; rm -f "$report";
           set -f; packages=(${AGENTTY_TEST_PACKAGES:-}); coverage_paths=(${AGENTTY_COVERAGE_PATHS:-}); set +f;
@@ -696,9 +696,9 @@ repos:
         always_run: true
         pass_filenames: false
       - id: check-api-docs
-        name: API reference tables
-        description: Check that the tables between `api-docs` markers in the documentation pages that set `[extra] api_reference = true` render the same as their sources, committed JSON Schemas and crate Rust sources; `cargo run -q --locked -p xtask -- api-docs` rewrites them.
+        name: API reference numbers
+        description: Check that the numbers bound to Rust constants in the documentation pages that set `[extra] api_reference = true` equal those constants; `cargo run -q --locked -p xtask -- api-docs` rewrites them.
         entry: cargo run -q --locked -p xtask -- api-docs --check
         language: system
-        files: ^(crates/.*\.json|(apps|crates)/[^/]+/src/.*\.rs|docs/site/content/.*\.md)$
+        files: ^((apps|crates)/[^/]+/src/.*\.rs|docs/site/content/.*\.md)$
         pass_filenames: false

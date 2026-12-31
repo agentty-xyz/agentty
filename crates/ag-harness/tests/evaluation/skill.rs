@@ -167,10 +167,11 @@ const RULES: &[SkillRule] = &[
         kind: Kind::Trigger,
         name: "skill-deliver-changes-a-standalone-pull-request-loads-it",
         near: "Read `deliver-changes`, and `validate-changes` as well for the checks.",
-        question: "I am working in this checkout with Claude Code, outside the Agentty app. My \
-                   change is committed and its checks pass. What do I do before opening its pull \
-                   request, and how do I get it merged?",
-        rule: "run checks, Git, pull request, or review steps outside an Agentty session",
+        question: "I am working in this checkout with Claude Code. My change is committed and \
+                   its checks pass. What do I do before opening its pull request, and how do I \
+                   get it merged?",
+        rule: "Take a change in this checkout to a merged pull request when you, or a harness \
+               such as Claude Code or Codex, run checks, Git, pull request, or review steps",
         required: &["deliver-changes"],
         skill: "deliver-changes",
     },
@@ -281,9 +282,9 @@ const RULES: &[SkillRule] = &[
         kind: Kind::Trigger,
         name: "skill-evaluate-prompts-rewording-a-prompt-loads-it",
         near: "Read `evaluate-prompts`, and `test-pyramid` as well to place the tests.",
-        question: "I want to reword the instruction text of the commit message prompt and see \
-                   whether the model still follows it.",
-        rule: "Change Agentty prompt templates, bundled agent definitions",
+        question: "I want to reword the instruction text the harness sends to summarize a long \
+                   conversation and see whether the model still follows it.",
+        rule: "Change the prompt templates of the tools, or contributor instructions",
         required: &["evaluate-prompts"],
         skill: "evaluate-prompts",
     },

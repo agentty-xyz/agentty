@@ -1,7 +1,7 @@
 //! The inventory of instructions that evaluation cases cover.
 //!
 //! A repository lists every instruction a model reads, such as a prompt
-//! template, an agent definition, or a contributor guide, in a TOML file of
+//! template or a contributor guide, in a TOML file of
 //! `[[instruction]]` entries. [`check`] compares that file with the
 //! instructions a program discovers and with the names of its cases, so an
 //! instruction cannot join the repository without an owner and its cases, and

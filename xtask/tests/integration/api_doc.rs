@@ -1,4 +1,4 @@
-//! Public CLI coverage for the generated tables of API reference pages,
+//! Public CLI coverage for the bound numbers of API reference pages,
 //! over the committed fixture tree in `tests/fixtures/api_doc/`.
 //!
 //! The fixture page is committed exactly as `api-docs` writes it, and the
@@ -14,10 +14,6 @@ use tempfile::{TempDir, tempdir};
 
 /// The fixture page, relative to the fixture root.
 const PAGE: &str = "docs/site/content/reference.md";
-/// Line that ends every begin marker.
-const NOTE: &str = "(generated: edit the source, not this table) -->";
-/// Marker that ends every generated block.
-const END: &str = "<!-- api-docs:end -->";
 
 /// Returns the committed fixture tree.
 fn fixture_root() -> PathBuf {
@@ -53,24 +49,6 @@ fn api_docs(directory: &Path, arguments: &[&str]) -> io::Result<Output> {
         .output()
 }
 
-/// Returns `page` with every generated block emptied.
-fn emptied(page: &str) -> String {
-    let mut text = String::new();
-    let mut rest = page;
-    while let Some(start) = rest.find(NOTE) {
-        let body = start + NOTE.len();
-        let Some(end) = rest[body..].find(END) else {
-            break;
-        };
-        text.push_str(&rest[..body]);
-        text.push_str("\n\n");
-        rest = &rest[body + end..];
-    }
-    text.push_str(rest);
-
-    text
-}
-
 #[test]
 fn committed_fixture_is_current_and_writing_it_changes_no_byte() {
     // Arrange
@@ -94,52 +72,6 @@ fn committed_fixture_is_current_and_writing_it_changes_no_byte() {
     );
     let page = fs::read_to_string(directory.path().join(PAGE)).expect("page");
     assert_eq!(page, committed);
-}
-
-#[test]
-fn writing_empty_blocks_reproduces_the_committed_bytes() {
-    // Arrange
-    let directory = fixture().expect("fixture");
-    let committed = fs::read_to_string(fixture_root().join(PAGE)).expect("committed page");
-    fs::write(directory.path().join(PAGE), emptied(&committed)).expect("emptied page");
-
-    // Act
-    let written = api_docs(directory.path(), &[]).expect("write runs");
-
-    // Assert
-    assert!(
-        written.status.success(),
-        "{}",
-        String::from_utf8_lossy(&written.stdout)
-    );
-    let page = fs::read_to_string(directory.path().join(PAGE)).expect("page");
-    assert_ne!(emptied(&committed), committed);
-    assert_eq!(page, committed);
-}
-
-#[test]
-fn check_fails_on_a_hand_edit_naming_the_page_block_and_command() {
-    // Arrange
-    let directory = fixture().expect("fixture");
-    let committed = fs::read_to_string(fixture_root().join(PAGE)).expect("committed page");
-    let edited = committed.replacen("| `plain`", "| `plane`", 1);
-    fs::write(directory.path().join(PAGE), &edited).expect("edited page");
-
-    // Act
-    let checked = api_docs(directory.path(), &["--check"]).expect("check runs");
-
-    // Assert
-    assert_ne!(edited, committed);
-    assert!(!checked.status.success());
-    let stdout = String::from_utf8_lossy(&checked.stdout);
-    assert!(
-        stdout.contains(
-            "docs/site/content/reference.md:48: block `variants \
-             crates/demo/schema/reference.json#Kind` is stale or was edited by hand; run `cargo \
-             run -q --locked -p xtask -- api-docs`."
-        ),
-        "{stdout}"
-    );
 }
 
 #[test]

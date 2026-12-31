@@ -1,19 +1,20 @@
 ---
 name: manage-worktrees
-description: Create, build in, and collect the worktrees of agents that a harness such as Claude Code or Codex runs outside an Agentty session; covers location, names, build output, disk budget, and removal. Use before creating a worktree, starting agents in parallel, or freeing disk.
+description: Create, build in, and collect the worktrees of agents that a harness such as Claude Code or Codex runs; covers location, names, build output, disk budget, and removal. Use before creating a worktree, starting agents in parallel, or freeing disk.
 ---
 
 # Manage Worktrees
 
-Agentty sessions manage their own worktrees and skip this skill.
+The deprecated Agentty app stays installed on some machines. It keeps worktrees of its
+own in `~/.agentty/wt`, on branches under `wt/`, which this skill leaves alone.
 
 ## Place and Name
 
 - Every worktree you make for an agent lives directly in `.claude/worktrees/` of the
   main checkout of the repository it belongs to; the main checkout is the first entry of
   `git worktree list`. A worktree of another repository goes under that repository's own
-  main checkout. Never put one beside a checkout, in a temporary directory, or in
-  Agentty's own worktree directory. A worktree that a harness places elsewhere is that
+  main checkout. Never put one beside a checkout, in a temporary directory, or in the
+  Agentty app's worktree directory. A worktree that a harness places elsewhere is that
   harness's to manage.
 - Nothing but worktrees lives in `.claude/worktrees/`: no shared build directory, cache,
   note, or scratch file.
@@ -23,7 +24,8 @@ Agentty sessions manage their own worktrees and skip this skill.
 - Name the directory and the branch alike: lowercase words joined by hyphens that name
   the change, without `/`. A spike is the exception: its branch is `spike/<slug>` and
   its directory `spike-<slug>`. A worktree the harness makes for an agent keeps the
-  harness's names. Never begin a branch name with `wt/`: those branches are Agentty's.
+  harness's names. Never begin a branch name with `wt/`: those branches are the Agentty
+  app's.
 
 ## Create
 
@@ -136,8 +138,8 @@ These rules bind collection and everything that is not your own task's work:
 
 - Never delete from, clean, or switch the main checkout or any other checkout the user
   made outside `.claude/worktrees/`, and never delete its branches or its `target/`.
-- Never create, change, or remove Agentty's session worktrees: the branches under `wt/`
-  and the directories in Agentty's own worktree directory.
+- Never create, change, or remove the Agentty app's worktrees: the branches under `wt/`
+  and the directories in `~/.agentty/wt`.
 - Never touch a worktree outside the main checkout's `.claude/worktrees/`, or
   uncommitted, untracked, or unlanded work, with the worktree, branch, and lock that
   hold it, whichever session made it.

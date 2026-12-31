@@ -22,13 +22,11 @@ magnitudes from local macOS runs; Linux CI is cheaper, so slow fixtures hurt loc
 iteration most.
 
 1. **Pure unit** (default, ≈15 ms, the nextest per-process floor). Domain rules,
-   parsers, formatting, prompt rendering, reducers, and key-to-intent mapping over mode
-   state. No database, Git, temporary directory, subprocess, or real time. Build state
-   directly.
-1. **Boundary unit**. Workflow orchestration through injected traits with `mockall`
-   mocks or scripted worker facilities. Add an in-memory database only when persisted
-   state is the subject, and a real Git repository only when Git behavior is the
-   subject.
+   parsers, formatting, prompt rendering, and state transitions. No database, Git,
+   temporary directory, subprocess, or real time. Build state directly.
+1. **Boundary unit**. Orchestration through injected traits with `mockall` mocks or
+   scripted fakes. Add an in-memory database only when persisted state is the subject,
+   and a real Git repository only when Git behavior is the subject.
 1. **Crate contract** (`crates/*/tests/` and `apps/*/tests/`). One test per public
    contract rule, using the crate's public API in process. Leave argument permutations
    and error branches to levels 1–2.
