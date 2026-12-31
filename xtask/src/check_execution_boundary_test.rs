@@ -234,8 +234,8 @@ fn real_workspace_reads_dependencies_from_cargo_metadata() {
     let dependencies = workspace.dependencies().expect("workspace metadata");
 
     // Assert
-    assert!(dependencies.contains(&dependency("ag-worker", "ag-runtime")));
-    assert!(dependencies.contains(&dependency("ag-runtime", "ag-agent")));
+    assert!(dependencies.contains(&dependency("ag-vision", "ag-harness")));
+    assert!(dependencies.contains(&dependency("ag-harness", "ag-router")));
 }
 
 #[test]
