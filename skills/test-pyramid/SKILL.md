@@ -88,8 +88,9 @@ file.
 
 ## Consolidating Existing Tests
 
-Consolidation removes duplicated proof, not failing evidence. It never replaces the root
-rule against skipping or deleting a failing test during repair.
+Consolidation removes duplicated proof, not failing evidence. It never replaces the rule
+in `skills/validate-changes/SKILL.md` against skipping or deleting a failing test during
+repair.
 
 1. Pick a behavior cluster and list every test asserting it, across all levels.
 1. Keep the lowest test that proves each distinct outcome; merge siblings into case

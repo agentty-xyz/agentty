@@ -60,6 +60,9 @@ apply only here.
   alone.
 - Never silence a security finding to pass a check: ignoring an advisory or dismissing a
   code-scanning alert is a maintainer's decision. Fix the code, or stop and ask.
+- Never list the environment (`env`, `printenv`, or a bare `set` or `export`): command
+  output ends up in logs and transcripts. Test one variable by its name, without
+  printing its value, such as `[ -n "${NAME+x}" ]`.
 
 ### Agentty Gates
 
