@@ -3,12 +3,12 @@
 //! never refuses on them, and behind the pairs of a milestone's open tasks
 //! that its read lists as possibly conflicting.
 //!
-//! The same rule lists the prior findings of a new task: the finished spikes
-//! of the project, of any milestone, and, for a task that follows up a
+//! The same rule lists the prior findings of a new task: the finished research
+//! tasks of the project, of any milestone, and, for a task that follows up a
 //! review, the tasks earlier reviews filed, open or closed, whose meaning is
 //! close to the new task's or whose titles share uncommon words with it. A
-//! finished spike or an earlier finding is never a parallel neighbor and no
-//! dependency orders it, so only what the request settled is left out.
+//! finished research task or an earlier finding is never a parallel neighbor
+//! and no dependency orders it, so only what the request settled is left out.
 //!
 //! A candidate is a parallel neighbor of the new task: an open task that no
 //! dependency orders with it in either direction, since a task ordered with
@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
-use ag_sync_types::model::SpikeOutcome;
+use ag_sync_types::model::ResearchOutcome;
 use ag_sync_types::review::{Lens, Severity};
 
 use crate::domain::guard::{self, words_match};
@@ -74,12 +74,12 @@ pub struct Open {
 /// What an earlier finding is, which decides what a list says of it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Basis {
-    /// A finished spike.
-    Spike {
-        /// The spike's findings: the summary it finished with.
+    /// A finished research task.
+    Research {
+        /// The research task's findings: the summary it finished with.
         findings: String,
-        /// What the spike found out about its hypothesis.
-        outcome: SpikeOutcome,
+        /// What the research task found out about its hypothesis.
+        outcome: ResearchOutcome,
     },
     /// A task that follows up a review: an earlier finding of a lens.
     Review {
@@ -133,8 +133,8 @@ impl Filed {
     }
 }
 
-/// An earlier finding a new task is compared with: a finished spike, or a
-/// task an earlier review filed.
+/// An earlier finding a new task is compared with: a finished research task, or
+/// a task an earlier review filed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Finished {
     /// The finding's number.
@@ -153,7 +153,7 @@ impl Basis {
     /// summary, as a list shows it.
     fn first_line(&self) -> Self {
         match self {
-            Self::Spike { findings, outcome } => Self::Spike {
+            Self::Research { findings, outcome } => Self::Research {
                 findings: first_line(findings).to_owned(),
                 outcome: *outcome,
             },
@@ -337,17 +337,17 @@ pub fn possibly_related(
 }
 
 /// Returns at most [`PRIOR_LIMIT`] of the earlier findings `finished`, the
-/// finished spikes and, for a task that follows up a review, the tasks earlier
-/// reviews filed, that bear on `subject`, leaving out the tasks `excluded`
-/// names, which the request already links or settled.
+/// finished research tasks and, for a task that follows up a review, the tasks
+/// earlier reviews filed, that bear on `subject`, leaving out the tasks
+/// `excluded` names, which the request already links or settled.
 ///
-/// A spike is listed by the rule of [`possibly_related`]: its cosine
+/// A research task is listed by the rule of [`possibly_related`]: its cosine
 /// similarity to the new task is at least [`FLOOR`], or its title shares at
 /// least [`SHARED_WORDS`] uncommon words with the new title, leaving out
-/// `common`. Spikes close in meaning come first, the most similar first,
+/// `common`. Research close in meaning comes first, the most similar first,
 /// then those sharing the most words; the newer first among equals. Nothing
-/// here refuses a task: a spike whose meaning cannot be compared is judged
-/// by its title alone.
+/// here refuses a task: a research task whose meaning cannot be compared is
+/// judged by its title alone.
 pub fn prior_findings(
     subject: Subject<'_>,
     finished: &[Finished],
@@ -357,18 +357,18 @@ pub fn prior_findings(
     let new_words = uncommon_words(subject.title, common);
     let mut listed: Vec<(&Finished, Strength, Reason)> = finished
         .iter()
-        .filter(|spike| !excluded.contains(&spike.number))
-        .filter_map(|spike| {
+        .filter(|research| !excluded.contains(&research.number))
+        .filter_map(|research| {
             let (_, matched) = compare(
                 (subject.vector, &new_words),
                 (
-                    spike.vector.as_deref(),
-                    uncommon_words(&spike.title, common),
+                    research.vector.as_deref(),
+                    uncommon_words(&research.title, common),
                 ),
             );
             let (strength, reason) = matched?;
 
-            Some((spike, strength, reason))
+            Some((research, strength, reason))
         })
         .collect();
     listed.sort_by(|left, right| {
@@ -380,11 +380,11 @@ pub fn prior_findings(
 
     listed
         .into_iter()
-        .map(|(spike, _, reason)| Prior {
-            number: spike.number,
+        .map(|(research, _, reason)| Prior {
+            number: research.number,
             reason,
-            basis: spike.basis.first_line(),
-            title: spike.title.clone(),
+            basis: research.basis.first_line(),
+            title: research.title.clone(),
         })
         .collect()
 }

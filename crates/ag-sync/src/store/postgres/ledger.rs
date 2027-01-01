@@ -17,8 +17,8 @@ use ag_sync_types::dependency::Edge;
 use ag_sync_types::human_input::{Kind, Topic, When};
 use ag_sync_types::milestone::Placement;
 use ag_sync_types::model::{
-    Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Spike,
-    SpikeOutcome, StandingDecision, TaskKind, TaskLink, Wait,
+    Blocked, EventKind, HumanInput, HumanInputRecorded, MemberRole, MilestoneStatus, Research,
+    ResearchOutcome, StandingDecision, TaskKind, TaskLink, Wait,
 };
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule};
 use ag_sync_types::roadmap::Unmet;
@@ -48,7 +48,9 @@ use crate::domain::{
 use crate::store::postgres::notice::latest_quiet;
 use crate::store::postgres::record::{self, bound, column, decision_columns, events};
 use crate::store::postgres::{decided, invitation};
-use crate::store::{AnswerRecorded, Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask};
+use crate::store::{
+    AnswerRecorded, Costed, EmptiedMilestone, NewMilestone, NewTask, PlannedTask, kind,
+};
 
 /// A project's change in progress. Dropping it without
 /// [`Ledger::commit`] rolls everything back.
@@ -1300,7 +1302,7 @@ impl Ledger {
         )
         .bind(self.project)
         .bind(number.cast_signed())
-        .bind(change.kind.as_str())
+        .bind(kind::name(change.kind))
         .bind(found.map(|found| found.target.as_str()))
         .bind(found.and_then(|found| found.label.as_deref()))
         .execute(&mut *self.transaction)
@@ -1309,18 +1311,22 @@ impl Ledger {
         Ok(())
     }
 
-    /// Stores `spike` as the experiment of spike `number`.
-    pub(crate) async fn set_spike(&mut self, number: u64, spike: &Spike) -> Result<(), SyncError> {
+    /// Stores `research` as the experiment of research task `number`.
+    pub(crate) async fn set_research(
+        &mut self,
+        number: u64,
+        research: &Research,
+    ) -> Result<(), SyncError> {
         sqlx::query(
             "UPDATE tasks SET spike_hypothesis = $3, spike_signal = $4, spike_time_box_hours = \
              $5, spike_out_of_scope = $6 WHERE project_id = $1 AND number = $2",
         )
         .bind(self.project)
         .bind(bound(number))
-        .bind(&spike.hypothesis)
-        .bind(&spike.signal)
-        .bind(bound(spike.time_box_hours))
-        .bind(&spike.out_of_scope)
+        .bind(&research.hypothesis)
+        .bind(&research.signal)
+        .bind(bound(research.time_box_hours))
+        .bind(&research.out_of_scope)
         .execute(&mut *self.transaction)
         .await?;
 
@@ -2278,7 +2284,7 @@ impl Ledger {
     pub(crate) async fn insert_task(&mut self, task: &NewTask) -> Result<u64, SyncError> {
         let number = self.next_number;
         let now_ms = task.staleness.now_ms.cast_signed();
-        let spike = task.kind.spike.as_ref();
+        let research = task.kind.research.as_ref();
         let review = task.kind.review.as_ref();
         let asked = task.draft.human_input.as_ref();
         sqlx::query(
@@ -2302,7 +2308,7 @@ impl Ledger {
         .bind(&task.creator.github_login)
         .bind(now_ms)
         .bind(task.follows_up.map(bound))
-        .bind(task.kind.kind.as_str())
+        .bind(kind::name(task.kind.kind))
         .bind(
             task.kind
                 .found_in
@@ -2323,10 +2329,10 @@ impl Ledger {
         .bind(asked.and_then(|forecast| forecast.what.as_deref()))
         .bind(asked.and_then(|forecast| forecast.topic).map(Topic::as_str))
         .bind(bound(task.creator.github_id))
-        .bind(spike.map(|spike| spike.hypothesis.as_str()))
-        .bind(spike.map(|spike| spike.signal.as_str()))
-        .bind(spike.map(|spike| bound(spike.time_box_hours)))
-        .bind(spike.map(|spike| spike.out_of_scope.as_slice()))
+        .bind(research.map(|research| research.hypothesis.as_str()))
+        .bind(research.map(|research| research.signal.as_str()))
+        .bind(research.map(|research| bound(research.time_box_hours)))
+        .bind(research.map(|research| research.out_of_scope.as_slice()))
         .bind(review.map(|review| review.lens.as_str()))
         .bind(review.map(|review| bound(review.since_seq)))
         .bind(review.map(|review| bound(review.since_ms)))
@@ -2562,7 +2568,7 @@ impl Ledger {
         .bind(finish.summary)
         .bind(finish.result_url)
         .bind(confirmed)
-        .bind(finish.outcome.map(SpikeOutcome::as_str))
+        .bind(finish.outcome.map(ResearchOutcome::as_str))
         .execute(&mut *self.transaction)
         .await?;
 

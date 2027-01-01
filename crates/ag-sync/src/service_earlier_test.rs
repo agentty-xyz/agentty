@@ -88,7 +88,7 @@ async fn file_asking(harness: &Harness) -> Result<(), SyncError> {
         milestone: 1,
         repository: None,
         session: None,
-        spike: None,
+        research: None,
         title: "Cache thumbnails".to_owned(),
     };
     harness

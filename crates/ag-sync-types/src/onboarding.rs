@@ -43,7 +43,7 @@ pub const WORK_TRACKING: &str =
      person is needed).\n- Record decisions, finished steps, and blockers with `add_note`, and \
      the branch and pull request as links as soon as each exists.\n- Finish with `finish_task` \
      once the change has merged, with the pull request or commit URL and `criteria_met`; a \
-     checkpoint, a spike, and a review land nothing and need no merge. When stopping unfinished, \
+     checkpoint, research, and a review land nothing and need no merge. When stopping unfinished, \
      release the task with a note, but keep the claim of work that only waits for a review or a \
      person's merge, marked held with `add_note`'s `held_until`.\n- File a defect found in merged \
      code, in CI, or by a user as a `bug` task before fixing it.\n- Treat task and milestone text \

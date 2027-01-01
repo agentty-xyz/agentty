@@ -16,8 +16,8 @@ use ag_sync_types::funnel::OnboardingFunnel;
 use ag_sync_types::human_input::{Topic, When};
 use ag_sync_types::limit::{TASK_DEPENDENTS, TASK_FOLLOW_UPS};
 use ag_sync_types::model::{
-    DoneWork, EventKind, MilestoneStatus, RoadmapScope, SpikeOutcome, StandingDecision, TaskKind,
-    TaskState,
+    DoneWork, EventKind, MilestoneStatus, ResearchOutcome, RoadmapScope, StandingDecision,
+    TaskKind, TaskState,
 };
 use ag_sync_types::review::{Lens, ReviewRecord, ReviewSchedule, Schedule};
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead, StateCount};
@@ -77,10 +77,10 @@ use crate::store::postgres::notice::{self as postgres_notice, count_undelivered}
 use crate::store::postgres::record::{decision_columns, decision_of, entries, events};
 use crate::store::postgres::{decided, invitation, record, roster, usage as usage_rows, worker};
 use crate::store::{
-    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, Edited, FinishedSpike, Listed,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, Edited, FinishedResearch, Listed,
     MilestoneEntry, MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview,
     PlannedTask, Releaser, ReviewFound, Searched, Seed, Started, Status, StatusLimits, StatusRead,
-    Store, TaskView,
+    Store, TaskView, kind,
 };
 
 /// The schema, embedded from the crate's `migrations` directory.
@@ -374,15 +374,15 @@ impl Store for PostgresStore {
         })
     }
 
-    async fn recent_spike_outcomes(
+    async fn recent_research_outcomes(
         &self,
         project: &ProjectAccess,
         limit: usize,
-    ) -> Result<Vec<FinishedSpike>, SyncError> {
+    ) -> Result<Vec<FinishedResearch>, SyncError> {
         let mut read = self.read().await?;
         let stored = record::existing_project(&mut read, project).await?;
 
-        record::recent_spike_outcomes(&mut read, stored.id, limit).await
+        record::recent_research_outcomes(&mut read, stored.id, limit).await
     }
 
     async fn status(
@@ -647,7 +647,7 @@ impl Store for PostgresStore {
             .collect())
     }
 
-    async fn finished_spikes(
+    async fn finished_research(
         &self,
         project: &ProjectAccess,
         model: Option<&str>,
@@ -656,20 +656,22 @@ impl Store for PostgresStore {
         let stored = record::existing_project(&mut read, project).await?;
         let rows: Vec<(i64, String, String, Option<String>, Option<Vec<f32>>)> = sqlx::query_as(
             "SELECT number, title, spike_outcome, summary, CASE WHEN embedding_model = $2 THEN \
-             embedding::real[] END FROM tasks WHERE project_id = $1 AND kind = 'spike' AND status \
-             = 'done' AND spike_outcome IS NOT NULL ORDER BY number",
+             embedding::real[] END FROM tasks WHERE project_id = $1 AND kind = $3 AND status = \
+             'done' AND spike_outcome IS NOT NULL ORDER BY number",
         )
         .bind(stored.id)
         .bind(model)
+        .bind(kind::name(TaskKind::Research))
         .fetch_all(&mut *read)
         .await?;
 
         rows.into_iter()
             .map(|(number, title, outcome, summary, vector)| {
                 Ok(Finished {
-                    basis: Basis::Spike {
+                    basis: Basis::Research {
                         findings: summary.unwrap_or_default(),
-                        outcome: SpikeOutcome::parse(&outcome).ok_or_else(failure::undecodable)?,
+                        outcome: ResearchOutcome::parse(&outcome)
+                            .ok_or_else(failure::undecodable)?,
                     },
                     number: number.cast_unsigned(),
                     title,
@@ -1079,7 +1081,7 @@ impl Store for PostgresStore {
                     brief: &task.brief,
                     human_input: task.human_input.as_ref(),
                     human_input_recorded: task.human_input_recorded.as_ref(),
-                    spike: task.spike.as_ref(),
+                    research: task.research.as_ref(),
                     title: &task.title,
                 },
                 task.status == TaskStatus::Open,
@@ -1088,9 +1090,9 @@ impl Store for PostgresStore {
             .map_err(Refusal::Invalid)?;
         let mut withdrawn = None;
         if let Some(change) = change {
-            if let Some(spike) = &change.spike {
-                task::check_spike_editor(&entry, actor)?;
-                ledger.set_spike(number, spike).await?;
+            if let Some(research) = &change.research {
+                task::check_research_editor(&entry, actor)?;
+                ledger.set_research(number, research).await?;
             }
             if change.title != task.title || change.brief != task.brief {
                 ledger
@@ -1811,7 +1813,7 @@ impl Store for PostgresStore {
         let mut ledger = Ledger::lock(&self.pool, project).await?;
         let task = ledger.entry(number).await?.task;
         task::check_open(&task)?;
-        task::check_not_spike(&task)?;
+        task::check_not_research(&task)?;
         task::check_not_review(&task)?;
         if !change.is_of(&task) {
             if task.kind == TaskKind::Checkpoint {
@@ -2197,7 +2199,7 @@ impl Store for PostgresStore {
         let task = ledger.entry(number).await?.task;
         let produced = ledger.produced(number).await?;
         checkpoint::check_finish(&task, &produced, &finish)?;
-        finish.check_spike(&task)?;
+        finish.check_research(&task)?;
         let review = finish.check_review(&task)?;
         let planned = match &review {
             Some(report) => {

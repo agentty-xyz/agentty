@@ -18,7 +18,7 @@ use ag_sync_types::worker::WorkerReport;
 use async_trait::async_trait;
 
 use super::{
-    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedResearch, Listed,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser,
     ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TaskView,
 };
@@ -155,11 +155,11 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
-    async fn recent_spike_outcomes(
+    async fn recent_research_outcomes(
         &self,
         _project: &ProjectAccess,
         _limit: usize,
-    ) -> Result<Vec<FinishedSpike>, SyncError> {
+    ) -> Result<Vec<FinishedResearch>, SyncError> {
         Err(unavailable())
     }
 
@@ -208,7 +208,7 @@ impl Store for FailingStore {
         Err(unavailable())
     }
 
-    async fn finished_spikes(
+    async fn finished_research(
         &self,
         _project: &ProjectAccess,
         _model: Option<&str>,

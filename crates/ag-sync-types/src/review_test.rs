@@ -351,7 +351,7 @@ fn only_a_review_takes_a_report() {
         TaskKind::Task,
         TaskKind::Bug,
         TaskKind::Checkpoint,
-        TaskKind::Spike,
+        TaskKind::Research,
     ];
 
     for kind in kinds {
@@ -364,7 +364,7 @@ fn only_a_review_takes_a_report() {
             with,
             Err(format!(
                 "review is for a review only, and #40 is a {}: finish it without review",
-                kind.as_str()
+                kind.noun()
             ))
         );
         assert_eq!(without, Ok(None));

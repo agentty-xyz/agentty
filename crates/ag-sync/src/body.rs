@@ -9,8 +9,8 @@ use ag_sync_types::model::{
     Actor, HumanInputRecorded, MemberRole, Milestone, MilestoneStatus, Project, StandingDecision,
     TaskCounts, TaskDetail, TaskKind, TaskLink, TaskState, TaskSummary, TokenSummary,
 };
+use ag_sync_types::research::Draft;
 use ag_sync_types::review::{ReviewSchedule, ScheduleEdit};
-use ag_sync_types::spike::Draft;
 use ag_sync_types::worker::{NoSlots, Worker};
 use serde::{Deserialize, Serialize};
 
@@ -230,14 +230,14 @@ pub struct CreateTask {
     /// [`ag_sync_types::repository::file`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<String>,
+    /// See [`ag_sync_types::model::Task::research`]: the experiment of a
+    /// research task, which only a research task names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<Draft>,
     /// The label of the acting session, which the task's `task_created`
     /// event carries. See [`ag_sync_types::model::Holder::session`].
     #[serde(default)]
     pub session: Option<String>,
-    /// See [`ag_sync_types::model::Task::spike`]: the experiment of a spike,
-    /// which only a spike names.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spike: Option<Draft>,
     /// See [`ag_sync_types::model::Task::title`].
     pub title: String,
 }
@@ -290,10 +290,10 @@ pub struct FinishTask {
     /// out, or `None`, it confirms nothing and refuses nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub criteria_met: Option<Vec<u64>>,
-    /// What a spike found out, which finishing one needs and no other kind
-    /// takes; see [`ag_sync_types::model::Task::spike_outcome`].
+    /// What a research task found out, which finishing one needs and no other
+    /// kind takes; see [`ag_sync_types::model::Task::research_outcome`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outcome: Option<ag_sync_types::model::SpikeOutcome>,
+    pub outcome: Option<ag_sync_types::model::ResearchOutcome>,
     /// What a review found, which finishing one needs and no other kind takes;
     /// see [`ag_sync_types::review::Report`].
     #[serde(default, skip_serializing_if = "Option::is_none")]

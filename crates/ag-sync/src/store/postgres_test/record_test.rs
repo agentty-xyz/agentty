@@ -9,6 +9,7 @@ use super::super::record::{
 use crate::domain::refusal::SyncError;
 use crate::domain::task::TaskStatus;
 use crate::notice::NoticeOutcome;
+use crate::store::kind;
 
 #[test]
 fn statuses_round_trip_and_an_unknown_one_is_undecodable() {
@@ -103,12 +104,12 @@ fn task_kinds_round_trip_and_an_unknown_one_is_undecodable() {
         TaskKind::Task,
         TaskKind::Bug,
         TaskKind::Checkpoint,
-        TaskKind::Spike,
+        TaskKind::Research,
         TaskKind::Review,
     ];
 
     // Act
-    let decoded = kinds.map(|kind| kind_from(kind.as_str()).ok());
+    let decoded = kinds.map(|kind| kind_from(kind::name(kind)).ok());
     let unknown = kind_from("epic");
 
     // Assert

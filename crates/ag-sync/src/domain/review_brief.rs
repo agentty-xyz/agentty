@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use ag_sync_types::limit::BRIEF_MAX_CHARS;
-use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
+use ag_sync_types::model::{EventKind, ResearchOutcome, TaskKind};
 use ag_sync_types::review::{Commit, Lens};
 use ag_sync_types::text as clean;
 
@@ -172,7 +172,8 @@ fn earlier(text: &mut String, input: &Input<'_>) {
     );
 }
 
-/// Appends the tasks closed since `since_ms`, and the spikes among them.
+/// Appends the tasks closed since `since_ms`, and the research tasks among
+/// them.
 fn closed(text: &mut String, input: &Input<'_>, since_ms: u64) {
     let done: Vec<&TaskEntry> = input
         .closed
@@ -203,19 +204,19 @@ fn closed(text: &mut String, input: &Input<'_>, since_ms: u64) {
         };
         let _ = writeln!(text, "{line}");
     }
-    let spikes: Vec<&&TaskEntry> = done
+    let research_tasks: Vec<&&TaskEntry> = done
         .iter()
-        .filter(|entry| entry.task.kind == TaskKind::Spike)
+        .filter(|entry| entry.task.kind == TaskKind::Research)
         .collect();
-    if spikes.is_empty() {
+    if research_tasks.is_empty() {
         return;
     }
-    let _ = writeln!(text, "\nSpikes finished since:");
-    for entry in spikes.iter().take(LISTED) {
+    let _ = writeln!(text, "\nResearch finished since:");
+    for entry in research_tasks.iter().take(LISTED) {
         let outcome = entry
             .task
-            .spike_outcome
-            .map_or("no outcome", SpikeOutcome::as_str);
+            .research_outcome
+            .map_or("no outcome", ResearchOutcome::as_str);
         let _ = writeln!(text, "- #{} {}: {outcome}", entry.task.number, title(entry));
     }
 }

@@ -36,7 +36,7 @@ fn task(title: &str, milestone: u64, depends_on: &[u64]) -> TaskRequest {
         not_duplicates: Vec::new(),
         repository: Some(WIDGETS.to_owned()),
         session: None,
-        spike: ag_sync_types::spike::Draft::default(),
+        research: ag_sync_types::research::Draft::default(),
         title: title.to_owned(),
         worker: None,
     }

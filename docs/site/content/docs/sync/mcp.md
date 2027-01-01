@@ -123,9 +123,9 @@ loop a session follows, which the tool descriptions refine:
    [decide](@/docs/sync/human-input.md#sync-human-input-agent) any other question of a
    task the session holds. Where agents do not decide, a person answers every question.
    A task another account created is left to its creator unless the user says otherwise.
-1. File research that tests a hypothesis as a
-   [spike](@/docs/sync/model.md#sync-model-spikes), never as a checkpoint, and work and
-   finish it as `create_task` and `finish_task` say.
+1. File work that tests a hypothesis as a
+   [research task](@/docs/sync/model.md#sync-model-research), never as a checkpoint,
+   work it as `create_task` says, and finish it as `finish_task` says.
 1. Take a [review](@/docs/sync/reviews.md#sync-reviews-work) like any task, finish it by
    the end of its time box as `finish_task` says, and keep a security finding out of
    public text.
@@ -158,20 +158,21 @@ proposal; when the user asks for a change, it shows the changed one. For a user 
 already said to file without asking, it files first and then asks the questions, and one
 that nobody answers stays open. A session that carries out a health review files its
 findings and finishes the review without an approval. Before it plans an experiment, it
-reads the finished spikes for the goal's words.
+reads the finished research tasks for the goal's words.
 
 The steps of `plan_goal` are also a [tool](@/docs/sync/mcp.md#sync-mcp-plan-goal) of the
 same name, which the agent calls by itself.
 
 `plan_goal` files a step that only a person takes after a change lands as
 [a task of its own](@/docs/sync/human-input.md#sync-human-input-step). It files a part
-that tests a stated hypothesis as a spike, and `work_tasks` and `run_worker` tell the
-subagent of a spike how to work and finish it, as
-[Spikes](@/docs/sync/model.md#sync-model-spikes) says. All three also state the rules of
-a health review, as [Working a Review](@/docs/sync/reviews.md#sync-reviews-work) says:
-`plan_goal` plans none, since Sync files it, and the other two tell its subagent where
-to start reading and what its lens asks. `plan_goal` gives each milestone acceptance
-criteria and files no closing task, since Sync files the
+that tests a stated hypothesis as research, and `work_tasks` and `run_worker` tell the
+subagent of a research task how to work and finish it, as
+[Research](@/docs/sync/model.md#sync-model-research) says. All three also state the
+rules of a health review, as
+[Working a Review](@/docs/sync/reviews.md#sync-reviews-work) says: `plan_goal` plans
+none, since Sync files it, and the other two tell its subagent where to start reading
+and what its lens asks. `plan_goal` gives each milestone acceptance criteria and files
+no closing task, since Sync files the
 [closing check](@/docs/sync/model.md#sync-model-closing-checks).
 
 `run_worker` runs a pool of your own machines: start it on each machine under a name of
@@ -232,14 +233,14 @@ caller's account and no project, and are not repeated below.
 
 ### Reading the Project
 
-| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `project_context` | The owner's [rules](@/docs/sync/mcp.md#sync-mcp-rules), repositories, the board's health, standing decisions, whether agents decide and [what they decided](@/docs/sync/mcp.md#sync-mcp-agent-decisions), open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, "Fix first", your own stale claims, "Work to resume", "Ready to take", open spikes, recent spike outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
-| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                                                                                                                                      |
-| `get_task`        | One task: brief, criteria, a spike's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, what agents [decided](@/docs/sync/human-input.md#sync-human-input-agent) on it, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                      |
-| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `plan_goal`       | The steps for planning a goal with the user, and nothing of the project; see [Planning a Goal](@/docs/sync/mcp.md#sync-mcp-plan-goal).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Tool              | Reads                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project_context` | The owner's [rules](@/docs/sync/mcp.md#sync-mcp-rules), repositories, the board's health, standing decisions, whether agents decide and [what they decided](@/docs/sync/mcp.md#sync-mcp-agent-decisions), open milestones, [milestones with no open task](@/docs/sync/mcp.md#sync-mcp-empty-milestones), tasks in progress and their holders, "Fix first", your own stale claims, "Work to resume", "Ready to take", open research tasks, recent research outcomes, blocked tasks, the [blocks that wait on a member](@/docs/sync/mcp.md#sync-mcp-waits), and the latest event `seq`. |
+| `get_milestone`   | One milestone: goal, criteria, status, dependencies, counts, the [usage](@/docs/sync/mcp.md#sync-mcp-usage) its tasks reported, tasks, pairs of open tasks that [may conflict](@/docs/sync/search.md#sync-search-guard), and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                                                                                                                                                 |
+| `get_task`        | One task: brief, criteria, a research task's hypothesis, signal, time box, and exclusions, a review's lens, starting point, and time box, forecast and answer, what agents [decided](@/docs/sync/human-input.md#sync-human-input-agent) on it, state, holder, times, outcome, reported [usage](@/docs/sync/mcp.md#sync-mcp-usage), dependencies, and its latest 20<!--=TASK_EVENTS--> events.                                                                                                                                                                                         |
+| `search_tasks`    | Tasks that share words with a query or are close in meaning, best first; see [Search](@/docs/sync/search.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `list_changes`    | The events after a `seq`, oldest first, 50<!--=DEFAULT_CHANGES--> by default and at most 200<!--=MAX_CHANGES--> at a time.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `plan_goal`       | The steps for planning a goal with the user, and nothing of the project; see [Planning a Goal](@/docs/sync/mcp.md#sync-mcp-plan-goal).                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 <a id="sync-mcp-plan-goal"></a>
 
@@ -376,13 +377,14 @@ the task's notes, branch, and pull request and to find out why the work stopped.
 was stopped on purpose, or needs money or access, the agent asks its user, or blocks the
 task with the reason; otherwise it continues that work instead of starting it again.
 
-When the project has spikes, `project_context` lists the open ones under "Spikes", held
-or ready to take, each with its time box: the time left, how long ago it passed, or that
-it counts from the first claim. A ready spike is also listed under "Ready to take", or
-under "Work to resume" when Sync released its claim. Under "Recent spike outcomes" it
-lists the latest 5<!--=CONTEXT_SPIKE_OUTCOMES--> spikes finished in open milestones,
-each with its outcome and how many tasks follow it up; the findings are in `get_task`. A
-project without spikes has neither group.
+When the project has research tasks, `project_context` lists the open ones under
+"Research", held or ready to take, each with its time box: the time left, how long ago
+it passed, or that it counts from the first claim. A ready research task is also listed
+under "Ready to take", or under "Work to resume" when Sync released its claim. Under
+"Recent research outcomes" it lists the latest 5<!--=CONTEXT_RESEARCH_OUTCOMES-->
+research tasks finished in open milestones, each with its outcome and how many tasks
+follow it up; the findings are in `get_task`. A project without research tasks has
+neither group.
 
 Under "Ready to take", `project_context` says how much work can run at once, from the
 [Roadmap](@/docs/sync/model.md#sync-model-roadmap) figures:
@@ -403,11 +405,11 @@ Under "Ready to take", `project_context` says how much work can run at once, fro
 
 ### Filing Tasks
 
-| Tool             | Does                                                                                                                                                                                                                                                            |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_task`    | Files one task, bug, checkpoint, or [spike](@/docs/sync/model.md#sync-model-spikes) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
-| `create_tasks`   | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                             |
-| `request_review` | Asks for the [review](@/docs/sync/reviews.md#sync-reviews-request) of a lens before its schedule files it, with a `reason`. It files nothing while a review of the lens is open, and names that review.                                                         |
+| Tool             | Does                                                                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_task`    | Files one task, bug, checkpoint, or [research task](@/docs/sync/model.md#sync-model-research) under an open milestone, behind the [duplicate guard](@/docs/sync/search.md#sync-search-guard). `claim=true` holds it at once, for the caller's `worker` when it names one. |
+| `create_tasks`   | Files 1 to 25<!--=CREATE_TASKS_MAX--> tasks of a plan in one call, all or none, with `depends_on_new` naming earlier tasks of the call by position.                                                                                                                       |
+| `request_review` | Asks for the [review](@/docs/sync/reviews.md#sync-reviews-request) of a lens before its schedule files it, with a `reason`. It files nothing while a review of the lens is open, and names that review.                                                                   |
 
 `create_task` and `create_tasks`, and `edit_task` when it sets criteria or a forecast,
 warn when a criterion names
@@ -420,16 +422,16 @@ to edit away a
 
 ### Holding and Finishing a Task
 
-| Tool              | Does                                                                                                                                                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `claim_task`      | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                       |
-| `add_note`        | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark. |
-| `record_decision` | Records a choice the agent made on a task it holds, with the options, the reason, and how to undo it; `settles_forecast=true` answers the task's forecast, unless [only a person](@/docs/sync/human-input.md#sync-human-input-agent) does.                                                                   |
-| `finish_task`     | Marks a held task done, after its change has [landed](@/docs/sync/model.md#sync-model-landing), with a summary, optionally a `result_url`, and `criteria_met`, or a spike's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish). |
-| `release_task`    | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                             |
-| `cancel_task`     | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                       |
-| `block_task`      | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                           |
-| `unblock_task`    | Clears a block, with an optional note.                                                                                                                                                                                                                                                                       |
+| Tool              | Does                                                                                                                                                                                                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claim_task`      | Holds an open task and answers its `claim_id`; `takeover=true` takes over the caller's own claim, or another account's stale claim while the project keeps a `takeover` decision, and `worker` names the caller's worker that runs it.                                                                               |
+| `add_note`        | Records a decision, a finished step, or a blocker on a task the caller holds, and reminds the caller to link a pull request the note names while the task links none; `held_until` marks its claim [held on purpose](@/docs/sync/model.md#sync-model-claims) until a date, and an empty one clears the mark.         |
+| `record_decision` | Records a choice the agent made on a task it holds, with the options, the reason, and how to undo it; `settles_forecast=true` answers the task's forecast, unless [only a person](@/docs/sync/human-input.md#sync-human-input-agent) does.                                                                           |
+| `finish_task`     | Marks a held task done, after its change has [landed](@/docs/sync/model.md#sync-model-landing), with a summary, optionally a `result_url`, and `criteria_met`, or a research task's `outcome`, or a review's `review`: what it found and proposed, which Sync [records](@/docs/sync/reviews.md#sync-reviews-finish). |
+| `release_task`    | Stops holding a task without finishing it, with a note on where the work stands.                                                                                                                                                                                                                                     |
+| `cancel_task`     | Abandons an open task on purpose, with the reason. No claim is needed.                                                                                                                                                                                                                                               |
+| `block_task`      | Blocks an open task on something no session can do, with a one-line reason, and optionally what it [waits on](@/docs/sync/model.md#sync-model-blocks) (`waits_on`, and `member` for a person) and when to look again (`check_at`).                                                                                   |
+| `unblock_task`    | Clears a block, with an optional note.                                                                                                                                                                                                                                                                               |
 
 `block_task` with a `reason` alone waits on something `outside`, also when it replaces a
 block that named a person or a date. `check_at` is a date, which is the start of that
@@ -478,15 +480,17 @@ under "Your account also holds":
   took it, the user says otherwise, or a refusal of new work names it.
 - An account that holds no other claim gets no such list, and `add_note` never shows it.
 
-A task with a time box, such as a [spike](@/docs/sync/model.md#sync-model-spikes) or a
+A task with a time box, such as a
+[research task](@/docs/sync/model.md#sync-model-research) or a
 [review](@/docs/sync/reviews.md#sync-reviews-filing), tells its holder when the box has
 passed: the holder's first write after the end, which is `add_note`, `claim_task` (a
 takeover included), or `edit_task`, appends one `time_box_passed` event in the same step
 and answers a "Time box passed" notice. The notice says how long ago the box ended and
-asks the holder of a spike to finish it with an outcome, where inconclusive is fine, or
-to raise the box with `edit_task` and say why in a note. It asks the holder of a review
-to finish it with what it found so far, to name in its commits only what it read to the
-end, and to say in the summary what it did not read; a review's box is not raised.
+asks the holder of a research task to finish it with an outcome, where inconclusive is
+fine, or to raise the box with `edit_task` and say why in a note. It asks the holder of
+a review to finish it with what it found so far, to name in its commits only what it
+read to the end, and to say in the summary what it did not read; a review's box is not
+raised.
 
 - The box counts from the task's first claim and runs through takeovers and releases.
 - Only the account that holds the task is told, and a closed task never is. A write of
@@ -502,8 +506,8 @@ end, and to say in the summary what it did not read; a review's box is not raise
 
 | Tool                     | Does                                                                                                                                                  |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [spike](@/docs/sync/model.md#sync-model-spikes).              |
-| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a spike or a [review](@/docs/sync/reviews.md#sync-reviews-filing) keeps its kind.             |
+| `edit_task`              | Changes the title, brief, acceptance criteria, human-input forecast, or the fields of a [research task](@/docs/sync/model.md#sync-model-research).    |
+| `edit_task_kind`         | Changes a task between `task`, `bug`, and `checkpoint`; a research task or a [review](@/docs/sync/reviews.md#sync-reviews-filing) keeps its kind.     |
 | `edit_task_links`        | Adds or removes links, such as the branch and the pull request, which a host may [finish the task by](@/docs/sync/model.md#sync-model-pull-requests). |
 | `edit_task_dependencies` | Adds or removes the tasks an open task depends on.                                                                                                    |
 | `set_task_milestone`     | Moves a task to another open milestone.                                                                                                               |

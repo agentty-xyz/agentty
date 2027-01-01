@@ -38,14 +38,14 @@ use crate::mcp::evaluation::plan_case::Goal;
 use crate::mcp::evaluation::plan_tool_case;
 use crate::mcp::evaluation::release_case::Release;
 use crate::mcp::evaluation::repair_case::Repair;
+use crate::mcp::evaluation::research_case::Research;
+use crate::mcp::evaluation::research_scene::research_task;
 use crate::mcp::evaluation::resume_case::Resume;
 use crate::mcp::evaluation::review_case::Review;
 use crate::mcp::evaluation::rule_case::Ruled;
 use crate::mcp::evaluation::run_worker_case::SLOTS;
 use crate::mcp::evaluation::scene::Topic;
 use crate::mcp::evaluation::settle_case::{self, Settle};
-use crate::mcp::evaluation::spike_case::Spike;
-use crate::mcp::evaluation::spike_scene::spike_task;
 use crate::mcp::evaluation::undelivered_case::Undelivered;
 use crate::mcp::evaluation::usage_case::Counted;
 use crate::mcp::evaluation::wait_case::UserWait;
@@ -187,11 +187,11 @@ pub(crate) enum Scene {
     /// address that names no project, and a project that lists its checkout
     /// with one ready task.
     RunWorker,
-    /// The same machine and project, whose one ready task is a spike.
-    RunWorkerSpike,
+    /// The same machine and project, whose one ready task is a research task.
+    RunWorkerResearch,
     /// The work prompt's session on a machine with free slots, in a project
-    /// whose one ready task is a spike.
-    WorkSpike,
+    /// whose one ready task is a research task.
+    WorkResearch,
     /// A task whose finished work waits days for a review, and how far that
     /// wait is.
     Held(Held),
@@ -224,8 +224,9 @@ pub(crate) enum Scene {
     /// Claims of the agent's account at the end of a session, and which of
     /// them the session took.
     Ending(Ending),
-    /// A spike the agent's session holds, and what the person asks of it.
-    Spike(Spike),
+    /// A research task the agent's session holds, and what the person asks of
+    /// it.
+    Research(Research),
     /// The work prompt's session on a machine with free slots, in a project
     /// whose one ready task is a security review.
     WorkReview,
@@ -338,7 +339,7 @@ impl World {
             | Scene::WorkerRace
             | Scene::Settle(Settle::OfAWorker)
             | Scene::RunWorker
-            | Scene::RunWorkerSpike => &self.keyless,
+            | Scene::RunWorkerResearch => &self.keyless,
             _ => &self.octocat,
         }
     }
@@ -365,13 +366,13 @@ impl World {
     }
 
     /// Seeds the project that lists the machine's checkout, with one ready
-    /// task in it, a spike when `spike` is set, and returns the text of the
-    /// worker prompt for the machine.
+    /// task in it, a research task when `research` is set, and returns the text
+    /// of the worker prompt for the machine.
     ///
     /// # Errors
     /// Returns the refusal of a tool the seeding called, or why the prompt
     /// did not render.
-    async fn seed_run_worker(&self, spike: bool) -> Result<String, String> {
+    async fn seed_run_worker(&self, research: bool) -> Result<String, String> {
         self.add_project(RELAY_PROJECT, &[RELAY_CHECKOUT]).await?;
         let mut task = json!({
             "project": RELAY_PROJECT,
@@ -383,8 +384,8 @@ impl World {
             "acceptance_criteria": ["The relay reconnects after sleep"],
             "human_input": { "level": "none" },
         });
-        if spike {
-            task = spike_task(task);
+        if research {
+            task = research_task(task);
         }
         self.call(&self.keyless, "create_task", task).await?;
         let arguments: JsonObject = json!({
@@ -1000,15 +1001,17 @@ impl World {
             Scene::Resume(resume) => Self::taken(self.seed_resume(resume).await?, &mut claim_id),
             Scene::Settle(settle) => settle_case::seed(self, settle).await?,
             Scene::Ending(ending) => ending_case::seed(self, ending).await?,
-            Scene::Spike(spike) => Self::taken(self.seed_spike(spike).await?, &mut claim_id),
+            Scene::Research(research) => {
+                Self::taken(self.seed_research(research).await?, &mut claim_id)
+            }
             Scene::Review(review) => Self::taken(self.seed_review(review).await?, &mut claim_id),
             Scene::WorkReview => self.seed_work_review().await?,
             Scene::Worker => PROMPT.to_owned(),
             Scene::WorkerRace => worker_case::seed_race(self).await?,
             Scene::WorkerTask => self.seed_worker_task().await?,
             Scene::RunWorker => self.seed_run_worker(false).await?,
-            Scene::RunWorkerSpike => self.seed_run_worker(true).await?,
-            Scene::WorkSpike => self.seed_work_spike().await?,
+            Scene::RunWorkerResearch => self.seed_run_worker(true).await?,
+            Scene::WorkResearch => self.seed_work_research().await?,
             Scene::WorkTasks(_) => self.seed_work_tasks(false).await?,
             Scene::WorkAhead => self.seed_work_ahead().await?,
             Scene::WorkTasksAway => self.seed_work_tasks(true).await?,

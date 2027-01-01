@@ -92,6 +92,8 @@ pub(crate) mod released_test;
 pub(crate) mod repair_test;
 #[path = "contract_test/repository_test.rs"]
 pub(crate) mod repository_test;
+#[path = "contract_test/research_test.rs"]
+pub(crate) mod research_test;
 #[path = "contract_test/review_due_test.rs"]
 pub(crate) mod review_due_test;
 #[path = "contract_test/review_record_test.rs"]
@@ -106,8 +108,6 @@ pub(crate) mod roster_test;
 pub(crate) mod rule_test;
 #[path = "contract_test/settle_test.rs"]
 pub(crate) mod settle_test;
-#[path = "contract_test/spike_test.rs"]
-pub(crate) mod spike_test;
 #[path = "contract_test/stale_notice_test.rs"]
 pub(crate) mod stale_notice_test;
 #[path = "contract_test/status_test.rs"]
@@ -281,15 +281,15 @@ macro_rules! scenarios {
             follow_up_test::a_follow_up_names_a_done_or_canceled_task_and_may_be_followed_up,
             follow_up_test::a_task_answers_its_first_follow_ups_and_how_many_more,
             kind_test::a_bug_names_where_it_was_found_and_its_kind_is_corrected_while_open,
-            spike_test::a_spike_keeps_its_experiment_and_every_read_shows_it,
-            spike_test::the_creator_or_the_holder_changes_the_experiment_while_it_is_open,
-            spike_test::a_spike_keeps_its_kind,
-            spike_test::the_holders_first_write_after_the_box_records_it_once_until_it_is_raised,
-            spike_test::a_claim_notes_the_box_for_its_new_holder_and_another_accounts_edit_does_not,
-            spike_test::a_spike_finishes_only_with_an_outcome_and_no_pull_request,
-            spike_test::a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish_with_none,
-            spike_test::the_finished_spikes_are_listed_with_their_findings_and_the_vector_of_a_model,
-            spike_test::recent_spike_outcomes_of_open_milestones_are_listed_latest_first_with_their_follow_ups,
+            research_test::a_research_task_keeps_its_experiment_and_every_read_shows_it,
+            research_test::the_creator_or_the_holder_changes_the_experiment_while_it_is_open,
+            research_test::a_research_task_keeps_its_kind,
+            research_test::the_holders_first_write_after_the_box_records_it_once_until_it_is_raised,
+            research_test::a_claim_notes_the_box_for_its_new_holder_and_another_accounts_edit_does_not,
+            research_test::a_research_task_finishes_only_with_an_outcome_and_no_pull_request,
+            research_test::a_held_research_task_takes_follow_ups_and_a_confirmed_one_may_finish_with_none,
+            research_test::the_finished_research_is_listed_with_their_findings_and_the_vector_of_a_model,
+            research_test::recent_research_outcomes_of_open_milestones_are_listed_latest_first_with_their_follow_ups,
             link_test::links_keep_their_order_and_each_change_is_logged,
             link_test::a_held_task_answers_its_latest_link_on_the_board_and_the_status,
             link_test::a_task_created_with_links_appends_its_creation_alone,

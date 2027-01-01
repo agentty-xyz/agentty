@@ -20,8 +20,9 @@ with a rule.
 
 <a id="sync-human-input-forecast"></a>
 
-Every task, bug, and spike names a `human_input` forecast when it is filed. A checkpoint
-may leave it out. `{ "level": "none" }` says that no person's input is needed.
+Every task, bug, and research task names a `human_input` forecast when it is filed. A
+checkpoint may leave it out. `{ "level": "none" }` says that no person's input is
+needed.
 
 | Field   | Values                                                                        |
 | ------- | ----------------------------------------------------------------------------- |

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use ag_sync_types::model::{Blocked, MemberRole, Wait};
+use ag_sync_types::model::{Blocked, MemberRole, TaskKind, Wait};
 use ag_sync_types::review::{Lens, Report, Schedule};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use futures_util::future::join_all;
@@ -35,11 +35,11 @@ use crate::store::contract::{
     leave_test, link_test, member_test, milestone_dependency_test, milestone_link_test,
     milestone_test, milestone_usage_test, notice_test, noticed_scenarios, other_claims_test,
     ownership_test, person_only_test, person_wait_test, project_test, pull_request_test,
-    quota_test, recorded_decision_test, released_test, repair_test, repository_test,
+    quota_test, recorded_decision_test, released_test, repair_test, repository_test, research_test,
     review_due_test, review_record_test, review_schedule_test, roadmap_test, roster_test,
-    rule_test, scenarios, settle_test, spike_test, stale_notice_test, status_test, task_test,
-    task_time_test, token_test, undelivered_test, unfinished_test, usage_test, wait_test,
-    work_test, work_time_test, worker_test,
+    rule_test, scenarios, settle_test, stale_notice_test, status_test, task_test, task_time_test,
+    token_test, undelivered_test, unfinished_test, usage_test, wait_test, work_test,
+    work_time_test, worker_test,
 };
 use crate::store::sqlite::{SqliteError, SqliteStore, ledger};
 use crate::store::{Seed, Store};
@@ -304,9 +304,9 @@ async fn a_file_is_migrated_once_and_reopened_without_loss() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() -> TestResult {
-    // Arrange: a file as the version before spikes left it, with a task, and
-    // a store that later made the spike migration.
+async fn a_file_written_before_research_is_migrated_and_its_rows_read_as_before() -> TestResult {
+    // Arrange: a file as the version before research tasks left it, with a
+    // task, and a store that later made the research migration.
     let directory = tempfile::tempdir().map_err(|error| SyncError::Internal(Box::new(error)))?;
     let path = directory.path().join("sync.db");
     let store = SqliteStore::open(&path).await?;
@@ -333,14 +333,20 @@ async fn a_file_written_before_spikes_is_migrated_and_its_rows_read_as_before() 
         .await
         .map_err(SqliteError::from)?;
     reopened
-        .create_task(&key()?, spike_test::new_spike("Try it")?)
+        .create_task(&key()?, research_test::new_research("Try it")?)
         .await?;
-    let spike = reopened.task(&key()?, 2, None).await?;
+    let research = reopened.task(&key()?, 2, None).await?;
+    let stored: String = sqlx::query_scalar("SELECT kind FROM task WHERE number = 2")
+        .fetch_one(&reopened.pool)
+        .await
+        .map_err(SqliteError::from)?;
 
     // Assert
     assert_eq!(after, before);
     assert_eq!(migrations, 15);
-    assert!(spike.entry.task.spike.is_some());
+    assert!(research.entry.task.research.is_some());
+    assert_eq!(research.entry.task.kind, TaskKind::Research);
+    assert_eq!(stored, r#""spike""#, "a file keeps the name it always had");
 
     Ok(())
 }

@@ -1,6 +1,6 @@
 use crate::human_input::{Forecast, Kind, Level, When};
-use crate::model::{Spike, SpikeOutcome, TaskKind};
-use crate::spike::{Draft, Edit, changed_fields, check_filing, check_finish, time_box_ends_at};
+use crate::model::{Research, ResearchOutcome, TaskKind};
+use crate::research::{Draft, Edit, changed_fields, check_filing, check_finish, time_box_ends_at};
 
 const HOUR_MS: u64 = 3_600_000;
 
@@ -23,12 +23,12 @@ fn forecast(level: Level, when: Option<When>) -> Forecast {
     }
 }
 
-fn filing(draft: &Draft) -> Result<Option<Spike>, String> {
-    check_filing(TaskKind::Spike, draft, &[], None)
+fn filing(draft: &Draft) -> Result<Option<Research>, String> {
+    check_filing(TaskKind::Research, draft, &[], None)
 }
 
 #[test]
-fn a_spike_keeps_its_cleaned_fields() {
+fn a_research_task_keeps_its_cleaned_fields() {
     // Arrange
     let draft = Draft {
         hypothesis: Some("  A fixed pool\nhalves the build time \t".to_owned()),
@@ -43,7 +43,7 @@ fn a_spike_keeps_its_cleaned_fields() {
     // Assert
     assert_eq!(
         checked,
-        Ok(Some(Spike {
+        Ok(Some(Research {
             hypothesis: "A fixed pool halves the build time".to_owned(),
             out_of_scope: vec!["The cache".to_owned(), "Windows".to_owned()],
             signal: "The cold build takes under ten minutes".to_owned(),
@@ -53,7 +53,7 @@ fn a_spike_keeps_its_cleaned_fields() {
 }
 
 #[test]
-fn a_spike_without_a_hypothesis_a_signal_or_a_time_box_is_refused_by_field() {
+fn a_research_task_without_a_hypothesis_a_signal_or_a_time_box_is_refused_by_field() {
     // Arrange
     let cases = [
         (
@@ -61,25 +61,25 @@ fn a_spike_without_a_hypothesis_a_signal_or_a_time_box_is_refused_by_field() {
                 hypothesis: None,
                 ..draft()
             },
-            "hypothesis must be set for a spike: one line, what the spike tests",
+            "hypothesis must be set for a research task: one line, what it tests",
         ),
         (
             Draft {
                 signal: None,
                 ..draft()
             },
-            "signal must be set for a spike: one line, how you will know",
+            "signal must be set for a research task: one line, how you will know",
         ),
         (
             Draft {
                 time_box_hours: None,
                 ..draft()
             },
-            "time_box_hours must be set for a spike: whole hours, 1 to 40",
+            "time_box_hours must be set for a research task: whole hours, 1 to 40",
         ),
         (
             Draft::default(),
-            "hypothesis must be set for a spike: one line, what the spike tests",
+            "hypothesis must be set for a research task: one line, what it tests",
         ),
     ];
 
@@ -93,7 +93,7 @@ fn a_spike_without_a_hypothesis_a_signal_or_a_time_box_is_refused_by_field() {
 }
 
 #[test]
-fn a_spike_text_and_time_box_keep_their_limits() {
+fn a_research_task_text_and_time_box_keep_their_limits() {
     // Arrange
     let long = "x".repeat(201);
     let edge = "x".repeat(200);
@@ -173,7 +173,7 @@ fn out_of_scope_lists_at_most_five_lines_of_two_hundred_characters() {
 
     // Assert
     assert_eq!(
-        at_most.map(|spike| spike.map(|spike| spike.out_of_scope)),
+        at_most.map(|research| research.map(|research| research.out_of_scope)),
         Ok(Some(five))
     );
     assert_eq!(
@@ -192,29 +192,29 @@ fn out_of_scope_lists_at_most_five_lines_of_two_hundred_characters() {
 }
 
 #[test]
-fn a_spike_with_acceptance_criteria_is_refused() {
+fn a_research_task_with_acceptance_criteria_is_refused() {
     // Arrange
     let criteria = ["It is faster".to_owned()];
 
     // Act
-    let checked = check_filing(TaskKind::Spike, &draft(), &criteria, None);
+    let checked = check_filing(TaskKind::Research, &draft(), &criteria, None);
 
     // Assert
     assert_eq!(
         checked,
         Err(
-            "acceptance_criteria must be empty for a spike: its hypothesis and signal say what \
-             done means"
+            "acceptance_criteria must be empty for a research task: its hypothesis and signal say \
+             what done means"
                 .to_owned()
         )
     );
 }
 
 #[test]
-fn a_spike_never_lands_so_no_input_is_due_at_landing() {
+fn a_research_task_never_lands_so_no_input_is_due_at_landing() {
     // Arrange
-    let refused = "human_input for a spike cannot be due at_landing: a spike never lands; \
-                   forecast it before_start or mid_work, or as none";
+    let refused = "human_input for a research task cannot be due at_landing: a research task \
+                   never lands; forecast it before_start or mid_work, or as none";
     let cases = [
         (forecast(Level::Likely, Some(When::AtLanding)), false),
         (forecast(Level::Required, Some(When::AtLanding)), false),
@@ -225,7 +225,7 @@ fn a_spike_never_lands_so_no_input_is_due_at_landing() {
 
     for (forecast, allowed) in cases {
         // Act
-        let checked = check_filing(TaskKind::Spike, &draft(), &[], Some(&forecast));
+        let checked = check_filing(TaskKind::Research, &draft(), &[], Some(&forecast));
 
         // Assert
         assert_eq!(checked.is_ok(), allowed, "{forecast:?}: {checked:?}");
@@ -236,7 +236,7 @@ fn a_spike_never_lands_so_no_input_is_due_at_landing() {
 }
 
 #[test]
-fn a_task_of_another_kind_files_no_spike_and_refuses_spike_fields() {
+fn a_task_of_another_kind_files_no_research_and_refuses_research_fields() {
     // Arrange
     let full = Draft {
         out_of_scope: vec!["Windows".to_owned()],
@@ -272,61 +272,71 @@ fn a_task_of_another_kind_files_no_spike_and_refuses_spike_fields() {
         assert_eq!(
             all,
             Err(format!(
-                "hypothesis, signal, time_box_hours, out_of_scope is for a spike only, and this \
-                 is a {name}: leave it out, or file it with kind=spike"
+                "hypothesis, signal, time_box_hours, out_of_scope is for a research task only, \
+                 and this is a {name}: leave it out, or file it with kind=research"
             ))
         );
         assert_eq!(
             one,
             Err(format!(
-                "time_box_hours is for a spike only, and this is a {name}: leave it out, or file \
-                 it with kind=spike"
+                "time_box_hours is for a research task only, and this is a {name}: leave it out, \
+                 or file it with kind=research"
             ))
         );
         assert_eq!(
             scope,
             Err(format!(
-                "out_of_scope is for a spike only, and this is a {name}: leave it out, or file it \
-                 with kind=spike"
+                "out_of_scope is for a research task only, and this is a {name}: leave it out, or \
+                 file it with kind=research"
             ))
         );
     }
 }
 
 #[test]
-fn a_spike_finishes_only_with_an_outcome_and_no_pull_request() {
+fn a_research_task_finishes_only_with_an_outcome_and_no_pull_request() {
     // Arrange
     let pull = "https://github.com/octo/repo/pull/12";
-    let branch = "https://github.com/octo/repo/tree/spike/fixed-pool";
+    let branch = "https://github.com/octo/repo/tree/research/fixed-pool";
 
     // Act
-    let missing = check_finish(5, TaskKind::Spike, None, None);
+    let missing = check_finish(5, TaskKind::Research, None, None);
     let with_pull = check_finish(
         5,
-        TaskKind::Spike,
-        Some(SpikeOutcome::Confirmed),
+        TaskKind::Research,
+        Some(ResearchOutcome::Confirmed),
         Some(pull),
     );
-    let pull_without_outcome = check_finish(5, TaskKind::Spike, None, Some(pull));
-    let confirmed = check_finish(5, TaskKind::Spike, Some(SpikeOutcome::Confirmed), None);
+    let pull_without_outcome = check_finish(5, TaskKind::Research, None, Some(pull));
+    let confirmed = check_finish(
+        5,
+        TaskKind::Research,
+        Some(ResearchOutcome::Confirmed),
+        None,
+    );
     let refuted = check_finish(
         5,
-        TaskKind::Spike,
-        Some(SpikeOutcome::Refuted),
+        TaskKind::Research,
+        Some(ResearchOutcome::Refuted),
         Some(branch),
     );
-    let inconclusive = check_finish(5, TaskKind::Spike, Some(SpikeOutcome::Inconclusive), None);
+    let inconclusive = check_finish(
+        5,
+        TaskKind::Research,
+        Some(ResearchOutcome::Inconclusive),
+        None,
+    );
 
     // Assert
-    let needs = "outcome must be confirmed, refuted, or inconclusive to finish spike #5: say what \
-                 the experiment found";
+    let needs = "outcome must be confirmed, refuted, or inconclusive to finish research #5: say \
+                 what the experiment found";
     assert_eq!(missing, Err(needs.to_owned()));
     assert_eq!(pull_without_outcome, Err(needs.to_owned()));
     assert_eq!(
         with_pull,
         Err(
-            "result_url names a pull request, and spike #5 leads to none: give its branch or no \
-             result_url"
+            "result_url names a pull request, and research #5 leads to none: give its branch or \
+             no result_url"
                 .to_owned()
         )
     );
@@ -336,17 +346,17 @@ fn a_spike_finishes_only_with_an_outcome_and_no_pull_request() {
 }
 
 #[test]
-fn only_a_spike_finishes_with_an_outcome() {
+fn only_a_research_task_finishes_with_an_outcome() {
     for kind in [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint] {
         // Act
-        let with = check_finish(7, kind, Some(SpikeOutcome::Refuted), None);
+        let with = check_finish(7, kind, Some(ResearchOutcome::Refuted), None);
         let without = check_finish(7, kind, None, Some("https://github.com/octo/repo/pull/3"));
 
         // Assert
         assert_eq!(
             with,
             Err(format!(
-                "outcome is for a spike only, and #7 is a {}: finish it without outcome",
+                "outcome is for a research task only, and #7 is a {}: finish it without outcome",
                 kind.as_str()
             ))
         );
@@ -355,7 +365,7 @@ fn only_a_spike_finishes_with_an_outcome() {
 }
 
 #[test]
-fn a_spike_time_box_ends_whole_hours_after_the_first_claim() {
+fn a_research_task_time_box_ends_whole_hours_after_the_first_claim() {
     // Act
     let eight = time_box_ends_at(1_000, 8);
 
@@ -366,18 +376,18 @@ fn a_spike_time_box_ends_whole_hours_after_the_first_claim() {
 #[test]
 fn outcomes_round_trip_through_their_names() {
     // Act
-    let parsed = SpikeOutcome::ALL.map(|outcome| SpikeOutcome::parse(outcome.as_str()));
+    let parsed = ResearchOutcome::ALL.map(|outcome| ResearchOutcome::parse(outcome.as_str()));
 
     // Assert
     assert_eq!(
         parsed,
         [
-            Some(SpikeOutcome::Confirmed),
-            Some(SpikeOutcome::Refuted),
-            Some(SpikeOutcome::Inconclusive)
+            Some(ResearchOutcome::Confirmed),
+            Some(ResearchOutcome::Refuted),
+            Some(ResearchOutcome::Inconclusive)
         ]
     );
-    assert_eq!(SpikeOutcome::parse("maybe"), None);
+    assert_eq!(ResearchOutcome::parse("maybe"), None);
 }
 
 #[test]
@@ -403,8 +413,8 @@ fn a_draft_leaves_out_what_it_does_not_set() -> Result<(), serde_json::Error> {
     Ok(())
 }
 
-fn filed() -> Spike {
-    Spike {
+fn filed() -> Research {
+    Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: vec!["Windows".to_owned()],
         signal: "The cold build takes under ten minutes".to_owned(),
@@ -433,14 +443,14 @@ fn an_edit_replaces_only_the_fields_it_names() {
     // Assert
     assert_eq!(
         raised,
-        Ok(Spike {
+        Ok(Research {
             time_box_hours: 16,
             ..filed()
         })
     );
     assert_eq!(
         rewritten,
-        Ok(Spike {
+        Ok(Research {
             hypothesis: "A larger pool halves it".to_owned(),
             out_of_scope: Vec::new(),
             signal: "Under nine minutes".to_owned(),
@@ -531,7 +541,7 @@ fn an_edit_names_a_field_or_it_is_empty() {
 #[test]
 fn the_changed_fields_are_named_in_a_fixed_order() {
     // Arrange
-    let after = Spike {
+    let after = Research {
         hypothesis: "Another".to_owned(),
         out_of_scope: Vec::new(),
         signal: "Another signal".to_owned(),

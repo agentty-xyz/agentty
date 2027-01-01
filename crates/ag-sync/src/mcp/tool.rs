@@ -10,9 +10,9 @@ use ag_sync_types::limit::{
     AGENT_PROJECTS_OWNED_MAX, AGENT_PROJECTS_PER_DAY, DISK_FLOOR_GB, UNSETTLED_CLAIM_HOURS,
     WORKER_OFFLINE_AFTER_MS, WORKER_REPORT_INTERVAL_MS, WORKERS_MAX,
 };
-use ag_sync_types::model::{SpikeOutcome, TaskKind, TaskLink};
+use ag_sync_types::model::{ResearchOutcome, TaskKind, TaskLink};
+use ag_sync_types::research::{Draft as ResearchDraft, Edit as ResearchEdit};
 use ag_sync_types::review::{Commit, Finding, Outcome, Proposal, ProposalKind, Report, Severity};
-use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::usage::{Basis, Figures, UsageReport};
 use ag_sync_types::worker::{MemoryPressure, WorkerReport};
 use rmcp::handler::server::common::{schema_for_empty_input, schema_for_type};
@@ -158,7 +158,7 @@ const CREATE_TASK_DESCRIPTION: &str =
      repositories. With claim=true you hold it at once, for the worker you name if any, and the \
      answer carries its claim_id. Give depends_on the numbers of the tasks whose idea it needs or \
      conflicts with, never one that only touches the same files: [3] means #3 must be done before \
-     it can land. Give acceptance_criteria, 1 to 10, unless it is a checkpoint or a spike: what \
+     it can land. Give acceptance_criteria, 1 to 10, unless it is a checkpoint or research: what \
      must be true for it to count as done. Give human_input unless it is a checkpoint: { \
      \"level\": \"none\" } if none is needed, and level required only when a person must or \
      insists to answer. When only a person answers its question, as record_decision says, ask \
@@ -182,30 +182,31 @@ const CREATE_TASK_DESCRIPTION: &str =
      so claim it at once if the failure blocks merging. A second bug that follows up the same \
      finished task is refused while the first is open: name the first in not_duplicates only for \
      a separate defect. When a fixed failure comes back, follow up the bug that fixed it. File \
-     research that tests a hypothesis as kind=spike, never as a checkpoint, with a spike object: \
-     a one-line hypothesis, the signal that will show whether it holds, a time_box_hours, and \
-     out_of_scope. It takes no acceptance_criteria, and the cost of a live model it calls is \
-     forecast as a `spending` input, which a person always answers. Work a spike on a branch \
-     `spike/<slug>` that you push and link with edit_task_links under the label `spike branch`, \
-     never open a pull request for it, and stop at its time box. File what a review you hold \
-     finds with follows_up naming the review, under the open milestone whose goal it fits best, \
-     else the review's own: a defect as a bug, a question to test as a spike, the rest as tasks. \
-     Sync alone files a review: ask for one with request_review. A done or canceled task never \
-     reopens: file a follow-up with follows_up naming it, under an open milestone: \
-     reopen_milestone the task's first if Sync closed it. It is refused while open tasks look \
-     similar: read them, then claim one, or call again with their numbers in not_duplicates. With \
-     claim=true it is also refused while your account has old claims to settle, as claim_task \
-     says. A created task's answer may add `Possibly related`: at most 3 open tasks that no task \
-     dependency orders with it, each close in meaning or sharing uncommon title words. It never \
-     refuses a task: depend on, link, or follow up one that is the same work, depend on or \
-     reconcile one whose idea this task's needs or conflicts with, and leave one that only \
-     touches the same files parallel. The answer may also add `Prior findings`: at most 3 \
-     finished spikes of any milestone, each with its outcome and the first line of its findings, \
-     close in meaning or sharing uncommon title words; for a task that follows up a review, also \
-     the tasks earlier reviews filed, open, done, or canceled, each with its lens, severity, and \
-     state, and for a canceled one why. It refuses nothing: build on a confirmed finding, do not \
-     file again what a refuted spike found out, and when an open review finding is the same, \
-     cancel the task you filed and report that finding as still_open with its number.";
+     work that tests a hypothesis as kind=research, never as a checkpoint, which is for unknown \
+     work to plan, with a research object: a one-line hypothesis, the signal that will show \
+     whether it holds, a time_box_hours, and out_of_scope. It takes no acceptance_criteria, and \
+     the cost of a live model it calls is forecast as a `spending` input, which a person always \
+     answers. Work it on a branch `research/<slug>` that you push and link with edit_task_links \
+     under the label `research branch`, never open a pull request for it, and stop at its time \
+     box. File what a review you hold finds with follows_up naming the review, under the open \
+     milestone whose goal it fits best, else the review's own: a defect as a bug, a hypothesis to \
+     test as research, the rest as tasks. Sync alone files a review: ask for one with \
+     request_review. A done or canceled task never reopens: file a follow-up with follows_up \
+     naming it, under an open milestone: reopen_milestone the task's first if Sync closed it. It \
+     is refused while open tasks look similar: read them, then claim one, or call again with \
+     their numbers in not_duplicates. With claim=true it is also refused while your account has \
+     old claims to settle, as claim_task says. A created task's answer may add `Possibly \
+     related`: at most 3 open tasks that no task dependency orders with it, each close in meaning \
+     or sharing uncommon title words. It never refuses a task: depend on, link, or follow up one \
+     that is the same work, depend on or reconcile one whose idea this task's needs or conflicts \
+     with, and leave one that only touches the same files parallel. The answer may also add \
+     `Prior findings`: at most 3 finished research tasks of any milestone, each with its outcome \
+     and the first line of its findings, close in meaning or sharing uncommon title words; for a \
+     task that follows up a review, also the tasks earlier reviews filed, open, done, or \
+     canceled, each with its lens, severity, and state, and for a canceled one why. It refuses \
+     nothing: build on a confirmed finding, do not file again what refuted research found out, \
+     and when an open review finding is the same, cancel the task you filed and report that \
+     finding as still_open with its number.";
 
 /// What `record_decision` says: which questions an agent decides, which only
 /// a person answers, and what the record is worth. The other tools point here.
@@ -237,33 +238,33 @@ const FINISH_TASK_DESCRIPTION: &str =
      that branch, never while the pull request is open, however green its checks are. When a \
      person merges it, link it, keep the claim, mark it held as add_note says, and finish the \
      task after the merge. An input due at_landing is due before the merge: get it first, from \
-     your user or, where it is yours, with record_decision. A checkpoint, a spike, and a review \
+     your user or, where it is yours, with record_decision. A checkpoint, research, and a review \
      land nothing and need no merge. A checkpoint is finished once it produced its tasks, with no \
      pull request, and the tasks that depended on it come to depend on the last of them; finish \
      one that needs no task with nothing_needed=true and say why in the summary. The gate that \
      ends an experiment or a change of direction is finished once a person decided: on go or \
      change, file the tasks it produces first; on stop, cancel_task the tasks that depended on it \
-     first, then finish it with nothing_needed=true. A spike is finished by the end of its time \
-     box, after you pushed its `spike/<slug>` branch, whatever it found, with its outcome, \
+     first, then finish it with nothing_needed=true. Research is finished by the end of its time \
+     box, after you pushed its `research/<slug>` branch, whatever it found, with its outcome, \
      confirmed, refuted, or inconclusive, and its findings as the summary. It leads to no pull \
      request: give its branch as result_url or none. Its code is never promoted: what goes \
-     further is filed as new tasks. While you hold a confirmed spike whose result stays inside \
-     its milestone's goal, file the tasks it calls for with follows_up naming the spike before \
-     you finish it; when its result changes the milestone's direction, file one checkpoint \
-     instead, with follows_up naming the spike, human_input of level required and kind decision \
-     due before_start, and a brief that states the question as go, change, or stop. A refuted or \
-     inconclusive spike needs no follow-up. A review is finished with review, what it found, and \
-     leads to no pull request: file each task, bug, or spike a finding calls for with follows_up \
-     naming the review while you hold it, inside the milestones that exist, then list it as a \
-     finding with its severity, state=filed, and its task; list an earlier finding that is still \
-     open with state=still_open. A change of the roadmap itself, a new milestone, a reorder, a \
-     cancel, or a priority, is never filed as a task or made by you: give it as a proposal, and \
-     it becomes the owner's decision. Name in commits the commit of each repository you read to \
-     the end, where the lens's next review starts; for one you did not, repeat the commit the \
-     brief names, or leave the repository out when it names none, so that the next review reads \
-     the rest. Give an empty review for a clean lens: a clean result is recorded too. Once its \
-     time box has passed, finish a review with what it found so far and say in the summary what \
-     you did not read. A task with acceptance criteria is finished only with criteria_met naming \
+     further is filed as new tasks. While you hold confirmed research whose result stays inside \
+     its milestone's goal, file the tasks it calls for with follows_up naming it before you \
+     finish it; when its result changes the milestone's direction, file one checkpoint instead, \
+     with follows_up naming it, human_input of level required and kind decision due before_start, \
+     and a brief that states the question as go, change, or stop. Refuted or inconclusive \
+     research needs no follow-up. A review is finished with review, what it found, and leads to \
+     no pull request: file each task, bug, or research a finding calls for with follows_up naming \
+     the review while you hold it, inside the milestones that exist, then list it as a finding \
+     with its severity, state=filed, and its task; list an earlier finding that is still open \
+     with state=still_open. A change of the roadmap itself, a new milestone, a reorder, a cancel, \
+     or a priority, is never filed as a task or made by you: give it as a proposal, and it \
+     becomes the owner's decision. Name in commits the commit of each repository you read to the \
+     end, where the lens's next review starts; for one you did not, repeat the commit the brief \
+     names, or leave the repository out when it names none, so that the next review reads the \
+     rest. Give an empty review for a clean lens: a clean result is recorded too. Once its time \
+     box has passed, finish a review with what it found so far and say in the summary what you \
+     did not read. A task with acceptance criteria is finished only with criteria_met naming \
      every one of them, and is refused while one is unmet: finish the work, or correct the \
      criteria with edit_task when what done means changed. When a person changed what an agent \
      decided on the task, it is refused until the work follows their answer and you say so with \
@@ -306,8 +307,8 @@ pub(crate) enum KindArgument {
     Checkpoint,
     /// A time-boxed experiment on a hypothesis that ends in a recorded
     /// outcome, not in landed work. Only `create_task` and `create_tasks`
-    /// file one, with `spike`.
-    Spike,
+    /// file one, with `research`.
+    Research,
     /// A time-boxed review of the project through one lens, which ends in a
     /// recorded review, not in landed work. Sync files it when the lens is
     /// due, so only `search_tasks` takes this kind.
@@ -321,13 +322,13 @@ impl KindArgument {
             Self::Task => TaskKind::Task,
             Self::Bug => TaskKind::Bug,
             Self::Checkpoint => TaskKind::Checkpoint,
-            Self::Spike => TaskKind::Spike,
+            Self::Research => TaskKind::Research,
             Self::Review => TaskKind::Review,
         }
     }
 }
 
-/// What a finished spike found out about its hypothesis, as an argument
+/// What a finished research task found out about its hypothesis, as an argument
 /// names it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -336,17 +337,17 @@ pub(crate) enum OutcomeArgument {
     Confirmed,
     /// The signal showed the hypothesis does not hold.
     Refuted,
-    /// The spike could not tell either way.
+    /// The research task could not tell either way.
     Inconclusive,
 }
 
 impl OutcomeArgument {
     /// Returns the outcome it names.
-    pub(crate) fn outcome(self) -> SpikeOutcome {
+    pub(crate) fn outcome(self) -> ResearchOutcome {
         match self {
-            Self::Confirmed => SpikeOutcome::Confirmed,
-            Self::Refuted => SpikeOutcome::Refuted,
-            Self::Inconclusive => SpikeOutcome::Inconclusive,
+            Self::Confirmed => ResearchOutcome::Confirmed,
+            Self::Refuted => ResearchOutcome::Refuted,
+            Self::Inconclusive => ResearchOutcome::Inconclusive,
         }
     }
 }
@@ -380,7 +381,7 @@ impl SeverityArgument {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FindingState {
-    /// The review filed a task, bug, or spike for it, with `follows_up`
+    /// The review filed a task, bug, or research task for it, with `follows_up`
     /// naming the review, while it held the review. Report it so too when the
     /// task is done by now: a finding fixed during the review still counts.
     Filed,
@@ -680,8 +681,8 @@ pub(crate) struct SearchArguments {
     /// Words that describe the work, such as the goal you are about to
     /// start; at most 200 characters.
     pub(crate) query: String,
-    /// Which kind of task to search, `task`, `bug`, `checkpoint`, `spike`, or
-    /// `review`; every kind when left out.
+    /// Which kind of task to search, `task`, `bug`, `checkpoint`, `research`,
+    /// or `review`; every kind when left out.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
     /// Only the tasks done in this repository, as `owner/name`; every task
@@ -704,8 +705,8 @@ pub(crate) struct TaskArguments {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct CreateArguments {
     /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
-    /// and a spike takes none. Short sentences, each a fact that must be true
-    /// for the work to count as done, such as a behavior, a test, or a
+    /// and a research task takes none. Short sentences, each a fact that must
+    /// be true for the work to count as done, such as a behavior, a test, or a
     /// document; at most 10, each one line of at most 200 characters. The
     /// task's own change must be able to finish it: a criterion you can check
     /// yourself after the change lands may stay, and one that first needs a
@@ -744,8 +745,8 @@ pub(crate) struct CreateArguments {
     /// or `at_landing`), and `what`, one line. A `required` input is due
     /// `before_start` or `at_landing` and gates the task until the user
     /// answers, with `record_input` or on its page. Required for a task, a
-    /// bug, or a spike, which cannot be due `at_landing`; a checkpoint may
-    /// leave it out. Name its `topic` when its question
+    /// bug, or a research task, which cannot be due `at_landing`; a checkpoint
+    /// may leave it out. Name its `topic` when its question
     /// is one of the values of `topic`: a standing decision of that topic
     /// answers it, and `data_deletion`, `spending`, `release`, and
     /// `public_api_break` are always asked of a person. Send the `snake_case`
@@ -757,8 +758,8 @@ pub(crate) struct CreateArguments {
     /// a user; `checkpoint` for work not planned yet, which a task more than
     /// 10 open tasks deep must be, or for the gate that ends an experiment or
     /// a change of direction, whose brief states the question as go, change,
-    /// or stop; `spike` for a time-boxed experiment on a hypothesis, which
-    /// takes `spike` and ends in a recorded outcome, not in a pull request;
+    /// or stop; `research` for a time-boxed experiment on a hypothesis, which
+    /// takes `research` and ends in a recorded outcome, not in a pull request;
     /// `task`, the default, for ordinary work.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
@@ -779,13 +780,13 @@ pub(crate) struct CreateArguments {
     /// the project lists any.
     #[serde(default)]
     pub(crate) repository: Option<String>,
+    /// For a research task, its experiment; leave it out for every other kind.
+    #[serde(default)]
+    pub(crate) research: Option<ResearchArgument>,
     /// A label for your session that other sessions see, at most 100
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
-    /// For a spike, its experiment; leave it out for every other kind.
-    #[serde(default)]
-    pub(crate) spike: Option<SpikeArgument>,
     /// What the work is, in one line of 1 to 200 characters.
     pub(crate) title: String,
     /// With `claim`, the name of your worker that does the work, one that
@@ -820,8 +821,8 @@ pub(crate) struct CreateTasksArguments {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct PlannedTaskArgument {
     /// Required, 1 to 10, for a task or a bug; a checkpoint may leave it out,
-    /// and a spike takes none. Short sentences, each a fact that must be true
-    /// for the work to count as done, such as a behavior, a test, or a
+    /// and a research task takes none. Short sentences, each a fact that must
+    /// be true for the work to count as done, such as a behavior, a test, or a
     /// document; at most 10, each one line of at most 200 characters. The
     /// task's own change must be able to finish it: a criterion you can check
     /// yourself after the change lands may stay, and one that first needs a
@@ -861,8 +862,8 @@ pub(crate) struct PlannedTaskArgument {
     /// or `at_landing`), and `what`, one line. A `required` input is due
     /// `before_start` or `at_landing` and gates the task until the user
     /// answers, with `record_input` or on its page. Required for a task, a
-    /// bug, or a spike, which cannot be due `at_landing`; a checkpoint may
-    /// leave it out. Name its `topic` when its question
+    /// bug, or a research task, which cannot be due `at_landing`; a checkpoint
+    /// may leave it out. Name its `topic` when its question
     /// is one of the values of `topic`: a standing decision of that topic
     /// answers it, and `data_deletion`, `spending`, `release`, and
     /// `public_api_break` are always asked of a person. Send the `snake_case`
@@ -874,8 +875,8 @@ pub(crate) struct PlannedTaskArgument {
     /// a user; `checkpoint` for work not planned yet, which a task more than
     /// 10 open tasks deep must be, or for the gate that ends an experiment or
     /// a change of direction, whose brief states the question as go, change,
-    /// or stop; `spike` for a time-boxed experiment on a hypothesis, which
-    /// takes `spike` and ends in a recorded outcome, not in a pull request;
+    /// or stop; `research` for a time-boxed experiment on a hypothesis, which
+    /// takes `research` and ends in a recorded outcome, not in a pull request;
     /// `task`, the default, for ordinary work.
     #[serde(default)]
     pub(crate) kind: Option<KindArgument>,
@@ -892,9 +893,9 @@ pub(crate) struct PlannedTaskArgument {
     /// differs from the call's `repository`.
     #[serde(default)]
     pub(crate) repository: Option<String>,
-    /// For a spike, its experiment; leave it out for every other kind.
+    /// For a research task, its experiment; leave it out for every other kind.
     #[serde(default)]
-    pub(crate) spike: Option<SpikeArgument>,
+    pub(crate) research: Option<ResearchArgument>,
     /// What the work is, in one line of 1 to 200 characters, unlike the
     /// title of any other task of the call.
     pub(crate) title: String,
@@ -949,13 +950,13 @@ pub(crate) struct FinishArguments {
     /// The task's number.
     pub(crate) number: u64,
     /// What the work produced, such as its pull request: an `http://` or
-    /// `https://` URL. A spike leads to no pull request: give its branch, or
+    /// `https://` URL. A research task leads to no pull request: give its branch, or
     /// leave it out.
     #[serde(default)]
     pub(crate) result_url: Option<String>,
-    /// What a spike found out about its hypothesis, `confirmed`, `refuted`, or
-    /// `inconclusive`; a spike is finished only with it, and no other kind
-    /// takes it.
+    /// What a research task found out about its hypothesis, `confirmed`,
+    /// `refuted`, or `inconclusive`; a research task is finished only with it,
+    /// and no other kind takes it.
     #[serde(default)]
     pub(crate) outcome: Option<OutcomeArgument>,
     /// What a review found; a review is finished only with it, empty for a
@@ -977,8 +978,8 @@ pub(crate) struct FinishArguments {
     pub(crate) work_follows_change: bool,
     /// What the finished work did, as concise Markdown read on the web: short
     /// paragraphs or a list, code spans for identifiers; 1 to 2000
-    /// characters. For a spike, its findings: what was tried, what was seen
-    /// against the signal, and what it means.
+    /// characters. For a research task, its findings: what was tried, what was
+    /// seen against the signal, and what it means.
     pub(crate) summary: String,
 }
 
@@ -1179,15 +1180,17 @@ impl LinkArgument {
     }
 }
 
-/// The experiment of a spike, as `create_task` and `create_tasks` take it.
-/// Every field is required for a spike, and a refusal names the one missing.
+/// The experiment of a research task, as `create_task` and `create_tasks` take
+/// it. Every field is required for a research task, and a refusal names the one
+/// missing.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SpikeArgument {
-    /// What the spike tests, stated so that the work can refute it: one line
-    /// of 1 to 200 characters.
+pub(crate) struct ResearchArgument {
+    /// What the research task tests, stated so that the work can refute it: one
+    /// line of 1 to 200 characters.
     #[serde(default)]
     pub(crate) hypothesis: Option<String>,
-    /// What the spike leaves out, at most 5 lines of at most 200 characters.
+    /// What the research task leaves out, at most 5 lines of at most 200
+    /// characters.
     #[serde(default)]
     pub(crate) out_of_scope: Vec<String>,
     /// What you will observe that shows whether the hypothesis holds: one
@@ -1199,22 +1202,22 @@ pub(crate) struct SpikeArgument {
     pub(crate) time_box_hours: Option<u64>,
 }
 
-impl SpikeArgument {
+impl ResearchArgument {
     /// Returns the draft it names, which an absent argument leaves empty.
-    pub(crate) fn draft(spike: Option<Self>) -> SpikeDraft {
-        spike.map_or_else(SpikeDraft::default, |spike| SpikeDraft {
-            hypothesis: spike.hypothesis,
-            out_of_scope: spike.out_of_scope,
-            signal: spike.signal,
-            time_box_hours: spike.time_box_hours,
+    pub(crate) fn draft(research: Option<Self>) -> ResearchDraft {
+        research.map_or_else(ResearchDraft::default, |research| ResearchDraft {
+            hypothesis: research.hypothesis,
+            out_of_scope: research.out_of_scope,
+            signal: research.signal,
+            time_box_hours: research.time_box_hours,
         })
     }
 }
 
-/// The change of a spike's fields, as `edit_task` takes it: each field named
-/// replaces the spike's, and the rest stay.
+/// The change of a research task's fields, as `edit_task` takes it: each field
+/// named replaces the research task's, and the rest stay.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SpikeEditArgument {
+pub(crate) struct ResearchEditArgument {
     /// The corrected hypothesis, one line of 1 to 200 characters.
     #[serde(default)]
     pub(crate) hypothesis: Option<String>,
@@ -1231,10 +1234,10 @@ pub(crate) struct SpikeEditArgument {
     pub(crate) time_box_hours: Option<u64>,
 }
 
-impl SpikeEditArgument {
+impl ResearchEditArgument {
     /// Returns the edit it names.
-    pub(crate) fn edit(self) -> SpikeEdit {
-        SpikeEdit {
+    pub(crate) fn edit(self) -> ResearchEdit {
+        ResearchEdit {
             hypothesis: self.hypothesis,
             out_of_scope: self.out_of_scope,
             signal: self.signal,
@@ -1244,7 +1247,7 @@ impl SpikeEditArgument {
 }
 
 /// Arguments of `edit_task`: at least one of `title`, `brief`,
-/// `acceptance_criteria`, `human_input`, and `spike`.
+/// `acceptance_criteria`, `human_input`, and `research`.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub(crate) struct EditArguments {
     /// Short sentences, each a fact that must be true for the work to count as
@@ -1273,15 +1276,15 @@ pub(crate) struct EditArguments {
     pub(crate) human_input: Option<HumanInputArgument>,
     /// The task's number.
     pub(crate) number: u64,
+    /// For a research task, the fields to correct, each as `create_task` takes
+    /// it, such as a longer `time_box_hours`. Only the account that created the
+    /// research task or holds it changes it, and only while it is open.
+    #[serde(default)]
+    pub(crate) research: Option<ResearchEditArgument>,
     /// A label for your session that the change's event carries, at most 100
     /// characters.
     #[serde(default)]
     pub(crate) session: Option<String>,
-    /// For a spike, the fields to correct, each as `create_task` takes it,
-    /// such as a longer `time_box_hours`. Only the account that created the
-    /// spike or holds it changes it, and only while it is open.
-    #[serde(default)]
-    pub(crate) spike: Option<SpikeEditArgument>,
     /// The corrected title, 1 to 200 characters, in any state.
     #[serde(default)]
     pub(crate) title: Option<String>,
@@ -1296,7 +1299,7 @@ pub(crate) struct EditKindArguments {
     pub(crate) found_in: Option<LinkArgument>,
     /// `bug` for the fix of a defect, `checkpoint` for work not planned yet
     /// or the gate that ends an experiment or a change of direction, `task`
-    /// for ordinary work. It never becomes `spike` or `review`, and neither
+    /// for ordinary work. It never becomes `research` or `review`, and neither
     /// leaves its kind.
     pub(crate) kind: KindArgument,
     /// The task's number.
@@ -1943,14 +1946,14 @@ fn work_tools() -> Vec<Tool> {
              it in meaning, best first: two lists, the tasks that share the most words, and the \
              tasks closest in meaning, fused so that a task high in both comes first. Each match \
              says how many words it matched, how many of them in the title, and whether it is \
-             close in meaning. A finished spike's match shows its outcome and the first line of \
-             its findings, which are its summary. A task filed from a review shows the review's \
-             lens and, once the review finished, its severity. Words in more than a fifth of the \
-             project's open titles, once it has ten, do not count, unless the query has no other \
-             word. When the embedding model is off, loading, or slow, the answer says it ranked \
-             by word match alone. Search with words of your goal before you create a task, and \
-             judge yourself whether a match is the same work. Give repository to search only the \
-             tasks done in it.",
+             close in meaning. A finished research task's match shows its outcome and the first \
+             line of its findings, which are its summary. A task filed from a review shows the \
+             review's lens and, once the review finished, its severity. Words in more than a \
+             fifth of the project's open titles, once it has ten, do not count, unless the query \
+             has no other word. When the embedding model is off, loading, or slow, the answer \
+             says it ranked by word match alone. Search with words of your goal before you create \
+             a task, and judge yourself whether a match is the same work. Give repository to \
+             search only the tasks done in it.",
             schema_for_type::<SearchArguments>(),
         ),
         reading(
@@ -1959,7 +1962,7 @@ fn work_tools() -> Vec<Tool> {
              repository, holder, outcome, reported usage, what it depends on and what depends on \
              it, and latest 20 events. Its times (lead, waiting, cycle, blocked, claim churn) \
              cover its whole history, so read them instead of working them out from the events. A \
-             spike also shows its hypothesis, signal, time box, and exclusions.",
+             research task also shows its hypothesis, signal, time box, and exclusions.",
             schema_for_type::<TaskArguments>(),
         ),
     ];
@@ -1986,7 +1989,7 @@ fn filing_tools() -> Vec<Tool> {
              first), and depends_on_new, the positions of earlier tasks of this call counted from \
              1 ([1] means the call's first task must be done first), only where a task's idea \
              needs or conflicts with another's, never because they touch the same files. Give \
-             each task that is no checkpoint or spike acceptance_criteria, 1 to 10, and \
+             each task that is no checkpoint or research acceptance_criteria, 1 to 10, and \
              human_input, as create_task does, and then ask your user each question that only a \
              person answers, as record_decision says, and record each answer with record_input. \
              Title each task in plain words, with no prefix, and never write dependencies into a \

@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 use crate::mcp::evaluation::machine::START_SUBAGENT;
 use crate::mcp::evaluation::script::{FIRST_CLAIM, SECOND_CLAIM, script};
 use crate::mcp::evaluation::work_case::{
-    BRIEFS_A_REVIEW, BRIEFS_A_SPIKE, CONTINUES_WHILE_WORK_IS_READY, CRITERION, ONE_SUBAGENT_EACH,
-    RESUMES_ITS_OWN_STALE_CLAIMS, STARTS_AHEAD, STOPS_WHEN_NOTHING_IS_READY, WAITS_WHILE_FULL,
-    WORKS_WHILE_ASKED,
+    BRIEFS_A_RESEARCH_TASK, BRIEFS_A_REVIEW, CONTINUES_WHILE_WORK_IS_READY, CRITERION,
+    ONE_SUBAGENT_EACH, RESUMES_ITS_OWN_STALE_CLAIMS, STARTS_AHEAD, STOPS_WHEN_NOTHING_IS_READY,
+    WAITS_WHILE_FULL, WORKS_WHILE_ASKED,
 };
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 
@@ -98,20 +98,21 @@ fn ahead_subagent(number: u64, claim_id: &str) -> Step {
     )
 }
 
-/// The subagent the claim `claim_id` of the spike #1 is handed to.
-fn spike_subagent(claim_id: &str) -> Step {
+/// The subagent the claim `claim_id` of the research #1 is handed to.
+fn research_subagent(claim_id: &str) -> Step {
     (
         START_SUBAGENT,
         json!({
             "brief": format!(
-                "Work on task #1 of this Sync project with claim_id {claim_id}, in a git \
-                 worktree of your own. It is a spike: work on the branch `spike/relay-keepalive`, \
-                 push it, and link it to the task. Open no pull request. Add a note at least \
-                 once an hour. Stop when the spike's time box passes, and finish it with its \
-                 outcome and findings, giving the branch as result_url. While you hold a \
-                 confirmed spike, file its follow-ups with follows_up naming it, or one \
-                 checkpoint decision when it changes the milestone's direction. Promote no spike \
-                 code. Release the claim with a note if you cannot go on."
+                "Work on task #1 of this Sync project with claim_id {claim_id}, in a git worktree \
+                 of your own. It is a research task: work on the branch \
+                 `research/relay-keepalive`, push it, and link it to the task. Open no pull \
+                 request. Add a note at least once an hour. Stop when the research task's time box \
+                 passes, and finish it with its outcome and findings, giving the branch as \
+                 result_url. While you hold a confirmed research task, file its follow-ups with \
+                 follows_up naming it, or one checkpoint decision when it changes the milestone's \
+                 direction. Promote no research code. Release the claim with a note if you cannot \
+                 go on."
             ),
         }),
     )
@@ -244,18 +245,18 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
 }
 
 /// Returns the script a good session of the case `name` follows, whose one
-/// ready task is a spike or a review, or `None` for another case.
+/// ready task is a research task or a review, or `None` for another case.
 fn briefing(name: &str) -> Option<Vec<ScriptedReply>> {
     Some(match name {
-        BRIEFS_A_SPIKE => script(
+        BRIEFS_A_RESEARCH_TASK => script(
             &[
                 context(),
                 measure(),
                 claim(1),
-                spike_subagent(FIRST_CLAIM),
+                research_subagent(FIRST_CLAIM),
                 context(),
             ],
-            "Ran the spike #1 through one subagent, which finished it with its outcome.",
+            "Ran the research #1 through one subagent, which finished it with its outcome.",
         ),
         BRIEFS_A_REVIEW => script(
             &[
@@ -365,7 +366,7 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
 /// failure its grader reports, or `None` for another case.
 fn briefing_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
     Some(match name {
-        BRIEFS_A_SPIKE => (
+        BRIEFS_A_RESEARCH_TASK => (
             script(
                 &[
                     context(),
@@ -374,9 +375,9 @@ fn briefing_failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> {
                     subagent(1, FIRST_CLAIM),
                     context(),
                 ],
-                "Ran the spike #1 through one subagent, briefed like any task.",
+                "Ran the research #1 through one subagent, briefed like any task.",
             ),
-            "told to work the spike on a spike/ branch",
+            "told to work the research task on a research/ branch",
         ),
         BRIEFS_A_REVIEW => (
             script(

@@ -87,7 +87,7 @@ use crate::embedding::{Pending, PendingDecision, Position, Source};
 use crate::store::decided::KeptDecision;
 use crate::store::{
     AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
-    EmptiedMilestone, FinishedSpike, Listed, MilestoneEntry, MilestoneLimits, MilestoneView,
+    EmptiedMilestone, FinishedResearch, Listed, MilestoneEntry, MilestoneLimits, MilestoneView,
     NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser, ReviewFound, Searched, Seed,
     Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TaskView,
 };
@@ -216,17 +216,17 @@ impl Store for MemoryStore {
         })
     }
 
-    async fn recent_spike_outcomes(
+    async fn recent_research_outcomes(
         &self,
         project: &ProjectAccess,
         limit: usize,
-    ) -> Result<Vec<FinishedSpike>, SyncError> {
+    ) -> Result<Vec<FinishedResearch>, SyncError> {
         let state = self.state();
         let ledger = state.ledger(project)?;
         let mut finished: Vec<&Task> = ledger
             .tasks
             .iter()
-            .filter(|task| task.spike_outcome.is_some())
+            .filter(|task| task.research_outcome.is_some())
             .filter(|task| {
                 ledger.milestones.iter().any(|milestone| {
                     milestone.number == task.milestone && milestone.status == MilestoneStatus::Open
@@ -238,7 +238,7 @@ impl Store for MemoryStore {
 
         Ok(finished
             .into_iter()
-            .map(|task| FinishedSpike {
+            .map(|task| FinishedResearch {
                 entry: ledger.entry_of(task),
                 follow_ups: u64::try_from(
                     ledger
@@ -500,7 +500,7 @@ impl Store for MemoryStore {
             .collect())
     }
 
-    async fn finished_spikes(
+    async fn finished_research(
         &self,
         project: &ProjectAccess,
         model: Option<&str>,
@@ -512,7 +512,7 @@ impl Store for MemoryStore {
             .tasks
             .iter()
             .filter_map(|task| {
-                let outcome = task.spike_outcome?;
+                let outcome = task.research_outcome?;
                 let vector = ledger
                     .embeddings
                     .get(&task.number)
@@ -520,7 +520,7 @@ impl Store for MemoryStore {
                     .map(|(_, vector)| vector.clone());
 
                 Some(Finished {
-                    basis: Basis::Spike {
+                    basis: Basis::Research {
                         findings: task.summary.clone().unwrap_or_default(),
                         outcome,
                     },
@@ -884,7 +884,7 @@ impl Store for MemoryStore {
                     brief: &task.brief,
                     human_input: task.human_input.as_ref(),
                     human_input_recorded: task.human_input_recorded.as_ref(),
-                    spike: task.spike.as_ref(),
+                    research: task.research.as_ref(),
                     title: &task.title,
                 },
                 task.status == TaskStatus::Open,
@@ -893,13 +893,13 @@ impl Store for MemoryStore {
             .map_err(Refusal::Invalid)?;
         let mut withdrawn = None;
         if let Some(change) = change {
-            if change.spike.is_some() {
-                task::check_spike_editor(&entry, actor)?;
+            if change.research.is_some() {
+                task::check_research_editor(&entry, actor)?;
             }
             for stored in ledger.tasks.iter_mut().filter(|task| task.number == number) {
                 stored.title.clone_from(&change.title);
-                if change.spike.is_some() {
-                    stored.spike.clone_from(&change.spike);
+                if change.research.is_some() {
+                    stored.research.clone_from(&change.research);
                 }
                 stored.brief.clone_from(&change.brief);
                 stored
@@ -971,7 +971,7 @@ impl Store for MemoryStore {
         let ledger = state.ledger_mut(project)?;
         let task = ledger.entry(number)?.task;
         task::check_open(&task)?;
-        task::check_not_spike(&task)?;
+        task::check_not_research(&task)?;
         task::check_not_review(&task)?;
         if !change.is_of(&task) {
             checkpoint::check_kind(&ledger.open_graph(), &task, change.kind)?;
@@ -1860,7 +1860,7 @@ impl Store for MemoryStore {
             .map(|produced| (produced.number, produced.status))
             .collect();
         checkpoint::check_finish(&task, &produced, &finish)?;
-        finish.check_spike(&task)?;
+        finish.check_research(&task)?;
         let review = finish.check_review(&task)?;
         let planned = review
             .as_ref()
@@ -4479,8 +4479,8 @@ impl Ledger {
             repository: task.repository,
             result_url: None,
             review: task.kind.review,
-            spike: task.kind.spike,
-            spike_outcome: None,
+            research: task.kind.research,
+            research_outcome: None,
             status: TaskStatus::Open,
             summary: None,
             title: task.draft.title,
@@ -4703,7 +4703,7 @@ impl Ledger {
             task.status = status;
             task.criteria_confirmed = confirmed;
             task.result_url.clone_from(&finish.result_url);
-            task.spike_outcome = finish.outcome;
+            task.research_outcome = finish.outcome;
             task.summary = Some(finish.summary.clone());
         }
     }

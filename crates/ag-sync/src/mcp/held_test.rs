@@ -175,13 +175,13 @@ async fn a_mark_needs_the_live_claim_and_a_date_within_the_limit() -> TestResult
 }
 
 #[tokio::test]
-async fn a_held_spikes_time_box_still_passes() -> TestResult {
+async fn a_held_research_task_time_box_still_passes() -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
     let filed = fixture
         .ok(
             "create_task",
-            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": true, "kind": "spike", "human_input": { "level": "none" }, "spike": { "hypothesis": "A pool halves the build", "signal": "Under ten minutes", "time_box_hours": 4 } }),
+            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": true, "kind": "research", "human_input": { "level": "none" }, "research": { "hypothesis": "A pool halves the build", "signal": "Under ten minutes", "time_box_hours": 4 } }),
         )
         .await?;
     let claim_id = claim_id_of(&filed)?;

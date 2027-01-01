@@ -182,10 +182,10 @@ pub struct MilestoneEntry {
     pub milestone: Milestone,
 }
 
-/// A finished spike with the number of tasks that follow it up.
+/// A finished research task with the number of tasks that follow it up.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FinishedSpike {
-    /// The spike, done, with its outcome and findings.
+pub struct FinishedResearch {
+    /// The research task, done, with its outcome and findings.
     pub entry: TaskEntry,
     /// How many tasks follow it up, whatever their state.
     pub follow_ups: u64,
@@ -893,19 +893,19 @@ pub trait Store: Send + Sync {
         event_limit: Option<usize>,
     ) -> Result<TaskView, SyncError>;
 
-    /// Returns the `limit` most recently finished spikes whose milestone is
-    /// open, the latest first, each with the number of tasks that follow it
-    /// up, read in one read-only transaction. A spike of a closed
-    /// milestone is not among them.
+    /// Returns the `limit` most recently finished research tasks whose
+    /// milestone is open, the latest first, each with the number of tasks that
+    /// follow it up, read in one read-only transaction. A research task of a
+    /// closed milestone is not among them.
     ///
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`.
-    async fn recent_spike_outcomes(
+    async fn recent_research_outcomes(
         &self,
         project: &ProjectAccess,
         limit: usize,
-    ) -> Result<Vec<FinishedSpike>, SyncError>;
+    ) -> Result<Vec<FinishedResearch>, SyncError>;
 
     /// Returns at most `query.limit` tasks in `query.scope`, best first, as
     /// [`SearchQuery::rank`] ranks them: those that match at least one of the
@@ -945,18 +945,18 @@ pub trait Store: Send + Sync {
         model: &str,
     ) -> Result<Vec<Embedded>, SyncError>;
 
-    /// Returns every finished spike of the project, of any milestone, with
-    /// its number, title, outcome, and findings, oldest first, read in one
-    /// read-only transaction. A spike has the vector of `model`, when it
-    /// has one and `model` is given; one without is still returned, to be
-    /// compared by its title. A spike that was canceled has no outcome and is
-    /// left out. Like [`Self::search`] it is a scan that an index replaces
-    /// when a project outgrows it.
+    /// Returns every finished research task of the project, of any milestone,
+    /// with its number, title, outcome, and findings, oldest first, read in one
+    /// read-only transaction. A research task has the vector of `model`, when
+    /// it has one and `model` is given; one without is still returned, to be
+    /// compared by its title. A research task that was canceled has no outcome
+    /// and is left out. Like [`Self::search`] it is a scan that an index
+    /// replaces when a project outgrows it.
     ///
     /// # Errors
     ///
     /// Refuses with `ProjectNotFound`.
-    async fn finished_spikes(
+    async fn finished_research(
         &self,
         project: &ProjectAccess,
         model: Option<&str>,
@@ -968,7 +968,7 @@ pub trait Store: Send + Sync {
     /// its record gave the task, oldest first, and the numbers of the
     /// project's review tasks. A task has the vector of `model`, when it has
     /// one and `model` is given; one without is still returned, to be
-    /// compared by its title. Like [`Self::finished_spikes`] it is a scan.
+    /// compared by its title. Like [`Self::finished_research`] it is a scan.
     ///
     /// # Errors
     ///

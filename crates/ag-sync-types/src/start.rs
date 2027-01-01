@@ -26,7 +26,7 @@ pub fn check(field: &str, number: u64, kind: TaskKind) -> Result<(), String> {
         Some(why) => Err(format!(
             "{field} names #{number}, a {kind}, which {why} through the MCP tools: claim it with \
              claim_task from an agent",
-            kind = kind.as_str()
+            kind = kind.noun()
         )),
     }
 }
@@ -37,7 +37,7 @@ fn why_not(kind: TaskKind) -> Option<&'static str> {
     match kind {
         TaskKind::Task | TaskKind::Bug => None,
         TaskKind::Checkpoint => Some("is planned"),
-        TaskKind::Spike => Some("is finished with its outcome"),
+        TaskKind::Research => Some("is finished with its outcome"),
         TaskKind::Review => Some("is finished with its report"),
     }
 }

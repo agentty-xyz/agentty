@@ -8,7 +8,7 @@ use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::model::{
     Blocked, Board, ChainDependency, Event, EventKind, Holder, HumanInput, HumanInputRecorded,
     Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary, OwnerQueueTask, Parallel,
-    Project, Spike, SpikeOutcome, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind,
+    Project, Research, ResearchOutcome, StandingDecision, Task, TaskCounts, TaskDetail, TaskKind,
     TaskLink, TaskState, TaskSummary, Wait, WaitedOn, WaveWidth,
 };
 use ag_sync_types::owner_queue::{Gate, Runway};
@@ -44,9 +44,9 @@ use crate::embedding::query::Unavailable;
 use crate::service::test_support::{OWNER, STALE_AFTER_MS, actor};
 use crate::service::{
     Context, CreatedTask, EditedDependencies, EmptyMilestoneRow, FiledFrom, FinishedWork,
-    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenSpike, ParallelWork, ReadyOrder,
-    ReleasedWork, SearchAnswer, SearchHit, SettledMilestone, SpikeFinding, TaskDecisions, TaskRead,
-    WaitRow, WaitRows,
+    GrantedClaim, LensHealth, MilestoneRead, NoteAdded, OpenResearch, ParallelWork, ReadyOrder,
+    ReleasedWork, ResearchFinding, SearchAnswer, SearchHit, SettledMilestone, TaskDecisions,
+    TaskRead, WaitRow, WaitRows,
 };
 
 /// The time every read of this suite says it took, 90 seconds after the
@@ -78,7 +78,7 @@ fn holder(session: Option<&str>) -> Holder {
 
 fn summary(number: u64, state: TaskState, title: &str) -> TaskSummary {
     TaskSummary {
-        spike_outcome: None,
+        research_outcome: None,
         time_box_ends_at_ms: None,
         human_input: None,
         human_input_recorded: None,
@@ -169,8 +169,8 @@ fn in_milestone(task: TaskSummary) -> TaskSummary {
 fn whole_task(state: TaskState) -> Task {
     Task {
         review: None,
-        spike: None,
-        spike_outcome: None,
+        research: None,
+        research_outcome: None,
         human_input: None,
         human_input_recorded: None,
         first_claimed_at_ms: None,
@@ -256,9 +256,9 @@ fn bare_context() -> Context {
         runway: Runway::default(),
         runway_what: None,
         reviews: Vec::new(),
-        spike_findings: Vec::new(),
-        spikes: Vec::new(),
-        more_spikes: 0,
+        research_findings: Vec::new(),
+        research_tasks: Vec::new(),
+        more_research: 0,
         waiting: Vec::new(),
         waits_on_others: WaitRows::default(),
         waits_on_own: WaitRows::default(),
@@ -676,9 +676,9 @@ fn a_single_ready_task_carries_no_parallel_hint_and_two_do() {
         runway: Runway::default(),
         runway_what: None,
         reviews: Vec::new(),
-        spike_findings: Vec::new(),
-        spikes: Vec::new(),
-        more_spikes: 0,
+        research_findings: Vec::new(),
+        research_tasks: Vec::new(),
+        more_research: 0,
         waiting: Vec::new(),
         waits_on_others: WaitRows::default(),
         waits_on_own: WaitRows::default(),
@@ -748,9 +748,9 @@ fn ready_tasks_say_how_they_are_ordered_and_what_waits_on_each() {
         runway: Runway::default(),
         runway_what: None,
         reviews: Vec::new(),
-        spike_findings: Vec::new(),
-        spikes: Vec::new(),
-        more_spikes: 0,
+        research_findings: Vec::new(),
+        research_tasks: Vec::new(),
+        more_research: 0,
         waiting: Vec::new(),
         waits_on_others: WaitRows::default(),
         waits_on_own: WaitRows::default(),
@@ -1280,9 +1280,9 @@ fn an_empty_owner_queue_says_none() {
         runway: Runway::default(),
         runway_what: None,
         reviews: Vec::new(),
-        spike_findings: Vec::new(),
-        spikes: Vec::new(),
-        more_spikes: 0,
+        research_findings: Vec::new(),
+        research_tasks: Vec::new(),
+        more_research: 0,
         waiting: Vec::new(),
         waits_on_others: WaitRows::default(),
         waits_on_own: WaitRows::default(),
@@ -1775,9 +1775,9 @@ fn context_says_none_for_empty_groups_and_skips_a_missing_repository() {
         runway: Runway::default(),
         runway_what: None,
         reviews: Vec::new(),
-        spike_findings: Vec::new(),
-        spikes: Vec::new(),
-        more_spikes: 0,
+        research_findings: Vec::new(),
+        research_tasks: Vec::new(),
+        more_research: 0,
         waiting: Vec::new(),
         waits_on_others: WaitRows::default(),
         waits_on_own: WaitRows::default(),
@@ -2036,9 +2036,9 @@ fn a_task_shows_everything_but_its_claim_id() {
 }
 
 #[test]
-fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
+fn a_research_task_shows_its_experiment_and_when_its_time_box_ends() {
     // Arrange
-    let spike = |first_claimed_at_ms: Option<u64>, out_of_scope: Vec<String>| TaskDetail {
+    let research = |first_claimed_at_ms: Option<u64>, out_of_scope: Vec<String>| TaskDetail {
         dependencies: None,
         dependents: None,
         events: Vec::new(),
@@ -2050,8 +2050,8 @@ fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
         more_follow_ups: 0,
         task: Task {
             first_claimed_at_ms,
-            kind: TaskKind::Spike,
-            spike: Some(Spike {
+            kind: TaskKind::Research,
+            research: Some(Research {
                 hypothesis: "A pool halves the time".to_owned(),
                 out_of_scope,
                 signal: "Under ten minutes".to_owned(),
@@ -2063,9 +2063,9 @@ fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
     };
 
     // Act
-    let unclaimed = task(&spike(None, Vec::new()), READ_AT_MS);
+    let unclaimed = task(&research(None, Vec::new()), READ_AT_MS);
     let claimed = task(
-        &spike(Some(TEST_NOW_MS), vec!["Windows".to_owned()]),
+        &research(Some(TEST_NOW_MS), vec!["Windows".to_owned()]),
         READ_AT_MS,
     );
 
@@ -2086,9 +2086,9 @@ fn a_spike_shows_its_experiment_and_when_its_time_box_ends() {
 }
 
 #[test]
-fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_not() {
+fn an_open_research_task_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_not() {
     // Arrange
-    let spike = |state: TaskState| TaskDetail {
+    let research = |state: TaskState| TaskDetail {
         dependencies: None,
         dependents: None,
         events: Vec::new(),
@@ -2100,8 +2100,8 @@ fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_no
         more_follow_ups: 0,
         task: Task {
             first_claimed_at_ms: Some(TEST_NOW_MS),
-            kind: TaskKind::Spike,
-            spike: Some(Spike {
+            kind: TaskKind::Research,
+            research: Some(Research {
                 hypothesis: "A pool halves the time".to_owned(),
                 out_of_scope: Vec::new(),
                 signal: "Under ten minutes".to_owned(),
@@ -2115,9 +2115,9 @@ fn an_open_spike_whose_time_box_ended_says_how_long_ago_and_a_closed_one_does_no
     let ended_at_ms = TEST_NOW_MS + 4 * hour_ms;
 
     // Act
-    let at_the_end = task(&spike(TaskState::InProgress), ended_at_ms);
-    let over = task(&spike(TaskState::Stale), ended_at_ms + 80 * 60_000);
-    let done = task(&spike(TaskState::Done), ended_at_ms + 80 * 60_000);
+    let at_the_end = task(&research(TaskState::InProgress), ended_at_ms);
+    let over = task(&research(TaskState::Stale), ended_at_ms + 80 * 60_000);
+    let done = task(&research(TaskState::Done), ended_at_ms + 80 * 60_000);
 
     // Assert
     assert!(
@@ -2200,7 +2200,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
     let passed = |over_ms: u64| {
         Some(Passed {
             ends_at_ms: TEST_NOW_MS,
-            kind: TaskKind::Spike,
+            kind: TaskKind::Research,
             noticed_at_ms: TEST_NOW_MS + over_ms,
         })
     };
@@ -2218,7 +2218,7 @@ fn a_write_that_found_the_time_box_passed_answers_a_notice_with_how_long_ago() {
         released: None,
         replaced: None,
         task: TaskSummary {
-            kind: TaskKind::Spike,
+            kind: TaskKind::Research,
             ..held_summary(12, "Add search")
         },
         waits_on: Vec::new(),
@@ -2899,7 +2899,7 @@ fn a_claim_asks_for_the_pull_request_of_a_kind_that_leads_to_one() {
         (TaskKind::Task, true),
         (TaskKind::Bug, true),
         (TaskKind::Checkpoint, false),
-        (TaskKind::Spike, false),
+        (TaskKind::Research, false),
         (TaskKind::Review, false),
     ] {
         // Act
@@ -4981,13 +4981,13 @@ fn the_account_token_refusal_names_the_tool_and_the_fix() {
     assert!(text.ends_with("Report with your personal token."));
 }
 
-/// A refuted spike #8 listed as a prior finding for the reason `reason`, with
-/// the first findings line `findings`.
+/// A refuted research #8 listed as a prior finding for the reason `reason`,
+/// with the first findings line `findings`.
 fn prior(reason: Reason, findings: &str) -> Prior {
     Prior {
-        basis: Basis::Spike {
+        basis: Basis::Research {
             findings: findings.to_owned(),
-            outcome: SpikeOutcome::Refuted,
+            outcome: ResearchOutcome::Refuted,
         },
         number: 8,
         reason,
@@ -4996,7 +4996,7 @@ fn prior(reason: Reason, findings: &str) -> Prior {
 }
 
 #[test]
-fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing() {
+fn a_created_task_lists_the_finished_research_that_bears_on_it_and_refuses_nothing() {
     // Arrange
     let create = |prior_findings: Vec<Prior>| CreatedTask {
         person_findings: Findings::default(),
@@ -5012,9 +5012,9 @@ fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing(
     let findings = vec![
         prior(Reason::CloseInMeaning, "A pool of 8 doubled the latency."),
         Prior {
-            basis: Basis::Spike {
+            basis: Basis::Research {
                 findings: String::new(),
-                outcome: SpikeOutcome::Inconclusive,
+                outcome: ResearchOutcome::Inconclusive,
             },
             number: 9,
             title: "Reuse sockets".to_owned(),
@@ -5053,11 +5053,12 @@ fn a_created_task_lists_the_finished_spikes_that_bear_on_it_and_refuses_nothing(
 }
 
 #[test]
-fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_of_its_findings() {
+fn a_search_match_that_is_a_finished_research_task_shows_its_outcome_and_the_first_line_of_its_findings()
+ {
     // Arrange
-    let spike = TaskSummary {
-        kind: TaskKind::Spike,
-        spike_outcome: Some(SpikeOutcome::Refuted),
+    let research = TaskSummary {
+        kind: TaskKind::Research,
+        research_outcome: Some(ResearchOutcome::Refuted),
         ..summary(8, TaskState::Done, "Pool the relay connections")
     };
     let hit = |task, findings_line| SearchHit {
@@ -5076,7 +5077,10 @@ fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_
         "pool",
         &SearchAnswer {
             hits: vec![
-                hit(spike, Some("A pool of 8 doubled the latency.".to_owned())),
+                hit(
+                    research,
+                    Some("A pool of 8 doubled the latency.".to_owned()),
+                ),
                 hit(summary(9, TaskState::Done, "Pool the cache"), None),
             ],
             word_match_only: None,
@@ -5087,7 +5091,7 @@ fn a_search_match_that_is_a_finished_spike_shows_its_outcome_and_the_first_line_
     // Assert
     assert!(
         listed.contains(
-            "#8 [done, spike, refuted, M1] Pool the relay connections\n\x20   matched 1 of 1 \
+            "#8 [done, research, refuted, M1] Pool the relay connections\n\x20   matched 1 of 1 \
              word, 1 in the title; close in meaning\n\x20   Does a pool help?\n\x20   Findings: A \
              pool of 8 doubled the latency.\n#9"
         ),
@@ -5208,11 +5212,11 @@ fn a_search_match_filed_from_a_review_shows_its_lens_and_severity_once_recorded(
     assert_eq!(listed.matches("Filed from").count(), 2, "{listed}");
 }
 
-/// Returns an open spike of a context, claimed at `claimed_ms` when it was,
-/// with a time box of four hours.
-fn open_spike(number: u64, claimed_ms: Option<u64>) -> OpenSpike {
+/// Returns an open research task of a context, claimed at `claimed_ms` when it
+/// was, with a time box of four hours.
+fn open_research(number: u64, claimed_ms: Option<u64>) -> OpenResearch {
     let task = TaskSummary {
-        kind: TaskKind::Spike,
+        kind: TaskKind::Research,
         time_box_ends_at_ms: claimed_ms.map(|claimed| claimed + 4 * HOUR_MS),
         ..if claimed_ms.is_some() {
             held_summary(number, "Try the pool")
@@ -5221,14 +5225,14 @@ fn open_spike(number: u64, claimed_ms: Option<u64>) -> OpenSpike {
         }
     };
 
-    OpenSpike {
+    OpenResearch {
         task,
         time_box_hours: 4,
     }
 }
 
 #[test]
-fn a_project_without_spikes_reads_no_spike_group() {
+fn a_project_without_research_reads_no_research_group() {
     // Arrange
     let quiet = bare_context();
 
@@ -5236,64 +5240,65 @@ fn a_project_without_spikes_reads_no_spike_group() {
     let text = context(&quiet, ALONE, "octocat");
 
     // Assert
-    assert!(!text.contains("Spikes"), "{text}");
-    assert!(!text.contains("spike outcomes"), "{text}");
+    assert!(!text.contains("Research"), "{text}");
+    assert!(!text.contains("research outcomes"), "{text}");
 }
 
 #[test]
-fn spikes_read_their_time_box_state_and_finished_ones_their_outcome_and_follow_ups() {
+fn research_tasks_read_their_time_box_state_and_finished_ones_their_outcome_and_follow_ups() {
     // Arrange
-    let finished = |number: u64, outcome: SpikeOutcome| TaskSummary {
-        kind: TaskKind::Spike,
-        spike_outcome: Some(outcome),
+    let finished = |number: u64, outcome: ResearchOutcome| TaskSummary {
+        kind: TaskKind::Research,
+        research_outcome: Some(outcome),
         ..summary(number, TaskState::Done, "Try the index")
     };
-    let spiked = Context {
+    let researched = Context {
         read_at_ms: TEST_NOW_MS + HOUR_MS + 20 * 60_000,
-        more_spikes: 2,
-        spikes: vec![
-            open_spike(5, Some(TEST_NOW_MS)),
-            open_spike(6, Some(TEST_NOW_MS - 4 * HOUR_MS)),
-            open_spike(7, None),
+        more_research: 2,
+        research_tasks: vec![
+            open_research(5, Some(TEST_NOW_MS)),
+            open_research(6, Some(TEST_NOW_MS - 4 * HOUR_MS)),
+            open_research(7, None),
         ],
-        spike_findings: vec![
-            SpikeFinding {
+        research_findings: vec![
+            ResearchFinding {
                 follow_ups: 0,
-                task: finished(3, SpikeOutcome::Refuted),
+                task: finished(3, ResearchOutcome::Refuted),
             },
-            SpikeFinding {
+            ResearchFinding {
                 follow_ups: 1,
-                task: finished(2, SpikeOutcome::Confirmed),
+                task: finished(2, ResearchOutcome::Confirmed),
             },
-            SpikeFinding {
+            ResearchFinding {
                 follow_ups: 3,
-                task: finished(1, SpikeOutcome::Inconclusive),
+                task: finished(1, ResearchOutcome::Inconclusive),
             },
         ],
         ..bare_context()
     };
 
     // Act
-    let text = context(&spiked, ALONE, "octocat");
+    let text = context(&researched, ALONE, "octocat");
 
     // Assert
     assert!(
         text.contains(
-            "\nSpikes, open, held or ready to take (5):\n#5 [in_progress, spike, M1] Try the pool \
-             (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (time box 4 \
-             hours, 2h40m left)\n#6 [in_progress, spike, M1] Try the pool (held by octocat in \
-             session \"api\", last active 2026-11-24T10:00:00Z) (time box 4 hours, passed 1h20m \
-             ago)\n#7 [unclaimed, spike, M1] Try the cache (time box 4 hours, starts at its first \
-             claim)\n...and 2 more; find them with search_tasks kind=spike.\n"
+            "\nResearch, open, held or ready to take (5):\n#5 [in_progress, research, M1] Try the \
+             pool (held by octocat in session \"api\", last active 2026-11-24T10:00:00Z) (time \
+             box 4 hours, 2h40m left)\n#6 [in_progress, research, M1] Try the pool (held by \
+             octocat in session \"api\", last active 2026-11-24T10:00:00Z) (time box 4 hours, \
+             passed 1h20m ago)\n#7 [unclaimed, research, M1] Try the cache (time box 4 hours, \
+             starts at its first claim)\n...and 2 more; find them with search_tasks \
+             kind=research.\n"
         ),
         "{text}"
     );
     assert!(
         text.contains(
-            "\nRecent spike outcomes, the latest finished spikes of open milestones; call \
-             get_task for the findings (3):\n#3 [done, spike, refuted, M1] Try the index (no \
-             follow-up task)\n#2 [done, spike, confirmed, M1] Try the index (1 follow-up \
-             task)\n#1 [done, spike, inconclusive, M1] Try the index (3 follow-up tasks)\n"
+            "\nRecent research outcomes, the latest finished research tasks of open milestones; \
+             call get_task for the findings (3):\n#3 [done, research, refuted, M1] Try the index \
+             (no follow-up task)\n#2 [done, research, confirmed, M1] Try the index (1 follow-up \
+             task)\n#1 [done, research, inconclusive, M1] Try the index (3 follow-up tasks)\n"
         ),
         "{text}"
     );
@@ -5304,7 +5309,7 @@ fn a_time_box_that_ends_this_minute_reads_as_passed_under_a_minute() {
     // Arrange
     let at_the_end = Context {
         read_at_ms: TEST_NOW_MS + 4 * HOUR_MS,
-        spikes: vec![open_spike(5, Some(TEST_NOW_MS))],
+        research_tasks: vec![open_research(5, Some(TEST_NOW_MS))],
         ..bare_context()
     };
 
@@ -5322,7 +5327,7 @@ fn a_time_box_with_whole_hours_or_minutes_left_drops_the_zero_part() {
         context(
             &Context {
                 read_at_ms: TEST_NOW_MS + 4 * HOUR_MS - left_ms,
-                spikes: vec![open_spike(5, Some(TEST_NOW_MS))],
+                research_tasks: vec![open_research(5, Some(TEST_NOW_MS))],
                 ..bare_context()
             },
             ALONE,

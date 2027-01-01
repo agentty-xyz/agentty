@@ -23,9 +23,9 @@ pub struct Followed {
 
 impl Followed {
     /// Returns whether the task is finished work that can turn out broken: a
-    /// done task or bug. A checkpoint, a spike, and a review land nothing, so
-    /// what follows one up is planned work, and a canceled task landed
-    /// nothing either.
+    /// done task or bug. A checkpoint, a research task, and a review land
+    /// nothing, so what follows one up is planned work, and a canceled task
+    /// landed nothing either.
     pub fn landed(self) -> bool {
         self.status == TaskStatus::Done && matches!(self.kind, TaskKind::Task | TaskKind::Bug)
     }

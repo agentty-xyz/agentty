@@ -39,7 +39,7 @@ const REPOSITORY: &str = "acme/app";
 /// milestone 1.
 fn plain(title: &str) -> TaskRequest {
     TaskRequest {
-        spike: ag_sync_types::spike::Draft::default(),
+        research: ag_sync_types::research::Draft::default(),
         acceptance_criteria: vec!["It works".to_owned()],
         brief: format!("Goal of {title}\nDone when it works"),
         claim: false,

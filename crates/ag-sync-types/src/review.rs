@@ -5,8 +5,8 @@
 //!
 //! Sync schedules a review and an agent carries it out. A review never
 //! lands: it has no pull request, and what it finds goes further only as
-//! tasks, bugs, and spikes filed inside existing milestones, or as proposals
-//! the owner decides.
+//! tasks, bugs, and research tasks filed inside existing milestones, or as
+//! proposals the owner decides.
 
 use serde::{Deserialize, Serialize};
 
@@ -364,7 +364,7 @@ impl Severity {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// The review filed a task, bug, or spike for it: its number.
+    /// The review filed a task, bug, or research task for it: its number.
     Filed(u64),
     /// It was found by an earlier review and is still open: the number of the
     /// task filed then.
@@ -637,7 +637,7 @@ pub fn check_finish(
         return if report.is_some() {
             Err(format!(
                 "review is for a review only, and #{number} is a {}: finish it without review",
-                kind.as_str()
+                kind.noun()
             ))
         } else {
             Ok(None)

@@ -84,7 +84,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
         remove: Vec::new(),
     };
     let edit = EditRequest {
-        spike: None,
+        research: None,
         human_input: None,
         keeps_person_only: false,
         acceptance_criteria: None,
@@ -93,7 +93,7 @@ async fn task_changes(store: &dyn Store, project: &ProjectAccess) -> TestResult<
     };
     let kind = KindChange {
         review: None,
-        spike: None,
+        research: None,
         found_in: None,
         kind: TaskKind::Bug,
     };

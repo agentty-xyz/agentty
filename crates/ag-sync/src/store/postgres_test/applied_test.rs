@@ -157,7 +157,7 @@ async fn a_database_recorded_with_the_pinned_checksums_applies_nothing_and_keeps
 /// Rows written by the service that migrated through the fifth migration:
 /// project `acme` of the account `OWNER` with milestone 1 and a task, a bug,
 /// and a checkpoint, each with its `task_created`.
-const BEFORE_SPIKES: &str =
+const BEFORE_RESEARCH: &str =
     "\
 INSERT INTO projects (key, name, created_at_ms, owner_github_id, next_task_number, next_event_seq, \
      next_milestone_number) VALUES ('acme', 'Acme', 0, $1, 4, 4, 2);
@@ -176,11 +176,11 @@ INSERT INTO events (project_id, seq, task_number, kind, actor, at_ms) SELECT p.i
 
 database_test! {
 async fn a_populated_database_applies_the_later_migrations_and_its_old_rows_read_as_before(options) -> TestResult {
-    // Arrange: a database that the service before spikes migrated and filled.
+    // Arrange: a database that the service before research tasks migrated and filled.
     let mut connection = PgConnection::connect_with(&options).await?;
     migrated_through(&mut connection, 5).await?;
     sqlx::raw_sql(AssertSqlSafe(
-        BEFORE_SPIKES.replace("$1", &OWNER.to_string()),
+        BEFORE_RESEARCH.replace("$1", &OWNER.to_string()),
     ))
     .execute(&mut connection)
     .await?;
@@ -196,7 +196,7 @@ async fn a_populated_database_applies_the_later_migrations_and_its_old_rows_read
     connection.close().await?;
 
     // Assert: the later migrations are the only ones added, and every row reads
-    // as it did, a task of its kind with no spike and no review.
+    // as it did, a task of its kind with no research task and no review.
     assert_eq!(after.len(), PINNED.len());
     assert_eq!(before, after[..before.len()]);
     let read: Vec<_> = [&plain, &bug, &checkpoint]
@@ -204,7 +204,7 @@ async fn a_populated_database_applies_the_later_migrations_and_its_old_rows_read
         .map(|view| {
             let task = &view.entry.task;
 
-            (task.title.as_str(), task.kind, task.spike.clone(), task.review, view.events.len())
+            (task.title.as_str(), task.kind, task.research.clone(), task.review, view.events.len())
         })
         .collect();
     assert_eq!(
@@ -293,7 +293,7 @@ async fn a_populated_database_applies_the_creator_migration_and_each_project_sta
 }
 }
 
-/// Blocks and holds the first task of [`BEFORE_SPIKES`], as the service that
+/// Blocks and holds the first task of [`BEFORE_RESEARCH`], as the service that
 /// predates block waits did.
 const BEFORE_BLOCK_WAITS: &str = "\
 UPDATE tasks SET blocked_reason = 'the vendor', blocked_at_ms = 5 WHERE number = 1;
@@ -308,7 +308,7 @@ async fn a_block_and_a_claim_from_before_block_waits_read_as_an_outside_wait_and
     // task that is blocked and held.
     let mut connection = PgConnection::connect_with(&options).await?;
     migrated_through(&mut connection, 9).await?;
-    for rows in [BEFORE_SPIKES, BEFORE_BLOCK_WAITS] {
+    for rows in [BEFORE_RESEARCH, BEFORE_BLOCK_WAITS] {
         sqlx::raw_sql(AssertSqlSafe(rows.replace("$1", &OWNER.to_string())))
             .execute(&mut connection)
             .await?;

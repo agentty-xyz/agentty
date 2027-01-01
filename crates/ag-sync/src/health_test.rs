@@ -35,7 +35,7 @@ fn task(title: &str, human_input: Option<Forecast>) -> CreateTask {
         milestone: 1,
         repository: None,
         session: None,
-        spike: None,
+        research: None,
         title: title.to_owned(),
     }
 }

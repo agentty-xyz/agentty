@@ -12,8 +12,8 @@ use crate::service::test_support::STALE_AFTER_MS;
 pub(crate) fn open_task(number: u64, title: &str) -> Task {
     Task {
         review: None,
-        spike: None,
-        spike_outcome: None,
+        research: None,
+        research_outcome: None,
         human_input: None,
         human_input_recorded: None,
         first_claimed_at_ms: None,

@@ -163,6 +163,12 @@ pub(crate) mod repair_case;
 mod repair_scene;
 #[path = "evaluation_test/repair_script_test.rs"]
 pub(crate) mod repair_script;
+#[path = "evaluation_test/research_case_test.rs"]
+pub(crate) mod research_case;
+#[path = "evaluation_test/research_scene_test.rs"]
+mod research_scene;
+#[path = "evaluation_test/research_script_test.rs"]
+pub(crate) mod research_script;
 #[path = "evaluation_test/resume_case_test.rs"]
 pub(crate) mod resume_case;
 #[path = "evaluation_test/resume_scene_test.rs"]
@@ -197,12 +203,6 @@ pub(crate) mod settle_script;
 pub(crate) mod setup_case;
 #[path = "evaluation_test/setup_script_test.rs"]
 pub(crate) mod setup_script;
-#[path = "evaluation_test/spike_case_test.rs"]
-pub(crate) mod spike_case;
-#[path = "evaluation_test/spike_scene_test.rs"]
-mod spike_scene;
-#[path = "evaluation_test/spike_script_test.rs"]
-pub(crate) mod spike_script;
 #[path = "evaluation_test/started_case_test.rs"]
 pub(crate) mod started_case;
 #[path = "evaluation_test/started_scene_test.rs"]

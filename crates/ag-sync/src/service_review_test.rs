@@ -2,11 +2,11 @@
 //! over the in-memory store.
 
 use ag_sync_types::human_input::Forecast;
-use ag_sync_types::model::{SpikeOutcome, TaskKind};
+use ag_sync_types::model::{ResearchOutcome, TaskKind};
+use ag_sync_types::research::Draft;
 use ag_sync_types::review::{
     Finding, Lens, Outcome as Found, Proposal, ProposalKind, Report, Schedule, Severity,
 };
-use ag_sync_types::spike::Draft;
 
 use super::test_support::{Harness, actor, octocat};
 use super::{FiledFrom, PlannedRequest, SearchAnswer, TaskRequest};
@@ -98,7 +98,7 @@ fn follow_up(review: u64, title: &str) -> TaskRequest {
         not_duplicates: Vec::new(),
         repository: None,
         session: Some("api".to_owned()),
-        spike: Draft::default(),
+        research: Draft::default(),
         title: title.to_owned(),
         worker: None,
     }
@@ -494,21 +494,22 @@ async fn a_review_asked_for_early_names_the_earlier_findings_still_open_like_a_s
 }
 
 #[tokio::test]
-async fn a_finished_spike_a_review_filed_is_listed_once_as_a_spike() -> TestResult {
-    // Arrange: review #1 holds a spike it filed, which is then finished.
+async fn a_finished_research_task_a_review_filed_is_listed_once_as_a_research_task() -> TestResult {
+    // Arrange: review #1 holds a research task it filed, which is then
+    // finished.
     let harness = Harness::new().await?;
     let service = &harness.service;
     let project = &harness.project;
     hold_review(&harness, Lens::Design, 1).await?;
-    let spike = service
+    let research = service
         .create_task(
             project,
             &octocat(),
             &TaskRequest {
                 acceptance_criteria: Vec::new(),
                 claim: true,
-                kind: TaskKind::Spike,
-                spike: Draft {
+                kind: TaskKind::Research,
+                research: Draft {
                     hypothesis: Some("A pool halves the latency".to_owned()),
                     out_of_scope: Vec::new(),
                     signal: Some("The latency halves".to_owned()),
@@ -522,13 +523,13 @@ async fn a_finished_spike_a_review_filed_is_listed_once_as_a_spike() -> TestResu
         .finish_task(
             project,
             &octocat(),
-            spike.task.number,
-            &spike.claim_id.unwrap_or_default(),
+            research.task.number,
+            &research.claim_id.unwrap_or_default(),
             (
                 "A pool of 8 doubled it.",
                 None,
                 false,
-                Some(SpikeOutcome::Refuted),
+                Some(ResearchOutcome::Refuted),
             ),
             None,
         )
@@ -547,9 +548,9 @@ async fn a_finished_spike_a_review_filed_is_listed_once_as_a_spike() -> TestResu
     assert_eq!(created.prior_findings.len(), 1);
     assert_eq!(
         created.prior_findings[0].basis,
-        Basis::Spike {
+        Basis::Research {
             findings: "A pool of 8 doubled it.".to_owned(),
-            outcome: SpikeOutcome::Refuted,
+            outcome: ResearchOutcome::Refuted,
         }
     );
 

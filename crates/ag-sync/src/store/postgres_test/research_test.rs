@@ -1,31 +1,31 @@
-//! What the database itself keeps of a spike: the constraints that say which
-//! rows may hold the spike's columns and its outcome, and the rows the store
-//! reads back.
+//! What the database itself keeps of a research task: the constraints that say
+//! which rows may hold the research task's columns and its outcome, and the
+//! rows the store reads back.
 
-use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
+use ag_sync_types::model::{EventKind, ResearchOutcome, TaskKind};
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 
 use super::database_test::{CHECK_VIOLATION, database_test, sqlstate};
 use crate::domain::refusal::SyncError;
 use crate::store::Store;
-use crate::store::contract::spike_test::new_spike;
+use crate::store::contract::research_test::new_research;
 use crate::store::contract::support_test::{TestResult, key, new_task, seed};
 use crate::store::postgres::PostgresStore;
 
-/// Creates task 1, a spike, and task 2, a task, in a store of the database
-/// `options` names, and returns the store.
+/// Creates task 1, a research task, and task 2, a task, in a store of the
+/// database `options` names, and returns the store.
 async fn filed(options: &PgConnectOptions) -> TestResult<PostgresStore> {
     let store = PostgresStore::connect_with(options.clone()).await?;
     seed(&store).await?;
-    store.create_task(&key()?, new_spike("Try it")?).await?;
+    store.create_task(&key()?, new_research("Try it")?).await?;
     store.create_task(&key()?, new_task("Plain")?).await?;
 
     Ok(store)
 }
 
 database_test! {
-async fn the_spike_columns_belong_to_spikes_alone_and_stay_in_their_limits(options) -> TestResult {
+async fn the_research_columns_belong_to_research_alone_and_stay_in_their_limits(options) -> TestResult {
     // Arrange
     let store = filed(&options).await?;
     let mut connection = PgConnection::connect_with(&options).await?;
@@ -68,7 +68,7 @@ async fn the_spike_columns_belong_to_spikes_alone_and_stay_in_their_limits(optio
 }
 
 database_test! {
-async fn an_outcome_belongs_to_a_done_spike_and_is_read_back(options) -> TestResult {
+async fn an_outcome_belongs_to_a_done_research_task_and_is_read_back(options) -> TestResult {
     // Arrange
     let store = filed(&options).await?;
     let mut connection = PgConnection::connect_with(&options).await?;
@@ -79,7 +79,7 @@ async fn an_outcome_belongs_to_a_done_spike_and_is_read_back(options) -> TestRes
         "UPDATE tasks SET spike_outcome = 'confirmed' WHERE number = 1",
     )
     .await;
-    let not_a_spike = sqlstate(
+    let not_a_research_task = sqlstate(
         &mut connection,
         "UPDATE tasks SET status = 'done', closed_at_ms = 1, spike_outcome = 'confirmed' WHERE number = 2",
     )
@@ -95,6 +95,9 @@ async fn an_outcome_belongs_to_a_done_spike_and_is_read_back(options) -> TestRes
     )
     .await;
     let read = store.task(&key()?, 1, None).await?;
+    let stored: String = sqlx::query_scalar("SELECT kind FROM tasks WHERE number = 1")
+        .fetch_one(&mut connection)
+        .await?;
     sqlx::raw_sql("ALTER TABLE tasks DROP CONSTRAINT tasks_spike_outcome")
         .execute(&mut connection)
         .await?;
@@ -106,12 +109,13 @@ async fn an_outcome_belongs_to_a_done_spike_and_is_read_back(options) -> TestRes
     connection.close().await?;
 
     // Assert
-    for refused in [open, not_a_spike, unknown] {
+    for refused in [open, not_a_research_task, unknown] {
         assert_eq!(refused, Some(CHECK_VIOLATION.to_owned()));
     }
     assert_eq!(done, None);
-    assert_eq!(read.entry.task.kind, TaskKind::Spike);
-    assert_eq!(read.entry.task.spike_outcome, Some(SpikeOutcome::Refuted));
+    assert_eq!(read.entry.task.kind, TaskKind::Research);
+    assert_eq!(stored, "spike", "the database keeps the name it always had");
+    assert_eq!(read.entry.task.research_outcome, Some(ResearchOutcome::Refuted));
     assert!(matches!(undecodable, Err(SyncError::Internal(_))));
 
     Ok(())

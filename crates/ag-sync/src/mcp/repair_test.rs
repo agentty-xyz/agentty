@@ -271,20 +271,20 @@ async fn a_repair_that_cannot_start_or_is_none_any_more_has_no_priority() -> Tes
 
 #[tokio::test]
 async fn a_bug_that_follows_up_planned_work_or_names_no_evidence_has_no_priority() -> TestResult {
-    // Arrange: #3 is a finished spike, and the bugs #4 and #5 follow up the
-    // spike and the finished #1, the second without evidence.
+    // Arrange: #3 is a finished research task, and the bugs #4 and #5 follow up
+    // the research task and the finished #1, the second without evidence.
     let fixture = fixture(1).await?;
-    let spike = fixture
+    let research = fixture
         .ok(
             "create_task",
             json!({
                 "brief": "Try it",
                 "claim": true,
                 "human_input": { "level": "none" },
-                "kind": "spike",
+                "kind": "research",
                 "milestone": 1,
                 "repository": WIDGETS,
-                "spike": {
+                "research": {
                     "hypothesis": "It holds",
                     "signal": "The test passes",
                     "time_box_hours": 2,
@@ -297,7 +297,7 @@ async fn a_bug_that_follows_up_planned_work_or_names_no_evidence_has_no_priority
         .ok(
             "finish_task",
             json!({
-                "claim_id": claim_id_of(&spike)?,
+                "claim_id": claim_id_of(&research)?,
                 "number": 3,
                 "outcome": "confirmed",
                 "summary": "It holds",

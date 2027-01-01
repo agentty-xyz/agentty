@@ -12,12 +12,12 @@ use ag_sync_types::limit::{
     BRIEF_MAX_CHARS, RESULT_URL_MAX_CHARS, SESSION_MAX_CHARS, SUMMARY_MAX_CHARS, TITLE_MAX_CHARS,
 };
 use ag_sync_types::model::{
-    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, SpikeOutcome,
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Research, ResearchOutcome,
     TaskKind, TaskLink, TaskState, TaskSummary, Wait,
 };
+use ag_sync_types::research::{self, Draft as ResearchDraft};
 use ag_sync_types::review::{self, Report, ReviewTask};
 use ag_sync_types::roadmap::Unmet;
-use ag_sync_types::spike::{self, Draft as SpikeDraft};
 use ag_sync_types::{claim, owner_queue, text as clean, time_box};
 
 use crate::domain::account::Account;
@@ -74,7 +74,8 @@ pub struct Task {
     pub human_input: Option<HumanInput>,
     /// The latest answer a person recorded to the forecast.
     pub human_input_recorded: Option<HumanInputRecorded>,
-    /// What the task is for: ordinary work, a bug, a checkpoint, or a spike.
+    /// What the task is for: ordinary work, a bug, a checkpoint, or a research
+    /// task.
     pub kind: TaskKind,
     /// The number of the milestone it is filed under, which every task has.
     pub milestone: u64,
@@ -83,17 +84,17 @@ pub struct Task {
     /// The repository of the project's list its work is done in, spelled
     /// as the list spelled it, if it names one.
     pub repository: Option<String>,
+    /// The hypothesis, signal, time box, and exclusions of a research task;
+    /// `None` for every other kind.
+    pub research: Option<Research>,
+    /// What the finished research task found out; `None` until a research task
+    /// is finished and for every other kind.
+    pub research_outcome: Option<ResearchOutcome>,
     /// What the work produced, as a URL, once it is done.
     pub result_url: Option<String>,
     /// The lens, the point its delta counts from, and the time box of a
     /// review; `None` for every other kind.
     pub review: Option<ReviewTask>,
-    /// The hypothesis, signal, time box, and exclusions of a spike; `None` for
-    /// every other kind.
-    pub spike: Option<Spike>,
-    /// What the finished spike found out; `None` until a spike is finished and
-    /// for every other kind.
-    pub spike_outcome: Option<SpikeOutcome>,
     /// Where it stands.
     pub status: TaskStatus,
     /// What the work did, or why it was canceled, once it is closed.
@@ -197,15 +198,15 @@ pub struct TaskEntry {
 }
 
 impl TaskEntry {
-    /// Returns when the time box of a spike or a review that has been claimed
-    /// ends, by [`time_box::ends_at`]; `None` for every other task and for one
-    /// never claimed.
+    /// Returns when the time box of a research task or a review that has been
+    /// claimed ends, by [`time_box::ends_at`]; `None` for every other task and
+    /// for one never claimed.
     pub fn time_box_ends_at_ms(&self) -> Option<u64> {
         let hours = self
             .task
-            .spike
+            .research
             .as_ref()
-            .map(|spike| spike.time_box_hours)
+            .map(|research| research.time_box_hours)
             .or_else(|| self.task.review.map(|review| review.time_box_hours))?;
         let claimed = self.task.first_claimed_at_ms?;
 
@@ -263,7 +264,7 @@ impl TaskEntry {
             milestone: self.task.milestone,
             number: self.task.number,
             repository: self.task.repository.as_deref().map(clean::line),
-            spike_outcome: self.task.spike_outcome,
+            research_outcome: self.task.research_outcome,
             state: self.state(staleness),
             time_box_ends_at_ms: self.time_box_ends_at_ms(),
             title: clean::line(&self.task.title),
@@ -334,8 +335,8 @@ impl TaskEntry {
             repository: task.repository.as_deref().map(clean::line),
             result_url: task.result_url.clone(),
             review: task.review,
-            spike: task.spike.as_ref().map(clean_spike),
-            spike_outcome: task.spike_outcome,
+            research: task.research.as_ref().map(clean_research),
+            research_outcome: task.research_outcome,
             state: self.state(staleness),
             summary: task.summary.as_deref().map(clean::text),
             title: clean::line(&task.title),
@@ -513,14 +514,14 @@ pub struct Finish {
     /// The numbers of the acceptance criteria the finishing session holds
     /// met, if it confirms them.
     pub criteria_met: Option<Vec<u64>>,
-    /// What a finished spike found out about its hypothesis; `None` for
+    /// What a finished research task found out about its hypothesis; `None` for
     /// every other kind.
-    pub outcome: Option<SpikeOutcome>,
+    pub outcome: Option<ResearchOutcome>,
     /// What a finished review found; `None` for every other kind.
     pub review: Option<Report>,
     /// What the work produced, as a URL.
     pub result_url: Option<String>,
-    /// What the work did, or for a spike, what it found.
+    /// What the work did, or for a research task, what it found.
     pub summary: String,
     /// Whether the finishing session says that the work follows what a person
     /// changed of an agent's decisions on the task.
@@ -550,22 +551,22 @@ impl Finish {
         })
     }
 
-    /// Returns the finish with `outcome`, which a spike's finish needs and
-    /// no other kind takes.
+    /// Returns the finish with `outcome`, which a research task's finish needs
+    /// and no other kind takes.
     #[must_use]
-    pub fn with_outcome(self, outcome: Option<SpikeOutcome>) -> Self {
+    pub fn with_outcome(self, outcome: Option<ResearchOutcome>) -> Self {
         Self { outcome, ..self }
     }
 
-    /// Checks this finish of `task` by [`spike::check_finish`]: a spike
-    /// needs an outcome and leads to no pull request, and no other kind
+    /// Checks this finish of `task` by [`research::check_finish`]: a research
+    /// task needs an outcome and leads to no pull request, and no other kind
     /// takes an outcome.
     ///
     /// # Errors
     ///
     /// Returns [`Refusal::Invalid`] naming `outcome` or `result_url`.
-    pub fn check_spike(&self, task: &Task) -> Result<(), Refusal> {
-        spike::check_finish(
+    pub fn check_research(&self, task: &Task) -> Result<(), Refusal> {
+        research::check_finish(
             task.number,
             task.kind,
             self.outcome,
@@ -711,17 +712,17 @@ pub fn check_follow_up(
     .map_err(Refusal::Invalid)
 }
 
-/// Returns `spike` with its text cleaned, each field one line.
-pub fn clean_spike(spike: &Spike) -> Spike {
-    Spike {
-        hypothesis: clean::line(&spike.hypothesis),
-        out_of_scope: spike
+/// Returns `research` with its text cleaned, each field one line.
+pub fn clean_research(research: &Research) -> Research {
+    Research {
+        hypothesis: clean::line(&research.hypothesis),
+        out_of_scope: research
             .out_of_scope
             .iter()
             .map(|line| clean::line(line))
             .collect(),
-        signal: clean::line(&spike.signal),
-        time_box_hours: spike.time_box_hours,
+        signal: clean::line(&research.signal),
+        time_box_hours: research.time_box_hours,
     }
 }
 
@@ -792,21 +793,21 @@ pub fn block_request(
 }
 
 /// The kind a task is created with or corrected to: a bug may name where
-/// it was found, a spike carries its experiment, and a review its lens.
+/// it was found, a research task carries its experiment, and a review its lens.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct KindChange {
     /// Where the bug was found, already checked by [`check_kind`].
     pub found_in: Option<TaskLink>,
     /// The kind the task takes.
     pub kind: TaskKind,
+    /// The experiment of a new research task, already checked by
+    /// [`check_filing`]; `None` for every other kind, and for a correction of a
+    /// kind, which never makes a research task.
+    pub research: Option<Research>,
     /// The lens, point, and time box of a review Sync files when a schedule
     /// is due; `None` for every other kind, and for every task a caller
     /// files or corrects, which never makes a review.
     pub review: Option<ReviewTask>,
-    /// The experiment of a new spike, already checked by [`check_filing`];
-    /// `None` for every other kind, and for a correction of a kind, which
-    /// never makes a spike.
-    pub spike: Option<Spike>,
 }
 
 impl KindChange {
@@ -832,13 +833,13 @@ impl KindChange {
 ///
 /// Returns [`Refusal::Invalid`] naming `found_in` for a task of kind `task`
 /// that names one, and for a link outside its limits; and naming `kind` for
-/// a spike, which a task is never corrected to: file one instead, and for a
-/// review, which only Sync files, when a lens is due.
+/// a research task, which a task is never corrected to: file one instead, and
+/// for a review, which only Sync files, when a lens is due.
 pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindChange, Refusal> {
-    if kind == TaskKind::Spike {
+    if kind == TaskKind::Research {
         return Err(Refusal::invalid(
-            "kind cannot be changed to spike: a spike is filed with create_task, with its \
-             hypothesis, signal, and time box",
+            "kind cannot be changed to research: a research task is filed with create_task, with \
+             its hypothesis, signal, and time box",
         ));
     }
     check_not_filed(kind)?;
@@ -848,7 +849,7 @@ pub fn check_kind(kind: TaskKind, found_in: Option<&TaskLink>) -> Result<KindCha
         found_in,
         kind,
         review: None,
-        spike: None,
+        research: None,
     })
 }
 
@@ -861,24 +862,24 @@ fn check_not_filed(kind: TaskKind) -> Result<(), Refusal> {
 
     Err(Refusal::invalid(
         "kind cannot be review: Sync files a review when a lens is due; kind must be task, bug, \
-         checkpoint, or spike",
+         checkpoint, or research task",
     ))
 }
 
-/// Checks that open task `task` is no spike, as correcting its kind requires:
-/// a spike keeps the kind it was filed with.
+/// Checks that open task `task` is no research task, as correcting its kind
+/// requires: a research task keeps the kind it was filed with.
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Invalid`] naming `kind` for a spike.
-pub fn check_not_spike(task: &Task) -> Result<(), Refusal> {
-    if task.kind != TaskKind::Spike {
+/// Returns [`Refusal::Invalid`] naming `kind` for a research task.
+pub fn check_not_research(task: &Task) -> Result<(), Refusal> {
+    if task.kind != TaskKind::Research {
         return Ok(());
     }
 
     Err(Refusal::invalid(format!(
-        "kind of spike #{} cannot be changed: a spike keeps its kind; cancel it and file a task \
-         instead",
+        "kind of research #{} cannot be changed: a research task keeps its kind; cancel it and \
+         file a task instead",
         task.number
     )))
 }
@@ -901,41 +902,42 @@ pub fn check_not_review(task: &Task) -> Result<(), Refusal> {
 }
 
 /// Returns the kind of a new task of `kind`, with `found_in` checked as
-/// [`check_kind`] checks it, and its spike checked and cleaned by
-/// [`ag_sync_types::spike::check_filing`] against its acceptance `criteria`
+/// [`check_kind`] checks it, and its research task checked and cleaned by
+/// [`ag_sync_types::research::check_filing`] against its acceptance `criteria`
 /// and its human-input `forecast`.
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Invalid`] naming the field first, for a spike that
-/// [`ag_sync_types::spike::check_filing`] refuses, a spike field of another
-/// kind, a `found_in` that [`check_kind`] refuses, and kind `review`, which
-/// only Sync files.
+/// Returns [`Refusal::Invalid`] naming the field first, for a research task
+/// that [`ag_sync_types::research::check_filing`] refuses, a research field of
+/// another kind, a `found_in` that [`check_kind`] refuses, and kind `review`,
+/// which only Sync files.
 pub fn check_filing(
     kind: TaskKind,
     found_in: Option<&TaskLink>,
-    spike: &SpikeDraft,
+    research: &ResearchDraft,
     (criteria, forecast): (&[String], Option<&Forecast>),
 ) -> Result<KindChange, Refusal> {
     check_not_filed(kind)?;
-    let spike = spike::check_filing(kind, spike, criteria, forecast).map_err(Refusal::Invalid)?;
+    let research =
+        research::check_filing(kind, research, criteria, forecast).map_err(Refusal::Invalid)?;
     let found_in = ag_sync_types::link::found_in(kind, found_in).map_err(Refusal::Invalid)?;
 
     Ok(KindChange {
         found_in,
         kind,
         review: None,
-        spike,
+        research,
     })
 }
 
-/// Checks that `actor` may change the spike of `entry`: its creator, and the
-/// account that holds it.
+/// Checks that `actor` may change the research task of `entry`: its creator,
+/// and the account that holds it.
 ///
 /// # Errors
 ///
-/// Returns [`Refusal::Invalid`] naming `spike` for any other account.
-pub fn check_spike_editor(entry: &TaskEntry, actor: &Account) -> Result<(), Refusal> {
+/// Returns [`Refusal::Invalid`] naming `research` for any other account.
+pub fn check_research_editor(entry: &TaskEntry, actor: &Account) -> Result<(), Refusal> {
     let holds = entry
         .hold
         .as_ref()
@@ -945,7 +947,7 @@ pub fn check_spike_editor(entry: &TaskEntry, actor: &Account) -> Result<(), Refu
     }
 
     Err(Refusal::invalid(format!(
-        "spike of #{} can change only by the account that created it or holds it",
+        "research of #{} can change only by the account that created it or holds it",
         entry.task.number
     )))
 }

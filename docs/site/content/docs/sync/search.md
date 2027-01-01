@@ -25,7 +25,7 @@ arguments:
 | Argument     | Meaning                                                                         |
 | ------------ | ------------------------------------------------------------------------------- |
 | `state`      | `open`, `closed` (done or canceled), or `all`, which is the default.            |
-| `kind`       | `task`, `bug`, `checkpoint`, `spike`, or `review`.                              |
+| `kind`       | `task`, `bug`, `checkpoint`, `research`, or `review`.                           |
 | `repository` | Only the tasks whose work is done in this repository, as `owner/name`.          |
 | `limit`      | How many matches, 1 to 50<!--=MAX_LIMIT-->; 10<!--=DEFAULT_LIMIT--> by default. |
 
@@ -45,15 +45,15 @@ A search looks at each task's title, brief, and summary, and builds two rankings
 The two rankings are merged into one, so a task that is high in both comes first. Each
 match says how many of the query's words it matched, how many of them in the title, and
 whether it is close in meaning. The match of a finished
-[spike](@/docs/sync/model.md#sync-model-spikes) also shows its outcome and the first
-line of its findings, which are its summary: a refuted experiment ranks for the words of
-its title, its brief, and its findings, so an agent that searches the words of an idea
-it means to test finds what an earlier spike found out. Pass `kind` `spike` and `state`
-`closed` to list only the finished ones. The match of a task that follows up a
-[review](@/docs/sync/reviews.md) says which lens the review looked through and, once the
-review finished, how serious its record rates the finding. The answer ends by telling
-the agent to claim a match that is its work, or to create a task. The agent judges
-whether a match is the same work; Sync does not.
+[research task](@/docs/sync/model.md#sync-model-research) also shows its outcome and the
+first line of its findings, which are its summary: a refuted experiment ranks for the
+words of its title, its brief, and its findings, so an agent that searches the words of
+an idea it means to test finds what an earlier research task found out. Pass `kind`
+`research` and `state` `closed` to list only the finished ones. The match of a task that
+follows up a [review](@/docs/sync/reviews.md) says which lens the review looked through
+and, once the review finished, how serious its record rates the finding. The answer ends
+by telling the agent to claim a match that is its work, or to create a task. The agent
+judges whether a match is the same work; Sync does not.
 
 When the model is off, still loading, or too slow, the answer says that it ranked by
 word match alone. A query waits at most 2 seconds for its vector, and never fails
@@ -94,8 +94,8 @@ another open bug follows up the same task, whatever their titles: one failure is
 only `not_duplicates` lets a second, separate defect pass, even when the new bug depends
 on the open one. Two bugs of one `create_tasks` call that follow up the same task are
 refused as well: a second, separate defect is filed in a later call that names the first
-in `not_duplicates`. Bugs that follow up a checkpoint, a spike, a review, or a canceled
-task are compared by title alone, since one review may find several defects.
+in `not_duplicates`. Bugs that follow up a checkpoint, a research task, a review, or a
+canceled task are compared by title alone, since one review may find several defects.
 
 A checkpoint stands for its milestone's unplanned work, so a new checkpoint is compared
 only with the open tasks of its own milestone: checkpoints of different milestones may
@@ -133,9 +133,9 @@ The same answer may add `Prior findings`: at most 3<!--=PRIOR_LIMIT--> earlier f
 of the project, each with its reason. It never refuses a task. Two kinds of task are
 earlier findings:
 
-- A finished [spike](@/docs/sync/model.md#sync-model-spikes), of any milestone, with its
-  outcome and the first line of its findings. A canceled spike has no outcome and is not
-  listed.
+- A finished [research task](@/docs/sync/model.md#sync-model-research), of any
+  milestone, with its outcome and the first line of its findings. A canceled research
+  task has no outcome and is not listed.
 
 - When the new task follows up a [review](@/docs/sync/reviews.md), every task that
   follows up a review of the project, of any lens and any state, open, done, or
@@ -151,19 +151,20 @@ earlier findings:
 
 - An earlier finding is never ordered with the new task, so only what the request
   settled leaves one out: the tasks named in `depends_on`, `follows_up`, or
-  `not_duplicates`. A spike that a review filed is listed once, as a spike.
+  `not_duplicates`. A research task that a review filed is listed once, as a research
+  task.
 
 - Findings close in meaning come first, then those sharing the most words, the newer
   first among equals. When the store cannot list them, the answer leaves the list out
   and the creation still succeeds.
 
-For a spike the answer tells the agent to read a finding with `get_task` before it goes
-on: to build on a confirmed one, not to repeat what a refuted one found out, and to name
-what an inconclusive one left open in the brief. For a review's task it tells the agent
-that an open finding which is the same one is still open: the agent cancels the task it
-just filed and reports the finding as `still_open` with that task when it finishes the
-review. A done one that comes back is a regression to follow up, and why a canceled one
-was dropped is read before the new task is kept.
+For a research task the answer tells the agent to read a finding with `get_task` before
+it goes on: to build on a confirmed one, not to repeat what a refuted one found out, and
+to name what an inconclusive one left open in the brief. For a review's task it tells
+the agent that an open finding which is the same one is still open: the agent cancels
+the task it just filed and reports the finding as `still_open` with that task when it
+finishes the review. A done one that comes back is a regression to follow up, and why a
+canceled one was dropped is read before the new task is kept.
 
 `get_milestone` lists the conflicts already filed the same way: at most 5<!--=PAIRS-->
 pairs of the milestone's open tasks that may conflict, each as `May conflict` with its

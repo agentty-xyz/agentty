@@ -62,7 +62,7 @@ use crate::domain::worker::{Reported, WorkerClaim};
 use crate::embedding::{Pending, PendingDecision, Position};
 use crate::store::memory::MemoryStore;
 use crate::store::{
-    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedSpike, Listed,
+    AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Edited, FinishedResearch, Listed,
     MilestoneLimits, MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser,
     ReviewFound, Searched, Seed, Started, Status, StatusLimits, Store, TaskView,
 };
@@ -221,16 +221,16 @@ impl Store for SqliteStore {
         )
     }
 
-    async fn recent_spike_outcomes(
+    async fn recent_research_outcomes(
         &self,
         project: &ProjectAccess,
         limit: usize,
-    ) -> Result<Vec<FinishedSpike>, SyncError> {
+    ) -> Result<Vec<FinishedResearch>, SyncError> {
         delegate!(
             self,
             Scope::project(project),
             Mode::Read,
-            recent_spike_outcomes(project, limit)
+            recent_research_outcomes(project, limit)
         )
     }
 
@@ -304,7 +304,7 @@ impl Store for SqliteStore {
         )
     }
 
-    async fn finished_spikes(
+    async fn finished_research(
         &self,
         project: &ProjectAccess,
         model: Option<&str>,
@@ -313,7 +313,7 @@ impl Store for SqliteStore {
             self,
             Scope::project(project),
             Mode::Read,
-            finished_spikes(project, model)
+            finished_research(project, model)
         )
     }
 

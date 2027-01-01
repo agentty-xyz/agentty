@@ -1,4 +1,4 @@
-use ag_sync_types::model::{EventKind, SpikeOutcome, TaskKind};
+use ag_sync_types::model::{EventKind, ResearchOutcome, TaskKind};
 use ag_sync_types::review::{Commit, Lens};
 
 use super::{CLOSED_READ, EVENTS_READ, Input, brief};
@@ -71,9 +71,9 @@ fn input<'a>(
 #[test]
 fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
     // Arrange
-    let mut spike = done(6, "Try the pool", 300, None);
-    spike.task.kind = TaskKind::Spike;
-    spike.task.spike_outcome = Some(SpikeOutcome::Refuted);
+    let mut research = done(6, "Try the pool", 300, None);
+    research.task.kind = TaskKind::Research;
+    research.task.research_outcome = Some(ResearchOutcome::Refuted);
     let mut canceled = done(7, "Dropped", 400, None);
     canceled.task.status = TaskStatus::Canceled;
     let closed = [
@@ -83,7 +83,7 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
             500,
             Some("https://example.test/pull/5"),
         ),
-        spike,
+        research,
         canceled,
         done(4, "Before the review", 100, None),
         done(3, "Long before", 50, None),
@@ -101,7 +101,7 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
         event(45, EventKind::MilestoneCanceled, Some(9)),
         event(46, EventKind::TaskCreated, None),
     ];
-    let milestones = [(2, "Reviews".to_owned()), (3, "Spikes".to_owned())];
+    let milestones = [(2, "Reviews".to_owned()), (3, "Research".to_owned())];
 
     // Act
     let text = brief(&input(&closed, &open, &events, &milestones));
@@ -121,7 +121,7 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
          - #5 Rotate the key (https://example.test/pull/5)\n\
          - #6 Try the pool\n\
          \n\
-         Spikes finished since:\n\
+         Research finished since:\n\
          - #6 Try the pool: refuted\n\
          \n\
          Bugs opened since and still open: 1 of 2 open.\n\
@@ -131,7 +131,7 @@ fn the_brief_names_the_scope_the_point_and_the_facts_since_the_last_review() {
          \n\
          Milestones created, moved, or canceled since: 3.\n\
          - M2 milestone_created: Reviews\n\
-         - M3 milestone_moved: Spikes\n\
+         - M3 milestone_moved: Research\n\
          - M9 milestone_canceled:"
     );
 }
@@ -168,11 +168,11 @@ fn the_commits_the_last_review_read_follow_the_point_it_reached() {
 }
 
 #[test]
-fn a_lens_never_reviewed_counts_the_whole_history_and_a_spike_without_an_outcome_says_so() {
+fn a_lens_never_reviewed_counts_the_whole_history_and_a_research_task_without_an_outcome_says_so() {
     // Arrange
-    let mut spike = done(1, "Try it", 5, None);
-    spike.task.kind = TaskKind::Spike;
-    let closed = [spike];
+    let mut research = done(1, "Try it", 5, None);
+    research.task.kind = TaskKind::Research;
+    let closed = [research];
     let first = Input {
         last: None,
         scope: "  ",
@@ -189,7 +189,7 @@ fn a_lens_never_reviewed_counts_the_whole_history_and_a_spike_without_an_outcome
          `since_seq=0`, the whole history is in scope. Read it with `list_changes` \
          after=0.\nSync's records of what changed follow; read git, CI, and dependency changes \
          from the repositories yourself.\n\nEarlier findings of this lens still open: \
-         none.\n\nTasks done since: 1.\n- #1 Try it\n\nSpikes finished since:\n- #1 Try it: no \
+         none.\n\nTasks done since: 1.\n- #1 Try it\n\nResearch finished since:\n- #1 Try it: no \
          outcome\n\nBugs opened since and still open: 0 of 0 open.\n\nStanding decisions set or \
          revoked since: 0.\n\nMilestones created, moved, or canceled since: 0."
     );

@@ -54,7 +54,7 @@ async fn file(harness: &Harness, title: &str, forecast: Option<Forecast>) -> Tes
             &harness.project,
             &octocat(),
             &TaskRequest {
-                spike: ag_sync_types::spike::Draft::default(),
+                research: ag_sync_types::research::Draft::default(),
                 acceptance_criteria: vec!["It works".to_owned()],
                 brief: format!("Goal of {title}\nDone when it works"),
                 claim: false,
@@ -455,7 +455,7 @@ async fn a_creator_who_is_no_member_and_a_runway_that_is_not_low_get_no_notice()
         .create_task_as_administrator(
             &harness.project,
             &crate::body::CreateTask {
-                spike: None,
+                research: None,
                 acceptance_criteria: Vec::new(),
                 actor: crate::service::test_support::actor(),
                 brief: "Goal of the audit".to_owned(),
@@ -585,7 +585,7 @@ async fn a_low_gate_whose_creator_is_no_member_records_no_notice() -> TestResult
         .create_task_as_administrator(
             &harness.project,
             &crate::body::CreateTask {
-                spike: None,
+                research: None,
                 acceptance_criteria: Vec::new(),
                 actor: crate::service::test_support::actor(),
                 brief: "Goal of the audit".to_owned(),
@@ -627,7 +627,7 @@ async fn a_creator_who_joins_later_gets_the_notice_without_another_write() -> Te
         .create_task_as_administrator(
             &harness.project,
             &crate::body::CreateTask {
-                spike: None,
+                research: None,
                 acceptance_criteria: Vec::new(),
                 actor: crate::service::test_support::actor(),
                 brief: "Goal of the audit".to_owned(),
@@ -688,7 +688,7 @@ async fn finish_the_last_task(harness: &Harness, title: &str) -> TestResult<u64>
             &harness.project,
             &octocat(),
             &TaskRequest {
-                spike: ag_sync_types::spike::Draft::default(),
+                research: ag_sync_types::research::Draft::default(),
                 acceptance_criteria: vec!["It works".to_owned()],
                 brief: format!("Goal of {title}\nDone when it works"),
                 claim: true,
@@ -948,7 +948,7 @@ async fn hold(harness: &Harness, title: &str, holder: &Account) -> TestResult<(u
             &access(holder.github_id, harness.project.project.owner, PROJECT_KEY)?,
             holder,
             &TaskRequest {
-                spike: ag_sync_types::spike::Draft::default(),
+                research: ag_sync_types::research::Draft::default(),
                 acceptance_criteria: vec!["It works".to_owned()],
                 brief: format!("Goal of {title}\nDone when it works"),
                 claim: true,

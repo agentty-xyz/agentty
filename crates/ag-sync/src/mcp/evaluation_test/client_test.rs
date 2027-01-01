@@ -250,8 +250,8 @@ fn tools(
     } else if matches!(
         scene,
         Scene::RunWorker
-            | Scene::RunWorkerSpike
-            | Scene::WorkSpike
+            | Scene::RunWorkerResearch
+            | Scene::WorkResearch
             | Scene::WorkReview
             | Scene::WorkResume
             | Scene::WorkMore

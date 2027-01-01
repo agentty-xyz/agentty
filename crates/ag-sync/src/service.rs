@@ -24,14 +24,14 @@ use ag_sync_types::limit::{
 use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
     self, Blocked, Board, DoneWork, MilestoneDetail, MilestoneStatus, MilestoneSummary,
-    OwnerQueueTask, Parallel, ProjectStatus, Roadmap, RoadmapScope, SpikeOutcome, StatusMilestone,
-    TaskCounts, TaskDetail, TaskState, TaskSummary,
+    OwnerQueueTask, Parallel, ProjectStatus, ResearchOutcome, Roadmap, RoadmapScope,
+    StatusMilestone, TaskCounts, TaskDetail, TaskState, TaskSummary,
 };
 use ag_sync_types::owner_queue::{self, Candidate, Rank, Runway};
 use ag_sync_types::person_input::Findings;
+use ag_sync_types::research::{Draft as ResearchDraft, Edit as ResearchEdit};
 use ag_sync_types::review::{Lens, Report, ReviewRecord, ReviewSchedule, Severity};
 use ag_sync_types::roadmap::{self, LaneMilestone, OpenRead, RoadmapLimits, RoadmapRead, Unmet};
-use ag_sync_types::spike::{Draft as SpikeDraft, Edit as SpikeEdit};
 use ag_sync_types::timing::TaskTiming;
 use ag_sync_types::usage::UsageReport;
 use ag_sync_types::worker::{self as worker_rule, Worker, WorkerReport};
@@ -95,8 +95,8 @@ use crate::{body, health, review_schedule};
 /// Rows of each group of open tasks a project's context answers.
 pub const CONTEXT_GROUP_ROWS: usize = 50;
 
-/// Finished spikes of open milestones a project's context lists.
-pub const CONTEXT_SPIKE_OUTCOMES: usize = 5;
+/// Finished research tasks of open milestones a project's context lists.
+pub const CONTEXT_RESEARCH_OUTCOMES: usize = 5;
 
 /// Closed tasks a project's context answers.
 pub const CONTEXT_CLOSED_TASKS: usize = 10;
@@ -195,22 +195,22 @@ pub enum ParallelWork {
     },
 }
 
-/// An open spike as a project's context lists it.
+/// An open research task as a project's context lists it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OpenSpike {
+pub struct OpenResearch {
     /// How many whole hours its time box lasts, from its first claim.
     pub time_box_hours: u64,
-    /// The spike, whose time box end is
+    /// The research task, whose time box end is
     /// [`TaskSummary::time_box_ends_at_ms`] once it was claimed.
     pub task: TaskSummary,
 }
 
-/// A finished spike as a project's context lists it.
+/// A finished research task as a project's context lists it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpikeFinding {
-    /// How many tasks follow the spike up.
+pub struct ResearchFinding {
+    /// How many tasks follow the research task up.
     pub follow_ups: u64,
-    /// The spike, done, with its outcome.
+    /// The research task, done, with its outcome.
     pub task: TaskSummary,
 }
 
@@ -354,14 +354,14 @@ pub struct Context {
     /// The forecast of the question that blocks soonest, in words, when one
     /// stops work.
     pub runway_what: Option<String>,
-    /// The latest [`CONTEXT_SPIKE_OUTCOMES`] finished spikes of open
+    /// The latest [`CONTEXT_RESEARCH_OUTCOMES`] finished research tasks of open
     /// milestones, the latest first.
-    pub spike_findings: Vec<SpikeFinding>,
-    /// Open spikes, held or not, by number, at most [`CONTEXT_GROUP_ROWS`];
-    /// the groups of open tasks list them too.
-    pub spikes: Vec<OpenSpike>,
-    /// Open spikes that `spikes` leaves out.
-    pub more_spikes: usize,
+    pub research_findings: Vec<ResearchFinding>,
+    /// Open research tasks, held or not, by number, at most
+    /// [`CONTEXT_GROUP_ROWS`]; the groups of open tasks list them too.
+    pub research_tasks: Vec<OpenResearch>,
+    /// Open research tasks that `research_tasks` leaves out.
+    pub more_research: usize,
     /// Unclaimed tasks that wait on an unmet dependency, by number, at most
     /// [`CONTEXT_GROUP_ROWS`].
     pub waiting: Vec<TaskSummary>,
@@ -548,8 +548,8 @@ pub struct SearchHit {
     /// The review the task follows up, when it does: a task filed from a
     /// review.
     pub filed_from: Option<FiledFrom>,
-    /// The first line of a finished spike's findings, its summary; none for
-    /// any other task.
+    /// The first line of a finished research task's findings, its summary; none
+    /// for any other task.
     pub findings_line: Option<String>,
     /// How many of the counted words match its title.
     pub in_title: usize,
@@ -639,8 +639,8 @@ pub struct FinishedWork {
     /// most [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), with
     /// what they wait on after its finish; empty for any other task.
     pub dependents: Vec<TaskSummary>,
-    /// For a checkpoint or a spike, the tasks it produced, the open ones
-    /// first, at most [`TASK_FOLLOW_UPS`](ag_sync_types::limit::TASK_FOLLOW_UPS);
+    /// For a checkpoint or a research task, the tasks it produced, the open
+    /// ones first, at most [`TASK_FOLLOW_UPS`](ag_sync_types::limit::TASK_FOLLOW_UPS);
     /// empty for any other task.
     pub produced: Vec<TaskSummary>,
     /// The tasks that depend on it, of the first
@@ -705,7 +705,7 @@ pub struct TaskRequest {
     pub found_in: Option<model::TaskLink>,
     /// The input it needs from a person, which a task or a bug names.
     pub human_input: Option<Forecast>,
-    /// What it is for: ordinary work, a bug, a checkpoint, or a spike.
+    /// What it is for: ordinary work, a bug, a checkpoint, or a research task.
     pub kind: model::TaskKind,
     /// Its links, in order.
     pub links: Vec<model::TaskLink>,
@@ -715,10 +715,10 @@ pub struct TaskRequest {
     pub not_duplicates: Vec<u64>,
     /// The repository of the project's list its work is done in.
     pub repository: Option<String>,
+    /// The experiment of a research task, which only a research task names.
+    pub research: ResearchDraft,
     /// The label of the asking session.
     pub session: Option<String>,
-    /// The experiment of a spike, which only a spike names.
-    pub spike: SpikeDraft,
     /// The title.
     pub title: String,
     /// The name of the caller's worker the claim is for, which only a
@@ -759,7 +759,7 @@ pub struct CreatedTask {
     /// conflict with its, as [`related::possibly_related`] picks them.
     pub related: Vec<Related>,
     /// The earlier findings that bear on it, as [`related::prior_findings`]
-    /// picks them: the finished spikes of any milestone, what earlier
+    /// picks them: the finished research tasks of any milestone, what earlier
     /// experiments found out that its work may build on or must not repeat,
     /// and, for a task that follows up a review, the tasks earlier reviews
     /// filed, whatever their state.
@@ -831,13 +831,14 @@ struct Neighbors {
     /// The open tasks, with the vector each has of the model, if any.
     open: Vec<related::Open>,
     /// The earlier findings, with the vector each has of the model, if any:
-    /// the finished spikes, then the tasks earlier reviews filed that are
-    /// no finished spike.
+    /// the finished research tasks, then the tasks earlier reviews filed that
+    /// are no finished research task.
     finished: Vec<related::Finished>,
     /// The review tasks of the project, whatever their state.
     reviews: BTreeSet<u64>,
-    /// How many of [`Self::finished`], from its start, are finished spikes.
-    spikes: usize,
+    /// How many of [`Self::finished`], from its start, are finished research
+    /// tasks.
+    research_tasks: usize,
     /// Whether the open tasks' vectors were read, so meaning compares.
     vectors_read: bool,
 }
@@ -848,21 +849,23 @@ impl Neighbors {
     /// each `None` when the store did not answer, with `call`, the vectors
     /// the call's own tasks were embedded as. Without the overview, the open
     /// tasks are the embedded ones and the graph is unknown. `finished` are
-    /// the project's finished spikes, none when the store did not answer, and
-    /// `found` what earlier reviews filed, none when it did not either.
+    /// the project's finished research tasks, none when the store did not
+    /// answer, and `found` what earlier reviews filed, none when it did not
+    /// either.
     fn new(
         overview: Option<Overview>,
         embedded: Option<Vec<related::Embedded>>,
         call: BTreeMap<u64, Vec<f32>>,
         (mut finished, found): (Vec<related::Finished>, ReviewFound),
     ) -> Self {
-        let spike_count = finished.len();
-        let spike_numbers: BTreeSet<u64> = finished.iter().map(|spike| spike.number).collect();
+        let research_count = finished.len();
+        let research_numbers: BTreeSet<u64> =
+            finished.iter().map(|research| research.number).collect();
         finished.extend(
             found
                 .found
                 .into_iter()
-                .filter(|task| !spike_numbers.contains(&task.number))
+                .filter(|task| !research_numbers.contains(&task.number))
                 .map(related::Filed::finished),
         );
         let vectors_read = embedded.is_some();
@@ -895,7 +898,7 @@ impl Neighbors {
             finished,
             graph,
             reviews: found.reviews,
-            spikes: spike_count,
+            research_tasks: research_count,
             open: titles
                 .into_iter()
                 .map(|(number, title)| related::Open {
@@ -913,9 +916,9 @@ impl Neighbors {
     /// all of them when it has no vector or the open tasks' vectors were not
     /// read. The list leaves out the task itself, what the request settled,
     /// and the open tasks ordered with it, or, when the dependencies could
-    /// not be read, the rest of its call. It also lists the finished spikes
-    /// that bear on it, and, when it follows up a review, the tasks earlier
-    /// reviews filed, leaving out only what the request settled.
+    /// not be read, the rest of its call. It also lists the finished research
+    /// tasks that bear on it, and, when it follows up a review, the tasks
+    /// earlier reviews filed, leaving out only what the request settled.
     fn list(&self, settled: Settled<'_>, vector: Option<&[f32]>) -> related::Listing {
         let number = settled.entry.task.number;
         let mut excluded = settled.excluded;
@@ -928,7 +931,7 @@ impl Neighbors {
         {
             &self.finished[..]
         } else {
-            &self.finished[..self.spikes]
+            &self.finished[..self.research_tasks]
         };
         let prior = related::prior_findings(
             related::Subject {
@@ -1633,7 +1636,7 @@ impl SyncService {
     }
 
     /// Corrects the title, brief, acceptance criteria, human-input forecast,
-    /// or spike fields of task `number` of `project` to those given, as
+    /// or research fields of task `number` of `project` to those given, as
     /// `actor`, whose session is labeled `session`, with or without a claim,
     /// and returns the task with every event and the time box the edit
     /// found passed. It is an agent's correction, which never moves a
@@ -1650,11 +1653,11 @@ impl SyncService {
         actor: &Account,
         number: u64,
         (title, brief, criteria): (Option<&str>, Option<&str>, Option<&[String]>),
-        (human_input, spike): (Option<Forecast>, Option<SpikeEdit>),
+        (human_input, research): (Option<Forecast>, Option<ResearchEdit>),
         session: Option<&str>,
     ) -> Result<EditedTask, SyncError> {
         let forecast_given = human_input.is_some();
-        let request = EditRequest::new(title, brief, criteria, human_input, spike)
+        let request = EditRequest::new(title, brief, criteria, human_input, research)
             .map_err(Refusal::Invalid)?
             .keeping_person_only();
         let session = text::optional_line("session", session, SESSION_MAX_CHARS)?;
@@ -2383,7 +2386,7 @@ impl SyncService {
             kind: task::check_filing(
                 request.kind,
                 request.found_in.as_ref(),
-                &request.spike.clone().unwrap_or_default(),
+                &request.research.clone().unwrap_or_default(),
                 (&request.acceptance_criteria, request.human_input.as_ref()),
             )?,
             links: link::new_links(&request.links)?,
@@ -3209,8 +3212,8 @@ impl SyncService {
         let [more_ready_to_plan, more_resume, more_unclaimed] =
             [&mut ready_to_plan, &mut resume, &mut unclaimed].map(cut_group);
         let (milestones, more_milestones) = context_milestones(&overview);
-        let (spikes, more_spikes, spike_findings) =
-            self.spike_groups(project, &overview, staleness).await?;
+        let (research_tasks, more_research, research_findings) =
+            self.research_groups(project, &overview, staleness).await?;
         let (waits_on_own, waits_on_others) = self
             .member_waits(project, login, &overview, staleness)
             .await?;
@@ -3237,7 +3240,7 @@ impl SyncService {
             more_in_progress,
             more_milestones,
             more_resume,
-            more_spikes,
+            more_research,
             needed_by: needed_by(&overview.milestones),
             more_past_horizon,
             more_ready_to_plan,
@@ -3258,8 +3261,8 @@ impl SyncService {
             rules: self.rules(project).await?.rules,
             runway_what: soonest_question(&overview, &runway),
             runway,
-            spike_findings,
-            spikes,
+            research_findings,
+            research_tasks,
             waiting,
             waits_on_others,
             waits_on_own,
@@ -3426,30 +3429,31 @@ impl SyncService {
             .collect())
     }
 
-    /// Returns the open spikes of `project`'s `overview`, cut to
+    /// Returns the open research tasks of `project`'s `overview`, cut to
     /// [`CONTEXT_GROUP_ROWS`] with how many the cut left out, and its
-    /// latest [`CONTEXT_SPIKE_OUTCOMES`] finished spikes of open milestones.
-    async fn spike_groups(
+    /// latest [`CONTEXT_RESEARCH_OUTCOMES`] finished research tasks of open
+    /// milestones.
+    async fn research_groups(
         &self,
         project: &ProjectAccess,
         overview: &Overview,
         staleness: Staleness,
-    ) -> Result<(Vec<OpenSpike>, usize, Vec<SpikeFinding>), SyncError> {
+    ) -> Result<(Vec<OpenResearch>, usize, Vec<ResearchFinding>), SyncError> {
         let findings = self
             .store
-            .recent_spike_outcomes(project, CONTEXT_SPIKE_OUTCOMES)
+            .recent_research_outcomes(project, CONTEXT_RESEARCH_OUTCOMES)
             .await?
             .into_iter()
-            .map(|spike| SpikeFinding {
-                follow_ups: spike.follow_ups,
-                task: spike.entry.to_summary(staleness),
+            .map(|research| ResearchFinding {
+                follow_ups: research.follow_ups,
+                task: research.entry.to_summary(staleness),
             })
             .collect();
-        let mut spikes = open_spikes(overview, staleness);
-        let more = spikes.len().saturating_sub(CONTEXT_GROUP_ROWS);
-        spikes.truncate(CONTEXT_GROUP_ROWS);
+        let mut research_tasks = open_research(overview, staleness);
+        let more = research_tasks.len().saturating_sub(CONTEXT_GROUP_ROWS);
+        research_tasks.truncate(CONTEXT_GROUP_ROWS);
 
-        Ok((spikes, more, findings))
+        Ok((research_tasks, more, findings))
     }
 
     /// Returns the tasks ready to take of `project`, read from its
@@ -4011,7 +4015,7 @@ impl SyncService {
                         findings_line: found
                             .entry
                             .task
-                            .spike_outcome
+                            .research_outcome
                             .and(found.entry.task.summary.as_deref())
                             .map(|findings| text::first_line(findings).to_owned()),
                         in_title: found.in_title,
@@ -4203,7 +4207,7 @@ impl SyncService {
             kind: task::check_filing(
                 request.kind,
                 request.found_in.as_ref(),
-                &request.spike,
+                &request.research,
                 (&request.acceptance_criteria, request.human_input.as_ref()),
             )?,
             links: link::new_links(&request.links)?,
@@ -4367,7 +4371,7 @@ impl SyncService {
                     kind: task::check_filing(
                         request.kind,
                         request.found_in.as_ref(),
-                        &request.spike,
+                        &request.research,
                         (&request.acceptance_criteria, request.human_input.as_ref()),
                     )
                     .map_err(at)?,
@@ -4472,7 +4476,7 @@ impl SyncService {
             tracing::warn!("possibly related tasks leave out the whole call: no open dependencies");
         }
 
-        let finished = self.store.finished_spikes(project, model).await.ok();
+        let finished = self.store.finished_research(project, model).await.ok();
         if finished.is_none() {
             tracing::warn!("prior findings are left out: the store did not answer");
         }
@@ -4746,7 +4750,7 @@ impl SyncService {
     /// left: the tasks that depend on it that are now ready to take, of the
     /// first [`TASK_DEPENDENTS`](ag_sync_types::limit::TASK_DEPENDENTS), and
     /// the tasks it depends on that were still open. Naming each of its
-    /// acceptance criteria in `criteria_met` confirms them. A spike is
+    /// acceptance criteria in `criteria_met` confirms them. A research task is
     /// finished with the outcome of its experiment, the last of `finish`,
     /// which no other kind takes.
     ///
@@ -4760,7 +4764,7 @@ impl SyncService {
         caller: &Account,
         number: u64,
         claim_id: &str,
-        finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
+        finish: (&str, Option<&str>, bool, Option<ResearchOutcome>),
         criteria_met: Option<&[u64]>,
     ) -> Result<FinishedWork, SyncError> {
         self.finish_reviewed(
@@ -4791,7 +4795,7 @@ impl SyncService {
         caller: &Account,
         number: u64,
         claim_id: &str,
-        finish: (&str, Option<&str>, bool, Option<SpikeOutcome>),
+        finish: (&str, Option<&str>, bool, Option<ResearchOutcome>),
         (criteria_met, review, work_follows_change): (Option<&[u64]>, Option<Report>, bool),
     ) -> Result<FinishedWork, SyncError> {
         let (summary, result_url, nothing_needed, outcome) = finish;
@@ -4828,7 +4832,7 @@ impl SyncService {
         };
         let detail = self.detail(project, number, Some(0)).await?;
         let dependents = detail.dependents.unwrap_or_default();
-        let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Spike {
+        let (produced, open_dependents) = if detail.task.kind == model::TaskKind::Research {
             (detail.follow_ups.unwrap_or_default(), Vec::new())
         } else if detail.task.kind == model::TaskKind::Checkpoint {
             (
@@ -5700,23 +5704,23 @@ fn open_bugs(overview: &Overview) -> usize {
         .count()
 }
 
-/// Returns the open spikes of `overview`, by number, each with what it waits
-/// on and its time box.
-fn open_spikes(overview: &Overview, staleness: Staleness) -> Vec<OpenSpike> {
+/// Returns the open research tasks of `overview`, by number, each with what it
+/// waits on and its time box.
+fn open_research(overview: &Overview, staleness: Staleness) -> Vec<OpenResearch> {
     let waits = milestone_waits(&overview.milestones);
 
     overview
         .open
         .iter()
         .filter_map(|entry| {
-            let spike = entry.task.spike.as_ref()?;
+            let research = entry.task.research.as_ref()?;
 
-            Some(OpenSpike {
+            Some(OpenResearch {
                 task: with_milestone_waits(
                     entry.to_waiting_summary(staleness, &overview.unmet),
                     &waits,
                 ),
-                time_box_hours: spike.time_box_hours,
+                time_box_hours: research.time_box_hours,
             })
         })
         .collect()
@@ -5914,8 +5918,8 @@ mod pull_request_tests;
 mod review_tests;
 
 #[cfg(test)]
-#[path = "service_spike_test.rs"]
-mod spike_tests;
+#[path = "service_research_test.rs"]
+mod research_tests;
 
 #[cfg(test)]
 #[path = "service_started_test.rs"]

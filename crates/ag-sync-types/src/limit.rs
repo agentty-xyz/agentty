@@ -58,11 +58,11 @@ pub const ACCEPTANCE_CRITERIA_MAX: usize = 10;
 /// Most characters of one acceptance criterion, on one line.
 pub const ACCEPTANCE_CRITERION_MAX_CHARS: usize = 200;
 
-/// Most characters of a spike's `hypothesis`, on one line.
-pub const SPIKE_HYPOTHESIS_MAX_CHARS: usize = 200;
+/// Most characters of a research task's `hypothesis`, on one line.
+pub const RESEARCH_HYPOTHESIS_MAX_CHARS: usize = 200;
 
-/// Most characters of a spike's `signal`, on one line.
-pub const SPIKE_SIGNAL_MAX_CHARS: usize = 200;
+/// Most characters of a research task's `signal`, on one line.
+pub const RESEARCH_SIGNAL_MAX_CHARS: usize = 200;
 
 /// Fewest whole hours of a time box.
 pub const TIME_BOX_MIN_HOURS: u64 = 1;
@@ -70,11 +70,11 @@ pub const TIME_BOX_MIN_HOURS: u64 = 1;
 /// Most whole hours of a time box.
 pub const TIME_BOX_MAX_HOURS: u64 = 40;
 
-/// Most lines a spike's `out_of_scope` lists.
-pub const SPIKE_OUT_OF_SCOPE_MAX: usize = 5;
+/// Most lines a research task's `out_of_scope` lists.
+pub const RESEARCH_OUT_OF_SCOPE_MAX: usize = 5;
 
-/// Most characters of one line of a spike's `out_of_scope`.
-pub const SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS: usize = 200;
+/// Most characters of one line of a research task's `out_of_scope`.
+pub const RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS: usize = 200;
 
 /// Fewest days between the reviews of a lens.
 pub const REVIEW_EVERY_DAYS_MIN: u64 = 1;
