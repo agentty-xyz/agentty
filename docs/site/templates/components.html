@@ -59,7 +59,7 @@
 {% component render_docs_index(section_path, title, shared=false) %}
 {% set docs_index_section = get_section(path=section_path) %}
 <h2 class="docs-index-group">{{ title }}</h2>
-<ul class="docs-index-list" role="list">
+<ul class="docs-index-list">
     {% for subsection_path in docs_index_section.subsections %}
         {% set docs_index_entry = get_section(path=subsection_path) %}
         {% set docs_index_entry_shared = docs_index_entry.extra.shared or false %}
@@ -73,7 +73,6 @@
                     <p class="docs-index-description">{{ docs_index_entry.description }}</p>
                 </div>
                 <ul class="docs-index-starts"
-                    role="list"
                     aria-label="Start with {{ docs_index_entry.title }}">
                     {% if docs_index_entry.pages | length > 0 %}
                         {% for docs_page in docs_index_entry.pages[:3] %}

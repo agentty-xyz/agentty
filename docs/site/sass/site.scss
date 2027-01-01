@@ -1643,7 +1643,8 @@ svg {
 .docs-index-starts {
     margin: 0;
     padding: 0;
-    list-style: none;
+    /* An empty marker, because Safari stops announcing a list that has `none`. */
+    list-style: "";
 }
 
 /* A row is a name, a description, and links. Each part stands beside the one before
