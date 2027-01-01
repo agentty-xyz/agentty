@@ -76,3 +76,10 @@ but plan a move to a maintained harness. If you have an earlier version, read th
 [release notes](https://github.com/agentty-xyz/agentty/releases/tag/v0.26.0) now: the
 app updates itself unless you start it with `--no-update`, and the update deletes some
 stored data and cannot be undone.
+
+## What Comes Next
+
+The app has ended, but our work has not. We are actively building new developer tools
+for the agentic future, where agents do more of the work and developers need good ways
+to guide, check, and trust it. The tools above are open source, and there is more to
+come: follow along or join in [on GitHub](https://github.com/agentty-xyz/agentty).
