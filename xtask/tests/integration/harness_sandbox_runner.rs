@@ -244,12 +244,18 @@ fn macos_job_runs_unless_the_decision_step_rules_it_out() -> Result<(), Box<dyn 
     let native = &workflow["jobs"]["native"];
 
     // Assert
-    assert_eq!(native["needs"].as_str(), Some("changes"));
-    // `!cancelled()` keeps the job when `changes` fails, and its empty output
-    // then differs from `false`.
+    assert_eq!(
+        native["needs"],
+        serde_yaml_ng::from_str::<Yaml>("[changes, merge-queue]")?
+    );
+    // `!cancelled()` keeps the job when `changes` or `merge-queue` fails, and
+    // their empty outputs then ask for the job.
     assert_eq!(
         native["if"].as_str(),
-        Some("${{ !cancelled() && needs.changes.outputs.native != 'false' }}")
+        Some(
+            "${{ !cancelled() && needs.changes.outputs.native != 'false' && \
+             needs.merge-queue.outputs.native == '' }}"
+        )
     );
     assert_eq!(
         workflow["jobs"]["changes"]["outputs"]["native"].as_str(),

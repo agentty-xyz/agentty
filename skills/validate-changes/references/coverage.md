@@ -59,14 +59,15 @@ both hooks do.
 
 CI runs both hooks in the `ag-harness without default features` job. It reports on every
 pull request, and builds on one only when it touches the inputs listed under
-[Native Sandbox Qualification](#native-sandbox-qualification); the merge queue and
-`main` always build.
+[Native Sandbox Qualification](#native-sandbox-qualification); the merge queue always
+builds, and `main` does unless it reuses the merge queue's pass.
 
 ## Native Sandbox Qualification
 
 Native Harness Sandbox qualifies only the macOS launcher. Pull requests, the merge
 queue, and `main` run its macOS job only when they touch `ag-harness`, its workspace
 dependencies, or shared build and CI configuration; a daily run covers everything else.
+`main` also leaves the job out when the merge queue passed it on the same commit.
 `xtask/tests/integration/harness_sandbox_filter.rs` fails when the crate list of
 `SANDBOX_INPUTS` in the workflow drifts from Cargo's dependency graph. The coverage job
 installs Bubblewrap and runs every `ag-harness` sandbox suite, so it is the Linux

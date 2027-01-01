@@ -22,6 +22,7 @@ mod format_changed;
 mod harness_feature_hooks;
 mod harness_sandbox_filter;
 mod harness_sandbox_runner;
+mod merge_queue_pass;
 mod own_feature;
 mod prepare_hooks;
 mod publish_order;

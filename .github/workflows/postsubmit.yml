@@ -19,6 +19,36 @@ concurrency:
   queue: max
 
 jobs:
+  # The merge queue tests the very commit that it then puts on `main`, so the
+  # checks that depend on nothing else need no second run here. This job looks
+  # up the queue's own job; without proof that it passed, everything runs, and so
+  # it does when a maintainer runs all jobs again.
+  #
+  # What still runs on `main`, and why:
+  # - `Source tests`: no run before the merge has them.
+  # - `SonarQube and coverage`: SonarQube's analysis of `main`, Codecov's report
+  #   for it, and the scanner cache exist only through this run. They need a
+  #   coverage report, and the queue's is an artifact that the change's own code
+  #   could have written, so the tests run again.
+  # - Parts of `Workspace checks`, which `workspace-validation.yml` names.
+  merge-queue:
+    name: Merge queue result
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # Finds the queue's run and its jobs.
+      contents: read # Loads the lookup action from this repository.
+    outputs:
+      validate: ${{ steps.validate.outputs.url }}
+
+    steps:
+      - name: Find the passed workspace checks
+        id: validate
+        uses: $/.github/actions/merge-queue-pass
+        with:
+          workflow: presubmit.yml
+          job: Workspace checks / Workspace validation
+
   # One job runs the cataloged source hooks in turn. Each hook still builds
   # its own package's feature set, while dependencies compile once and the
   # run holds one runner instead of one per member.
@@ -90,10 +120,15 @@ jobs:
 
   validate:
     name: Workspace checks
+    needs: merge-queue
+    # Without a status function, GitHub would skip the checks when the lookup
+    # job fails.
+    if: ${{ !cancelled() }}
     uses: $/.github/workflows/workspace-validation.yml
     with:
       cargo-audit: true
       cargo-machete: true
+      passed-job: ${{ needs.merge-queue.outputs.validate }}
 
   coverage:
     name: SonarQube and coverage

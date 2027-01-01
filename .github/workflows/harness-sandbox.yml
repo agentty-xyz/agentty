@@ -97,12 +97,49 @@ jobs:
           fi
           echo "native=$native" | tee -a "$GITHUB_OUTPUT"
 
+  # The merge queue tests the very commit that it then puts on `main`. This job
+  # looks up the queue's own jobs. With a pass, the macOS job is left out, and the
+  # job without default features leaves its checks out. Only `main` saves that
+  # job's Rust cache, from what the checks build, so they also run while its entry
+  # is missing. Without proof, or when all jobs are run again, everything runs.
+  merge-queue:
+    name: Merge queue result
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # Finds the queue's run and its jobs.
+      contents: read # Loads the lookup action from this repository.
+    outputs:
+      minimal: ${{ steps.minimal.outputs.url }}
+      native: ${{ steps.native.outputs.url }}
+    steps:
+      - name: Find the passed macOS job
+        id: native
+        uses: $/.github/actions/merge-queue-pass
+        with:
+          workflow: harness-sandbox.yml
+          job: Native sandbox (macOS)
+      - name: Link the passed macOS job
+        if: ${{ steps.native.outputs.url != '' }}
+        env:
+          PASSED_JOB: ${{ steps.native.outputs.url }}
+        run: echo "The merge queue passed the macOS checks on this commit in $PASSED_JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Find the passed job without default features
+        id: minimal
+        uses: $/.github/actions/merge-queue-pass
+        with:
+          workflow: harness-sandbox.yml
+          job: ag-harness without default features
+
   native:
     name: Native sandbox (macOS)
-    needs: changes
-    # Without a status function, GitHub would skip this job when `changes`
-    # fails, and the change would end without a macOS result.
-    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    needs: [changes, merge-queue]
+    # Without a status function, GitHub would skip this job when `changes` or
+    # `merge-queue` fails, and the change would end without a macOS result.
+    # A pass in the merge queue leaves the whole job out, so that `main` asks for
+    # no scarce runner. The daily run saves the macOS Rust cache in its place.
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' && needs.merge-queue.outputs.native == '' }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -143,13 +180,13 @@ jobs:
   # every line they compile. The workspace coverage job only builds the
   # default features. The job always runs on a pull request and in the merge
   # queue, so its check can be required; a pull request that changes none of
-  # the inputs passes it without a build. The merge queue and `main` always
-  # build.
+  # the inputs passes it without a build. The merge queue always builds,
+  # and `main` does unless it reuses the queue's pass.
   minimal:
     name: ag-harness without default features
-    needs: changes
-    # Without a status function, GitHub would skip this job when `changes`
-    # fails, and a skipped job satisfies a required check.
+    needs: [changes, merge-queue]
+    # Without a status function, GitHub would skip this job when `changes` or
+    # `merge-queue` fails, and a skipped job satisfies a required check.
     if: ${{ !cancelled() && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -168,11 +205,17 @@ jobs:
         with:
           cargo-llvm-cov: "true"
           llvm-tools-preview: "true"
+      - name: Reuse the merge queue's pass
+        id: reuse
+        if: ${{ needs.merge-queue.outputs.minimal != '' && steps.rust-setup.outputs.exact-cache-hit == 'true' }}
+        env:
+          PASSED_JOB: ${{ needs.merge-queue.outputs.minimal }}
+        run: echo "The merge queue passed these checks on this commit in $PASSED_JOB" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Feature lint
-        if: ${{ env.RUN_CHECKS == 'true' }}
+        if: ${{ env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}
         run: prek run clippy-ag-harness-features --all-files --hook-stage manual
       - name: Prepare reduced-feature timing reports
-        if: ${{ env.RUN_CHECKS == 'true' }}
+        if: ${{ env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}
         uses: $/.github/actions/test-timing
         with:
           phase: prepare
@@ -180,11 +223,11 @@ jobs:
           build-directory: target/llvm-cov-target
           exact-cache-hit: ${{ steps.rust-setup.outputs.exact-cache-hit }}
       - name: Reduced-feature coverage
-        if: ${{ env.RUN_CHECKS == 'true' }}
+        if: ${{ env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}
         id: feature-tests
         run: prek run coverage-ag-harness-features --all-files --hook-stage manual
       - name: Retain reduced-feature test timings
-        if: ${{ always() && env.RUN_CHECKS == 'true' }}
+        if: ${{ always() && env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}
         uses: $/.github/actions/upload-test-results
         with:
           name: ag-harness-features-test-results-ubuntu

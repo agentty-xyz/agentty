@@ -8,13 +8,14 @@ use clap::Args;
 
 /// Ignored entries a worktree may go with: the coverage reports, the
 /// documentation build, Python caches, and Finder files.
-const RESTORABLE: [&str; 7] = [
+const RESTORABLE: [&str; 8] = [
     ".DS_Store",
     ".coverage",
     "__pycache__",
     "coverage.lcov",
     "design-gallery-check.lcov",
     "docs/site/public",
+    "merge-queue-pass.lcov",
     "timing-action.lcov",
 ];
 

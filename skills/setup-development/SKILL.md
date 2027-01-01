@@ -94,6 +94,10 @@ with `mise exec -- prek run renovate-config-validator --files .github/renovate.j
   on the runner's Node.js 24. This is a repository tooling requirement, not a runtime
   dependency of the tools.
 
+- **Merge queue pass lookup:** changes under `.github/actions/merge-queue-pass/` or to
+  the hook catalog run `test-merge-queue-pass` on Bun. In CI, the action runs on the
+  runner's Node.js 24.
+
 - **Vision smoke fakes:** changes under `.github/vision-smoke/` or to the hook catalog
   run `test-vision-smoke-fakes` on Bun, which also needs `openssl`. In CI, the
   `Agentty Vision action` job serves the fakes with the runner's Node.js.

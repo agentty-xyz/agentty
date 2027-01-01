@@ -33,6 +33,10 @@ runs:
       shell: bash
       run: prek run test-timing-action --all-files
 
+    - name: Check merge queue pass lookup and generate JavaScript coverage
+      shell: bash
+      run: prek run test-merge-queue-pass --all-files
+
     - name: Check design gallery check and generate JavaScript coverage
       shell: bash
       run: prek run design-gallery-check-test --all-files
