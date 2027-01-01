@@ -816,29 +816,32 @@ var renderCounter = 0;
             </div>
         </details>
     </aside>
-    <article class="docs-content-wrapper">
-        {% include "partials/docs-version-notice.html" %}
-        <nav class="docs-breadcrumbs" aria-label="Breadcrumb">
-            <a href="/docs/">docs</a>
-            <span aria-hidden="true">/</span>
-            <span aria-current="page">{{ doc.title }}</span>
-        </nav>
-        <h1 class="docs-page-title">{{ doc.title }}</h1>
-        {% if doc.description %}<p class="lead docs-page-lead">{{ doc.description }}</p>{% endif %}
-        <div class="docs-content prose">{{ doc.content | safe }}</div>
-    </article>
-    <aside class="docs-sidebar docs-sidebar--page"
-           aria-label="Page table of contents">
-        <details class="docs-nav-disclosure" data-responsive-details open>
-            <summary>On this page</summary>
-            <div class="docs-nav-disclosure-content">
-                <h2 class="docs-sidebar-title">On this page</h2>
-                {% if doc.toc and doc.toc | length > 0 %}
-                    {{ <render_page_toc items={doc.toc} /> }}
-                {% else %}
-                    <p class="docs-outline-empty">No headings in this document.</p>
-                {% endif %}
-            </div>
-        </details>
-    </aside>
+    {# The article and its outline. The landing page puts its overview here. #}
+    {% block docs_main %}
+        <article class="docs-content-wrapper">
+            {% include "partials/docs-version-notice.html" %}
+            <nav class="docs-breadcrumbs" aria-label="Breadcrumb">
+                <a href="/docs/">docs</a>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page">{{ doc.title }}</span>
+            </nav>
+            <h1 class="docs-page-title">{{ doc.title }}</h1>
+            {% if doc.description %}<p class="lead docs-page-lead">{{ doc.description }}</p>{% endif %}
+            <div class="docs-content prose">{{ doc.content | safe }}</div>
+        </article>
+        <aside class="docs-sidebar docs-sidebar--page"
+               aria-label="Page table of contents">
+            <details class="docs-nav-disclosure" data-responsive-details open>
+                <summary>On this page</summary>
+                <div class="docs-nav-disclosure-content">
+                    <h2 class="docs-sidebar-title">On this page</h2>
+                    {% if doc.toc and doc.toc | length > 0 %}
+                        {{ <render_page_toc items={doc.toc} /> }}
+                    {% else %}
+                        <p class="docs-outline-empty">No headings in this document.</p>
+                    {% endif %}
+                </div>
+            </details>
+        </aside>
+    {% endblock docs_main %}
 {% endblock content %}

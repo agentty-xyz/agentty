@@ -6,6 +6,7 @@ sort_by = "weight"
 template = "docs-page.html"
 [extra]
 overview = true
+shared = true
 +++
 
 <a id="project-overview"></a> Agentty is a set of open-source tools for agentic

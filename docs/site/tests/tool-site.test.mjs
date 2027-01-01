@@ -155,16 +155,71 @@ test('the home page ends with the project and the waitlist for hosted Sync and V
   assert.match(platform, waitlist);
 });
 
-test('the documentation index is a page that lists the tool and project sections', () => {
+test('the documentation index is a page with a row for each tool and then for the project', () => {
   // Arrange
   const html = fileAt('docs/index.html');
 
   // Act
-  const cards = [...html.matchAll(/<h2[^>]*docs-card-title.*?<\/h2>/gs)].flatMap(([card]) => sitePaths(card));
+  const groups = html.split(/<h2[^>]*docs-index-group[^>]*>/).slice(1).map((group) => ({
+    title: group.slice(0, group.indexOf('<')),
+    sections: [...group.matchAll(/<h3[^>]*docs-index-name.*?<\/h3>/gs)].flatMap(([name]) => sitePaths(name)),
+  }));
 
   // Assert
   assert.doesNotMatch(html, /http-equiv="?refresh/i);
-  assert.deepEqual(cards, listedSections);
+  assert.deepEqual(groups, [
+    { title: 'Tools', sections: listedSections.slice(0, -1) },
+    { title: 'Shared by every tool', sections: listedSections.slice(-1) },
+  ]);
+});
+
+test('every row of the documentation index describes its section and links to three places in it', () => {
+  // Arrange
+  const rows = fileAt('docs/index.html').split(/<li[^>]*docs-index-row[^>]*>/).slice(1);
+  assert.equal(rows.length, listedSections.length);
+
+  for (const [index, section] of listedSections.entries()) {
+    // Act
+    const description = part(rows[index], /<p[^>]*docs-index-description[^>]*>[^<]+/, `the description of ${section}`);
+    const list = part(rows[index], /<ul[^>]*docs-index-starts.*?<\/ul>/s, `the links of ${section}`);
+    const targets = [...list.matchAll(/<a\b[^>]*?\bhref=(?:"([^"]*)"|([^\s>]+))/g)]
+      .map((match) => (match[1] ?? match[2]).replace(origin, '').split('#'));
+
+    // Assert
+    assert.ok(fileAt(`${section.slice(1)}index.html`).includes(description.split('>')[1]), section);
+    assert.match(list, /\baria-label="Start with [^"]+"/);
+    assert.equal(new Set(targets.map((target) => target.join('#'))).size, 3, section);
+    for (const [path, heading] of targets) {
+      assert.ok(path.startsWith(section), path);
+      const page = fileAt(`${path.slice(1)}index.html`);
+      if (heading) assert.match(page, new RegExp(`<h[23][^>]*\\bid="?${heading}"?[\\s>]`));
+      else assert.notEqual(path, section);
+    }
+  }
+});
+
+test('the documentation index has the navigation of every other page, which reaches all of them', () => {
+  // Arrange
+  const navigation = (path) => part(
+    fileAt(path),
+    /<aside(?=[^>]*aria-label="Documentation navigation").*?<\/aside>/s,
+    `the navigation of ${path}`,
+  );
+  const routes = [...files]
+    .filter(([path, html]) => path.endsWith('.html') && !/http-equiv="?refresh/i.test(html))
+    .map(([path]) => `/${path.split('\\').join('/').replace(/index\.html$/, '')}`)
+    .filter((route) => route.startsWith('/docs/') && route !== '/docs/');
+
+  // Act
+  const onIndex = navigation('docs/index.html');
+  const reached = sitePaths(onIndex);
+
+  // Assert
+  assert.ok(routes.length > listedSections.length);
+  assert.deepEqual([...reached].sort(), routes.sort());
+  assert.deepEqual(reached, sitePaths(navigation('docs/harness/index.html')));
+  // Open in the markup, so a phone without JavaScript shows it; a script folds it there.
+  assert.match(onIndex, /<details(?=[^>]*\bopen\b)(?=[^>]*data-responsive-details)/);
 });
 
 test('every page belongs to a presented section, links only to such pages, and never to the archive', () => {

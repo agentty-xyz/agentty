@@ -11,5 +11,5 @@ transparent = false
 aliases = [ "/documentation/"]
 +++
 
-<a id="docs-overview"></a> Each tool has its own section, which starts with what the
-tool does and how to install it. Agentty Project covers what the tools share.
+<a id="docs-overview"></a> Pick a tool to see what it does, how to install it, and how
+to use it.
