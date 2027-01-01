@@ -1,7 +1,16 @@
-{% extends "section.html" %}
-{% block section_eyebrow %}
-    // learn agentty
-{% endblock section_eyebrow %}
-{% block section_listing %}
-    {{ <render_docs_index section_path="docs/_index.md" /> }}
-{% endblock section_listing %}
+{# The documentation landing page: the navigation every documentation page has, beside an
+   overview that takes the columns of the article and its outline. #}
+{% extends "docs-page.html" %}
+{% block main_extra_classes %}
+    docs-layout docs-layout--index
+{% endblock main_extra_classes %}
+{% block docs_main %}
+    <article class="docs-content-wrapper docs-index">
+        {% include "partials/docs-version-notice.html" %}
+        <p class="eyebrow">// learn agentty</p>
+        <h1 class="docs-page-title">{{ section.title }}</h1>
+        <div class="lead docs-page-lead">{{ section.content | safe }}</div>
+        {{ <render_docs_index section_path="docs/_index.md" title="Tools" /> }}
+        {{ <render_docs_index section_path="docs/_index.md" title="Shared by every tool" shared={true} /> }}
+    </article>
+{% endblock docs_main %}

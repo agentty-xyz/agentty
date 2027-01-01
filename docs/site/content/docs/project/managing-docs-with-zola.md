@@ -43,6 +43,10 @@ documentation maintainable as it grows.
   `template = "docs-page.html"` in its front matter and `overview = true` under
   `[extra]`. The first gives it the layout of the other pages, and the second adds it to
   the navigation as `Overview`.
+- The overview at `/docs/` gives each section a row with its title, its `description`,
+  and links to its first three pages by `weight`, or to its first three headings when it
+  has no other page. Set `shared = true` under `[extra]` in the `_index.md` of a section
+  that is no tool, and its row moves to the group of what every tool shares.
 - Keep `build_search_index = true`, use the `fuse_json` format in the `[search]`
   configuration, and keep every documentation page in the index.
 - The search in the page header covers documentation and blog posts. The documentation

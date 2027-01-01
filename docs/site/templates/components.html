@@ -52,29 +52,48 @@
     {{ <render_blog_nav section_path={subsection_path} current_permalink={current_permalink} nested={true} /> }}
 {% endfor %}
 {% endcomponent render_blog_nav %}
-{# Render the `/docs/` index: one card per listed section, with links to its pages. #}
-{% component render_docs_index(section_path) %}
+{# Render one group of the `/docs/` overview: a row per section, with its name, its description,
+   and three links to start from. The links are the section's first pages, or the first headings
+   of a section that is one page. `extra.shared` marks a section as no tool but what the tools
+   share, and `shared` picks the group of those. #}
+{% component render_docs_index(section_path, title, shared=false) %}
 {% set docs_index_section = get_section(path=section_path) %}
-<div class="docs-cards">
+<h2 class="docs-index-group">{{ title }}</h2>
+<ul class="docs-index-list" role="list">
     {% for subsection_path in docs_index_section.subsections %}
         {% set docs_index_entry = get_section(path=subsection_path) %}
-        <article class="docs-card">
-            <h2 class="docs-card-title">
-                <a class="docs-card-link" href="{{ docs_index_entry.permalink }}">{{ docs_index_entry.title }}</a>
-            </h2>
-            <p class="docs-card-description">{{ docs_index_entry.description }}</p>
-            {% if docs_index_entry.pages | length > 0 %}
-                <ul class="docs-card-pages">
-                    {% for docs_page in docs_index_entry.pages %}
-                        <li>
-                            <a href="{{ docs_page.permalink }}">{{ docs_page.title }}</a>
-                        </li>
-                    {% endfor %}
+        {% set docs_index_entry_shared = docs_index_entry.extra.shared or false %}
+        {% if docs_index_entry_shared == shared %}
+            <li class="docs-index-row">
+                <div class="docs-index-about">
+                    <h3 class="docs-index-name">
+                        <a class="docs-index-link"
+                           href="{{ docs_index_entry.permalink }}">{{ docs_index_entry.title }}</a>
+                    </h3>
+                    <p class="docs-index-description">{{ docs_index_entry.description }}</p>
+                </div>
+                <ul class="docs-index-starts"
+                    role="list"
+                    aria-label="Start with {{ docs_index_entry.title }}">
+                    {% if docs_index_entry.pages | length > 0 %}
+                        {% for docs_page in docs_index_entry.pages[:3] %}
+                            <li>
+                                <a class="docs-index-start" href="{{ docs_page.permalink }}">{{ docs_page.title }}</a>
+                            </li>
+                        {% endfor %}
+                    {% else %}
+                        {% for heading in docs_index_entry.toc[:3] %}
+                            <li>
+                                <a class="docs-index-start"
+                                   href="{{ heading.permalink | safe }}">{{ heading.title }}<span class="sr-only">, {{ docs_index_entry.title }}</span></a>
+                            </li>
+                        {% endfor %}
+                    {% endif %}
                 </ul>
-            {% endif %}
-        </article>
+            </li>
+        {% endif %}
     {% endfor %}
-</div>
+</ul>
 {% endcomponent render_docs_index %}
 {# Render the blog landing page from a section tree so new subsections can list themselves automatically. #}
 {% component render_blog_listing(section_path, show_heading=false) %}
