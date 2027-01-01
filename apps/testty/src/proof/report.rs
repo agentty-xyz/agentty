@@ -53,7 +53,7 @@ pub struct ProofCapture {
 /// entries with struct literals when they assemble custom proof data.
 /// Because struct literals must name every field, every new field on
 /// this type is a breaking change for downstream constructors and lands
-/// in lockstep with a testty major version bump and a `CHANGELOG.md`
+/// in lockstep with a breaking testty release and a `CHANGELOG.md`
 /// migration note.
 #[derive(Debug, Clone)]
 pub struct AssertionResult {

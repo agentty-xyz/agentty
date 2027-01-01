@@ -3,7 +3,8 @@
 //! This test exists so that any accidental rename, removal, or signature
 //! break of a documented stable item fails the build before publication.
 //! Update it deliberately whenever an intentional breaking change is made
-//! to the published surface, and bump the testty major version in lockstep.
+//! to the published surface, and release it as a breaking change: a new
+//! minor version while testty is 0.x.
 //!
 //! Coverage goes beyond symbol presence and exercises the source-compat
 //! patterns we want to keep supporting:

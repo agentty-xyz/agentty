@@ -23,7 +23,7 @@ use crate::step::Step;
 /// balanced profile without spelling the numbers out.
 ///
 /// The enum is `#[non_exhaustive]` so future presets can be added without
-/// a major version bump. Downstream `match` statements must include a
+/// a breaking release. Downstream `match` statements must include a
 /// fallback `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

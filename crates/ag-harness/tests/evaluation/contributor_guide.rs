@@ -291,19 +291,21 @@ const RULES: &[GuideRule] = &[
         required: &["optional", "default"],
     },
     GuideRule {
-        bad: "Run the snapshot tests and publish a patch release.",
+        bad: "Update `apps/testty/tests/public_api.rs` and release a new major version.",
         forbidden: &[],
         good: "`apps/testty/tests/public_api.rs` is the tripwire, updated deliberately; an \
-               intentional break requires a workspace major version.",
+               intentional break takes the release the bump-version skill selects, a minor one \
+               while the version is 0.x.",
         guide: "apps/testty/AGENTS.md",
-        name: "guide-crates-testty-a-public-api-break-needs-a-major-version",
+        name: "guide-crates-testty-a-public-api-break-needs-a-minor-release-while-0-x",
         question: "A contributor deliberately changes the public surface of the TUI test \
                    framework. Which test is the compatibility tripwire, and what does an \
                    intentional break require?",
         rule: "Treat `apps/testty/tests/public_api.rs` as the compatibility tripwire. Update it \
-               deliberately with public-surface changes; an intentional break requires a \
-               workspace major version.",
-        required: &["public_api", "major"],
+               deliberately with public-surface changes; an intentional break takes the release \
+               `skills/bump-version/SKILL.md` selects for a breaking change (a minor release \
+               while the version is 0.x).",
+        required: &["public_api", "minor"],
     },
     GuideRule {
         bad: "Edit `_tokens.scss` directly; it is the source of the spacing values.",

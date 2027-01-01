@@ -3,7 +3,7 @@ id = "guide-root"
 kind = "guide"
 source = "AGENTS.md"
 owner = "repository"
-sha256 = "ae90903e9781692c6bcf3968d284bce88ff0f3eda88f067d4c2d37050a702002"
+sha256 = "a05bd2df7868824a5edfc2c41a1978cce8533c4aac3a3a091df65568735e3cfa"
 cases = [
     "guide-root-an-instruction-change-lands-on-scripted-cases-without-an-external-model",
     "guide-root-a-green-pull-request-that-cannot-merge-is-fixed-not-bypassed",
@@ -1522,8 +1522,8 @@ id = "guide-crates-testty"
 kind = "guide"
 source = "apps/testty/AGENTS.md"
 owner = "testty"
-sha256 = "3f9b59bc6f8e960d6e785172dd0c487af6933da9626211931af64343b48ba1ed"
-cases = ["guide-crates-testty-a-public-api-break-needs-a-major-version"]
+sha256 = "2cbc0f4d7beb38ba04b40f8c0d04198c8442e48d6aeeed22065905dd3491445a"
+cases = ["guide-crates-testty-a-public-api-break-needs-a-minor-release-while-0-x"]
 
 [[instruction]]
 id = "guide-docs-site"
@@ -1573,7 +1573,7 @@ id = "skill-deliver-changes"
 kind = "skill"
 source = "skills/deliver-changes/SKILL.md"
 owner = "skills"
-sha256 = "22c44ea92dd0fde81a6931fd80adfbb661892a0caecc3cd9e4611a093b559beb"
+sha256 = "d6d4d5ec1bc0de552b201189132a4b3e3b9285e4aeebee91da5ab16afe5cc3ef"
 cases = [
     "skill-deliver-changes-a-standalone-pull-request-loads-it",
     "skill-deliver-changes-a-branch-only-behind-main-is-left-alone",
@@ -1651,7 +1651,7 @@ id = "skill-test-pyramid"
 kind = "skill"
 source = "skills/test-pyramid/SKILL.md"
 owner = "skills"
-sha256 = "2f93c2885bd9a8b6f92be1abc9d041ea0a12f543ae6af74910ff8b9b1eb62203"
+sha256 = "57541eab93a4a2021b971509f9392193642be9966da32aef7aed35a02485e982"
 cases = [
     "skill-test-pyramid-choosing-a-test-level-loads-it",
     "skill-test-pyramid-an-edge-case-goes-to-the-lowest-level-that-sees-it",

@@ -5,8 +5,8 @@ example, `testty::scenario::Scenario`, `testty::session::PtySessionBuilder`). Th
 `tests/public_api.rs` tripwire locks down those items plus the documented auxiliary
 items (`testty::recipe`, `testty::snapshot::DEFAULT_UPDATE_ENV_VAR`,
 `SnapshotConfig::with_update_env_var`, `SnapshotConfig::with_update_mode`,
-`SnapshotConfig::is_update_mode`). Any breaking change to one of those items requires a
-`testty` major version bump.
+`SnapshotConfig::is_update_mode`). A breaking change to one of those items ships only in
+a new minor version while `testty` is 0.x, never in a patch version.
 
 ## From earlier 0.x releases
 

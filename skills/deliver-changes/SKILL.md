@@ -27,8 +27,11 @@ Git, pull request, or review steps in a checkout.
   it from that branch's pushed tip, as a stack layer.
 - Leave a branch that is only behind `main` alone: the merge queue tests each pull
   request on top of `main`. Rebase it onto `origin/main` and push with
-  `--force-with-lease` only when it conflicts with `main` or a check fails because of
-  its base; never merge `main` into it.
+  `--force-with-lease` only when it conflicts with `main`, a check fails because of its
+  base, or its scans never started (next bullet); never merge `main` into it.
+- A pull request that is marked ready, has every listed check green, no open review
+  thread, and no finding, and still cannot merge may lack the scans of its head commit.
+  Rebase and push it that way once to start them; if it stays blocked, report it.
 
 ## Stacks
 

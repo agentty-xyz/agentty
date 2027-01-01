@@ -6,8 +6,9 @@ Published Rust-native TUI E2E framework and language-agnostic `testty` CLI.
 
 - Keep renderer plumbing private.
 - Treat `apps/testty/tests/public_api.rs` as the compatibility tripwire. Update it
-  deliberately with public-surface changes; an intentional break requires a workspace
-  major version.
+  deliberately with public-surface changes; an intentional break takes the release
+  `skills/bump-version/SKILL.md` selects for a breaking change (a minor release while
+  the version is 0.x).
 - Preserve the layered assertion API: `match_*` returns structured `MatchResult` for
   composition, while `assert_*` and `recipe::expect_*` remain panic adapters.
 - Preserve existing `#[non_exhaustive]` guarantees; compatibility tests must destructure
