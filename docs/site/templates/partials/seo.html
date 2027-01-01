@@ -120,11 +120,7 @@
                         {% if seo_type == "article" %}
                             "datePublished": {{ page.date | json_encode | safe }},
                             "dateModified": {{ (page.updated or page.date) | json_encode | safe }},
-                            {% if page.authors %}
-                                "author": {"@type": "Person", "name": {{ page.authors | first | json_encode | safe }}, "url": {{ page.extra.author_url | json_encode | safe }}},
-                            {% else %}
-                                "author": {"@type": "Organization", "name": {{ config.title | json_encode | safe }}, "url": {{ seo_site_url | json_encode | safe }}},
-                            {% endif %}
+                            "author": {"@type": "Person", "name": {{ page.authors | first | json_encode | safe }}, "url": {{ page.extra.author_url | json_encode | safe }}},
                             "publisher": {"@type": "Organization", "name": {{ config.title | json_encode | safe }}, "url": {{ seo_site_url | json_encode | safe }}},
                         {% endif %}
                         "breadcrumb": {"@id": {{ seo_breadcrumb_id | json_encode | safe }}}
