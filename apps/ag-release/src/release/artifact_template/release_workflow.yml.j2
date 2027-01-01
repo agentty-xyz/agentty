@@ -155,6 +155,13 @@ jobs:
       fail-fast: false
       matrix:
         runner: [= smoke_runners =]
+[%- if containers %]
+        # Adds the container to the runner's entry above.
+        include:
+[%- for container in smoke_containers %]
+          - { runner: [= container.runner =], container: [= container.image =] }
+[%- endfor %]
+[%- endif %]
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -172,16 +179,28 @@ jobs:
           node-version: [= node_version =]
           package-manager-cache: false
 [%- endif %]
+[%- if containers %]
+[%- let container_arguments = "--profile dev " %]
+[% include "release_workflow_container.yml.j2" %]
+[%- endif %]
 
-      # The `dev` profile keeps the build short; `assemble` and the plan
-      # cover only the host target that this runner built.
-      - name: Build and assemble the host target
+      # The `dev` profile keeps the build short.
+      - name: Build the host target
+[%- if containers %]
+        if: ${{ !matrix.container }}
+[%- endif %]
+        run: |
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          ag-release build --target "$target" --profile dev --out-dir "$RUNNER_TEMP/artifacts"
+
+      # `assemble` and the plan cover only the host target that this runner
+      # built.
+      - name: Assemble the host target
         env:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           target="$(rustc -vV | sed -n 's/^host: //p')"
           ag-release plan --target "$target" > "$RUNNER_TEMP/plan.json"
-          ag-release build --target "$target" --profile dev --out-dir "$RUNNER_TEMP/artifacts"
           ag-release assemble --tag "$TAG" --artifacts-dir "$RUNNER_TEMP/artifacts" --target "$target"
           ag-release notes --tag "$TAG"
 [%- if smoke.shell || smoke.npm %]
@@ -311,8 +330,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends musl-tools
 [%- endif %]
+[%- if containers %]
+[%- let container_arguments = "" %]
+[% include "release_workflow_container.yml.j2" %]
+[%- endif %]
 
       - name: Build archives
+[%- if containers %]
+        if: ${{ !matrix.container }}
+[%- endif %]
         env:
           TARGET: ${{ matrix.target }}
 [%- if musl %]

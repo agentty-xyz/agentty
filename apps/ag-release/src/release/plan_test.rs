@@ -79,8 +79,8 @@ fn plan_serializes_the_documented_contract() {
             "installers": ["shell", "homebrew", "npm"],
             "matrix": {
                 "include": [
-                    {"runner": "macos-latest", "target": "aarch64-apple-darwin"},
-                    {"runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
+                    {"container": null, "runner": "macos-latest", "target": "aarch64-apple-darwin"},
+                    {"container": null, "runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"},
                 ],
             },
             "min_glibc": "2.35",

@@ -534,6 +534,87 @@ fn render_smokes_a_musl_runner_only_without_a_glibc_target_of_its_architecture()
 }
 
 #[test]
+fn render_builds_a_target_in_its_container() {
+    // Arrange
+    let image = format!(
+        "demo/build-os:22.04@sha256:{}",
+        "0123456789abcdef".repeat(4)
+    );
+    let name = "Build archives in the container";
+    let targets = json!({
+        "aarch64-apple-darwin": "macos-latest",
+        "x86_64-unknown-linux-gnu": {"runner": "ubuntu-26.04", "container": image},
+        "x86_64-unknown-linux-musl": "ubuntu-26.04",
+    });
+    let mut from_workspace = metadata(None);
+    let mut from_git = metadata(Some(git_tool()));
+    for metadata in [&mut from_workspace, &mut from_git] {
+        metadata["metadata"]["release"]["targets"] = targets.clone();
+    }
+
+    // Act
+    let (_, yaml) = render(&workspace(&from_workspace), None);
+    let (_, git) = render(&workspace(&from_git), None);
+    let (_, plain) = render(&workspace(&metadata(None)), None);
+
+    // Assert
+    assert_eq!(
+        yaml["jobs"]["smoke"]["strategy"]["matrix"],
+        json!({
+            "runner": ["macos-latest", "ubuntu-26.04"],
+            "include": [{"runner": "ubuntu-26.04", "container": image}],
+        })
+    );
+    for (job, native, arguments) in [
+        ("smoke", "Build the host target", "--profile dev "),
+        ("build", "Build archives", ""),
+    ] {
+        assert_eq!(
+            step(&yaml, job, native)["if"],
+            "${{ !matrix.container }}",
+            "{job}"
+        );
+        assert!(step(&plain, job, native)["if"].is_null(), "{job}");
+        assert!(!step_names(&plain, job).contains(&name), "{job}");
+        let contained = step(&yaml, job, name);
+        assert_eq!(contained["if"], "${{ matrix.container }}", "{job}");
+        assert_eq!(
+            contained["env"],
+            json!({
+                "CONTAINER": "${{ matrix.container }}",
+                "CONTAINER_SCRIPT": format!(
+                    "set -eu\nexport PATH=\"/toolchain/bin:$PATH\"\n\
+                     cargo build --locked --quiet --package ag-release\n\
+                     ag_release=\"$CARGO_TARGET_DIR/debug/ag-release\"\n\
+                     \"$ag_release\" build --target \"$TARGET\" {arguments}--out-dir /artifacts\n"
+                ),
+            }),
+            "{job}"
+        );
+        let script = contained["run"].as_str().expect("script");
+        assert!(script.contains("--volume \"$PWD:/workspace:ro\""), "{job}");
+        assert!(!script.contains("AG_RELEASE_GIT"), "{job}");
+
+        let contained = step(&git, job, name);
+        assert_eq!(contained["env"]["AG_RELEASE_REV"], REV, "{job}");
+        assert!(
+            contained["env"]["CONTAINER_SCRIPT"]
+                .as_str()
+                .expect("container script")
+                .contains("cargo install --locked --quiet --git \"$AG_RELEASE_GIT\""),
+            "{job}"
+        );
+        assert!(
+            contained["run"]
+                .as_str()
+                .expect("script")
+                .contains("--env AG_RELEASE_GIT --env AG_RELEASE_REV"),
+            "{job}"
+        );
+    }
+}
+
+#[test]
 fn render_quotes_hostile_values_so_that_yaml_reads_them_back() {
     // Arrange
     let label = "demo runner: [x] # y";

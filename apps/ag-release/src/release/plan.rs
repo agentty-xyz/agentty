@@ -72,8 +72,9 @@ impl ReleasePlan {
                 include: config
                     .targets
                     .iter()
-                    .map(|(target, runner)| BuildJob {
-                        runner: runner.clone(),
+                    .map(|(target, build)| BuildJob {
+                        container: build.container.clone(),
+                        runner: build.runner.clone(),
                         target: *target,
                     })
                     .collect(),
@@ -208,7 +209,7 @@ impl ReleaseArtifacts {
     }
 }
 
-/// A GitHub Actions matrix, `{"include": [{"runner", "target"}]}`.
+/// A GitHub Actions matrix, `{"include": [{"container", "runner", "target"}]}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct BuildMatrix {
     pub(crate) include: Vec<BuildJob>,
@@ -217,6 +218,8 @@ pub(crate) struct BuildMatrix {
 /// One build job of the matrix.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct BuildJob {
+    /// Container image the runner builds in, or `None` for the runner itself.
+    pub(crate) container: Option<String>,
     /// GitHub Actions runner label.
     pub(crate) runner: String,
     pub(crate) target: Target,

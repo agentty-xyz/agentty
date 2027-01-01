@@ -91,6 +91,8 @@ struct ReleaseWorkflow<'config> {
     actions: ActionPins,
     /// Custom jobs that `host` requires.
     check_jobs: Vec<&'config CustomJob>,
+    /// Whether a target builds in a container.
+    containers: bool,
     /// YAML scalar of the `distributions` job's runner, or `None` without
     /// configured images.
     distribution_runner: Option<String>,
@@ -105,6 +107,8 @@ struct ReleaseWorkflow<'config> {
     publish_jobs: Vec<&'config CustomJob>,
     /// YAML scalar of the branch that must contain a release tag's commit.
     release_branch: Option<String>,
+    /// Runners that `smoke` builds in a container on.
+    smoke_containers: Vec<QuotedContainer>,
     /// Installers that `smoke` installs through.
     smoke: SmokeInstallers,
     /// Shell words of the paths whose change runs `smoke`.
@@ -128,7 +132,9 @@ impl<'config> ReleaseWorkflow<'config> {
         let workflow_config = &config.workflow;
         let shell = config.installers.contains(&Installer::Shell);
         let mut runners = BTreeSet::new();
-        for (target, runner) in &config.targets {
+        let mut smoke_containers = Vec::new();
+        for (target, build) in &config.targets {
+            let runner = build.runner.as_str();
             WorkflowConfig::check_text(runner, &format!("{TABLE}.targets.{}", target.triple()))?;
             // `smoke` builds the host target, which is never a musl one, so
             // the runner of a glibc target already covers its architecture.
@@ -137,7 +143,13 @@ impl<'config> ReleaseWorkflow<'config> {
                     other.libc() == Libc::Glibc && other.is_aarch64() == target.is_aarch64()
                 });
             if !covered {
-                runners.insert(runner.as_str());
+                runners.insert(runner);
+            }
+            if let Some(container) = &build.container {
+                smoke_containers.push(QuotedContainer {
+                    image: Self::quoted(container),
+                    runner: Self::scalar(runner),
+                });
             }
         }
         let jobs = |stage| {
@@ -150,6 +162,7 @@ impl<'config> ReleaseWorkflow<'config> {
         let workflow = Self {
             actions: ActionPins::resolve(existing),
             check_jobs: jobs(JobStage::Check),
+            containers: !smoke_containers.is_empty(),
             distribution_runner: Self::distribution_runner(workspace, shell)?,
             distributions: workflow_config
                 .distributions
@@ -167,6 +180,7 @@ impl<'config> ReleaseWorkflow<'config> {
             node_version: workflow_config.node_version.as_deref().map(Self::quoted),
             publish_jobs: jobs(JobStage::Publish),
             release_branch: workflow_config.release_branch.as_deref().map(Self::quoted),
+            smoke_containers,
             smoke: SmokeInstallers {
                 homebrew: config.installers.contains(&Installer::Homebrew),
                 npm: config.installers.contains(&Installer::Npm),
@@ -203,7 +217,7 @@ impl<'config> ReleaseWorkflow<'config> {
                 "`{key}` tests the shell installer, but `{TABLE}.installers` does not list `shell`"
             ));
         }
-        let runner = DISTRIBUTION_TARGETS
+        let build = DISTRIBUTION_TARGETS
             .iter()
             .find_map(|target| config.targets.get(target))
             .ok_or_else(|| {
@@ -213,7 +227,7 @@ impl<'config> ReleaseWorkflow<'config> {
                 )
             })?;
 
-        Ok(Some(Self::scalar(runner)))
+        Ok(Some(Self::scalar(&build.runner)))
     }
 
     /// Returns the shell words of the paths whose change runs `smoke`: the
@@ -297,6 +311,12 @@ struct SmokeInstallers {
     homebrew: bool,
     npm: bool,
     shell: bool,
+}
+
+/// A runner and the image of the container it builds in as YAML scalars.
+struct QuotedContainer {
+    image: String,
+    runner: String,
 }
 
 /// One `distributions` matrix entry as YAML scalars.

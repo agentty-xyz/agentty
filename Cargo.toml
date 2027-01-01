@@ -132,15 +132,15 @@ debug_assert_with_mut_call = "warn"
 # Release configuration read by `ag-release`, which
 # `.github/workflows/release.yml` runs; see `apps/ag-release/README.md`.
 # A glibc binary needs the glibc of the system that built it, so the glibc
-# targets build on Ubuntu 22.04, whose glibc is `min-glibc`, and `ag-release
-# build` fails when a binary needs a newer one. Installers fall back to the
-# statically linked musl builds on older glibc and on musl systems such as
-# Alpine. Both macOS targets build on the Apple Silicon `macos-26` runner.
+# targets build in a container with an old one: `buildpack-deps:22.04`, the
+# Docker official image of Ubuntu 22.04 with a C toolchain, whose glibc is
+# `min-glibc`. `ag-release build` fails when a binary needs a newer one.
+# Installers fall back to the statically linked musl builds on older glibc and
+# on musl systems such as Alpine. Both macOS targets build on the Apple Silicon
+# `macos-26` runner.
 #
-# GitHub retires the `ubuntu-22.04` labels on 2027-04-17, and fails their jobs
-# on some days from 2027-03-23. Before then, move the glibc targets to
-# `ubuntu-24.04` and raise `min-glibc` to its glibc 2.39: Ubuntu 22.04 then
-# installs the musl builds.
+# The digest names the image for both architectures; update it by hand in both
+# entries.
 [workspace.metadata.release]
 profile = "dist"
 min-glibc = "2.35"
@@ -151,10 +151,16 @@ include = ["README.md", "LICENSE", "CHANGELOG.md"]
 [workspace.metadata.release.targets]
 aarch64-apple-darwin = "macos-26"
 x86_64-apple-darwin = "macos-26"
-aarch64-unknown-linux-gnu = "ubuntu-22.04-arm"
-x86_64-unknown-linux-gnu = "ubuntu-22.04"
 aarch64-unknown-linux-musl = "ubuntu-26.04-arm"
 x86_64-unknown-linux-musl = "ubuntu-26.04"
+
+[workspace.metadata.release.targets.aarch64-unknown-linux-gnu]
+runner = "ubuntu-26.04-arm"
+container = "buildpack-deps:22.04@sha256:222f1e60e65364f1cc494aedd1dee4ae0cf065d158d9f5e7aca0e72d1be82f2d"
+
+[workspace.metadata.release.targets.x86_64-unknown-linux-gnu]
+runner = "ubuntu-26.04"
+container = "buildpack-deps:22.04@sha256:222f1e60e65364f1cc494aedd1dee4ae0cf065d158d9f5e7aca0e72d1be82f2d"
 
 # Homebrew wants descriptions under 80 characters that do not start with the
 # formula name, unlike the shared package description.

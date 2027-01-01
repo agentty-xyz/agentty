@@ -10,7 +10,7 @@ use std::path::{Component, Path};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::release::target::Target;
+use crate::release::target::{Libc, Target};
 use crate::release::workflow_config::WorkflowConfig;
 
 /// Dotted path of the release configuration table.
@@ -34,6 +34,9 @@ const RELEASE_KEYS: [&str; 8] = [
 /// Keys accepted in `[workspace.metadata.release.apps.<app>]`.
 const APP_KEYS: [&str; 3] = ["homebrew-description", "installers", "npm-scope"];
 
+/// Keys accepted in a `[workspace.metadata.release.targets.<triple>]` table.
+const TARGET_KEYS: [&str; 2] = ["container", "runner"];
+
 /// Validated release configuration of one workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReleaseConfig {
@@ -52,8 +55,8 @@ pub(crate) struct ReleaseConfig {
     pub(crate) min_glibc: Option<GlibcVersion>,
     /// Cargo profile used for release builds.
     pub(crate) profile: String,
-    /// GitHub Actions runner label for each build target.
-    pub(crate) targets: BTreeMap<Target, String>,
+    /// Where the release workflow builds each target.
+    pub(crate) targets: BTreeMap<Target, TargetConfig>,
     /// Settings of the generated release workflow.
     pub(crate) workflow: WorkflowConfig,
 }
@@ -195,13 +198,13 @@ impl ReleaseConfig {
         Ok(profile.to_string())
     }
 
-    fn parse_targets(table: &ConfigTable<'_>) -> Result<BTreeMap<Target, String>, String> {
+    fn parse_targets(table: &ConfigTable<'_>) -> Result<BTreeMap<Target, TargetConfig>, String> {
         let targets = table.nonempty_table("targets", "target")?;
 
         targets
             .entries
             .iter()
-            .map(|(triple, runner)| {
+            .map(|(triple, value)| {
                 let key = targets.key(triple);
                 let target = Target::from_triple(triple).ok_or_else(|| {
                     format!(
@@ -209,14 +212,76 @@ impl ReleaseConfig {
                         Target::ALL.map(Target::triple).join(", ")
                     )
                 })?;
-                let runner = runner
-                    .as_str()
-                    .filter(|runner| !runner.is_empty())
-                    .ok_or_else(|| format!("`{key}` must be a nonempty runner label string"))?;
 
-                Ok((target, runner.to_string()))
+                Ok((target, TargetConfig::parse(value, target, key)?))
             })
             .collect()
+    }
+}
+
+/// Where the release workflow builds one target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TargetConfig {
+    /// Container image, pinned by digest, that the runner builds the target
+    /// in, or `None` to build on the runner itself.
+    pub(crate) container: Option<String>,
+    /// GitHub Actions runner label.
+    pub(crate) runner: String,
+}
+
+impl TargetConfig {
+    /// Accepts a runner label, or a table with a `runner` and a `container`.
+    fn parse(value: &Value, target: Target, key: String) -> Result<Self, String> {
+        if let Some(runner) = value.as_str().filter(|runner| !runner.is_empty()) {
+            return Ok(Self {
+                container: None,
+                runner: runner.to_string(),
+            });
+        }
+        if !value.is_object() {
+            return Err(format!(
+                "`{key}` must be a nonempty runner label string or a table with a `runner`"
+            ));
+        }
+        let table = ConfigTable::new(value, key)?;
+        table.reject_unknown(&TARGET_KEYS)?;
+        let container = table
+            .optional_string("container")?
+            .map(|image| Self::parse_container(image, target, &table.key("container")))
+            .transpose()?;
+
+        Ok(Self {
+            container,
+            runner: table.required_string("runner")?.to_string(),
+        })
+    }
+
+    /// Accepts an image reference that ends in a SHA-256 digest, so that a
+    /// release never builds in an image that changed under its tag.
+    fn parse_container(image: &str, target: Target, key: &str) -> Result<String, String> {
+        if target.libc() != Libc::Glibc {
+            return Err(format!(
+                "`{key}` is set, but only `*-linux-gnu` targets build in a container"
+            ));
+        }
+        let pinned = image.split_once("@sha256:").is_some_and(|(name, digest)| {
+            name.starts_with(|character: char| character.is_ascii_alphanumeric())
+                && name.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || "._-/:".contains(character)
+                })
+                && digest.len() == 64
+                && digest
+                    .chars()
+                    .all(|character| matches!(character, '0'..='9' | 'a'..='f'))
+        });
+        if !pinned {
+            return Err(format!(
+                "`{key}` must be a container image pinned by digest, `<image>@sha256:<64 \
+                 hexadecimal digits>`, found `{image}`"
+            ));
+        }
+
+        Ok(image.to_string())
     }
 }
 

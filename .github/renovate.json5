@@ -23,8 +23,8 @@
   assigneesFromCodeOwners: true,
   // Only what the repository pins itself: the Cargo workspace, the Actions, the hook
   // catalog, the Rust toolchain, and the `mise` tools, including the `mise` version
-  // that `jdx/mise-action` installs. The Containerfile, the runner images, and
-  // the Node.js versions of the generated release workflow are updated by hand.
+  // that `jdx/mise-action` installs. The Containerfile, the runner images, the build
+  // image and the Node.js versions of the generated release workflow are updated by hand.
   enabledManagers: [
     "cargo",
     "github-actions",

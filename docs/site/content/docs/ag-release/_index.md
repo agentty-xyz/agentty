@@ -40,7 +40,7 @@ Keep the commit pinned: settings and artifacts can change between commits.
 
    [workspace.metadata.release.targets]
    aarch64-apple-darwin = "macos-latest"
-   x86_64-unknown-linux-gnu = "ubuntu-22.04"
+   x86_64-unknown-linux-gnu = "ubuntu-24.04"
 
    [workspace.metadata.release.apps.my-app]
 
@@ -67,7 +67,7 @@ on your main branch.
 | Table under `workspace.metadata.release` | What it sets                                                                        |
 | ---------------------------------------- | ----------------------------------------------------------------------------------- |
 | The table itself                         | The Cargo profile, the installers, the Homebrew tap, and extra files for archives   |
-| `targets`                                | Each target triple and the runner that builds it: 64-bit macOS and Linux            |
+| `targets`                                | Each target triple, its runner, and for glibc an optional container to build in     |
 | `apps`                                   | The packages to release, with their npm scope and installers; they share a version  |
 | `workflow`                               | The pinned `ag-release`, the approval environment, install tests, and your own jobs |
 
