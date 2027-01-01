@@ -29,7 +29,7 @@
                 · By <a href="{{ page.extra.author_url }}" rel="author">{{ page.authors | first }}</a>
             </p>
         {% endif %}
-        <div class="docs-content prose">{{ page.content | safe }}</div>
+        {{ <render_prose content={page.content} /> }}
     </article>
     <aside class="docs-sidebar docs-sidebar--page"
            aria-label="Post table of contents">

@@ -827,7 +827,7 @@ var renderCounter = 0;
             </nav>
             <h1 class="docs-page-title">{{ doc.title }}</h1>
             {% if doc.description %}<p class="lead docs-page-lead">{{ doc.description }}</p>{% endif %}
-            <div class="docs-content prose">{{ doc.content | safe }}</div>
+            {{ <render_prose content={doc.content} /> }}
         </article>
         <aside class="docs-sidebar docs-sidebar--page"
                aria-label="Page table of contents">

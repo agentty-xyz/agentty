@@ -138,3 +138,10 @@
     </ul>
 {% endif %}
 {% endcomponent render_page_toc %}
+{# Rendered Markdown. A table that is wider than the page, as it is with enlarged
+   text, scrolls inside its own container instead of widening the page. #}
+{% component render_prose(content) %}
+<div class="docs-content prose">
+    {{- content | replace(from="<table>", to='<section class="table-scroll" aria-label="Table"><table>') | replace(from="</table>", to="</table></section>") | safe -}}
+</div>
+{% endcomponent render_prose %}
