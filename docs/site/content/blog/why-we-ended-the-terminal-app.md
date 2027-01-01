@@ -86,3 +86,5 @@ The app has ended, but our work has not. We are actively building new developer 
 for the agentic future, where agents do more of the work and developers need good ways
 to guide, check, and trust it. The tools above are open source, and there is more to
 come: follow along or join in [on GitHub](https://github.com/agentty-xyz/agentty).
+
+The Agentty app might also come back one day, in one or more different forms.
