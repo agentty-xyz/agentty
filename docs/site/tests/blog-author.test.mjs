@@ -1,35 +1,25 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { sep } from 'node:path';
 import test from 'node:test';
 
 import { buildPages } from './build-pages.mjs';
 
-const pages = buildPages();
+const posts = [...buildPages()].filter(([path]) => /^blog\/[^/]+\/index\.html$/.test(path.split(sep).join('/')));
 
-/** The built page of a post and the author its structured data names. */
-function post(slug) {
-  const html = pages.get(join('blog', slug, 'index.html')) ?? '';
-  const data = /<script[^>]*application\/ld\+json[^>]*>(.*?)<\/script>/s.exec(html)?.[1] ?? '{}';
-  const entry = JSON.parse(data)['@graph']?.find((item) => item['@type'] === 'BlogPosting');
+test('every blog post names and links its author on the page and in its data', () => {
+  assert.ok(posts.length >= 2);
 
-  return { html, author: entry?.author };
-}
+  for (const [path, html] of posts) {
+    // Arrange
+    const data = /<script[^>]*application\/ld\+json[^>]*>(.*?)<\/script>/s.exec(html)?.[1] ?? '{}';
 
-test('a post with an author names and links them on the page and in its data', () => {
-  // Arrange, Act
-  const { html, author } = post('why-we-ended-the-terminal-app');
+    // Act
+    const [, url, name] = /\d{4}\s*· By <a [^>]*href="?([^"\s>]+)[^>]*>([^<]+)<\/a>/.exec(html) ?? [];
+    const entry = JSON.parse(data)['@graph']?.find((item) => item['@type'] === 'BlogPosting');
 
-  // Assert
-  assert.match(html, /December 31, 2026\s*· By <a [^>]*href="?https:\/\/github\.com\/minev-dev"?[^>]*>Vladimir Minev<\/a>/);
-  assert.deepEqual(author, { '@type': 'Person', name: 'Vladimir Minev', url: 'https://github.com/minev-dev' });
-});
-
-test('a post without an author shows only its date and is by the project', () => {
-  // Arrange, Act
-  const { html, author } = post('hello-world');
-
-  // Assert
-  assert.doesNotMatch(html, /· By /);
-  assert.equal(author?.['@type'], 'Organization');
-  assert.equal(author?.name, 'Agentty');
+    // Assert
+    assert.ok(name, path);
+    assert.match(url, /^https:\/\//, path);
+    assert.deepEqual(entry?.author, { '@type': 'Person', name, url }, path);
+  }
 });

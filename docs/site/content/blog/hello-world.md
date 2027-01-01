@@ -2,6 +2,9 @@
 title = "Hello, World"
 description = "The first post on the Agentty blog."
 date = 2026-03-26
+authors = [ "Vladimir Minev"]
+[extra]
+author_url = "https://github.com/minev-dev"
 +++
 
 <a id="blog-hello-world-intro"></a> Welcome to the Agentty blog. This section is where
