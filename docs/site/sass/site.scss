@@ -1359,9 +1359,10 @@ svg {
 }
 
 .docs-layout {
+    --docs-column-gap: clamp(var(--space-2xl), 3vw, var(--space-4xl));
     display: grid;
     grid-template-areas: "global content page";
-    gap: clamp(var(--space-2xl), 3vw, var(--space-4xl));
+    gap: var(--docs-column-gap);
     grid-template-columns: var(--docs-sidebar-width) minmax(0, 1fr) var(--docs-sidebar-width);
     align-items: start;
 }
@@ -1608,9 +1609,8 @@ svg {
 }
 
 .docs-index {
-    --docs-index-gap: clamp(var(--space-2xl), 3vw, var(--space-4xl));
-    --docs-index-side: calc(var(--docs-index-gap) + var(--docs-sidebar-width));
-    max-width: calc(var(--width-reading) + var(--docs-index-gap) + var(--docs-index-side));
+    --docs-index-side: calc(var(--docs-column-gap) + var(--docs-sidebar-width));
+    max-width: calc(var(--width-reading) + var(--docs-column-gap) + var(--docs-index-side));
     width: auto;
     margin-right: 0;
     margin-left: max(0px, (100% - var(--docs-index-side) - var(--width-reading)) / 2);
@@ -1652,7 +1652,7 @@ svg {
 .docs-index-row {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-lg) var(--docs-index-gap);
+    gap: var(--space-lg) var(--docs-column-gap);
     padding: var(--space-xl) 0;
     border-top: 1px solid var(--color-border);
 }
@@ -1660,7 +1660,8 @@ svg {
 .docs-index-about {
     position: relative;
     display: flex;
-    flex: 1 1 18.5rem;
+    /* Takes the free space beside the links, which fill a line only of their own. */
+    flex: 9999 1 18.5rem;
     flex-wrap: wrap;
     align-content: start;
     gap: var(--space-sm) var(--space-2xl);
@@ -1716,7 +1717,7 @@ svg {
 }
 
 .docs-index-starts {
-    flex: 0 1 var(--docs-sidebar-width);
+    flex: 1 1 var(--docs-sidebar-width);
     align-self: start;
     min-width: 0;
     border-left: 1px solid var(--color-border);
