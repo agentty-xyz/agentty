@@ -25,9 +25,9 @@ use super::tool::{
     EditRepositoriesArguments, FinishArguments, HumanInputArgument, KindArgument, LinkArgument,
     MilestoneArguments, MoveMilestoneArguments, NoteArguments, OutcomeArgument, PlanGoalArguments,
     RecordDecisionArguments, RecordInputArguments, ReleaseArguments, ReportUsageArguments,
-    ReportWorkerArguments, RequestReviewArguments, ReviewArgument, SearchArguments, SearchState,
-    SetMilestoneArguments, SetRepositoryArguments, SpikeArgument, SpikeEditArgument, TaskArguments,
-    UnblockArguments, UsageRequest,
+    ReportWorkerArguments, RequestReviewArguments, ResearchArgument, ResearchEditArgument,
+    ReviewArgument, SearchArguments, SearchState, SetMilestoneArguments, SetRepositoryArguments,
+    TaskArguments, UnblockArguments, UsageRequest,
 };
 use super::{prompt, render, tool};
 use crate::body::CreateProject;
@@ -78,8 +78,8 @@ pub(crate) const INSTRUCTIONS: &str =
      even though they are here. Name each forecast's topic: a standing decision of it, listed in \
      project_context, answers it. Read a task's recorded answer in get_task or claim_task, and \
      follow it.\n7. When your user wants a plan, call plan_goal; they can start the work_tasks \
-     prompt to work ready tasks, one subagent each.\n8. Research that tests a hypothesis is a \
-     spike, never a checkpoint: file and work it as create_task says, and finish it as \
+     prompt to work ready tasks, one subagent each.\n8. Work that tests a hypothesis is kind \
+     research, never a checkpoint: file and work it as create_task says, and finish it as \
      finish_task says.\n9. Sync files a task of kind review when a lens of the project's health \
      is due: claim it like any other. It lands nothing: read what changed since the lens's last \
      review, and finish it by the end of its time box, as finish_task says. Keep a security \
@@ -731,7 +731,7 @@ impl SyncMcp {
             not_duplicates: arguments.not_duplicates,
             repository: arguments.repository,
             session: arguments.session,
-            spike: SpikeArgument::draft(arguments.spike),
+            research: ResearchArgument::draft(arguments.research),
             title: arguments.title,
             worker: arguments.worker,
         };
@@ -763,7 +763,7 @@ impl SyncMcp {
                     not_duplicates: task.not_duplicates,
                     repository: task.repository.or_else(|| arguments.repository.clone()),
                     session: arguments.session.clone(),
-                    spike: SpikeArgument::draft(task.spike),
+                    research: ResearchArgument::draft(task.research),
                     title: task.title,
                     worker: None,
                 },
@@ -1109,7 +1109,7 @@ impl SyncMcp {
                 ),
                 (
                     arguments.human_input.map(HumanInputArgument::forecast),
-                    arguments.spike.map(SpikeEditArgument::edit),
+                    arguments.research.map(ResearchEditArgument::edit),
                 ),
                 arguments.session.as_deref(),
             )
@@ -1356,9 +1356,36 @@ impl ServerHandler for SyncMcp {
 ///
 /// Returns the text of the tool error that says what is wrong with them.
 fn parsed<T: DeserializeOwned>(name: &str, arguments: JsonObject) -> Result<T, String> {
+    if names_spike(&arguments) {
+        return Err(format!(
+            "The arguments of {name} are not valid: spike is called research. Send kind \
+             `research`, and its experiment as `research`, and call {name} again."
+        ));
+    }
     serde_json::from_value(serde_json::Value::Object(arguments)).map_err(|error| {
         format!("The arguments of {name} are not valid: {error}. Fix them and call {name} again.")
     })
+}
+
+/// Returns whether `arguments`, or a task they list, name research by
+/// `spike`, the kind and argument it replaced. An unknown argument is ignored
+/// otherwise, which would drop the experiment without a word.
+fn names_spike(arguments: &JsonObject) -> bool {
+    let named = |fields: &JsonObject| {
+        fields.contains_key("spike")
+            || fields.get("kind").and_then(serde_json::Value::as_str) == Some("spike")
+    };
+
+    named(arguments)
+        || arguments
+            .get("tasks")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|tasks| {
+                tasks
+                    .iter()
+                    .filter_map(serde_json::Value::as_object)
+                    .any(named)
+            })
 }
 
 /// Returns the caller the endpoint inserted into the request that

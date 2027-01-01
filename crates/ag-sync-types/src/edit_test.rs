@@ -1,7 +1,7 @@
 use crate::edit::{Change, Current, Request};
 use crate::human_input::{Forecast, Kind, Level, Set, When};
-use crate::model::{HumanInput, Spike};
-use crate::spike::Edit;
+use crate::model::{HumanInput, Research};
+use crate::research::Edit;
 
 #[test]
 fn a_request_is_cleaned_and_kept_in_its_limits() {
@@ -33,15 +33,15 @@ fn a_request_is_cleaned_and_kept_in_its_limits() {
             brief: Some("Goal".to_owned()),
             human_input: None,
             keeps_person_only: false,
-            spike: None,
+            research: None,
             title: Some("Draw the roadmap".to_owned()),
         })
     );
     assert_eq!(
         neither,
         Err(
-            "title, brief, acceptance_criteria, human_input, or spike must be given: name what to \
-             correct"
+            "title, brief, acceptance_criteria, human_input, or research must be given: name what \
+             to correct"
                 .to_owned()
         )
     );
@@ -74,7 +74,7 @@ fn a_list_of_criteria_is_cleaned_and_refused_by_the_shared_rules() {
             brief: None,
             human_input: None,
             keeps_person_only: false,
-            spike: None,
+            research: None,
             title: None,
         })
     );
@@ -106,7 +106,7 @@ fn decided(
             brief: "Goal",
             human_input: None,
             human_input_recorded: None,
-            spike: None,
+            research: None,
             title: "Old",
         },
         open,
@@ -131,7 +131,7 @@ fn a_rename_works_in_any_state_and_a_brief_only_while_open() {
             body: Some("title, was \"Old\"".to_owned()),
             brief: "Goal".to_owned(),
             human_input: None,
-            spike: None,
+            research: None,
             title: "Draw it".to_owned(),
         }))
     );
@@ -266,7 +266,7 @@ fn decided_forecast(
             brief: "Goal",
             human_input: current,
             human_input_recorded: None,
-            spike: None,
+            research: None,
             title: "Old",
         },
         open,
@@ -297,7 +297,7 @@ fn a_forecast_alone_sets_without_a_task_edited_and_is_checked_first() {
                 body: "required, decision, before start: pick the model".to_owned(),
                 forecast: stored(Level::Required, 5),
             }),
-            spike: None,
+            research: None,
             title: "Old".to_owned(),
         }))
     );
@@ -329,7 +329,7 @@ fn a_forecast_beside_a_text_change_keeps_both_and_naming_the_forecast_changes_no
                 brief: "Goal",
                 human_input: Some(&current),
                 human_input_recorded: None,
-                spike: None,
+                research: None,
                 title: "Old",
             },
             true,
@@ -383,9 +383,9 @@ fn a_request_that_keeps_no_persons_question_clears_a_required_forecast() {
     assert!(matches!(cleared, Ok(Some(_))));
 }
 
-/// A spike of eight hours, which the spike tests below edit.
-fn spike() -> Spike {
-    Spike {
+/// A research task of eight hours, which the research task tests below edit.
+fn research() -> Research {
+    Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: vec!["Windows".to_owned()],
         signal: "The cold build takes under ten minutes".to_owned(),
@@ -393,10 +393,10 @@ fn spike() -> Spike {
     }
 }
 
-/// Decides a request that applies `edit` to `current`, a spike or none.
-fn decided_spike(
+/// Decides a request that applies `edit` to `current`, a research task or none.
+fn decided_research(
     edit: Edit,
-    current: Option<&Spike>,
+    current: Option<&Research>,
     open: bool,
 ) -> Result<Option<Change>, String> {
     let list = vec![];
@@ -408,7 +408,7 @@ fn decided_spike(
             brief: "Goal",
             human_input: None,
             human_input_recorded: None,
-            spike: current,
+            research: current,
             title: "Old",
         },
         open,
@@ -417,7 +417,7 @@ fn decided_spike(
 }
 
 #[test]
-fn a_spike_edit_changes_the_fields_it_names_and_says_which() {
+fn a_research_task_edit_changes_the_fields_it_names_and_says_which() {
     // Arrange
     let raised = Edit {
         time_box_hours: Some(16),
@@ -431,18 +431,18 @@ fn a_spike_edit_changes_the_fields_it_names_and_says_which() {
     };
 
     // Act
-    let raised = decided_spike(raised, Some(&spike()), true);
-    let all = decided_spike(all, Some(&spike()), true);
+    let raised = decided_research(raised, Some(&research()), true);
+    let all = decided_research(all, Some(&research()), true);
 
     // Assert
-    let raised = raised.map(|change| change.map(|change| (change.body, change.spike)));
+    let raised = raised.map(|change| change.map(|change| (change.body, change.research)));
     assert_eq!(
         raised,
         Ok(Some((
             Some("time box".to_owned()),
-            Some(Spike {
+            Some(Research {
                 time_box_hours: 16,
-                ..spike()
+                ..research()
             })
         )))
     );
@@ -455,7 +455,7 @@ fn a_spike_edit_changes_the_fields_it_names_and_says_which() {
 }
 
 #[test]
-fn a_spike_edit_beside_a_rename_names_both() {
+fn a_research_task_edit_beside_a_rename_names_both() {
     // Arrange
     let list = vec![];
     let raised = Edit {
@@ -473,7 +473,7 @@ fn a_spike_edit_beside_a_rename_names_both() {
                     brief: "Goal",
                     human_input: None,
                     human_input_recorded: None,
-                    spike: Some(&spike()),
+                    research: Some(&research()),
                     title: "Old",
                 },
                 true,
@@ -490,7 +490,7 @@ fn a_spike_edit_beside_a_rename_names_both() {
 }
 
 #[test]
-fn a_spike_edit_that_leaves_the_spike_as_it_is_changes_nothing() {
+fn a_research_task_edit_that_leaves_the_research_as_it_is_changes_nothing() {
     // Arrange
     let same = Edit {
         time_box_hours: Some(8),
@@ -498,14 +498,14 @@ fn a_spike_edit_that_leaves_the_spike_as_it_is_changes_nothing() {
     };
 
     // Act
-    let decided = decided_spike(same, Some(&spike()), true);
+    let decided = decided_research(same, Some(&research()), true);
 
     // Assert
     assert_eq!(decided, Ok(None));
 }
 
 #[test]
-fn a_spike_edit_of_a_task_that_is_no_spike_or_that_is_closed_or_invalid_is_refused() {
+fn a_research_task_edit_of_a_task_that_is_no_research_or_that_is_closed_or_invalid_is_refused() {
     // Arrange
     let raised = || Edit {
         time_box_hours: Some(16),
@@ -513,14 +513,14 @@ fn a_spike_edit_of_a_task_that_is_no_spike_or_that_is_closed_or_invalid_is_refus
     };
 
     // Act
-    let other = decided_spike(raised(), None, true);
-    let closed = decided_spike(raised(), Some(&spike()), false);
-    let too_long = decided_spike(
+    let other = decided_research(raised(), None, true);
+    let closed = decided_research(raised(), Some(&research()), false);
+    let too_long = decided_research(
         Edit {
             time_box_hours: Some(41),
             ..Edit::default()
         },
-        Some(&spike()),
+        Some(&research()),
         true,
     );
     let empty = Request::new(None, None, None, None, Some(Edit::default()));
@@ -528,13 +528,12 @@ fn a_spike_edit_of_a_task_that_is_no_spike_or_that_is_closed_or_invalid_is_refus
     // Assert
     assert_eq!(
         other,
-        Err("spike is for a spike only, and #9 is not one: leave it out".to_owned())
+        Err("research is for a research task only, and #9 is not one: leave it out".to_owned())
     );
     assert!(
-        closed
-            .as_ref()
-            .err()
-            .is_some_and(|text| text.starts_with("spike can change only while a task is open"))
+        closed.as_ref().err().is_some_and(|text| {
+            text.starts_with("research can change only while a task is open")
+        })
     );
     assert_eq!(
         too_long,

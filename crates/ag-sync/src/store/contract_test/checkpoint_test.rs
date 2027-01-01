@@ -30,7 +30,7 @@ fn task_of(
         follows_up,
         kind: KindChange {
             review: None,
-            spike: None,
+            research: None,
             found_in: None,
             kind,
         },
@@ -572,7 +572,7 @@ fn guarded_in(title: &str, kind: TaskKind, milestone: u64) -> TestResult<NewTask
         guard: Some(Vec::new()),
         kind: KindChange {
             review: None,
-            spike: None,
+            research: None,
             found_in: None,
             kind,
         },

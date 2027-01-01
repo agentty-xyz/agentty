@@ -105,7 +105,8 @@ a round that cannot reach the store is tried again a minute later.
   reviews it missed, because every schedule moves to a time counted from now each time
   it is handled, whether it filed a task or not.
 - The review's time box is the schedule's, and counts from its first claim. A holder
-  that is past it is [told so](@/docs/sync/mcp.md#sync-mcp-tools) like a spike's.
+  that is past it is [told so](@/docs/sync/mcp.md#sync-mcp-tools) like a research
+  task's.
 
 The task's brief names the scope and the changes since the lens's last review, which
 Sync reads from its own records, and stays within 4,000<!--=BRIEF_MAX_CHARS-->
@@ -117,7 +118,7 @@ characters:
   named any.
 - The tasks done since, up to eight, with their result links, and how many there are,
   counting at least the latest 50.
-- The spikes finished since and their outcomes.
+- The research tasks finished since and their outcomes.
 - The bugs opened since that are still open.
 - The earlier findings of this lens that are still open, up to eight with their titles,
   and how many there are. The brief tells the reviewer to report a finding one of them
@@ -170,9 +171,9 @@ the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
   since. What it looks for is the schedule's scope and the subject of the
   [lens](#sync-reviews-lenses).
 - It checks each finding against the open ones the brief lists and against
-  `Prior findings`, and files only what is new, as a task, bug, or spike that follows up
-  the review, in the open milestone whose goal it fits best, or else in the review's
-  own.
+  `Prior findings`, and files only what is new, as a task, bug, or research task that
+  follows up the review, in the open milestone whose goal it fits best, or else in the
+  review's own.
 - It creates, edits, and moves no milestone. Such a change is a
   [proposal](#sync-reviews-proposals).
 - It stops when the time box ends and finishes with what it found so far and a severity
@@ -207,11 +208,11 @@ a lens with nothing wrong, which Sync records as clean.
 
 A finding's `severity` is `high`, `medium`, or `low`. Its `state` says what came of it:
 
-- `filed`: the review filed a task, bug, or spike for it, with `follows_up` naming the
-  review, while it held the review. A finding whose task is done before the review
-  finishes is still reported as `filed`: the record counts it by its severity, and the
-  lens's standing does not count it as open. Sync refuses a filed finding whose task
-  does not follow the review up or was canceled, naming the finding, and finishes
+- `filed`: the review filed a task, bug, or research task for it, with `follows_up`
+  naming the review, while it held the review. A finding whose task is done before the
+  review finishes is still reported as `filed`: the record counts it by its severity,
+  and the lens's standing does not count it as open. Sync refuses a filed finding whose
+  task does not follow the review up or was canceled, naming the finding, and finishes
   nothing.
 - `still_open`: an earlier review found it, and its task is still an open task of the
   project. It files no task: only the task already there carries it, and it stays in the

@@ -302,8 +302,8 @@ fn a_merge_that_fails_one_condition_leaves_a_note_with_its_reason() {
         ),
         (
             merge(),
-            of_kind(TaskKind::Spike),
-            "a merge alone does not finish a spike",
+            of_kind(TaskKind::Research),
+            "a merge alone does not finish a research task",
         ),
         (
             merge(),

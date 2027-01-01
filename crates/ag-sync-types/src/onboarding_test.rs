@@ -128,7 +128,7 @@ fn the_work_tracking_points_finish_after_the_merge_and_hold_a_claim_that_waits_f
     // Arrange
     let rules = [
         "Finish with `finish_task` once the change has merged",
-        "a checkpoint, a spike, and a review land nothing and need no merge",
+        "a checkpoint, research, and a review land nothing and need no merge",
         "keep the claim of work that only waits for a review or a person's merge, marked held \
          with `add_note`'s `held_until`",
     ];

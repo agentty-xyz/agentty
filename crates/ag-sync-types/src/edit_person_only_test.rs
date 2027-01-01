@@ -43,7 +43,7 @@ fn decided(
                 brief: "Goal",
                 human_input: Some(current),
                 human_input_recorded: recorded,
-                spike: None,
+                research: None,
                 title: "Old",
             },
             open,

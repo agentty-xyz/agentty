@@ -57,9 +57,10 @@ impl Criteria {
 }
 
 /// Checks that a task of `kind` created over MCP lists acceptance
-/// `criteria`: a task or a bug names at least one, and a checkpoint, a spike,
-/// or a review may name none. The list's own rules are [`Criteria::new`]'s, and
-/// a spike's refusal of criteria is [`spike::check_filing`](crate::spike::check_filing)'s.
+/// `criteria`: a task or a bug names at least one, and a checkpoint, a research
+/// task, or a review may name none. The list's own rules are
+/// [`Criteria::new`]'s, and a research task's refusal of criteria is
+/// [`research::check_filing`](crate::research::check_filing)'s.
 ///
 /// # Errors
 ///
@@ -68,7 +69,7 @@ impl Criteria {
 pub fn require(kind: TaskKind, criteria: &[String]) -> Result<(), String> {
     if matches!(
         kind,
-        TaskKind::Checkpoint | TaskKind::Spike | TaskKind::Review
+        TaskKind::Checkpoint | TaskKind::Research | TaskKind::Review
     ) || !criteria.is_empty()
     {
         return Ok(());

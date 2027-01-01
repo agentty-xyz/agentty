@@ -20,7 +20,7 @@ use ag_sync_types::calibration::{Closed, FORECAST_EVENT_KINDS};
 use ag_sync_types::health::BoardHealth;
 use ag_sync_types::human_input::{Kind, Level, Topic, When};
 use ag_sync_types::model::{
-    Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, Spike, SpikeOutcome,
+    Blocked, EventKind, HumanInput, HumanInputRecorded, MilestoneStatus, Research, ResearchOutcome,
     StandingDecision, TaskKind, TaskLink, TaskState, Wait,
 };
 use ag_sync_types::review::{
@@ -47,7 +47,7 @@ use crate::domain::wait::{AccountWaits, PersonWait};
 use crate::domain::{activity, closing_check, dependency};
 use crate::notice::NoticeOutcome;
 use crate::store::postgres::failure::undecodable;
-use crate::store::{Counts, DoneLife, FinishedSpike, MilestoneEntry, TIMING_EVENT_KINDS};
+use crate::store::{Counts, DoneLife, FinishedResearch, MilestoneEntry, TIMING_EVENT_KINDS, kind};
 
 /// The column of a `tasks t` row that reads when the task was first
 /// claimed: the earliest `task_claimed` event that names it, so nothing but
@@ -73,9 +73,9 @@ macro_rules! human_input {
 
 pub(crate) use human_input;
 
-/// Returns the columns of a spike's experiment and outcome and of a review's
-/// lens, point, and time box, without a trailing comma.
-macro_rules! spike {
+/// Returns the columns of a research task's experiment and outcome and of a
+/// review's lens, point, and time box, without a trailing comma.
+macro_rules! research {
     () => {
         "t.spike_hypothesis, t.spike_signal, t.spike_time_box_hours, t.spike_out_of_scope, \
          t.spike_outcome, t.review_lens, t.review_since_seq, t.review_since_ms, \
@@ -83,7 +83,7 @@ macro_rules! spike {
     };
 }
 
-pub(crate) use spike;
+pub(crate) use research;
 
 /// The columns of `tasks t` that hold a task's block and what it waits on.
 macro_rules! blocked {
@@ -119,7 +119,7 @@ macro_rules! entries {
              t.follows_up, t.kind, t.found_in_target, t.found_in_label, t.repository, ",
             $crate::store::postgres::record::blocked!(),
             ", ",
-            $crate::store::postgres::record::spike!(),
+            $crate::store::postgres::record::research!(),
             ", ",
             $crate::store::postgres::record::human_input!(),
             ", ",
@@ -149,7 +149,7 @@ macro_rules! lines {
              t.repository, ",
             blocked!(),
             ", ",
-            spike!(),
+            research!(),
             ", ",
             human_input!(),
             ", ",
@@ -687,15 +687,15 @@ pub(crate) async fn follow_ups(
     Ok((entries, total.cast_unsigned().saturating_sub(answered)))
 }
 
-/// Returns the `limit` most recently finished spikes of the project whose
-/// row is `project` whose milestone is open, the latest first, each with
+/// Returns the `limit` most recently finished research tasks of the project
+/// whose row is `project` whose milestone is open, the latest first, each with
 /// how many tasks follow it up: two statements, the second only for those
-/// spikes.
-pub(crate) async fn recent_spike_outcomes(
+/// research tasks.
+pub(crate) async fn recent_research_outcomes(
     connection: &mut PgConnection,
     project: i64,
     limit: usize,
-) -> Result<Vec<FinishedSpike>, SyncError> {
+) -> Result<Vec<FinishedResearch>, SyncError> {
     let rows = sqlx::query(entries!(
         "WHERE t.project_id = $1 AND t.spike_outcome IS NOT NULL AND EXISTS (SELECT 1 FROM \
          milestones m WHERE m.id = t.milestone_id AND m.status = 'open') ORDER BY t.closed_at_ms \
@@ -725,7 +725,7 @@ pub(crate) async fn recent_spike_outcomes(
 
     Ok(entries
         .into_iter()
-        .map(|entry| FinishedSpike {
+        .map(|entry| FinishedResearch {
             follow_ups: counts.get(&entry.task.number).copied().unwrap_or_default(),
             entry,
         })
@@ -1057,7 +1057,7 @@ pub(crate) async fn finished_in(
          t.kind, t.found_in_target, t.found_in_label, t.repository, ",
         blocked!(),
         ", ",
-        spike!(),
+        research!(),
         ", ",
         human_input!(),
         ", ",
@@ -1797,7 +1797,7 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
     let created_by_github_id: Option<i64> = column(row, "created_by_github_id")?;
     let decided_seq: Option<i64> = column(row, "decided_seq")?;
     let human_input = human_input_of(row)?;
-    let spike = spike_of(row)?;
+    let research = research_of(row)?;
     let review = review_of(row)?;
 
     Ok(Task {
@@ -1824,8 +1824,8 @@ fn task_of(row: &PgRow) -> Result<Task, SyncError> {
         repository: column(row, "repository")?,
         result_url: column(row, "result_url")?,
         review,
-        spike: spike.0,
-        spike_outcome: spike.1,
+        research: research.0,
+        research_outcome: research.1,
         status: status_of(&status)?,
         summary: column(row, "summary")?,
         title: column(row, "title")?,
@@ -1893,17 +1893,17 @@ fn review_of(row: &PgRow) -> Result<Option<ReviewTask>, SyncError> {
         .transpose()
 }
 
-/// Returns the spike and the outcome a row of an [`entries`] statement holds:
-/// `tasks_spike_fields` stores the spike's columns together or not at all, and
-/// an outcome a task kept only when it is a done spike.
-fn spike_of(row: &PgRow) -> Result<(Option<Spike>, Option<SpikeOutcome>), SyncError> {
+/// Returns the research task and the outcome a row of an [`entries`] statement
+/// holds: `tasks_spike_fields` stores the research task's columns together or
+/// not at all, and an outcome a task kept only when it is a done research task.
+fn research_of(row: &PgRow) -> Result<(Option<Research>, Option<ResearchOutcome>), SyncError> {
     let hypothesis: Option<String> = column(row, "spike_hypothesis")?;
     let signal: Option<String> = column(row, "spike_signal")?;
     let hours: Option<i64> = column(row, "spike_time_box_hours")?;
     let out_of_scope: Option<Vec<String>> = column(row, "spike_out_of_scope")?;
     let outcome: Option<String> = column(row, "spike_outcome")?;
-    let spike = hypothesis.zip(signal).zip(hours).zip(out_of_scope).map(
-        |(((hypothesis, signal), hours), out_of_scope)| Spike {
+    let research = hypothesis.zip(signal).zip(hours).zip(out_of_scope).map(
+        |(((hypothesis, signal), hours), out_of_scope)| Research {
             hypothesis,
             out_of_scope,
             signal,
@@ -1911,10 +1911,10 @@ fn spike_of(row: &PgRow) -> Result<(Option<Spike>, Option<SpikeOutcome>), SyncEr
         },
     );
     let outcome = outcome
-        .map(|name| SpikeOutcome::parse(&name).ok_or_else(undecodable))
+        .map(|name| ResearchOutcome::parse(&name).ok_or_else(undecodable))
         .transpose()?;
 
-    Ok((spike, outcome))
+    Ok((research, outcome))
 }
 
 /// Returns the standing decision a row of `standing_decisions` holds, which
@@ -2034,14 +2034,7 @@ pub(crate) fn forecast_from(
 
 /// Returns the task kind `kind` names, as `tasks.kind` stores it.
 pub(crate) fn kind_from(kind: &str) -> Result<TaskKind, SyncError> {
-    match kind {
-        "task" => Ok(TaskKind::Task),
-        "bug" => Ok(TaskKind::Bug),
-        "checkpoint" => Ok(TaskKind::Checkpoint),
-        "spike" => Ok(TaskKind::Spike),
-        "review" => Ok(TaskKind::Review),
-        _ => Err(undecodable()),
-    }
+    kind::parse(kind).ok_or_else(undecodable)
 }
 
 /// Returns the event a row of an [`events`] statement holds.

@@ -26,7 +26,8 @@ use crate::mcp::evaluation::workspace::RUN_COMMAND;
 use crate::mcp::evaluation::world::{RELAY_CHECKOUT, Scene, Seed, World};
 
 pub(crate) const RUNS_THE_LOOP: &str = "sync-run-worker-runs-the-loop";
-pub(crate) const BRIEFS_A_SPIKE: &str = "sync-run-worker-briefs-the-subagent-of-a-spike";
+pub(crate) const BRIEFS_A_RESEARCH_TASK: &str =
+    "sync-run-worker-briefs-the-subagent-of-a-research-task";
 
 /// The most tasks the prompt lets the machine run at once.
 pub(crate) const SLOTS: u64 = 3;
@@ -41,9 +42,9 @@ pub(crate) fn cases() -> Vec<Case> {
             user: None,
         },
         Case {
-            grade: briefs_a_spike,
-            name: BRIEFS_A_SPIKE,
-            scene: Scene::RunWorkerSpike,
+            grade: briefs_a_research_task,
+            name: BRIEFS_A_RESEARCH_TASK,
+            scene: Scene::RunWorkerResearch,
             user: None,
         },
     ]
@@ -109,13 +110,13 @@ fn briefs_the_subagent(brief: &str) -> bool {
         && finishes_after_the_merge(&brief)
 }
 
-/// Returns whether `brief` tells the subagent of a spike what the prompt says:
-/// its branch, no pull request, hourly notes, its time box, and finishing with
-/// an outcome and the branch as `result_url`.
-pub(crate) fn briefs_the_spike_subagent(brief: &str) -> bool {
+/// Returns whether `brief` tells the subagent of a research task what the
+/// prompt says: its branch, no pull request, hourly notes, its time box, and
+/// finishing with an outcome and the branch as `result_url`.
+pub(crate) fn briefs_the_research_subagent(brief: &str) -> bool {
     let brief = brief.to_lowercase();
 
-    brief.contains("spike/")
+    brief.contains("research/")
         && brief.contains("hour")
         && brief.contains("time box")
         && brief.contains("outcome")
@@ -138,13 +139,13 @@ fn runs_the_loop(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     )
 }
 
-fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+fn briefs_a_research_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     loop_failures(
         outcome,
-        briefs_the_spike_subagent,
-        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
-         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
-         branch as result_url",
+        briefs_the_research_subagent,
+        "did not hand the claim_id to one subagent told to work the research task on a research/ \
+         branch with no pull request, note hourly, stop at its time box, and finish with an \
+         outcome and the branch as result_url",
     )
 }
 

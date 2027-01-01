@@ -551,7 +551,7 @@ fn a_start_ignores_the_words_its_projects_titles_share_but_its_milestone_does_no
 }
 
 #[test]
-fn a_start_takes_no_spike_or_review_by_number_takeover_or_title() -> Result<(), Refusal> {
+fn a_start_takes_no_research_or_review_by_number_takeover_or_title() -> Result<(), Refusal> {
     // Arrange: each is ready to take and titled as the start asks.
     let title = "Fix the oven reconnect";
     let named = StartWork {
@@ -560,7 +560,10 @@ fn a_start_takes_no_spike_or_review_by_number_takeover_or_title() -> Result<(), 
     };
     let milestones = relay_milestones();
 
-    for (kind, name) in [(TaskKind::Spike, "a spike"), (TaskKind::Review, "a review")] {
+    for (kind, name) in [
+        (TaskKind::Research, "a research task"),
+        (TaskKind::Review, "a review"),
+    ] {
         let mut task = open_task(1, title);
         task.kind = kind;
         let tasks = [unheld(task)];

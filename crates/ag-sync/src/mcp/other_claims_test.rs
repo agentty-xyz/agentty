@@ -258,18 +258,19 @@ fn the_instructions_and_the_work_prompt_settle_every_claim_before_the_end() {
 }
 
 #[test]
-fn a_tool_states_each_rule_of_spikes_and_reviews_the_instructions_point_to() {
+fn a_tool_states_each_rule_of_research_and_reviews_the_instructions_point_to() {
     // Arrange
     let tools = tool::tools();
     let rules = [
         (
             "create_task",
-            "File research that tests a hypothesis as kind=spike, never as a checkpoint",
+            "File work that tests a hypothesis as kind=research, never as a checkpoint, which is \
+             for unknown work to plan,",
         ),
         (
             "create_task",
-            "Work a spike on a branch `spike/<slug>` that you push and link with edit_task_links \
-             under the label `spike branch`, never open a pull request for it, and stop at its \
+            "Work it on a branch `research/<slug>` that you push and link with edit_task_links \
+             under the label `research branch`, never open a pull request for it, and stop at its \
              time box.",
         ),
         (
@@ -284,8 +285,8 @@ fn a_tool_states_each_rule_of_spikes_and_reviews_the_instructions_point_to() {
         (
             "finish_task",
             "A review is finished with review, what it found, and leads to no pull request: file \
-             each task, bug, or spike a finding calls for with follows_up naming the review while \
-             you hold it, inside the milestones that exist",
+             each task, bug, or research a finding calls for with follows_up naming the review \
+             while you hold it, inside the milestones that exist",
         ),
         (
             "finish_task",

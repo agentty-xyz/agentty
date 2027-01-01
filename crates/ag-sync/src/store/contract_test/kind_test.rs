@@ -36,7 +36,7 @@ async fn correct(
                 review: None,
                 found_in,
                 kind,
-                spike: None,
+                research: None,
             },
             &admin(),
             Some("triage".to_owned()),
@@ -58,7 +58,7 @@ pub(crate) async fn a_bug_names_where_it_was_found_and_its_kind_is_corrected_whi
             NewTask {
                 kind: KindChange {
                     review: None,
-                    spike: None,
+                    research: None,
                     found_in: Some(run()),
                     kind: TaskKind::Bug,
                 },

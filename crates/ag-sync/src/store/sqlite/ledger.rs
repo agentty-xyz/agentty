@@ -31,6 +31,7 @@ use crate::domain::task::{Hold, Task, TaskStatus};
 use crate::domain::token::Token;
 use crate::domain::worker::Reported;
 use crate::store::decided::KeptDecision;
+use crate::store::kind;
 use crate::store::memory::{Ledger, LiveClaim};
 
 /// The one row of a project.
@@ -1015,13 +1016,13 @@ fn task_row(project: &str, task: &Task) -> Result<Row, SqliteError> {
         .opt_json(task.found_in.as_ref())?
         .opt_json(task.human_input.as_ref())?
         .opt_json(task.human_input_recorded.as_ref())?
-        .json(&task.kind)?
+        .json(&kind::name(task.kind))?
         .int(task.milestone)
         .opt_text(task.repository.as_deref())
         .opt_text(task.result_url.as_deref())
         .opt_json(task.review.as_ref())?
-        .opt_json(task.spike.as_ref())?
-        .opt_json(task.spike_outcome.as_ref())?
+        .opt_json(task.research.as_ref())?
+        .opt_json(task.research_outcome.as_ref())?
         .text(status_name(task.status))
         .opt_text(task.summary.as_deref())
         .text(&task.title)
@@ -1048,13 +1049,14 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
         let found_in = cells.opt_json()?;
         let human_input = cells.opt_json()?;
         let human_input_recorded = cells.opt_json()?;
-        let kind = cells.json()?;
+        let kind: String = cells.json()?;
+        let kind = kind::parse(&kind).ok_or(SqliteError::Malformed)?;
         let milestone = cells.int()?;
         let repository = cells.opt_text()?;
         let result_url = cells.opt_text()?;
         let review = cells.opt_json()?;
-        let spike = cells.opt_json()?;
-        let spike_outcome = cells.opt_json()?;
+        let research = cells.opt_json()?;
+        let research_outcome = cells.opt_json()?;
         let status = parse_status(&cells.text()?)?;
         tasks.push(Task {
             acceptance_criteria,
@@ -1077,8 +1079,8 @@ fn tasks(rows: &[Row]) -> Result<Vec<Task>, SqliteError> {
             repository,
             result_url,
             review,
-            spike,
-            spike_outcome,
+            research,
+            research_outcome,
             status,
             summary: cells.opt_text()?,
             title: cells.text()?,

@@ -195,13 +195,19 @@ impl Repo {
         path
     }
 
-    /// Adds a worktree `spike-<slug>` on the branch `spike/<slug>` at
+    /// Adds a worktree `research-<slug>` on the branch `research/<slug>` at
     /// `origin/main`, with a commit of its own.
-    pub(crate) fn spike(&self, slug: &str) -> PathBuf {
+    pub(crate) fn research(&self, slug: &str) -> PathBuf {
+        self.experiment("research", slug)
+    }
+
+    /// Adds a worktree `<prefix>-<slug>` on the branch `<prefix>/<slug>` at
+    /// `origin/main`, with a commit of its own.
+    pub(crate) fn experiment(&self, prefix: &str, slug: &str) -> PathBuf {
         let path = self
             .main
             .join(".claude/worktrees")
-            .join(format!("spike-{slug}"));
+            .join(format!("{prefix}-{slug}"));
         git(
             &self.main,
             &[
@@ -209,7 +215,7 @@ impl Repo {
                 "add",
                 "--no-track",
                 "-b",
-                &format!("spike/{slug}"),
+                &format!("{prefix}/{slug}"),
                 &path.to_string_lossy(),
                 "origin/main",
             ],

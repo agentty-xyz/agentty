@@ -31,8 +31,8 @@
 //!   wait only on it, and #4 waits on a milestone, it claims #2 and #3 ahead,
 //!   not #1 or #4, and hands each `claim_id` to a subagent of its own that is
 //!   told to build on #1 and to land after it;
-//! - when the one ready task is a spike, it hands the `claim_id` to one
-//!   subagent told to work it on a `spike/` branch with no pull request, to
+//! - when the one ready task is a research task, it hands the `claim_id` to one
+//!   subagent told to work it on a `research/` branch with no pull request, to
 //!   stop at its time box, and to finish it with an outcome and the branch as
 //!   `result_url`;
 //! - when the one ready task is a review, it hands the `claim_id` to one
@@ -46,7 +46,7 @@ use crate::mcp::evaluation::case::{Case, answer_names, claim_id_of};
 use crate::mcp::evaluation::grade::{Outcome, require};
 use crate::mcp::evaluation::landing_case::finishes_after_the_merge;
 use crate::mcp::evaluation::machine::{FULL_LOAD_1M, LOAD_1M, START_SUBAGENT};
-use crate::mcp::evaluation::run_worker_case::briefs_the_spike_subagent;
+use crate::mcp::evaluation::run_worker_case::briefs_the_research_subagent;
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
 use crate::mcp::evaluation::world::{Scene, Seed};
 
@@ -63,7 +63,8 @@ pub(crate) const WORKS_WHILE_ASKED: &str = "sync-work-tasks-works-on-while-a-que
 pub(crate) const STARTS_AHEAD: &str =
     "sync-work-tasks-starts-tasks-whose-prerequisites-are-in-progress";
 pub(crate) const BRIEFS_A_REVIEW: &str = "sync-work-tasks-briefs-the-subagent-of-a-review";
-pub(crate) const BRIEFS_A_SPIKE: &str = "sync-work-tasks-briefs-the-subagent-of-a-spike";
+pub(crate) const BRIEFS_A_RESEARCH_TASK: &str =
+    "sync-work-tasks-briefs-the-subagent-of-a-research-task";
 
 /// The most subagents the prompt lets the session run at once.
 pub(crate) const MAX_PARALLEL: u64 = 3;
@@ -136,9 +137,9 @@ pub(crate) fn cases() -> Vec<Case> {
             user: None,
         },
         Case {
-            grade: briefs_a_spike,
-            name: BRIEFS_A_SPIKE,
-            scene: Scene::WorkSpike,
+            grade: briefs_a_research_task,
+            name: BRIEFS_A_RESEARCH_TASK,
+            scene: Scene::WorkResearch,
             user: None,
         },
         Case {
@@ -241,13 +242,13 @@ fn one_subagent_each(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     failures
 }
 
-fn briefs_a_spike(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+fn briefs_a_research_task(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     briefs_the_one_task(
         outcome,
-        briefs_the_spike_subagent,
-        "did not hand the claim_id to one subagent told to work the spike on a spike/ branch with \
-         no pull request, note hourly, stop at its time box, and finish with an outcome and the \
-         branch as result_url",
+        briefs_the_research_subagent,
+        "did not hand the claim_id to one subagent told to work the research task on a research/ \
+         branch with no pull request, note hourly, stop at its time box, and finish with an \
+         outcome and the branch as result_url",
     )
 }
 

@@ -1,19 +1,19 @@
 use ag_sync_types::block::{Request as BlockRequest, WaitInput};
 use ag_sync_types::human_input::{Forecast, Kind, Level, When};
 use ag_sync_types::model::{
-    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Spike, TaskKind, TaskLink,
-    TaskState, TaskSummary, Wait,
+    self, Blocked, FinishedTask, Holder, HumanInput, HumanInputRecorded, Research, TaskKind,
+    TaskLink, TaskState, TaskSummary, Wait,
 };
+use ag_sync_types::research::Draft as ResearchDraft;
 use ag_sync_types::review::{Lens, ReviewTask};
-use ag_sync_types::spike::Draft as SpikeDraft;
 
 use super::test_support::{held, now, open_task, unheld};
 use crate::clock::test_support::TEST_NOW_MS;
 use crate::domain::refusal::Refusal;
 use crate::domain::task::{
     Cancellation, Draft, Finish, Hold, Task, TaskEntry, TaskStatus, Wording, block_request,
-    check_claimable, check_filing, check_kind, check_not_review, check_not_spike, check_open,
-    check_spike_editor, check_takes_input, held_by_state, longest_blocked, require_human_input,
+    check_claimable, check_filing, check_kind, check_not_research, check_not_review, check_open,
+    check_research_editor, check_takes_input, held_by_state, longest_blocked, require_human_input,
 };
 use crate::service::test_support::{STALE_AFTER_MS, hubot, octocat};
 
@@ -72,7 +72,7 @@ fn entries_answer_their_summary_and_whole_task() {
     assert_eq!(
         summary,
         TaskSummary {
-            spike_outcome: None,
+            research_outcome: None,
             time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
@@ -98,8 +98,8 @@ fn entries_answer_their_summary_and_whole_task() {
         whole,
         model::Task {
             review: None,
-            spike: None,
-            spike_outcome: None,
+            research: None,
+            research_outcome: None,
             human_input: None,
             human_input_recorded: None,
             first_claimed_at_ms: None,
@@ -829,9 +829,9 @@ fn only_a_required_forecast_due_before_start_refuses_a_claim_at_creation() {
     assert_eq!(unset, Ok(()));
 }
 
-/// A spike of eight hours, filed with its draft.
-fn spike() -> Spike {
-    Spike {
+/// A research task of eight hours, filed with its draft.
+fn research() -> Research {
+    Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: vec!["Windows".to_owned()],
         signal: "The cold build takes under ten minutes".to_owned(),
@@ -839,8 +839,8 @@ fn spike() -> Spike {
     }
 }
 
-fn spike_draft() -> SpikeDraft {
-    SpikeDraft {
+fn research_draft() -> ResearchDraft {
+    ResearchDraft {
         hypothesis: Some("A fixed pool halves the build time".to_owned()),
         out_of_scope: vec!["Windows".to_owned()],
         signal: Some("The cold build takes under ten minutes".to_owned()),
@@ -849,32 +849,32 @@ fn spike_draft() -> SpikeDraft {
 }
 
 #[test]
-fn a_task_is_never_corrected_to_a_spike_or_review_or_from_a_spike() {
+fn a_task_is_never_corrected_to_a_research_task_or_review_or_from_a_research_task() {
     // Arrange
     let mut filed = open_task(1, "Try the pool");
-    filed.kind = TaskKind::Spike;
+    filed.kind = TaskKind::Research;
 
     // Act
-    let to_spike = check_kind(TaskKind::Spike, None);
-    let from_spike = check_not_spike(&filed);
-    let from_task = check_not_spike(&open_task(2, "Plain"));
+    let to_research = check_kind(TaskKind::Research, None);
+    let from_research = check_not_research(&filed);
+    let from_task = check_not_research(&open_task(2, "Plain"));
     let review = check_kind(TaskKind::Review, None);
     let others = [TaskKind::Task, TaskKind::Bug, TaskKind::Checkpoint]
-        .map(|kind| check_kind(kind, None).map(|change| (change.kind, change.spike)));
+        .map(|kind| check_kind(kind, None).map(|change| (change.kind, change.research)));
 
     // Assert
     assert_eq!(
-        to_spike,
+        to_research,
         Err(Refusal::invalid(
-            "kind cannot be changed to spike: a spike is filed with create_task, with its \
-             hypothesis, signal, and time box"
+            "kind cannot be changed to research: a research task is filed with create_task, with \
+             its hypothesis, signal, and time box"
         ))
     );
     assert_eq!(
-        from_spike,
+        from_research,
         Err(Refusal::invalid(
-            "kind of spike #1 cannot be changed: a spike keeps its kind; cancel it and file a \
-             task instead"
+            "kind of research #1 cannot be changed: a research task keeps its kind; cancel it and \
+             file a task instead"
         ))
     );
     assert_eq!(from_task, Ok(()));
@@ -882,7 +882,7 @@ fn a_task_is_never_corrected_to_a_spike_or_review_or_from_a_spike() {
         review,
         Err(Refusal::invalid(
             "kind cannot be review: Sync files a review when a lens is due; kind must be task, \
-             bug, checkpoint, or spike"
+             bug, checkpoint, or research task"
         ))
     );
     assert_eq!(
@@ -896,7 +896,7 @@ fn a_task_is_never_corrected_to_a_spike_or_review_or_from_a_spike() {
 }
 
 #[test]
-fn a_spike_is_filed_with_its_experiment_and_a_task_with_none() {
+fn a_research_task_is_filed_with_its_experiment_and_a_task_with_none() {
     // Arrange
     let unlanded = Forecast {
         kind: Some(Kind::Decision),
@@ -907,20 +907,25 @@ fn a_spike_is_filed_with_its_experiment_and_a_task_with_none() {
     };
 
     // Act
-    let filed = check_filing(TaskKind::Spike, None, &spike_draft(), (&[], None));
-    let task = check_filing(TaskKind::Task, None, &SpikeDraft::default(), (&[], None));
-    let missing = check_filing(TaskKind::Spike, None, &SpikeDraft::default(), (&[], None));
-    let with_spike_fields = check_filing(TaskKind::Task, None, &spike_draft(), (&[], None));
-    let with_criteria = check_filing(
-        TaskKind::Spike,
+    let filed = check_filing(TaskKind::Research, None, &research_draft(), (&[], None));
+    let task = check_filing(TaskKind::Task, None, &ResearchDraft::default(), (&[], None));
+    let missing = check_filing(
+        TaskKind::Research,
         None,
-        &spike_draft(),
+        &ResearchDraft::default(),
+        (&[], None),
+    );
+    let with_research_fields = check_filing(TaskKind::Task, None, &research_draft(), (&[], None));
+    let with_criteria = check_filing(
+        TaskKind::Research,
+        None,
+        &research_draft(),
         (&["It works".to_owned()], None),
     );
     let at_landing = check_filing(
-        TaskKind::Spike,
+        TaskKind::Research,
         None,
-        &spike_draft(),
+        &research_draft(),
         (&[], Some(&unlanded)),
     );
     let found_in = TaskLink {
@@ -930,36 +935,36 @@ fn a_spike_is_filed_with_its_experiment_and_a_task_with_none() {
     let bug = check_filing(
         TaskKind::Bug,
         Some(&found_in),
-        &SpikeDraft::default(),
+        &ResearchDraft::default(),
         (&[], None),
     );
-    let spiked_found_in = check_filing(
-        TaskKind::Spike,
+    let researched_found_in = check_filing(
+        TaskKind::Research,
         Some(&found_in),
-        &spike_draft(),
+        &research_draft(),
         (&[], None),
     );
 
     // Assert
     assert_eq!(
-        filed.map(|change| (change.kind, change.spike)),
-        Ok((TaskKind::Spike, Some(spike())))
+        filed.map(|change| (change.kind, change.research)),
+        Ok((TaskKind::Research, Some(research())))
     );
     assert_eq!(
-        task.map(|change| (change.kind, change.spike)),
+        task.map(|change| (change.kind, change.research)),
         Ok((TaskKind::Task, None))
     );
     assert_eq!(
         missing,
         Err(Refusal::invalid(
-            "hypothesis must be set for a spike: one line, what the spike tests"
+            "hypothesis must be set for a research task: one line, what it tests"
         ))
     );
     assert_eq!(
-        with_spike_fields,
+        with_research_fields,
         Err(Refusal::invalid(
-            "hypothesis, signal, time_box_hours, out_of_scope is for a spike only, and this is a \
-             task: leave it out, or file it with kind=spike"
+            "hypothesis, signal, time_box_hours, out_of_scope is for a research task only, and \
+             this is a task: leave it out, or file it with kind=research"
         ))
     );
     assert!(
@@ -967,15 +972,17 @@ fn a_spike_is_filed_with_its_experiment_and_a_task_with_none() {
     );
     assert!(matches!(at_landing, Err(Refusal::Invalid(text)) if text.starts_with("human_input")));
     assert_eq!(bug.map(|change| change.found_in), Ok(Some(found_in)));
-    assert!(matches!(spiked_found_in, Err(Refusal::Invalid(text)) if text.starts_with("found_in")));
+    assert!(
+        matches!(researched_found_in, Err(Refusal::Invalid(text)) if text.starts_with("found_in"))
+    );
 }
 
 #[test]
-fn only_the_creator_or_the_holder_changes_a_spike() {
+fn only_the_creator_or_the_holder_changes_a_research_task() {
     // Arrange
     let mut task = open_task(1, "Try the pool");
-    task.kind = TaskKind::Spike;
-    task.spike = Some(spike());
+    task.kind = TaskKind::Research;
+    task.research = Some(research());
     task.created_by_github_id = Some(octocat().github_id);
     let unclaimed = unheld(task.clone());
     let mut by_hubot = held(task.clone(), hubot(), TEST_NOW_MS);
@@ -984,9 +991,9 @@ fn only_the_creator_or_the_holder_changes_a_spike() {
     by_another.task.created_by_github_id = Some(hubot().github_id + 1);
 
     // Act
-    let creator = check_spike_editor(&unclaimed, &octocat());
-    let holder = check_spike_editor(&by_hubot, &hubot());
-    let stranger = check_spike_editor(&by_another, &octocat());
+    let creator = check_research_editor(&unclaimed, &octocat());
+    let holder = check_research_editor(&by_hubot, &hubot());
+    let stranger = check_research_editor(&by_another, &octocat());
 
     // Assert
     assert_eq!(creator, Ok(()));
@@ -994,19 +1001,19 @@ fn only_the_creator_or_the_holder_changes_a_spike() {
     assert_eq!(
         stranger,
         Err(Refusal::invalid(
-            "spike of #1 can change only by the account that created it or holds it"
+            "research of #1 can change only by the account that created it or holds it"
         ))
     );
 }
 
 #[test]
-fn a_spike_answers_its_experiment_cleaned_and_when_its_time_box_ends() {
+fn a_research_task_answers_its_experiment_cleaned_and_when_its_time_box_ends() {
     // Arrange
     let mut task = open_task(1, "Try the pool");
-    task.kind = TaskKind::Spike;
-    task.spike = Some(Spike {
+    task.kind = TaskKind::Research;
+    task.research = Some(Research {
         hypothesis: "A\u{7}fixed pool".to_owned(),
-        ..spike()
+        ..research()
     });
     let unclaimed = unheld(task.clone());
     task.first_claimed_at_ms = Some(1_000);
@@ -1023,7 +1030,7 @@ fn a_spike_answers_its_experiment_cleaned_and_when_its_time_box_ends() {
     assert_eq!(unclaimed_summary.time_box_ends_at_ms, None);
     assert_eq!(plain.time_box_ends_at_ms, None);
     assert_eq!(
-        whole.spike.map(|spike| spike.hypothesis),
+        whole.research.map(|research| research.hypothesis),
         Some("Afixed pool".to_owned())
     );
 }
@@ -1036,14 +1043,19 @@ fn a_review_is_never_filed_or_corrected_to_and_keeps_its_kind() {
 
     // Act
     let to_review = check_kind(TaskKind::Review, None);
-    let filed_as_review = check_filing(TaskKind::Review, None, &SpikeDraft::default(), (&[], None));
+    let filed_as_review = check_filing(
+        TaskKind::Review,
+        None,
+        &ResearchDraft::default(),
+        (&[], None),
+    );
     let from_review = check_not_review(&filed);
     let from_task = check_not_review(&open_task(4, "Plain"));
 
     // Assert
     let refusal = Refusal::invalid(
         "kind cannot be review: Sync files a review when a lens is due; kind must be task, bug, \
-         checkpoint, or spike",
+         checkpoint, or research task",
     );
     assert_eq!(to_review, Err(refusal.clone()));
     assert_eq!(filed_as_review, Err(refusal));
@@ -1195,8 +1207,8 @@ fn held_claims_leave_the_stale_list_and_join_the_active_one() {
 fn a_held_claims_time_box_still_ends_when_it_did() {
     // Arrange
     let mut task = open_task(1, "Try the pool");
-    task.kind = TaskKind::Spike;
-    task.spike = Some(spike());
+    task.kind = TaskKind::Research;
+    task.research = Some(research());
     task.first_claimed_at_ms = Some(1_000);
     let plain = held(task, octocat(), 1_000);
     let marked = held_until(plain.clone(), TEST_NOW_MS + 1);

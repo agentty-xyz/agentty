@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ag_sync_types::checkpoint::OpenGraph;
 use ag_sync_types::dependency::Edge;
-use ag_sync_types::model::SpikeOutcome;
+use ag_sync_types::model::ResearchOutcome;
 use ag_sync_types::review::{Lens, Severity};
 
 use super::{
@@ -470,13 +470,13 @@ fn a_pair_close_in_meaning_comes_before_one_sharing_words_below_the_floor() {
     assert_eq!(pairs.unchecked, 3, "#4 has no vector");
 }
 
-/// A refuted spike titled `title` whose vector has cosine similarity
+/// A refuted research task titled `title` whose vector has cosine similarity
 /// `cosine` to [`NEW`], and whose findings are `findings`.
-fn spike(number: u64, title: &str, cosine: Option<f32>, findings: &str) -> Finished {
+fn research(number: u64, title: &str, cosine: Option<f32>, findings: &str) -> Finished {
     Finished {
-        basis: Basis::Spike {
+        basis: Basis::Research {
             findings: findings.to_owned(),
-            outcome: SpikeOutcome::Refuted,
+            outcome: ResearchOutcome::Refuted,
         },
         number,
         title: title.to_owned(),
@@ -484,21 +484,21 @@ fn spike(number: u64, title: &str, cosine: Option<f32>, findings: &str) -> Finis
     }
 }
 
-/// The spikes [`prior_findings`] lists for `subject`, with nothing excluded
-/// and no common word.
+/// The research tasks [`prior_findings`] lists for `subject`, with nothing
+/// excluded and no common word.
 fn prior(subject: Subject<'_>, finished: &[Finished]) -> Vec<Prior> {
     prior_findings(subject, finished, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// The numbers of `prior`.
 fn prior_numbers(prior: &[Prior]) -> Vec<u64> {
-    prior.iter().map(|spike| spike.number).collect()
+    prior.iter().map(|research| research.number).collect()
 }
 
 #[test]
-fn a_finished_spike_close_in_meaning_is_listed_with_its_outcome_and_first_findings_line() {
+fn a_finished_research_task_close_in_meaning_is_listed_with_its_outcome_and_first_findings_line() {
     // Arrange
-    let finished = [spike(
+    let finished = [research(
         4,
         "Pool the connections",
         Some(0.9),
@@ -512,9 +512,9 @@ fn a_finished_spike_close_in_meaning_is_listed_with_its_outcome_and_first_findin
     assert_eq!(
         listed,
         [Prior {
-            basis: Basis::Spike {
+            basis: Basis::Research {
                 findings: "A pool of 8 doubled the latency.".to_owned(),
-                outcome: SpikeOutcome::Refuted,
+                outcome: ResearchOutcome::Refuted,
             },
             number: 4,
             reason: Reason::CloseInMeaning,
@@ -524,11 +524,11 @@ fn a_finished_spike_close_in_meaning_is_listed_with_its_outcome_and_first_findin
 }
 
 #[test]
-fn a_finished_spike_below_the_floor_or_without_shared_words_is_not_listed() {
+fn a_finished_research_task_below_the_floor_or_without_shared_words_is_not_listed() {
     // Arrange
     let finished = [
-        spike(1, "Pool the connections", Some(0.64), ""),
-        spike(2, "Cache the answers", None, ""),
+        research(1, "Pool the connections", Some(0.64), ""),
+        research(2, "Cache the answers", None, ""),
     ];
 
     // Act
@@ -539,9 +539,9 @@ fn a_finished_spike_below_the_floor_or_without_shared_words_is_not_listed() {
 }
 
 #[test]
-fn a_finished_spike_without_a_vector_is_listed_for_the_title_words_it_shares() {
+fn a_finished_research_task_without_a_vector_is_listed_for_the_title_words_it_shares() {
     // Arrange
-    let finished = [spike(3, "Pool the relay connections", None, "No gain.")];
+    let finished = [research(3, "Pool the relay connections", None, "No gain.")];
 
     // Act
     let listed = prior(unembedded("Reuse relay connections"), &finished);
@@ -558,10 +558,10 @@ fn a_finished_spike_without_a_vector_is_listed_for_the_title_words_it_shares() {
 fn prior_findings_come_closest_first_then_newer_and_at_most_three_are_kept() {
     // Arrange
     let finished = [
-        spike(1, "Spike 1", Some(0.7), ""),
-        spike(2, "Spike 2", Some(0.95), ""),
-        spike(3, "Spike 3", Some(0.7), ""),
-        spike(4, "Spike 4", Some(0.8), ""),
+        research(1, "Research task 1", Some(0.7), ""),
+        research(2, "Research task 2", Some(0.95), ""),
+        research(3, "Research task 3", Some(0.7), ""),
+        research(4, "Research task 4", Some(0.8), ""),
     ];
 
     // Act
@@ -576,9 +576,9 @@ fn prior_findings_come_closest_first_then_newer_and_at_most_three_are_kept() {
 fn prior_findings_leave_out_the_excluded_and_rank_meaning_before_words() {
     // Arrange
     let finished = [
-        spike(1, "Pool the relay connections", None, ""),
-        spike(2, "Unrelated spike title", Some(0.9), ""),
-        spike(3, "Excluded spike", Some(0.99), ""),
+        research(1, "Pool the relay connections", None, ""),
+        research(2, "Unrelated research task title", Some(0.9), ""),
+        research(3, "Excluded research task", Some(0.99), ""),
     ];
     let excluded = BTreeSet::from([3]);
 
@@ -595,9 +595,9 @@ fn prior_findings_leave_out_the_excluded_and_rank_meaning_before_words() {
 }
 
 #[test]
-fn the_words_common_to_the_project_never_make_a_finished_spike_a_prior_finding() {
+fn the_words_common_to_the_project_never_make_a_finished_research_task_a_prior_finding() {
     // Arrange
-    let finished = [spike(1, "Relay connections spike", None, "")];
+    let finished = [research(1, "Relay connections research task", None, "")];
     let common = BTreeSet::from(["relay".to_owned()]);
 
     // Act
@@ -634,10 +634,11 @@ fn filed(
 }
 
 #[test]
-fn a_task_an_earlier_review_filed_is_listed_by_the_rule_of_the_spikes_with_its_lens_and_state() {
+fn a_task_an_earlier_review_filed_is_listed_by_the_rule_of_finished_research_with_its_lens_and_state()
+ {
     // Arrange
     let finished = [
-        spike(1, "Pool the relay connections", None, "No gain."),
+        research(1, "Pool the relay connections", None, "No gain."),
         filed(
             2,
             "Patch the relay parser",

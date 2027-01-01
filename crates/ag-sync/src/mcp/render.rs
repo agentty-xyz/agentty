@@ -235,8 +235,10 @@ const PARALLEL_HINT: &str = "These tasks do not depend on one another, so they m
 /// it.
 const INDENT: &str = "    ";
 
-/// The label of the link that names the branch a spike pushed its work to.
-const SPIKE_BRANCH_LABEL: &str = "spike branch";
+/// The labels of the link that names the branch a research task pushed its work
+/// to: the one agents are told to use, and the one that links stored before the
+/// kind was called research carry.
+const RESEARCH_BRANCH_LABELS: [&str; 2] = ["research branch", "spike branch"];
 
 /// Returns the line that starts the answers of the reads: when Sync read.
 fn read_at(read_at_ms: u64) -> String {
@@ -296,7 +298,7 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
         |task| format!("{}{}", own_text(task, login), release_text(context, task)),
     );
     fix_first_group(&mut text, context);
-    spike_groups(&mut text, context);
+    research_groups(&mut text, context);
     if !context.ready_to_plan.is_empty() {
         group(
             &mut text,
@@ -347,43 +349,43 @@ pub(crate) fn context(context: &Context, reach: &str, login: &str) -> String {
     text
 }
 
-/// Appends the open spikes with the state of their time boxes, and the
-/// latest spikes finished in open milestones with their outcomes, each only
-/// when there is one.
-fn spike_groups(text: &mut String, context: &Context) {
-    if !context.spikes.is_empty() {
+/// Appends the open research tasks with the state of their time boxes, and the
+/// latest research tasks finished in open milestones with their outcomes, each
+/// only when there is one.
+fn research_groups(text: &mut String, context: &Context) {
+    if !context.research_tasks.is_empty() {
         let _ = write!(
             text,
-            "\nSpikes, open, held or ready to take ({}):\n",
-            context.spikes.len() + context.more_spikes
+            "\nResearch, open, held or ready to take ({}):\n",
+            context.research_tasks.len() + context.more_research
         );
-        for spike in &context.spikes {
+        for research in &context.research_tasks {
             let _ = writeln!(
                 text,
                 "{} (time box {} hours, {})",
-                task_line(&spike.task),
-                spike.time_box_hours,
-                time_box_state(spike.task.time_box_ends_at_ms, context.read_at_ms)
+                task_line(&research.task),
+                research.time_box_hours,
+                time_box_state(research.task.time_box_ends_at_ms, context.read_at_ms)
             );
         }
-        if context.more_spikes > 0 {
+        if context.more_research > 0 {
             let _ = writeln!(
                 text,
-                "...and {} more; find them with search_tasks kind=spike.",
-                context.more_spikes
+                "...and {} more; find them with search_tasks kind=research.",
+                context.more_research
             );
         }
     }
-    if context.spike_findings.is_empty() {
+    if context.research_findings.is_empty() {
         return;
     }
     let _ = write!(
         text,
-        "\nRecent spike outcomes, the latest finished spikes of open milestones; call get_task \
-         for the findings ({}):\n",
-        context.spike_findings.len()
+        "\nRecent research outcomes, the latest finished research tasks of open milestones; call \
+         get_task for the findings ({}):\n",
+        context.research_findings.len()
     );
-    for finding in &context.spike_findings {
+    for finding in &context.research_findings {
         let follow_ups = match finding.follow_ups {
             0 => "no follow-up task".to_owned(),
             1 => "1 follow-up task".to_owned(),
@@ -395,7 +397,7 @@ fn spike_groups(text: &mut String, context: &Context) {
 
 /// Returns where a time box that ends at `ends_at_ms` stands at `now_ms`:
 /// how long it has left, how long ago it passed, or that it counts from the
-/// first claim when the spike was never claimed.
+/// first claim when the research task was never claimed.
 fn time_box_state(ends_at_ms: Option<u64>, now_ms: u64) -> String {
     match ends_at_ms {
         None => "starts at its first claim".to_owned(),
@@ -1058,7 +1060,7 @@ pub(crate) fn task(read: &TaskRead, read_at_ms: u64) -> String {
             let _ = writeln!(text, "Kind: {}", kind.as_str());
         }
     }
-    spike_lines(&mut text, task, read_at_ms);
+    research_lines(&mut text, task, read_at_ms);
     review_lines(&mut text, task, read_at_ms);
     link_lines(&mut text, task.links.as_deref().unwrap_or_default());
     outcome(&mut text, task);
@@ -1390,20 +1392,20 @@ fn follow_up_lines(text: &mut String, detail: &TaskDetail) {
     }
 }
 
-/// Appends a spike's hypothesis, signal, time box, and exclusions, if the
-/// task is one.
-fn spike_lines(text: &mut String, task: &Task, read_at_ms: u64) {
-    let Some(spike) = &task.spike else {
+/// Appends a research task's hypothesis, signal, time box, and exclusions, if
+/// the task is one.
+fn research_lines(text: &mut String, task: &Task, read_at_ms: u64) {
+    let Some(research) = &task.research else {
         return;
     };
-    let _ = writeln!(text, "Hypothesis: {}", spike.hypothesis);
-    let _ = writeln!(text, "Signal: {}", spike.signal);
-    time_box_line(text, task, spike.time_box_hours, read_at_ms);
-    if spike.out_of_scope.is_empty() {
+    let _ = writeln!(text, "Hypothesis: {}", research.hypothesis);
+    let _ = writeln!(text, "Signal: {}", research.signal);
+    time_box_line(text, task, research.time_box_hours, read_at_ms);
+    if research.out_of_scope.is_empty() {
         return;
     }
     text.push_str("Out of scope:\n");
-    for line in &spike.out_of_scope {
+    for line in &research.out_of_scope {
         let _ = writeln!(text, "- {line}");
     }
 }
@@ -1448,13 +1450,17 @@ fn time_box_line(text: &mut String, task: &Task, hours: u64, read_at_ms: u64) {
 }
 
 /// Returns the target of the latest link of `task` that carries the label of
-/// a spike's branch, if it has one.
-fn spike_branch(task: &Task) -> Option<&str> {
+/// a research task's branch, if it has one.
+fn research_branch(task: &Task) -> Option<&str> {
     task.links
         .as_deref()?
         .iter()
         .rev()
-        .find(|link| link.label.as_deref() == Some(SPIKE_BRANCH_LABEL))
+        .find(|link| {
+            link.label
+                .as_deref()
+                .is_some_and(|label| RESEARCH_BRANCH_LABELS.contains(&label))
+        })
         .map(|link| link.target.as_str())
 }
 
@@ -2141,7 +2147,7 @@ fn prior_lines(created: &CreatedTask, indent: &str) -> Option<String> {
         return None;
     }
     let mut text = format!("{indent}Prior findings, what earlier work found that bears on it:");
-    let mut spikes = false;
+    let mut research_tasks = false;
     let mut reviews = false;
     for prior in &created.prior_findings {
         let reason = match &prior.reason {
@@ -2149,8 +2155,8 @@ fn prior_lines(created: &CreatedTask, indent: &str) -> Option<String> {
             Reason::SharesWords(words) => format!("shares the title words {}", joined(words)),
         };
         let (what, line) = match &prior.basis {
-            Basis::Spike { findings, outcome } => {
-                spikes = true;
+            Basis::Research { findings, outcome } => {
+                research_tasks = true;
 
                 (outcome.as_str().to_owned(), ("Findings", findings.as_str()))
             }
@@ -2184,7 +2190,7 @@ fn prior_lines(created: &CreatedTask, indent: &str) -> Option<String> {
             let _ = write!(text, "\n{indent}{INDENT}{INDENT}{}: {}", line.0, line.1);
         }
     }
-    if spikes {
+    if research_tasks {
         let _ = write!(
             text,
             "\n{indent}Read a finding with get_task before you go on. Build on a confirmed one, \
@@ -2531,14 +2537,14 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
         "Finished #{} {}. Its claim has ended.",
         task.number, task.title
     );
-    if let Some(outcome) = task.spike_outcome {
+    if let Some(outcome) = task.research_outcome {
         let _ = write!(text, "\nOutcome: {}.", outcome.as_str());
     }
     if let Some(result_url) = &task.result_url {
         let _ = write!(text, "\nResult: {result_url}");
     }
-    if let Some(branch) = spike_branch(task) {
-        let _ = write!(text, "\nSpike branch: {branch}");
+    if let Some(branch) = research_branch(task) {
+        let _ = write!(text, "\nResearch branch: {branch}");
     }
     if task.criteria_confirmed {
         let _ = write!(text, "\n{}", confirmed_line(task.acceptance_criteria.len()));
@@ -2565,7 +2571,7 @@ pub(crate) fn finished(finished: &FinishedWork) -> String {
             .map(|produced| format!("#{}", produced.number))
             .collect();
         let _ = write!(text, "\nIt produced {}.", joined(&produced));
-    } else if task.kind == TaskKind::Spike {
+    } else if task.kind == TaskKind::Research {
         text.push_str("\nIt produced no follow-up task.");
     }
     if let Some(record) = &finished.review {
@@ -3866,7 +3872,7 @@ fn task_line(task: &TaskSummary) -> String {
         marks.push(task.kind.as_str().to_owned());
     }
     marks.extend(
-        task.spike_outcome
+        task.research_outcome
             .map(|outcome| outcome.as_str().to_owned()),
     );
     marks.push(format!("M{}", task.milestone));
@@ -4244,8 +4250,8 @@ fn numbered(text: &mut String, heading: &str, criteria: &[String]) {
 /// Appends a closed task's outcome: what finished work did, or why a
 /// canceled task was canceled.
 fn outcome(text: &mut String, task: &Task) {
-    if let Some(spike_outcome) = task.spike_outcome {
-        let _ = writeln!(text, "Outcome: {}", spike_outcome.as_str());
+    if let Some(research_outcome) = task.research_outcome {
+        let _ = writeln!(text, "Outcome: {}", research_outcome.as_str());
     }
     if let Some(result_url) = &task.result_url {
         let _ = writeln!(text, "Result: {result_url}");
@@ -4253,7 +4259,7 @@ fn outcome(text: &mut String, task: &Task) {
     if let Some(summary) = &task.summary {
         text.push_str(match (task.state, task.kind) {
             (TaskState::Canceled, _) => "Reason:\n",
-            (_, TaskKind::Spike) => "Findings:\n",
+            (_, TaskKind::Research) => "Findings:\n",
             _ => "Summary:\n",
         });
         indented(text, summary);

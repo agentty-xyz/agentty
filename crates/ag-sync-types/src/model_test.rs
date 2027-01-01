@@ -9,8 +9,8 @@ use crate::model::{
     Activity, ActivityCounts, Actor, Blocked, Board, ChainDependency, ChainStep, DayActivity,
     Event, EventKind, FinishedTask, ForecastLevel, ForecastRow, Holder, HumanInput,
     HumanInputRecorded, MemberRole, Milestone, MilestoneDetail, MilestoneStatus, MilestoneSummary,
-    MilestoneTiming, OwnerQueueTask, Parallel, Project, ProjectStatus, Roadmap, RoadmapCounts,
-    RoadmapLane, RoadmapScope, RoadmapTask, Spike, SpikeOutcome, Spread, StandingDecision,
+    MilestoneTiming, OwnerQueueTask, Parallel, Project, ProjectStatus, Research, ResearchOutcome,
+    Roadmap, RoadmapCounts, RoadmapLane, RoadmapScope, RoadmapTask, Spread, StandingDecision,
     StatusForecast, StatusMilestone, StatusTiming, Surprise, Task, TaskCounts, TaskDetail,
     TaskKind, TaskLink, TaskState, TaskSummary, Timing, TokenSummary, Wait, WaitedOn, WaveCounts,
     WaveWidth, WeekTiming,
@@ -61,7 +61,7 @@ fn block() -> Blocked {
 
 fn summary(number: u64, state: TaskState) -> TaskSummary {
     TaskSummary {
-        spike_outcome: None,
+        research_outcome: None,
         time_box_ends_at_ms: None,
         human_input: None,
         human_input_recorded: None,
@@ -256,7 +256,7 @@ fn task_kinds_serialize_as_their_names() -> TestResult {
         TaskKind::Task,
         TaskKind::Bug,
         TaskKind::Checkpoint,
-        TaskKind::Spike,
+        TaskKind::Research,
         TaskKind::Review,
     ];
 
@@ -267,7 +267,7 @@ fn task_kinds_serialize_as_their_names() -> TestResult {
     assert_eq!(task_kind_json, json!(task_kinds.map(TaskKind::as_str)));
     assert_eq!(
         task_kind_json,
-        json!(["task", "bug", "checkpoint", "spike", "review"])
+        json!(["task", "bug", "checkpoint", "research", "review"])
     );
 
     Ok(())
@@ -760,8 +760,8 @@ fn a_status_lists_its_blocked_tasks_with_their_reason() -> TestResult {
 fn done_task() -> Task {
     Task {
         review: None,
-        spike: None,
-        spike_outcome: None,
+        research: None,
+        research_outcome: None,
         human_input: None,
         human_input_recorded: None,
         acceptance_criteria: Vec::new(),
@@ -1018,8 +1018,8 @@ fn a_task_names_its_repository_only_when_it_has_one() -> TestResult {
 fn whole_task() -> Task {
     Task {
         review: None,
-        spike: None,
-        spike_outcome: None,
+        research: None,
+        research_outcome: None,
         human_input: None,
         human_input_recorded: None,
         acceptance_criteria: Vec::new(),
@@ -1734,26 +1734,26 @@ fn a_task_carries_its_review_only_when_it_has_one() -> TestResult {
 }
 
 #[test]
-fn a_task_carries_its_spike_and_outcome_only_when_it_has_them() -> TestResult {
+fn a_task_carries_its_research_and_outcome_only_when_it_has_them() -> TestResult {
     // Arrange
-    let spike = Spike {
+    let research = Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: Vec::new(),
         signal: "The cold build takes under ten minutes".to_owned(),
         time_box_hours: 8,
     };
     let mut filed = whole_task();
-    filed.kind = TaskKind::Spike;
-    filed.spike = Some(spike);
+    filed.kind = TaskKind::Research;
+    filed.research = Some(research);
     let mut finished = filed.clone();
-    finished.spike_outcome = Some(SpikeOutcome::Refuted);
+    finished.research_outcome = Some(ResearchOutcome::Refuted);
     let mut scoped = filed.clone();
-    if let Some(spike) = scoped.spike.as_mut() {
-        spike.out_of_scope = vec!["Windows".to_owned()];
+    if let Some(research) = scoped.research.as_mut() {
+        research.out_of_scope = vec!["Windows".to_owned()];
     }
     let mut listed = summary(13, TaskState::InProgress);
-    listed.kind = TaskKind::Spike;
-    listed.spike_outcome = Some(SpikeOutcome::Inconclusive);
+    listed.kind = TaskKind::Research;
+    listed.research_outcome = Some(ResearchOutcome::Inconclusive);
     listed.time_box_ends_at_ms = Some(9_000);
 
     // Act
@@ -1766,24 +1766,24 @@ fn a_task_carries_its_spike_and_outcome_only_when_it_has_them() -> TestResult {
 
     // Assert
     for value in [&plain, &plain_summary] {
-        assert!(value.get("spike").is_none(), "{value}");
-        assert!(value.get("spike_outcome").is_none(), "{value}");
+        assert!(value.get("research").is_none(), "{value}");
+        assert!(value.get("research_outcome").is_none(), "{value}");
         assert!(value.get("time_box_ends_at_ms").is_none(), "{value}");
     }
     assert_eq!(
-        filed_json["spike"],
+        filed_json["research"],
         json!({
             "hypothesis": "A fixed pool halves the build time",
             "signal": "The cold build takes under ten minutes",
             "time_box_hours": 8
         })
     );
-    assert!(filed_json.get("spike_outcome").is_none());
-    assert_eq!(finished_json["spike_outcome"], json!("refuted"));
-    assert_eq!(scoped_json["spike"]["out_of_scope"], json!(["Windows"]));
-    assert_eq!(listed_json["spike_outcome"], json!("inconclusive"));
+    assert!(filed_json.get("research_outcome").is_none());
+    assert_eq!(finished_json["research_outcome"], json!("refuted"));
+    assert_eq!(scoped_json["research"]["out_of_scope"], json!(["Windows"]));
+    assert_eq!(listed_json["research_outcome"], json!("inconclusive"));
     assert_eq!(listed_json["time_box_ends_at_ms"], json!(9_000));
-    assert_eq!(listed_json["kind"], json!("spike"));
+    assert_eq!(listed_json["kind"], json!("research"));
     assert_eq!(serde_json::from_value::<Task>(filed_json)?, filed);
     assert_eq!(serde_json::from_value::<Task>(finished_json)?, finished);
     assert_eq!(serde_json::from_value::<Task>(scoped_json)?, scoped);
@@ -1974,10 +1974,10 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
         TaskKind::Task,
         TaskKind::Bug,
         TaskKind::Checkpoint,
-        TaskKind::Spike,
+        TaskKind::Research,
         TaskKind::Review,
     ];
-    let outcomes = SpikeOutcome::ALL;
+    let outcomes = ResearchOutcome::ALL;
     let states = [
         TaskState::Unclaimed,
         TaskState::InProgress,
@@ -2007,7 +2007,7 @@ fn enums_serialize_to_exact_bytes() -> Result<(), serde_json::Error> {
     assert_eq!(
         bytes,
         [
-            r#"["task","bug","checkpoint","spike","review"]"#,
+            r#"["task","bug","checkpoint","research","review"]"#,
             r#"["confirmed","refuted","inconclusive"]"#,
             r#"["unclaimed","in_progress","stale","done","canceled"]"#,
             r#"["open","done","canceled"]"#,
@@ -2099,4 +2099,64 @@ fn a_block_names_its_wait_and_recheck_date_and_each_kind_round_trips() -> TestRe
     }
 
     Ok(())
+}
+
+#[test]
+fn research_answered_by_a_sync_from_before_its_name_reads_as_research() -> TestResult {
+    // Arrange: a finished task and a list row as such a Sync answers them.
+    let rename = |mut value: serde_json::Value| {
+        value["kind"] = json!("spike");
+        if let Some(fields) = value.as_object_mut() {
+            for (old, new) in [("spike", "research"), ("spike_outcome", "research_outcome")] {
+                if let Some(field) = fields.remove(new) {
+                    fields.insert(old.to_owned(), field);
+                }
+            }
+        }
+
+        value
+    };
+    let mut task = whole_task();
+    task.kind = TaskKind::Research;
+    task.research = Some(Research {
+        hypothesis: "A fixed pool halves the build time".to_owned(),
+        out_of_scope: Vec::new(),
+        signal: "The cold build takes under ten minutes".to_owned(),
+        time_box_hours: 8,
+    });
+    task.research_outcome = Some(ResearchOutcome::Refuted);
+    let mut listed = summary(13, TaskState::Done);
+    listed.kind = TaskKind::Research;
+    listed.research_outcome = Some(ResearchOutcome::Refuted);
+    let old_task = rename(serde_json::to_value(&task)?);
+    let old_listed = rename(serde_json::to_value(&listed)?);
+
+    // Act
+    let read: Task = serde_json::from_value(old_task.clone())?;
+    let row: TaskSummary = serde_json::from_value(old_listed)?;
+
+    // Assert
+    assert_eq!(old_task["spike_outcome"], json!("refuted"));
+    assert!(old_task.get("research").is_none());
+    assert_eq!(read, task);
+    assert_eq!(row, listed);
+
+    Ok(())
+}
+
+#[test]
+fn a_sentence_counts_research_as_a_research_task_and_every_other_kind_by_its_name() {
+    // Arrange
+    let nouns = [
+        (TaskKind::Task, "task"),
+        (TaskKind::Bug, "bug"),
+        (TaskKind::Checkpoint, "checkpoint"),
+        (TaskKind::Research, "research task"),
+        (TaskKind::Review, "review"),
+    ];
+
+    for (kind, noun) in nouns {
+        // Act and assert
+        assert_eq!(kind.noun(), noun);
+    }
 }

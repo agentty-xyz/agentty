@@ -43,7 +43,7 @@ flowchart LR
 - A **claim** says one session holds one task. A task is done when its holder finishes
   it, with a summary and, usually, a pull request.
 - A **checkpoint** stands for work that is not planned yet.
-- A **spike** is a time-boxed experiment on a hypothesis that ends in a recorded
+- A **research task** is a time-boxed experiment on a hypothesis that ends in a recorded
   outcome.
 
 [Projects, Milestones, and Tasks](@/docs/sync/model.md) defines each of them.

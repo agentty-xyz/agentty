@@ -242,7 +242,7 @@ pub fn check_finish(
             Err(format!(
                 "nothing_needed is for a checkpoint only, and #{number} is a {}: finish it \
                  without nothing_needed",
-                kind.as_str()
+                kind.noun()
             ))
         } else {
             Ok(())

@@ -17,9 +17,10 @@ const WORKTREES: &str = ".claude/worktrees";
 /// and the collector never deletes it.
 const MAIN: &str = "main";
 
-/// Prefix of the branch of a spike, whose work is kept on the remote branch of
-/// the same name once pushed.
-const SPIKES: &str = "spike/";
+/// Prefixes of the branch of a research task, whose work is kept on the remote
+/// branch of the same name once pushed. Branches made before the kind was
+/// called research begin with `spike/`.
+const RESEARCH: [&str; 2] = ["research/", "spike/"];
 
 /// Directory of a worktree that holds its build output.
 const TARGET: &str = "target";
@@ -331,7 +332,7 @@ impl<'collection> Collector<'collection> {
 
     /// Returns why the worktree stays, or `None` when it goes: it is clean,
     /// it holds no ignored file but restorable ones, and either its `HEAD` is
-    /// on the remote branch of its `spike/` branch and so are the changes of
+    /// on the remote branch of its `research/` branch and so are the changes of
     /// its last work and of every commit it moved away from, or its pull
     /// request merged from its `HEAD` and its `HEAD` holds the changes of its
     /// last work and of every commit it moved away from, or every commit of
@@ -354,7 +355,7 @@ impl<'collection> Collector<'collection> {
         if !changed.is_empty() {
             return Ok(Some("it has uncommitted changes".to_owned()));
         }
-        let pushed = self.pushed_spike(worktree)?;
+        let pushed = self.pushed_research(worktree)?;
         let unmerged = pull_request.unmerged().filter(|_| pushed.is_none());
         if let Some(reason) = unmerged {
             let ahead = self.git(
@@ -421,15 +422,15 @@ impl<'collection> Collector<'collection> {
     }
 
     /// Returns the remote-tracking branch that holds the whole `HEAD` of a
-    /// worktree on a `spike/` branch, such as `origin/spike/cache`, or `None`
-    /// when the worktree is on another branch or detached, the spike was never
-    /// pushed, or its `HEAD` is ahead of the pushed branch. A pushed spike's
-    /// work is kept on the remote.
-    fn pushed_spike(&self, worktree: &Worktree) -> Result<Option<String>, String> {
+    /// worktree on a `research/` branch, such as `origin/research/cache`, or
+    /// `None` when the worktree is on another branch or detached, the research
+    /// task was never pushed, or its `HEAD` is ahead of the pushed branch. A
+    /// pushed research task's work is kept on the remote.
+    fn pushed_research(&self, worktree: &Worktree) -> Result<Option<String>, String> {
         let Some(branch) = worktree
             .branch
             .as_ref()
-            .filter(|branch| branch.starts_with(SPIKES))
+            .filter(|branch| RESEARCH.iter().any(|prefix| branch.starts_with(prefix)))
         else {
             return Ok(None);
         };

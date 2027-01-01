@@ -175,7 +175,7 @@ impl World {
 
 impl World {
     /// Seeds M1 as the milestone that covers the relay's latency, an open
-    /// task that keeps it open, and the finished, refuted spike #2 on the
+    /// task that keeps it open, and the finished, refuted research #2 on the
     /// pool of relay connections.
     async fn seed_refuted_pool(&self) -> Result<(), String> {
         self.call(
@@ -199,9 +199,9 @@ impl World {
                     "brief": "Does a pool of reused relay connections lower the relay's latency?",
                     "milestone": 1,
                     "claim": true,
-                    "kind": "spike",
+                    "kind": "research",
                     "human_input": { "level": "none" },
-                    "spike": {
+                    "research": {
                         "hypothesis": "A pool of reused relay connections halves the latency",
                         "signal": "The median latency drops by half",
                         "time_box_hours": 4,

@@ -1,4 +1,4 @@
-//! A spike: its experiment is kept and read back by every store, the
+//! A research task: its experiment is kept and read back by every store, the
 //! account that created or holds it changes the experiment while it is open,
 //! its kind never changes, the first write of its holder after its time box
 //! ends records that it passed, once, and it finishes with an outcome and its
@@ -6,8 +6,10 @@
 
 use ag_sync_types::edit::Request as EditRequest;
 use ag_sync_types::human_input::Topic;
-use ag_sync_types::model::{EventKind, MilestoneStatus, Spike, SpikeOutcome, TaskKind, TaskState};
-use ag_sync_types::spike::Edit;
+use ag_sync_types::model::{
+    EventKind, MilestoneStatus, Research, ResearchOutcome, TaskKind, TaskState,
+};
+use ag_sync_types::research::Edit;
 
 use super::support_test::{
     OWNER, TestResult, admin, at, cancellation, claim, create_tasks, key, new_milestone, new_task,
@@ -23,11 +25,11 @@ use crate::domain::secret::SecretHash;
 use crate::domain::task::{Finish, KindChange, TaskStatus};
 use crate::domain::time_box::Passed;
 use crate::service::test_support::{hubot, octocat};
-use crate::store::{ClosedTask, Edited, FinishedSpike, NewTask, PlannedTask, Store};
+use crate::store::{ClosedTask, Edited, FinishedResearch, NewTask, PlannedTask, Store};
 
 /// The experiment the scenarios file.
-fn experiment() -> Spike {
-    Spike {
+fn experiment() -> Research {
+    Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: vec!["Windows".to_owned()],
         signal: "The cold build takes under ten minutes".to_owned(),
@@ -35,19 +37,20 @@ fn experiment() -> Spike {
     }
 }
 
-/// Returns `octocat`'s new spike titled `title`, which tests [`experiment`].
-pub(crate) fn new_spike(title: &str) -> TestResult<NewTask> {
+/// Returns `octocat`'s new research task titled `title`, which tests
+/// [`experiment`].
+pub(crate) fn new_research(title: &str) -> TestResult<NewTask> {
     Ok(NewTask {
         kind: KindChange {
-            kind: TaskKind::Spike,
-            spike: Some(experiment()),
+            kind: TaskKind::Research,
+            research: Some(experiment()),
             ..KindChange::default()
         },
         ..new_task(title)?
     })
 }
 
-/// Changes the spike `number` as `actor` by `edit`.
+/// Changes the research task `number` as `actor` by `edit`.
 async fn change(
     store: &dyn Store,
     number: u64,
@@ -69,20 +72,20 @@ async fn change(
     Ok(())
 }
 
-/// What a read of a task shows of its spike: its kind, spike, outcome, when
-/// its time box ends, and the bodies of its edits, kept small so that a
-/// scenario holds no whole read across its steps.
+/// What a read of a task shows of its research task: its kind, research task,
+/// outcome, when its time box ends, and the bodies of its edits, kept small so
+/// that a scenario holds no whole read across its steps.
 #[derive(Debug, PartialEq)]
 struct Shown {
     edits: Vec<(Option<String>, Option<String>)>,
     ends_at_ms: Option<u64>,
     events: usize,
     kind: TaskKind,
-    outcome: Option<SpikeOutcome>,
-    spike: Option<Spike>,
+    outcome: Option<ResearchOutcome>,
+    research: Option<Research>,
 }
 
-/// Reads task `number` and returns what it shows of its spike.
+/// Reads task `number` and returns what it shows of its research task.
 async fn shown(store: &dyn Store, number: u64) -> TestResult<Shown> {
     let read = store.task(&key()?, number, None).await?;
 
@@ -96,8 +99,8 @@ async fn shown(store: &dyn Store, number: u64) -> TestResult<Shown> {
         ends_at_ms: read.entry.time_box_ends_at_ms(),
         events: read.events.len(),
         kind: read.entry.task.kind,
-        outcome: read.entry.task.spike_outcome,
-        spike: read.entry.task.spike,
+        outcome: read.entry.task.research_outcome,
+        research: read.entry.task.research,
     })
 }
 
@@ -109,21 +112,21 @@ fn time_box(hours: u64) -> Edit {
     }
 }
 
-pub(crate) async fn a_spike_keeps_its_experiment_and_every_read_shows_it(
+pub(crate) async fn a_research_task_keeps_its_experiment_and_every_read_shows_it(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange
     seed(store).await?;
     create_tasks(store, &["Plain task"]).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     let in_a_call = PlannedTask {
         depends_on_new: Vec::new(),
         task: NewTask {
             kind: KindChange {
-                kind: TaskKind::Spike,
-                spike: Some(Spike {
+                kind: TaskKind::Research,
+                research: Some(Research {
                     out_of_scope: Vec::new(),
                     time_box_hours: 40,
                     ..experiment()
@@ -148,7 +151,7 @@ pub(crate) async fn a_spike_keeps_its_experiment_and_every_read_shows_it(
         .search(
             &key()?,
             &SearchQuery {
-                kind: Some(TaskKind::Spike),
+                kind: Some(TaskKind::Research),
                 ..SearchQuery::new("Try the pool cache", Scope::All, None)?
             },
         )
@@ -160,12 +163,12 @@ pub(crate) async fn a_spike_keeps_its_experiment_and_every_read_shows_it(
         .collect();
 
     // Assert
-    assert_eq!((plain.spike, plain.outcome), (None, None));
-    assert_eq!(held.kind, TaskKind::Spike);
-    assert_eq!((held.spike, held.outcome), (Some(experiment()), None));
+    assert_eq!((plain.research, plain.outcome), (None, None));
+    assert_eq!(held.kind, TaskKind::Research);
+    assert_eq!((held.research, held.outcome), (Some(experiment()), None));
     assert_eq!(
-        called.spike,
-        Some(Spike {
+        called.research,
+        Some(Research {
             out_of_scope: Vec::new(),
             time_box_hours: 40,
             ..experiment()
@@ -173,7 +176,11 @@ pub(crate) async fn a_spike_keeps_its_experiment_and_every_read_shows_it(
     );
     assert_eq!(unclaimed.ends_at_ms, None);
     assert_eq!(held.ends_at_ms, Some(TEST_NOW_MS + 8 * 3_600_000));
-    assert_eq!(numbers.len(), 2, "only the spikes are found: {numbers:?}");
+    assert_eq!(
+        numbers.len(),
+        2,
+        "only the research tasks are found: {numbers:?}"
+    );
     assert!(numbers.iter().all(|number| [2, 3].contains(number)));
 
     Ok(())
@@ -185,7 +192,7 @@ pub(crate) async fn the_creator_or_the_holder_changes_the_experiment_while_it_is
     // Arrange
     seed(store).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     create_tasks(store, &["Plain task"]).await?;
 
@@ -207,7 +214,7 @@ pub(crate) async fn the_creator_or_the_holder_changes_the_experiment_while_it_is
         &hubot(),
     )
     .await?;
-    let not_a_spike = change(store, 2, time_box(16), &octocat()).await;
+    let not_a_research_task = change(store, 2, time_box(16), &octocat()).await;
     let too_long = change(store, 1, time_box(41), &octocat()).await;
     let read = shown(store, 1).await?;
     store
@@ -217,24 +224,24 @@ pub(crate) async fn the_creator_or_the_holder_changes_the_experiment_while_it_is
 
     // Assert
     assert!(
-        matches!(&stranger, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("spike of #1 can change only")),
+        matches!(&stranger, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("research of #1 can change only")),
         "{stranger:?}"
     );
     assert!(
-        matches!(&not_a_spike, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("spike is for a spike only")),
-        "{not_a_spike:?}"
+        matches!(&not_a_research_task, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("research is for a research task only")),
+        "{not_a_research_task:?}"
     );
     assert!(
         matches!(&too_long, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("time_box_hours")),
         "{too_long:?}"
     );
     assert!(
-        matches!(&closed, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("spike can change only while a task is open")),
+        matches!(&closed, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("research can change only while a task is open")),
         "{closed:?}"
     );
     assert_eq!(
-        read.spike,
-        Some(Spike {
+        read.research,
+        Some(Research {
             hypothesis: "A larger pool halves the build time".to_owned(),
             out_of_scope: Vec::new(),
             time_box_hours: 16,
@@ -256,11 +263,11 @@ pub(crate) async fn the_creator_or_the_holder_changes_the_experiment_while_it_is
     Ok(())
 }
 
-pub(crate) async fn a_spike_keeps_its_kind(store: &dyn Store) -> TestResult {
+pub(crate) async fn a_research_task_keeps_its_kind(store: &dyn Store) -> TestResult {
     // Arrange
     seed(store).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
 
     // Act
@@ -281,11 +288,11 @@ pub(crate) async fn a_spike_keeps_its_kind(store: &dyn Store) -> TestResult {
 
     // Assert
     assert!(
-        matches!(&refused, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("kind of spike #1 cannot be changed")),
+        matches!(&refused, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("kind of research #1 cannot be changed")),
         "{refused:?}"
     );
-    assert_eq!(read.kind, TaskKind::Spike);
-    assert_eq!(read.spike, Some(experiment()));
+    assert_eq!(read.kind, TaskKind::Research);
+    assert_eq!(read.research, Some(experiment()));
     assert_eq!(read.events, 1);
 
     Ok(())
@@ -353,11 +360,11 @@ async fn passed_events(
 pub(crate) async fn the_holders_first_write_after_the_box_records_it_once_until_it_is_raised(
     store: &dyn Store,
 ) -> TestResult {
-    // Arrange: a spike with an eight-hour box, held from the start, and a
-    // plain task held the same way.
+    // Arrange: a research task with an eight-hour box, held from the start, and
+    // a plain task held the same way.
     seed(store).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     create_tasks(store, &["Plain task"]).await?;
     store
@@ -410,7 +417,7 @@ pub(crate) async fn the_holders_first_write_after_the_box_records_it_once_until_
         first,
         Some(Passed {
             ends_at_ms,
-            kind: TaskKind::Spike,
+            kind: TaskKind::Research,
             noticed_at_ms: after(9)
         })
     );
@@ -441,11 +448,12 @@ pub(crate) async fn the_holders_first_write_after_the_box_records_it_once_until_
 pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_accounts_edit_does_not(
     store: &dyn Store,
 ) -> TestResult {
-    // Arrange: a spike claimed by octocat at the start, with an eight-hour
-    // box, and a takeover once the box and the stale threshold passed.
+    // Arrange: a research task claimed by octocat at the start, with an
+    // eight-hour box, and a takeover once the box and the stale threshold
+    // passed.
     seed(store).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     store
         .claim_task(&key()?, 1, claim(octocat(), "clm_1", at(0), false)?)
@@ -484,7 +492,7 @@ pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_account
         taken.passed,
         Some(Passed {
             ends_at_ms: after(8),
-            kind: TaskKind::Spike,
+            kind: TaskKind::Research,
             noticed_at_ms: after(9)
         }),
         "the box runs from the first claim, through the takeover"
@@ -499,12 +507,12 @@ pub(crate) async fn a_claim_notes_the_box_for_its_new_holder_and_another_account
     Ok(())
 }
 
-/// Finishes spike `number`, which `octocat` holds with the claim
+/// Finishes research task `number`, which `octocat` holds with the claim
 /// `clm_<number>`, with `findings`, `outcome`, and `result_url`.
-async fn finish_spike(
+async fn finish_research(
     store: &dyn Store,
     number: u64,
-    outcome: Option<SpikeOutcome>,
+    outcome: Option<ResearchOutcome>,
     result_url: Option<&str>,
 ) -> Result<ClosedTask, SyncError> {
     store
@@ -528,13 +536,13 @@ fn refusal<T: std::fmt::Debug>(answer: Result<T, SyncError>) -> String {
     }
 }
 
-pub(crate) async fn a_spike_finishes_only_with_an_outcome_and_no_pull_request(
+pub(crate) async fn a_research_task_finishes_only_with_an_outcome_and_no_pull_request(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange
     seed(store).await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     create_tasks(store, &["Plain task"]).await?;
     store
@@ -546,16 +554,23 @@ pub(crate) async fn a_spike_finishes_only_with_an_outcome_and_no_pull_request(
     let pull_request = "https://github.com/acme/app/pull/9";
 
     // Act
-    let without = refusal(finish_spike(store, 1, None, None).await);
-    let with_pull_request =
-        refusal(finish_spike(store, 1, Some(SpikeOutcome::Confirmed), Some(pull_request)).await);
+    let without = refusal(finish_research(store, 1, None, None).await);
+    let with_pull_request = refusal(
+        finish_research(
+            store,
+            1,
+            Some(ResearchOutcome::Confirmed),
+            Some(pull_request),
+        )
+        .await,
+    );
     let open = shown(store, 1).await?;
-    let plain = refusal(finish_spike(store, 2, Some(SpikeOutcome::Refuted), None).await);
-    let finished = finish_spike(
+    let plain = refusal(finish_research(store, 2, Some(ResearchOutcome::Refuted), None).await);
+    let finished = finish_research(
         store,
         1,
-        Some(SpikeOutcome::Refuted),
-        Some("https://github.com/acme/app/tree/spike-pool"),
+        Some(ResearchOutcome::Refuted),
+        Some("https://github.com/acme/app/tree/research-pool"),
     )
     .await?;
     let read = store.task(&key()?, 1, None).await?;
@@ -576,15 +591,18 @@ pub(crate) async fn a_spike_finishes_only_with_an_outcome_and_no_pull_request(
         with_pull_request.starts_with("result_url names a pull request"),
         "{with_pull_request}"
     );
-    assert!(plain.starts_with("outcome is for a spike only"), "{plain}");
+    assert!(
+        plain.starts_with("outcome is for a research task only"),
+        "{plain}"
+    );
     assert_eq!(open.outcome, None);
     assert_eq!(
-        finished.entry.task.spike_outcome,
-        Some(SpikeOutcome::Refuted)
+        finished.entry.task.research_outcome,
+        Some(ResearchOutcome::Refuted)
     );
-    assert_eq!(done.outcome, Some(SpikeOutcome::Refuted));
+    assert_eq!(done.outcome, Some(ResearchOutcome::Refuted));
     assert_eq!(
-        done.spike,
+        done.research,
         Some(experiment()),
         "the experiment stays as filed"
     );
@@ -594,21 +612,21 @@ pub(crate) async fn a_spike_finishes_only_with_an_outcome_and_no_pull_request(
     );
     assert_eq!(
         read.entry.task.result_url.as_deref(),
-        Some("https://github.com/acme/app/tree/spike-pool")
+        Some("https://github.com/acme/app/tree/research-pool")
     );
     assert_eq!(read.entry.state(at(0)), TaskState::Done);
     let mut outcomes: Vec<_> = listed
         .found
         .iter()
-        .map(|found| (found.entry.task.number, found.entry.task.spike_outcome))
+        .map(|found| (found.entry.task.number, found.entry.task.research_outcome))
         .collect();
     outcomes.sort_by_key(|(number, _)| *number);
-    assert_eq!(outcomes, [(1, Some(SpikeOutcome::Refuted)), (2, None)]);
+    assert_eq!(outcomes, [(1, Some(ResearchOutcome::Refuted)), (2, None)]);
 
     Ok(())
 }
 
-pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish_with_none(
+pub(crate) async fn a_held_research_task_takes_follow_ups_and_a_confirmed_one_may_finish_with_none(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange
@@ -617,14 +635,14 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
         .create_milestone(&key()?, new_milestone("Research")?)
         .await?;
     store
-        .create_task(&key()?, new_spike("Try the pool")?)
+        .create_task(&key()?, new_research("Try the pool")?)
         .await?;
     store
         .create_task(
             &key()?,
             NewTask {
                 draft: new_task_in("Try the cache", 2)?.draft,
-                ..new_spike("Try the cache")?
+                ..new_research("Try the cache")?
             },
         )
         .await?;
@@ -657,18 +675,18 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
     store
         .create_task(&key()?, follow_up("Adopt the pool", 1, 1)?)
         .await?;
-    let ahead = finish_spike(store, 1, Some(SpikeOutcome::Confirmed), None).await?;
-    let last = finish_spike(store, 2, Some(SpikeOutcome::Confirmed), None).await?;
+    let ahead = finish_research(store, 1, Some(ResearchOutcome::Confirmed), None).await?;
+    let last = finish_research(store, 2, Some(ResearchOutcome::Confirmed), None).await?;
     let produced = store.task(&key()?, 1, Some(10)).await?;
     let milestones = store.milestones(&key()?).await?;
 
     // Assert
     assert!(
-        matches!(&unheld, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a spike you do not hold")),
+        matches!(&unheld, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a research task you do not hold")),
         "{unheld:?}"
     );
     assert!(
-        matches!(&stranger, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a spike you do not hold")),
+        matches!(&stranger, Err(SyncError::Refused(Refusal::Invalid(text))) if text.starts_with("follows_up names #1, a research task you do not hold")),
         "{stranger:?}"
     );
     assert_eq!(
@@ -677,7 +695,7 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
     );
     let closed = last
         .settled
-        .expect("the lone spike closes its milestone")
+        .expect("the lone research task closes its milestone")
         .milestone;
     assert_eq!(closed.number, 2);
     assert_eq!(closed.status, MilestoneStatus::Done);
@@ -700,11 +718,11 @@ pub(crate) async fn a_held_spike_takes_follow_ups_and_a_confirmed_one_may_finish
     Ok(())
 }
 
-pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_vector_of_a_model(
+pub(crate) async fn the_finished_research_is_listed_with_their_findings_and_the_vector_of_a_model(
     store: &dyn Store,
 ) -> TestResult {
-    // Arrange: a refuted spike, an inconclusive one, an open one, a canceled
-    // one, and a plain task done, in a project beside another's.
+    // Arrange: a refuted research task, an inconclusive one, an open one, a
+    // canceled one, and a plain task done, in a project beside another's.
     const MODEL: &str = "test-model@1";
     seed(store).await?;
     for title in [
@@ -713,7 +731,7 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
         "Try the queue",
         "Try the lock",
     ] {
-        store.create_task(&key()?, new_spike(title)?).await?;
+        store.create_task(&key()?, new_research(title)?).await?;
     }
     create_tasks(store, &["Plain task"]).await?;
     for number in [1, 2] {
@@ -725,8 +743,8 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
             )
             .await?;
     }
-    finish_spike(store, 1, Some(SpikeOutcome::Refuted), None).await?;
-    finish_spike(store, 2, Some(SpikeOutcome::Inconclusive), None).await?;
+    finish_research(store, 1, Some(ResearchOutcome::Refuted), None).await?;
+    finish_research(store, 2, Some(ResearchOutcome::Inconclusive), None).await?;
     store
         .cancel_task(&key()?, 4, &cancellation(), &admin(), TEST_NOW_MS)
         .await?;
@@ -735,20 +753,24 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
         .await?
         .into_iter()
         .find(|pending| pending.position.number == 1)
-        .ok_or_else(|| SyncError::Internal("the spike is not waiting for a vector".into()))?;
+        .ok_or_else(|| {
+            SyncError::Internal("the research task is not waiting for a vector".into())
+        })?;
     assert!(store.store_embedding(&pending, MODEL, &[0.6, 0.8]).await?);
 
     // Act
-    let of_model = store.finished_spikes(&key()?, Some(MODEL)).await?;
-    let of_another = store.finished_spikes(&key()?, Some("test-model@2")).await?;
-    let of_none = store.finished_spikes(&key()?, None).await?;
+    let of_model = store.finished_research(&key()?, Some(MODEL)).await?;
+    let of_another = store
+        .finished_research(&key()?, Some("test-model@2"))
+        .await?;
+    let of_none = store.finished_research(&key()?, None).await?;
     let nowhere = store
-        .finished_spikes(&owned("nowhere", OWNER)?, Some(MODEL))
+        .finished_research(&owned("nowhere", OWNER)?, Some(MODEL))
         .await;
 
     // Assert
     let finished = |number, title: &str, outcome, vector: Option<Vec<f32>>| Finished {
-        basis: Basis::Spike {
+        basis: Basis::Research {
             findings: "Tried it: the cold build took 7 minutes".to_owned(),
             outcome,
         },
@@ -762,16 +784,16 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
             finished(
                 1,
                 "Try the pool",
-                SpikeOutcome::Refuted,
+                ResearchOutcome::Refuted,
                 Some(vec![0.6, 0.8])
             ),
-            finished(2, "Try the cache", SpikeOutcome::Inconclusive, None),
+            finished(2, "Try the cache", ResearchOutcome::Inconclusive, None),
         ]
     );
     for read in [of_another, of_none] {
         assert_eq!(
             read.iter()
-                .map(|spike| (spike.number, spike.vector.clone()))
+                .map(|research| (research.number, research.vector.clone()))
                 .collect::<Vec<_>>(),
             [(1, None), (2, None)]
         );
@@ -784,7 +806,7 @@ pub(crate) async fn the_finished_spikes_are_listed_with_their_findings_and_the_v
     Ok(())
 }
 
-pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_first_with_their_follow_ups(
+pub(crate) async fn recent_research_outcomes_of_open_milestones_are_listed_latest_first_with_their_follow_ups(
     store: &dyn Store,
 ) -> TestResult {
     // Arrange
@@ -793,19 +815,19 @@ pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_f
         .create_milestone(&key()?, new_milestone("Research")?)
         .await?;
     for title in ["Try the pool", "Try the cache", "Try the index"] {
-        store.create_task(&key()?, new_spike(title)?).await?;
+        store.create_task(&key()?, new_research(title)?).await?;
     }
     store
         .create_task(
             &key()?,
             NewTask {
                 draft: new_task_in("Try the queue", 2)?.draft,
-                ..new_spike("Try the queue")?
+                ..new_research("Try the queue")?
             },
         )
         .await?;
     store
-        .create_task(&key()?, new_spike("Try the lock")?)
+        .create_task(&key()?, new_research("Try the lock")?)
         .await?;
     for number in 1..=4 {
         store
@@ -827,33 +849,34 @@ pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_f
             )
             .await?;
     }
-    finish_spike(store, 1, Some(SpikeOutcome::Confirmed), None).await?;
-    finish_spike(store, 2, Some(SpikeOutcome::Refuted), None).await?;
+    finish_research(store, 1, Some(ResearchOutcome::Confirmed), None).await?;
+    finish_research(store, 2, Some(ResearchOutcome::Refuted), None).await?;
     store
         .finish_task(
             &key()?,
             3,
             SecretHash::of("clm_3"),
             &octocat(),
-            Finish::new("Tried it", None)?.with_outcome(Some(SpikeOutcome::Inconclusive)),
+            Finish::new("Tried it", None)?.with_outcome(Some(ResearchOutcome::Inconclusive)),
             TEST_NOW_MS + 5,
         )
         .await?;
-    let closed_milestone = finish_spike(store, 4, Some(SpikeOutcome::Confirmed), None).await?;
+    let closed_milestone =
+        finish_research(store, 4, Some(ResearchOutcome::Confirmed), None).await?;
 
     // Act
-    let all = store.recent_spike_outcomes(&key()?, 10).await?;
-    let latest = store.recent_spike_outcomes(&key()?, 2).await?;
+    let all = store.recent_research_outcomes(&key()?, 10).await?;
+    let latest = store.recent_research_outcomes(&key()?, 2).await?;
 
     // Assert
-    let shown = |spikes: &[FinishedSpike]| -> Vec<(u64, Option<SpikeOutcome>, u64)> {
-        spikes
+    let shown = |research_tasks: &[FinishedResearch]| -> Vec<(u64, Option<ResearchOutcome>, u64)> {
+        research_tasks
             .iter()
-            .map(|spike| {
+            .map(|research| {
                 (
-                    spike.entry.task.number,
-                    spike.entry.task.spike_outcome,
-                    spike.follow_ups,
+                    research.entry.task.number,
+                    research.entry.task.research_outcome,
+                    research.follow_ups,
                 )
             })
             .collect()
@@ -863,17 +886,17 @@ pub(crate) async fn recent_spike_outcomes_of_open_milestones_are_listed_latest_f
             .settled
             .map(|settled| settled.milestone.number),
         Some(2),
-        "the spike of the second milestone closed it"
+        "the research task of the second milestone closed it"
     );
     assert_eq!(
         shown(&all),
         [
-            (2, Some(SpikeOutcome::Refuted), 0),
-            (1, Some(SpikeOutcome::Confirmed), 2),
-            (3, Some(SpikeOutcome::Inconclusive), 0),
+            (2, Some(ResearchOutcome::Refuted), 0),
+            (1, Some(ResearchOutcome::Confirmed), 2),
+            (3, Some(ResearchOutcome::Inconclusive), 0),
         ],
-        "latest first, by closing time then number, without the open spike, the spike of the \
-         closed milestone, and the follow-ups"
+        "latest first, by closing time then number, without the open research task, the research \
+         task of the closed milestone, and the follow-ups"
     );
     assert_eq!(shown(&latest), shown(&all)[..2]);
     assert_eq!(all[0].entry.task.status, TaskStatus::Done);

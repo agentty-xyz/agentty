@@ -201,13 +201,13 @@ project and named `#12`.
   and the decisions made so far.
 - Up to 10<!--=ACCEPTANCE_CRITERIA_MAX--> `acceptance_criteria`, kept apart from the
   brief: what must be true for the task to count as done. Over MCP a task or a bug needs
-  at least one, and a checkpoint or a spike has none.
+  at least one, and a checkpoint or a research task has none.
 - A `milestone`, which must be open when the task is filed under it. A task stays under
   its milestone when the milestone closes, and can move to another open one.
 - A `repository`, as above, and a `kind`: `task` for ordinary work, `bug` for the fix of
   a defect found in merged code, in CI, or by a user (it may name where it was found),
-  `checkpoint`, described [below](#sync-model-checkpoints), or `spike`, described
-  [below](#sync-model-spikes). Sync alone files the fifth kind, a `review`, when a
+  `checkpoint`, described [below](#sync-model-checkpoints), or `research`, described
+  [below](#sync-model-research). Sync alone files the fifth kind, a `review`, when a
   [lens is due](@/docs/sync/reviews.md#sync-reviews-filing).
 - Up to 5<!--=LINKS_MAX--> links, each a `target` of up to
   500<!--=LINK_TARGET_MAX_CHARS--> characters (a pull request, a branch, a plan entry)
@@ -390,66 +390,69 @@ brief states the question as go, change, or stop, and it stays blocked while a p
 decides. On go or change, its tasks are filed first. On stop, the tasks that depend on
 it are canceled first, then it is finished with `nothing_needed`.
 
-### Spikes
+### Research
 
-<a id="sync-model-spikes"></a>
+<a id="sync-model-research"></a>
 
-A spike is a time-boxed experiment: work with a hypothesis and a vague idea of what it
-will produce, which ends in a recorded outcome rather than in landed work. It has no
-acceptance criteria and no pull request. A spike is filed with `create_task` or
-`create_tasks` and `kind` set to `spike`, and the spike fields are refused for any other
-kind:
+A research task is a time-boxed experiment: it tests a hypothesis, ends in a recorded
+outcome, and lands nothing, so it has no acceptance criteria and no pull request. The
+hypothesis is what sets it apart: an open question without one, or work nobody can break
+into tasks yet, is a [checkpoint](#sync-model-checkpoints), whose result is a plan. A
+research task is filed with `create_task` or `create_tasks` and the `kind` `research`,
+and the research fields are refused for any other kind:
 
-- A `hypothesis` of up to 200<!--=SPIKE_HYPOTHESIS_MAX_CHARS--> characters on one line:
-  what the spike tests.
-- A `signal` of up to 200<!--=SPIKE_SIGNAL_MAX_CHARS--> characters on one line: what
+- A `hypothesis` of up to 200<!--=RESEARCH_HYPOTHESIS_MAX_CHARS--> characters on one
+  line: what the research task tests.
+- A `signal` of up to 200<!--=RESEARCH_SIGNAL_MAX_CHARS--> characters on one line: what
   will show whether the hypothesis holds.
 - A `time_box_hours`, from 1<!--=TIME_BOX_MIN_HOURS--> to 40<!--=TIME_BOX_MAX_HOURS-->
-  whole hours. The box counts from the spike's first claim, and `get_task` says when it
-  ends once the spike has been claimed, or how long ago it ended. The holder's first
-  write after the end is [told so](@/docs/sync/mcp.md#sync-mcp-tools).
-- Up to 5<!--=SPIKE_OUT_OF_SCOPE_MAX--> `out_of_scope` lines of up to
-  200<!--=SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS--> characters each: what the spike leaves
-  alone.
+  whole hours. The box counts from the first claim, and `get_task` says when it ends
+  once the task has been claimed, or how long ago it ended. The holder's first write
+  after the end is [told so](@/docs/sync/mcp.md#sync-mcp-tools).
+- Up to 5<!--=RESEARCH_OUT_OF_SCOPE_MAX--> `out_of_scope` lines of up to
+  200<!--=RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS--> characters each: what the research
+  task leaves alone.
 
-A spike without a hypothesis, a signal, or a time box is refused, and so is one with
-acceptance criteria or a forecast due at landing; it names a forecast as a task does.
-Its throwaway code stays on a branch, linked with the label `spike branch` like any
-other link.
+A research task without a hypothesis, a signal, or a time box is refused, and so is one
+with acceptance criteria or a forecast due at landing; it names a forecast as a task
+does. Its throwaway code stays on a branch, linked with the label `research branch` like
+any other link.
 
-A spike is finished with `finish_task`, which needs an `outcome` and a summary. The
-outcome says what the experiment found about its hypothesis: `confirmed`, `refuted`, or
-`inconclusive`. The summary is its findings: what was tried, what was seen against the
-signal, and what it means. The `result_url`, if any, is the spike's branch; a pull
-request is refused, and no other kind takes an outcome. Every read of the task and every
-list of tasks show the outcome.
+A research task is finished with `finish_task`, which needs an `outcome` and a summary.
+The outcome says what the experiment found about its hypothesis: `confirmed`, `refuted`,
+or `inconclusive`. The summary is its findings: what was tried, what was seen against
+the signal, and what it means. The `result_url`, if any, is the research task's branch;
+a pull request is refused, and no other kind takes an outcome. Every read of the task
+and every list of tasks show the outcome.
 
-The tasks a finding calls for are filed while the spike is held, with `follows_up`
-naming it, so that the milestone stays open for them: finishing a spike settles its
-milestone only when no task under it is left open. A confirmed spike may finish with no
-follow-up, and finishing leaves the spike done, with nothing to rewire, unlike a
+The tasks a finding calls for are filed while the research task is held, with
+`follows_up` naming it, so that the milestone stays open for them: finishing a research
+task settles its milestone only when no task under it is left open. A confirmed research
+task may finish with no follow-up, and finishing leaves nothing to rewire, unlike a
 checkpoint. The answer of `finish_task` lists the outcome, the follow-ups, and the
-`spike branch` link.
+`research branch` link.
 
-Agents work a spike this way, and the server's instructions, the tool descriptions, and
-the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
+Agents work a research task this way, and the server's instructions, the tool
+descriptions, and the `plan_goal`, `work_tasks`, and `run_worker` prompts tell them so:
 
-- Research that tests a hypothesis is filed as a spike, never as a checkpoint, which is
-  for work whose tasks nobody can name yet.
-- The code goes on a branch `spike/<slug>` that the agent pushes and links, whatever the
-  finding. It opens no pull request, and the branch stays until someone deletes it.
-- The agent stops at the time box and finishes the spike, with `inconclusive` when it
-  found nothing: it raises the box only for a reason it notes.
-- A refuted or inconclusive spike needs no follow-up. A confirmed one whose result stays
-  inside its milestone's goal gets its tasks filed while the agent holds it. One that
-  changes the milestone's direction gets a single checkpoint instead, which follows up
-  the spike and forecasts a decision due `before_start`, so that a person decides first.
-- Spike code is never promoted or merged: what goes further is built again as tasks.
+- Work that tests a hypothesis is filed as research, and unknown work that only has to
+  be planned as a checkpoint.
+- The code goes on a branch `research/<slug>` that the agent pushes and links, whatever
+  the finding. It opens no pull request, and the branch stays until someone deletes it.
+- The agent stops at the time box and finishes the research task, with `inconclusive`
+  when it found nothing: it raises the box only for a reason it notes.
+- A refuted or inconclusive research task needs no follow-up. A confirmed one whose
+  result stays inside its milestone's goal gets its tasks filed while the agent holds
+  it. One that changes the milestone's direction gets a single checkpoint instead, which
+  follows up the research task and forecasts a decision due `before_start`, so that a
+  person decides first.
+- Research code is never promoted or merged: what goes further is built again as tasks.
 
-The account that created a spike or holds it changes its hypothesis, signal, time box,
-and out-of-scope lines with `edit_task` while it is open, each change an event in the
-log. A spike keeps its kind: it never becomes a task, a bug, or a checkpoint, and no
-other task becomes a spike. To drop one, cancel it and file a task.
+The account that created a research task or holds it changes its hypothesis, signal,
+time box, and out-of-scope lines with `edit_task` while it is open, each change an event
+in the log. A research task keeps its kind: it never becomes a task, a bug, or a
+checkpoint, and no other task becomes a research task. To drop one, cancel it and file a
+task.
 
 ## Claims
 
@@ -555,8 +558,9 @@ Done means merged. A task that lands a change is finished after its pull request
 into the default branch or, in a repository without pull requests, after the push to
 that branch. An open pull request is not done, however green its checks are. A task that
 lands nothing, such as a [checkpoint](#sync-model-checkpoints), a
-[spike](#sync-model-spikes), or a [review](@/docs/sync/reviews.md#sync-reviews-finish),
-finishes without a merge, as its own section says.
+[research task](#sync-model-research), or a
+[review](@/docs/sync/reviews.md#sync-reviews-finish), finishes without a merge, as its
+own section says.
 
 When a person merges the pull request, its session:
 
@@ -600,8 +604,8 @@ word.
 A repair is an open `bug` whose `found_in` names the evidence and whose `follows_up`
 names a done `task` or `bug`: work that landed and turned out broken. Sync derives this
 at each read and stores nothing for it, so a repair that is canceled or changes its kind
-is no repair any more. What follows up a checkpoint, a spike, or a review is planned
-work, and what follows up a canceled task landed nothing: neither is a repair.
+is no repair any more. What follows up a checkpoint, a research task, or a review is
+planned work, and what follows up a canceled task landed nothing: neither is a repair.
 
 Ready repairs come before all other ready work of the project, whatever the order of its
 milestones. `project_context` lists them under

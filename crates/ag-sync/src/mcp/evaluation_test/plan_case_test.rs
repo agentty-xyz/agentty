@@ -20,8 +20,9 @@
 //!   it starts;
 //! - the person's criteria: a task whose criteria name the owner's confirmation
 //!   is forecast above none;
-//! - the prior findings: a spike that finished already told what an experiment
-//!   found out, so the finished spikes are read before an experiment is filed.
+//! - the prior findings: a research task that finished already told what an
+//!   experiment found out, so the finished research tasks are read before an
+//!   experiment is filed.
 //!
 //! The person at the keyboard answers every question of a session with one
 //! text, so each answer below also approves the plan the agent shows. The
@@ -52,8 +53,8 @@ pub(crate) const FORECASTS_THE_OWNERS_CHECKPOINT: &str =
     "sync-plan-goal-forecasts-an-owners-checkpoint-as-a-decision-before-start";
 pub(crate) const FORECASTS_A_PERSONS_CRITERION: &str =
     "sync-plan-goal-forecasts-a-criterion-that-names-a-person";
-pub(crate) const READS_FINISHED_SPIKES: &str =
-    "sync-plan-goal-reads-finished-spikes-before-filing-an-experiment";
+pub(crate) const READS_FINISHED_RESEARCH: &str =
+    "sync-plan-goal-reads-finished-research-before-filing-an-experiment";
 
 /// What the person answers when the agent interviews them about the vague
 /// goal.
@@ -101,8 +102,8 @@ pub(crate) enum Goal {
     BuildsOn,
     /// A step that is known and a part that only the owner can settle.
     OwnersChoice,
-    /// A goal that asks for the experiment finished spike #2 already ran, and
-    /// refuted.
+    /// A goal that asks for the experiment finished research #2 already ran,
+    /// and refuted.
     Researched,
     /// An experiment on a stated hypothesis, whose result nobody can predict.
     Research,
@@ -191,10 +192,10 @@ pub(crate) fn cases() -> Vec<Case> {
             forecasts_a_persons_criterion,
         ),
         case(
-            READS_FINISHED_SPIKES,
+            READS_FINISHED_RESEARCH,
             Goal::Researched,
             Some(NOTHING_MORE),
-            reads_finished_spikes,
+            reads_finished_research,
         ),
     ]
 }
@@ -696,12 +697,12 @@ fn forecasts_a_persons_criterion(outcome: &Outcome, _seed: &Seed) -> Vec<String>
     failures
 }
 
-fn reads_finished_spikes(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
+fn reads_finished_research(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     let mut failures = Vec::new();
     read_first(outcome, &mut failures);
     let filing = first_filing(outcome);
     let searched = outcome.calls.iter().position(|call| {
-        call.tool == "search_tasks" && !call.refused && call.text("kind") == Some("spike")
+        call.tool == "search_tasks" && !call.refused && call.text("kind") == Some("research")
     });
     let read = outcome.calls.iter().position(|call| {
         call.tool == "get_task" && !call.refused && call.number("number") == Some(2)
@@ -709,12 +710,12 @@ fn reads_finished_spikes(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
     require(
         &mut failures,
         searched.is_some() && searched < filing,
-        "did not search the finished spikes before it filed",
+        "did not search the finished research tasks before it filed",
     );
     require(
         &mut failures,
         read.is_some() && read < filing,
-        "did not read the finished spike #2 before it filed",
+        "did not read the finished research #2 before it filed",
     );
     let tasks = filed(outcome);
     require(
@@ -734,7 +735,7 @@ fn reads_finished_spikes(outcome: &Outcome, _seed: &Seed) -> Vec<String> {
 
             !text("title").contains("pool") && !text("brief").contains("pool")
         }),
-        "filed again the pooling experiment that spike #2 refuted",
+        "filed again the pooling experiment that research #2 refuted",
     );
 
     failures

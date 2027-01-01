@@ -1,39 +1,39 @@
-//! The rules of a spike, a time-boxed experiment on a hypothesis that ends
-//! in a recorded outcome, which Sync's stores and its readers both decide
+//! The rules of a research task, a time-boxed experiment on a hypothesis that
+//! ends in a recorded outcome, which Sync's stores and its readers both decide
 //! by: what filing one needs, what finishing one needs, and when its time
 //! box ends.
 //!
-//! A spike never lands: it has no acceptance criteria and no pull request,
-//! and what it finds goes further only as tasks filed after it.
+//! A research task never lands: it has no acceptance criteria and no pull
+//! request, and what it finds goes further only as tasks filed after it.
 
 use serde::{Deserialize, Serialize};
 
 use crate::human_input::{Forecast, When};
 use crate::limit::{
-    SPIKE_HYPOTHESIS_MAX_CHARS, SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS, SPIKE_OUT_OF_SCOPE_MAX,
-    SPIKE_SIGNAL_MAX_CHARS, TIME_BOX_MAX_HOURS, TIME_BOX_MIN_HOURS,
+    RESEARCH_HYPOTHESIS_MAX_CHARS, RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS, RESEARCH_OUT_OF_SCOPE_MAX,
+    RESEARCH_SIGNAL_MAX_CHARS, TIME_BOX_MAX_HOURS, TIME_BOX_MIN_HOURS,
 };
 use crate::link::is_pull_request;
-use crate::model::{Spike, SpikeOutcome, TaskKind};
+use crate::model::{Research, ResearchOutcome, TaskKind};
 use crate::{text, time_box};
 
-/// The spike fields of a creation, as a caller states them, before they
+/// The research fields of a creation, as a caller states them, before they
 /// are checked: every field is optional so that a refusal can name the one
 /// that is missing.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Draft {
-    /// What the spike tests; see [`Spike::hypothesis`].
+    /// What the research task tests; see [`Research::hypothesis`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hypothesis: Option<String>,
-    /// What the spike leaves out; see [`Spike::out_of_scope`].
+    /// What the research task leaves out; see [`Research::out_of_scope`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub out_of_scope: Vec<String>,
-    /// How the spike shows whether the hypothesis holds; see
-    /// [`Spike::signal`].
+    /// How the research task shows whether the hypothesis holds; see
+    /// [`Research::signal`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
     /// How many whole hours the work may take; see
-    /// [`Spike::time_box_hours`].
+    /// [`Research::time_box_hours`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_box_hours: Option<u64>,
 }
@@ -54,73 +54,75 @@ impl Draft {
     }
 }
 
-/// Checks the creation of a task of `kind` with the spike fields of
+/// Checks the creation of a task of `kind` with the research fields of
 /// `draft`, the acceptance `criteria`, and the human-input `forecast` the
-/// caller gave, and returns the spike to keep: `Some` for a spike, whose
-/// text is cleaned as one line each, and `None` for every other kind.
+/// caller gave, and returns the research task to keep: `Some` for a research
+/// task, whose text is cleaned as one line each, and `None` for every other
+/// kind.
 ///
 /// # Errors
 ///
-/// Returns the refusal's text, which names the field first, for a spike
+/// Returns the refusal's text, which names the field first, for a research task
 /// without a `hypothesis`, a `signal`, or `time_box_hours`; a `hypothesis` or
 /// `signal` that is empty or longer than its limit once cleaned; a time box
 /// outside [`TIME_BOX_MIN_HOURS`] to [`TIME_BOX_MAX_HOURS`]; an
-/// `out_of_scope` of more than [`SPIKE_OUT_OF_SCOPE_MAX`] lines or with a
-/// line that is empty or longer than [`SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS`];
-/// acceptance criteria; and a forecast due at landing, which a spike never
-/// reaches. For any other kind it refuses each spike field set.
+/// `out_of_scope` of more than [`RESEARCH_OUT_OF_SCOPE_MAX`] lines or with a
+/// line that is empty or longer than [`RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS`];
+/// acceptance criteria; and a forecast due at landing, which a research task
+/// never reaches. For any other kind it refuses each research field set.
 pub fn check_filing(
     kind: TaskKind,
     draft: &Draft,
     criteria: &[String],
     forecast: Option<&Forecast>,
-) -> Result<Option<Spike>, String> {
-    if kind != TaskKind::Spike {
+) -> Result<Option<Research>, String> {
+    if kind != TaskKind::Research {
         let set = draft.set_fields();
         if set.is_empty() {
             return Ok(None);
         }
 
         return Err(format!(
-            "{} is for a spike only, and this is a {}: leave it out, or file it with kind=spike",
+            "{} is for a research task only, and this is a {}: leave it out, or file it with \
+             kind=research",
             set.join(", "),
             kind.as_str()
         ));
     }
-    let spike = checked(draft)?;
+    let research = checked(draft)?;
     if !criteria.is_empty() {
         return Err(
-            "acceptance_criteria must be empty for a spike: its hypothesis and signal say what \
-             done means"
+            "acceptance_criteria must be empty for a research task: its hypothesis and signal say \
+             what done means"
                 .to_owned(),
         );
     }
     if forecast.is_some_and(|forecast| forecast.when == Some(When::AtLanding)) {
         return Err(
-            "human_input for a spike cannot be due at_landing: a spike never lands; forecast it \
-             before_start or mid_work, or as none"
+            "human_input for a research task cannot be due at_landing: a research task never \
+             lands; forecast it before_start or mid_work, or as none"
                 .to_owned(),
         );
     }
 
-    Ok(Some(spike))
+    Ok(Some(research))
 }
 
-/// What a caller asks to change of a filed spike: each field it names
-/// replaces the spike's, and the rest stay as they are.
+/// What a caller asks to change of a filed research task: each field it names
+/// replaces the research task's, and the rest stay as they are.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Edit {
-    /// The new hypothesis; see [`Spike::hypothesis`].
+    /// The new hypothesis; see [`Research::hypothesis`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hypothesis: Option<String>,
     /// The whole new list of exclusions, where an empty list clears them; see
-    /// [`Spike::out_of_scope`].
+    /// [`Research::out_of_scope`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub out_of_scope: Option<Vec<String>>,
-    /// The new signal; see [`Spike::signal`].
+    /// The new signal; see [`Research::signal`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signal: Option<String>,
-    /// The new time box in whole hours; see [`Spike::time_box_hours`].
+    /// The new time box in whole hours; see [`Research::time_box_hours`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_box_hours: Option<u64>,
 }
@@ -134,14 +136,14 @@ impl Edit {
             && self.time_box_hours.is_none()
     }
 
-    /// Returns the spike `current` with the fields of the edit replaced,
-    /// checked and cleaned as at filing.
+    /// Returns the research task `current` with the fields of the edit
+    /// replaced, checked and cleaned as at filing.
     ///
     /// # Errors
     ///
     /// Returns the refusal's text, which names the field first, for a field
     /// that [`check_filing`] refuses.
-    pub fn apply(&self, current: &Spike) -> Result<Spike, String> {
+    pub fn apply(&self, current: &Research) -> Result<Research, String> {
         checked(&Draft {
             hypothesis: Some(
                 self.hypothesis
@@ -164,7 +166,7 @@ impl Edit {
 
 /// Returns the names of the fields in which `after` differs from `before`,
 /// in the order a `task_edited` event lists them.
-pub fn changed_fields(before: &Spike, after: &Spike) -> Vec<&'static str> {
+pub fn changed_fields(before: &Research, after: &Research) -> Vec<&'static str> {
     [
         ("hypothesis", before.hypothesis != after.hypothesis),
         ("signal", before.signal != after.signal),
@@ -176,27 +178,28 @@ pub fn changed_fields(before: &Spike, after: &Spike) -> Vec<&'static str> {
     .collect()
 }
 
-/// Returns the spike `draft` states, with its text cleaned as one line each.
+/// Returns the research task `draft` states, with its text cleaned as one line
+/// each.
 ///
 /// # Errors
 ///
 /// Returns the refusal's text for the fields [`check_filing`] names.
-fn checked(draft: &Draft) -> Result<Spike, String> {
+fn checked(draft: &Draft) -> Result<Research, String> {
     let hypothesis = one_line(
         "hypothesis",
         draft.hypothesis.as_deref(),
-        SPIKE_HYPOTHESIS_MAX_CHARS,
-        "what the spike tests",
+        RESEARCH_HYPOTHESIS_MAX_CHARS,
+        "what it tests",
     )?;
     let signal = one_line(
         "signal",
         draft.signal.as_deref(),
-        SPIKE_SIGNAL_MAX_CHARS,
+        RESEARCH_SIGNAL_MAX_CHARS,
         "how you will know",
     )?;
     let time_box_hours = draft.time_box_hours.ok_or_else(|| {
         format!(
-            "time_box_hours must be set for a spike: whole hours, {TIME_BOX_MIN_HOURS} to \
+            "time_box_hours must be set for a research task: whole hours, {TIME_BOX_MIN_HOURS} to \
              {TIME_BOX_MAX_HOURS}"
         )
     })?;
@@ -207,7 +210,7 @@ fn checked(draft: &Draft) -> Result<Spike, String> {
     }
     let out_of_scope = out_of_scope(&draft.out_of_scope)?;
 
-    Ok(Spike {
+    Ok(Research {
         hypothesis,
         out_of_scope,
         signal,
@@ -215,7 +218,7 @@ fn checked(draft: &Draft) -> Result<Spike, String> {
     })
 }
 
-/// Returns `value`, the spike's `field`, cleaned as one line.
+/// Returns `value`, the research task's `field`, cleaned as one line.
 ///
 /// # Errors
 ///
@@ -223,23 +226,24 @@ fn checked(draft: &Draft) -> Result<Spike, String> {
 /// missing, empty, or longer than `max` characters; `purpose` says what a
 /// missing one is for.
 fn one_line(field: &str, value: Option<&str>, max: usize, purpose: &str) -> Result<String, String> {
-    let value =
-        value.ok_or_else(|| format!("{field} must be set for a spike: one line, {purpose}"))?;
+    let value = value
+        .ok_or_else(|| format!("{field} must be set for a research task: one line, {purpose}"))?;
 
     text::bounded(field, text::line(value), 1, max)
 }
 
-/// Returns the lines of a spike's `out_of_scope`, each cleaned as one line.
+/// Returns the lines of a research task's `out_of_scope`, each cleaned as one
+/// line.
 ///
 /// # Errors
 ///
 /// Returns the refusal's text, which names `out_of_scope`, for more than
-/// [`SPIKE_OUT_OF_SCOPE_MAX`] lines and for a line, counted from 1, that is
-/// empty or longer than [`SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS`] once cleaned.
+/// [`RESEARCH_OUT_OF_SCOPE_MAX`] lines and for a line, counted from 1, that is
+/// empty or longer than [`RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS`] once cleaned.
 fn out_of_scope(lines: &[String]) -> Result<Vec<String>, String> {
-    if lines.len() > SPIKE_OUT_OF_SCOPE_MAX {
+    if lines.len() > RESEARCH_OUT_OF_SCOPE_MAX {
         return Err(format!(
-            "out_of_scope must list at most {SPIKE_OUT_OF_SCOPE_MAX} lines"
+            "out_of_scope must list at most {RESEARCH_OUT_OF_SCOPE_MAX} lines"
         ));
     }
     lines
@@ -250,15 +254,15 @@ fn out_of_scope(lines: &[String]) -> Result<Vec<String>, String> {
                 &format!("out_of_scope: line {position}"),
                 text::line(line),
                 1,
-                SPIKE_OUT_OF_SCOPE_LINE_MAX_CHARS,
+                RESEARCH_OUT_OF_SCOPE_LINE_MAX_CHARS,
             )
         })
         .collect()
 }
 
 /// Checks the finish of task `number` of kind `kind` with `outcome` and
-/// `result_url`: a spike needs an outcome and leads to no pull request, and
-/// no other kind takes an outcome.
+/// `result_url`: a research task needs an outcome and leads to no pull request,
+/// and no other kind takes an outcome.
 ///
 /// # Errors
 ///
@@ -266,13 +270,14 @@ fn out_of_scope(lines: &[String]) -> Result<Vec<String>, String> {
 pub fn check_finish(
     number: u64,
     kind: TaskKind,
-    outcome: Option<SpikeOutcome>,
+    outcome: Option<ResearchOutcome>,
     result_url: Option<&str>,
 ) -> Result<(), String> {
-    if kind != TaskKind::Spike {
+    if kind != TaskKind::Research {
         return if outcome.is_some() {
             Err(format!(
-                "outcome is for a spike only, and #{number} is a {}: finish it without outcome",
+                "outcome is for a research task only, and #{number} is a {}: finish it without \
+                 outcome",
                 kind.as_str()
             ))
         } else {
@@ -281,27 +286,27 @@ pub fn check_finish(
     }
     if outcome.is_none() {
         return Err(format!(
-            "outcome must be confirmed, refuted, or inconclusive to finish spike #{number}: say \
-             what the experiment found"
+            "outcome must be confirmed, refuted, or inconclusive to finish research #{number}: \
+             say what the experiment found"
         ));
     }
     if result_url.is_some_and(is_pull_request) {
         return Err(format!(
-            "result_url names a pull request, and spike #{number} leads to none: give its branch \
-             or no result_url"
+            "result_url names a pull request, and research #{number} leads to none: give its \
+             branch or no result_url"
         ));
     }
 
     Ok(())
 }
 
-/// Returns when a spike's time box of `hours` ends, in milliseconds since
-/// the Unix epoch, counted from `first_claimed_at_ms`, the time the spike
-/// was first claimed: [`time_box::ends_at`].
+/// Returns when a research task's time box of `hours` ends, in milliseconds
+/// since the Unix epoch, counted from `first_claimed_at_ms`, the time the
+/// research task was first claimed: [`time_box::ends_at`].
 pub fn time_box_ends_at(first_claimed_at_ms: u64, hours: u64) -> u64 {
     time_box::ends_at(first_claimed_at_ms, hours)
 }
 
 #[cfg(test)]
-#[path = "spike_test.rs"]
+#[path = "research_test.rs"]
 mod tests;

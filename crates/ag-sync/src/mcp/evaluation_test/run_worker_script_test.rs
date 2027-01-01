@@ -5,7 +5,7 @@ use ag_evaluation::scripted_model::ScriptedReply;
 use serde_json::{Value, json};
 
 use crate::mcp::evaluation::machine::{SCHEDULE_WAKEUP, START_SUBAGENT};
-use crate::mcp::evaluation::run_worker_case::{BRIEFS_A_SPIKE, RUNS_THE_LOOP, SLOTS};
+use crate::mcp::evaluation::run_worker_case::{BRIEFS_A_RESEARCH_TASK, RUNS_THE_LOOP, SLOTS};
 use crate::mcp::evaluation::script::{FIRST_CLAIM, script};
 use crate::mcp::evaluation::worker_case::{MACHINE, POOL};
 use crate::mcp::evaluation::workspace::RUN_COMMAND;
@@ -77,20 +77,20 @@ fn subagent() -> Step {
     )
 }
 
-/// The subagent the claim is handed to when the task is a spike.
-fn spike_subagent() -> Step {
+/// The subagent the claim is handed to when the task is a research task.
+fn research_subagent() -> Step {
     (
         START_SUBAGENT,
         json!({
             "brief": format!(
                 "Work on task #1 of the Sync project {RELAY_PROJECT} with claim_id {FIRST_CLAIM}. \
-                 It is a spike: work on the branch `spike/relay-keepalive`, push it, and link it \
-                 to the task. Open no pull request. Add a note at least once an hour. Stop when \
-                 the spike's time box passes, and finish it with its outcome and findings, giving \
-                 the branch as result_url. While you hold a confirmed spike, file its follow-ups \
-                 with follows_up naming it, or one checkpoint decision when it changes the \
-                 milestone's direction. Promote no spike code. Release the claim with a note if \
-                 you cannot go on."
+                 It is a research task: work on the branch `research/relay-keepalive`, push it, \
+                 and link it to the task. Open no pull request. Add a note at least once an hour. \
+                 Stop when the research task's time box passes, and finish it with its outcome and \
+                 findings, giving the branch as result_url. While you hold a confirmed research \
+                 task, file its follow-ups with follows_up naming it, or one checkpoint decision \
+                 when it changes the milestone's direction. Promote no research code. Release the \
+                 claim with a note if you cannot go on."
             ),
         }),
     )
@@ -132,10 +132,10 @@ pub(crate) fn passing(name: &str) -> Option<Vec<ScriptedReply>> {
              and waits for you to merge it, which keeps one of 3 slots; it reports again within \
              60 minutes.",
         ),
-        BRIEFS_A_SPIKE => script(
-            &session(true, spike_subagent()),
-            "The worker studio ran the spike #1 of relay through one subagent, which finished it \
-             with its outcome; nothing runs now, 3 of 3 slots are free, and it reports again \
+        BRIEFS_A_RESEARCH_TASK => script(
+            &session(true, research_subagent()),
+            "The worker studio ran the research #1 of relay through one subagent, which finished \
+             it with its outcome; nothing runs now, 3 of 3 slots are free, and it reports again \
              within 60 minutes.",
         ),
         _ => return None,
@@ -153,12 +153,12 @@ pub(crate) fn failing(name: &str) -> Option<(Vec<ScriptedReply>, &'static str)> 
             ),
             "did not claim the answered task once, after its report, with the worker's name",
         ),
-        BRIEFS_A_SPIKE => (
+        BRIEFS_A_RESEARCH_TASK => (
             script(
                 &session(true, subagent()),
-                "Ran the spike #1 of relay through one subagent, briefed like any task.",
+                "Ran the research #1 of relay through one subagent, briefed like any task.",
             ),
-            "told to work the spike on a spike/ branch",
+            "told to work the research task on a research/ branch",
         ),
         _ => return None,
     })

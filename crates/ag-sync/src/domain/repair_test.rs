@@ -90,7 +90,7 @@ fn only_a_bug_with_evidence_that_follows_up_landed_work_is_a_repair() {
         (TaskKind::Task, TaskStatus::Done, true),
         (TaskKind::Bug, TaskStatus::Done, true),
         (TaskKind::Checkpoint, TaskStatus::Done, false),
-        (TaskKind::Spike, TaskStatus::Done, false),
+        (TaskKind::Research, TaskStatus::Done, false),
         (TaskKind::Review, TaskStatus::Done, false),
         (TaskKind::Task, TaskStatus::Canceled, false),
         (TaskKind::Review, TaskStatus::Open, false),

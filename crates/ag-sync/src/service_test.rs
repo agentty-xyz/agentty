@@ -12,7 +12,7 @@ use ag_sync_types::limit::{OWNER_QUEUE_TASKS, STATUS_STALE_TASKS};
 use ag_sync_types::milestone::MilestoneRank;
 use ag_sync_types::model::{
     Actor, ChainDependency, DoneWork, EventKind, FinishedTask, MilestoneStatus, Parallel,
-    RoadmapScope, SpikeOutcome, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState,
+    ResearchOutcome, RoadmapScope, StatusMilestone, TaskCounts, TaskDetail, TaskKind, TaskState,
     TaskSummary, WaitedOn, WaveWidth,
 };
 use ag_sync_types::roadmap::{OpenRead, RoadmapLimits, RoadmapRead};
@@ -51,7 +51,7 @@ type TestResult = Result<(), SyncError>;
 
 fn request(title: &str, claim: bool) -> TaskRequest {
     TaskRequest {
-        spike: ag_sync_types::spike::Draft::default(),
+        research: ag_sync_types::research::Draft::default(),
         acceptance_criteria: vec!["It works".to_owned()],
         found_in: None,
         human_input: Some(Forecast::none()),
@@ -72,7 +72,7 @@ fn request(title: &str, claim: bool) -> TaskRequest {
 
 fn admin_task(title: &str) -> CreateTask {
     CreateTask {
-        spike: None,
+        research: None,
         human_input: None,
         acceptance_criteria: Vec::new(),
         found_in: None,
@@ -1212,7 +1212,7 @@ fn a_ready_task_the_roadmap_did_not_read_sorts_after_the_others() {
     let mut ready: Vec<TaskSummary> = [9, 5, 4, 7]
         .into_iter()
         .map(|number| TaskSummary {
-            spike_outcome: None,
+            research_outcome: None,
             time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
@@ -1258,7 +1258,7 @@ fn ready_tasks_sort_by_their_milestones_effective_position_before_any_other_orde
     let mut ready: Vec<TaskSummary> = [(12, 9), (7, 3), (8, 2), (5, 1), (4, 1), (3, 2)]
         .into_iter()
         .map(|(number, milestone)| TaskSummary {
-            spike_outcome: None,
+            research_outcome: None,
             time_box_ends_at_ms: None,
             human_input: None,
             human_input_recorded: None,
@@ -2051,17 +2051,17 @@ async fn a_task_without_a_vector_yet_is_compared_by_title() -> TestResult {
     Ok(())
 }
 
-/// Files and finishes a spike titled `title` as `octocat`, with `findings`
-/// and the outcome `outcome`, and returns its number.
-async fn finished_spike(
+/// Files and finishes a research task titled `title` as `octocat`, with
+/// `findings` and the outcome `outcome`, and returns its number.
+async fn finished_research(
     harness: &Harness,
     title: &str,
-    (findings, outcome): (&str, SpikeOutcome),
+    (findings, outcome): (&str, ResearchOutcome),
 ) -> Result<u64, SyncError> {
-    let spike = TaskRequest {
+    let research = TaskRequest {
         acceptance_criteria: Vec::new(),
-        kind: TaskKind::Spike,
-        spike: ag_sync_types::spike::Draft {
+        kind: TaskKind::Research,
+        research: ag_sync_types::research::Draft {
             hypothesis: Some("Limits per address stop the guessing".to_owned()),
             out_of_scope: Vec::new(),
             signal: Some("The guesses per hour drop".to_owned()),
@@ -2071,7 +2071,7 @@ async fn finished_spike(
     };
     let created = harness
         .service
-        .create_task(&harness.project, &octocat(), &spike)
+        .create_task(&harness.project, &octocat(), &research)
         .await?;
     harness
         .service
@@ -2089,7 +2089,7 @@ async fn finished_spike(
 }
 
 #[tokio::test]
-async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior_finding()
+async fn a_created_task_close_in_meaning_to_a_finished_research_task_lists_it_as_a_prior_finding()
 -> TestResult {
     // Arrange
     let (harness, engine) = embedding(Arc::new(Topics)).await?;
@@ -2098,19 +2098,22 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
     service
         .create_task(project, &octocat(), &request("Document the build", false))
         .await?;
-    let refuted = finished_spike(
+    let refuted = finished_research(
         &harness,
         "Throttle login attempts by address",
         (
             "Per-address limits locked out whole offices.\nSecond line.",
-            SpikeOutcome::Refuted,
+            ResearchOutcome::Refuted,
         ),
     )
     .await?;
-    finished_spike(
+    finished_research(
         &harness,
         "Cache release notes",
-        ("The cache made no difference.", SpikeOutcome::Inconclusive),
+        (
+            "The cache made no difference.",
+            ResearchOutcome::Inconclusive,
+        ),
     )
     .await?;
     embed_waiting(&harness, Arc::clone(&engine)).await?;
@@ -2142,9 +2145,9 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
     assert_eq!(
         created.prior_findings,
         [related::Prior {
-            basis: related::Basis::Spike {
+            basis: related::Basis::Research {
                 findings: "Per-address limits locked out whole offices.".to_owned(),
-                outcome: SpikeOutcome::Refuted,
+                outcome: ResearchOutcome::Refuted,
             },
             number: refuted,
             reason: Reason::CloseInMeaning,
@@ -2155,22 +2158,22 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
     assert_eq!(
         followed.prior_findings,
         Vec::<related::Prior>::new(),
-        "the spike the task follows up is settled by its request"
+        "the research task the task follows up is settled by its request"
     );
     assert_eq!(
         unrelated
             .prior_findings
             .iter()
-            .map(|spike| (spike.number, spike.basis.clone()))
+            .map(|research| (research.number, research.basis.clone()))
             .collect::<Vec<_>>(),
         [(
             3,
-            related::Basis::Spike {
+            related::Basis::Research {
                 findings: "The cache made no difference.".to_owned(),
-                outcome: SpikeOutcome::Inconclusive
+                outcome: ResearchOutcome::Inconclusive
             }
         )],
-        "a task about something else lists the spike of its own topic"
+        "a task about something else lists the research task of its own topic"
     );
     assert!(
         related_numbers(&created).is_empty(),
@@ -2181,7 +2184,7 @@ async fn a_created_task_close_in_meaning_to_a_finished_spike_lists_it_as_a_prior
 }
 
 #[tokio::test]
-async fn a_store_that_cannot_list_the_finished_spikes_leaves_the_prior_findings_out() -> TestResult
+async fn a_store_that_cannot_list_the_finished_research_leaves_the_prior_findings_out() -> TestResult
 {
     // Arrange
     let (harness, engine) = embedding(Arc::new(Topics)).await?;
@@ -2193,10 +2196,10 @@ async fn a_store_that_cannot_list_the_finished_spikes_leaves_the_prior_findings_
             &request("Document the build", false),
         )
         .await?;
-    finished_spike(
+    finished_research(
         &harness,
         "Throttle login attempts",
-        ("It locked out offices.", SpikeOutcome::Refuted),
+        ("It locked out offices.", ResearchOutcome::Refuted),
     )
     .await?;
     embed_waiting(&harness, engine).await?;
@@ -2374,7 +2377,7 @@ async fn without_the_open_dependencies_a_task_leaves_out_its_whole_call() -> Tes
             open(8, "Relay reconnect jitter"),
         ],
         reviews: BTreeSet::new(),
-        spikes: 0,
+        research_tasks: 0,
         vectors_read: true,
     };
     let settled = || super::Settled {

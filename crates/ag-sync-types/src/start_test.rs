@@ -11,8 +11,8 @@ fn a_start_of_work_takes_only_tasks_and_bugs() {
             Some("a checkpoint, which is planned through"),
         ),
         (
-            TaskKind::Spike,
-            Some("a spike, which is finished with its outcome through"),
+            TaskKind::Research,
+            Some("a research task, which is finished with its outcome through"),
         ),
         (
             TaskKind::Review,

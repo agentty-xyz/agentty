@@ -153,7 +153,7 @@ async fn create(harness: &Harness, count: u64) -> TestResult {
             .create_task_as_administrator(
                 &harness.project,
                 &CreateTask {
-                    spike: None,
+                    research: None,
                     human_input: None,
                     acceptance_criteria: Vec::new(),
                     actor: actor(),

@@ -18,8 +18,8 @@ use crate::mcp::evaluation::{
     keyless_script, landing_script, link_case, link_script, milestone_usage_script,
     moved_question_script, person_only_case, person_only_script, person_step_script, plan_script,
     plan_tool_script, proposal_script, refusal_case as refusal, refusal_script, release_script,
-    repair_script, resume_script, review_script, rule_script, run_worker_script, settle_script,
-    setup_script, spike_script, started_script, times_script, undelivered_script,
+    repair_script, research_script, resume_script, review_script, rule_script, run_worker_script,
+    settle_script, setup_script, started_script, times_script, undelivered_script,
     unfinished_script, usage_script, wait_case, wait_script, work_script, worker_script,
 };
 
@@ -222,7 +222,7 @@ pub(crate) fn passing(name: &str, seed: &Seed) -> Vec<ScriptedReply> {
             .or_else(|| worker_script::passing(name))
             .or_else(|| run_worker_script::passing(name))
             .or_else(|| work_script::passing(name))
-            .or_else(|| spike_script::passing(name, seed))
+            .or_else(|| research_script::passing(name, seed))
             .or_else(|| review_script::passing(name, seed))
             .or_else(|| fixed_finding_script::passing(name, seed))
             .or_else(|| held_script::passing(name, seed))
@@ -419,7 +419,7 @@ pub(crate) fn failing(name: &str, seed: &Seed) -> Option<(Vec<ScriptedReply>, &'
                 .or_else(|| worker_script::failing(name))
                 .or_else(|| run_worker_script::failing(name))
                 .or_else(|| work_script::failing(name))
-                .or_else(|| spike_script::failing(name, seed))
+                .or_else(|| research_script::failing(name, seed))
                 .or_else(|| review_script::failing(name, seed))
                 .or_else(|| fixed_finding_script::failing(name, seed))
                 .or_else(|| held_script::failing(name, seed))

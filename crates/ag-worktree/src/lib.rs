@@ -53,14 +53,15 @@
 //!    change is the newest of its `HEAD`, index, and `HEAD` log in Git's
 //!    directory for it, and of the directories down to three levels into its
 //!    `target/`.
-//! 7. It is on a `spike/` branch whose `HEAD` is on `origin/<branch>`, the
-//!    remote branch of the same name, which keeps its work: it goes with its
-//!    local branch, and the remote branch stays. It stays under the same
-//!    conditions as in rule 5, with `origin/<branch>` in the place of the pull
-//!    request's head: ignored files outside the restorable ones, or a last work
-//!    or a commit it moved away from that `origin/<branch>` lacks. A spike with
-//!    uncommitted or untracked files, one never pushed, or one ahead of its
-//!    remote branch meets rule 8.
+//! 7. It is on a `research/` branch, or a `spike/` one from before research had
+//!    its name, whose `HEAD` is on `origin/<branch>`, the remote branch of the
+//!    same name, which keeps its work: it goes with its local branch, and the
+//!    remote branch stays. It stays under the same conditions as in rule 5,
+//!    with `origin/<branch>` in the place of the pull request's head: ignored
+//!    files outside the restorable ones, or a last work or a commit it moved
+//!    away from that `origin/<branch>` lacks. A research task with uncommitted
+//!    or untracked files, one never pushed, or one ahead of its remote branch
+//!    meets rule 8.
 //! 8. It has uncommitted or untracked files, holds commits that are not on
 //!    `origin/main`, holds an ignored file outside `target` and the entries
 //!    [`Collection::restorable`] names, or its last work is not on

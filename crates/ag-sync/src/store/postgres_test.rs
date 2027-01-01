@@ -22,13 +22,13 @@ mod failure_test;
 mod notice_test;
 #[path = "postgres_test/record_test.rs"]
 mod record_test;
+#[path = "postgres_test/research_test.rs"]
+mod research_test;
 #[path = "postgres_test/review_schedule_test.rs"]
 mod review_schedule_test;
 #[path = "postgres_test/review_task_test.rs"]
 mod review_task_test;
 #[path = "postgres_test/schema_test.rs"]
 mod schema_test;
-#[path = "postgres_test/spike_test.rs"]
-mod spike_test;
 #[path = "postgres_test/usage_test.rs"]
 mod usage_test;

@@ -459,7 +459,7 @@ pub(crate) async fn a_roadmap_counts_checkpoints_in_scope_and_names_one_its_chai
         let task = NewTask {
             kind: KindChange {
                 review: None,
-                spike: None,
+                research: None,
                 found_in: None,
                 kind,
             },

@@ -18,6 +18,7 @@
 //! logged.
 
 mod decided;
+mod kind;
 pub mod memory;
 mod port;
 pub mod postgres;
@@ -25,9 +26,9 @@ pub mod sqlite;
 
 pub use port::{
     AnswerRecorded, Changes, Claimed, ClosedTask, Costed, Counts, DoneLife, Edited,
-    EmptiedMilestone, FinishedSpike, Found, Listed, MilestoneEntry, MilestoneLimits, MilestoneView,
-    NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser, ReviewFound, Searched, Seed,
-    Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TaskView,
+    EmptiedMilestone, FinishedResearch, Found, Listed, MilestoneEntry, MilestoneLimits,
+    MilestoneView, NewMilestone, NewTask, Noted, Overview, PlannedTask, Releaser, ReviewFound,
+    Searched, Seed, Started, Status, StatusLimits, StatusRead, Store, TIMING_EVENT_KINDS, TaskView,
 };
 
 #[cfg(test)]

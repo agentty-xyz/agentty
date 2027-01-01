@@ -280,7 +280,7 @@ fn the_server_offers_tools_and_prompts_with_the_workflow_instructions() {
         "Read a task's recorded answer in get_task or claim_task, and follow it",
         "When your user wants a plan, call plan_goal; they can start the work_tasks prompt to \
          work ready tasks, one subagent each.",
-        "Research that tests a hypothesis is a spike, never a checkpoint: file and work it as \
+        "Work that tests a hypothesis is kind research, never a checkpoint: file and work it as \
          create_task says, and finish it as finish_task says.",
         "Sync files a task of kind review when a lens of the project's health is due: claim it \
          like any other. It lands nothing: read what changed since the lens's last review, and \
@@ -1444,7 +1444,7 @@ async fn an_agent_corrects_a_tasks_title_and_brief_without_a_claim() -> TestResu
     assert!(
         neither.0
             && neither.1.starts_with(
-                "title, brief, acceptance_criteria, human_input, or spike must be given"
+                "title, brief, acceptance_criteria, human_input, or research must be given"
             ),
         "{neither:?}"
     );
@@ -2273,8 +2273,8 @@ async fn a_task_or_bug_is_created_with_criteria_and_a_checkpoint_may_have_none()
 }
 
 #[tokio::test]
-async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edited() -> TestResult
-{
+async fn a_research_task_is_filed_with_its_experiment_read_searched_and_its_time_box_edited()
+-> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
     let experiment = json!({
@@ -2283,14 +2283,14 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
         "time_box_hours": 8,
         "out_of_scope": ["Windows"],
     });
-    let create = |spike: Value| json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "spike", "human_input": { "level": "none" }, "spike": spike });
+    let create = |research: Value| json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "research", "human_input": { "level": "none" }, "research": research });
 
     // Act
     let missing = fixture
         .call(
             &fixture.octocat,
             "create_task",
-            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "spike", "human_input": { "level": "none" } }),
+            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": false, "kind": "research", "human_input": { "level": "none" } }),
         )
         .await?;
     let no_hypothesis = fixture
@@ -2306,24 +2306,27 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
     let planned = fixture
         .ok(
             "create_tasks",
-            json!({ "milestone": 1, "tasks": [{ "title": "Try the cache", "brief": "", "kind": "spike", "human_input": { "level": "none" }, "spike": experiment }] }),
+            json!({ "milestone": 1, "tasks": [{ "title": "Try the cache", "brief": "", "kind": "research", "human_input": { "level": "none" }, "research": experiment }] }),
         )
         .await?;
     let unclaimed = fixture.ok("get_task", json!({ "number": 1 })).await?;
     let found = fixture
-        .ok("search_tasks", json!({ "query": "Try", "kind": "spike" }))
+        .ok(
+            "search_tasks",
+            json!({ "query": "Try", "kind": "research" }),
+        )
         .await?;
     let edited = fixture
         .ok(
             "edit_task",
-            json!({ "number": 1, "spike": { "time_box_hours": 16 } }),
+            json!({ "number": 1, "research": { "time_box_hours": 16 } }),
         )
         .await?;
     let stranger = fixture
         .call(
             &fixture.hubot,
             "edit_task",
-            json!({ "number": 1, "spike": { "time_box_hours": 24 } }),
+            json!({ "number": 1, "research": { "time_box_hours": 24 } }),
         )
         .await?;
     let to_task = fixture
@@ -2333,11 +2336,11 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
             json!({ "number": 1, "kind": "task" }),
         )
         .await?;
-    let to_spike = fixture
+    let to_research = fixture
         .call(
             &fixture.octocat,
             "edit_task_kind",
-            json!({ "number": 1, "kind": "spike" }),
+            json!({ "number": 1, "kind": "research" }),
         )
         .await?;
     let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
@@ -2364,12 +2367,12 @@ async fn a_spike_is_filed_with_its_experiment_read_searched_and_its_time_box_edi
     assert!(edited.contains("#1"), "{edited}");
     assert!(stranger.0, "{stranger:?}");
     assert!(
-        to_task.0 && to_task.1.contains("kind of spike #1"),
+        to_task.0 && to_task.1.contains("kind of research #1"),
         "{to_task:?}"
     );
     assert!(
-        to_spike.0 && to_spike.1.contains("kind cannot be changed to spike"),
-        "{to_spike:?}"
+        to_research.0 && to_research.1.contains("kind cannot be changed to research"),
+        "{to_research:?}"
     );
     assert!(read.contains("16 hours"), "{read}");
 
@@ -2631,37 +2634,37 @@ const BOX_NOTICE: &str = "Time box passed: the time box of #1 ended";
 #[tokio::test]
 async fn a_holders_first_note_after_the_time_box_carries_the_notice_and_logs_one_event()
 -> TestResult {
-    // Arrange: a spike with a four-hour box, claimed as it is filed, and a
-    // plain task held the same way.
+    // Arrange: a research task with a four-hour box, claimed as it is filed,
+    // and a plain task held the same way.
     let fixture = Fixture::new().await?;
     let filed = fixture
         .ok(
             "create_task",
-            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": true, "session": "api", "kind": "spike", "human_input": { "level": "none" }, "spike": { "hypothesis": "A pool halves the build", "signal": "Under ten minutes", "time_box_hours": 4 } }),
+            json!({ "title": "Try the pool", "brief": "", "milestone": 1, "claim": true, "session": "api", "kind": "research", "human_input": { "level": "none" }, "research": { "hypothesis": "A pool halves the build", "signal": "Under ten minutes", "time_box_hours": 4 } }),
         )
         .await?;
-    let spike = claim_id_of(&filed)?;
+    let research = claim_id_of(&filed)?;
     let plain = fixture.claimed("Plain task").await?;
     let note = |number: u64, claim_id: &str| json!({ "number": number, "claim_id": claim_id, "note": "Step" });
     let events = |read: &str| read.matches("time_box_passed").count();
 
     // Act
     fixture.clock.advance(3 * 60 * MINUTE_MS);
-    let inside = fixture.ok("add_note", note(1, &spike)).await?;
+    let inside = fixture.ok("add_note", note(1, &research)).await?;
     let inside_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
     fixture.clock.advance(140 * MINUTE_MS);
-    let first = fixture.ok("add_note", note(1, &spike)).await?;
+    let first = fixture.ok("add_note", note(1, &research)).await?;
     let first_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
     fixture.clock.advance(MINUTE_MS);
-    let second = fixture.ok("add_note", note(1, &spike)).await?;
+    let second = fixture.ok("add_note", note(1, &research)).await?;
     let second_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
     let task_note = fixture.ok("add_note", note(2, &plain)).await?;
-    let raise = json!({ "number": 1, "spike": { "time_box_hours": 8 } });
+    let raise = json!({ "number": 1, "research": { "time_box_hours": 8 } });
     let raised = fixture.ok("edit_task", raise).await?;
     fixture.clock.advance(3 * 60 * MINUTE_MS);
-    let again = fixture.ok("add_note", note(1, &spike)).await?;
+    let again = fixture.ok("add_note", note(1, &research)).await?;
     let again_read = fixture.ok("get_task", json!({ "number": 1 })).await?;
-    let raise = json!({ "number": 1, "spike": { "time_box_hours": 10 } });
+    let raise = json!({ "number": 1, "research": { "time_box_hours": 10 } });
     fixture.ok("edit_task", raise).await?;
     fixture.clock.advance(2 * 60 * MINUTE_MS);
     let edit = json!({ "number": 1, "title": "Try the larger pool" });
@@ -2705,12 +2708,14 @@ async fn a_holders_first_note_after_the_time_box_carries_the_notice_and_logs_one
 }
 
 #[tokio::test]
-async fn an_agent_finishes_a_spike_with_its_outcome_findings_and_the_follow_ups_it_filed()
+async fn an_agent_finishes_a_research_task_with_its_outcome_findings_and_the_follow_ups_it_filed()
 -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
-    let spike = |title: &str| json!({ "title": title, "brief": "", "milestone": 1, "claim": true, "kind": "spike", "human_input": { "level": "none" }, "links": [{ "label": "spike branch", "target": "https://github.com/acme/app/tree/spike-pool" }], "spike": { "hypothesis": "A fixed pool halves the build time", "signal": "The cold build takes under ten minutes", "time_box_hours": 8 } });
-    let created = fixture.ok("create_task", spike("Try the pool")).await?;
+    let research = |title: &str, label: &str| json!({ "title": title, "brief": "", "milestone": 1, "claim": true, "kind": "research", "human_input": { "level": "none" }, "links": [{ "label": label, "target": "https://github.com/acme/app/tree/research-pool" }], "research": { "hypothesis": "A fixed pool halves the build time", "signal": "The cold build takes under ten minutes", "time_box_hours": 8 } });
+    let created = fixture
+        .ok("create_task", research("Try the pool", "research branch"))
+        .await?;
     let claim_id = claim_id_of(&created)?;
     let finish = |outcome: Value, result_url: Value| json!({ "number": 1, "claim_id": claim_id, "summary": "Tried it: the cold build took 7 minutes", "outcome": outcome, "result_url": result_url });
 
@@ -2750,9 +2755,14 @@ async fn an_agent_finishes_a_spike_with_its_outcome_findings_and_the_follow_ups_
         .await?;
     let read = fixture.ok("get_task", json!({ "number": 1 })).await?;
     let found = fixture
-        .ok("search_tasks", json!({ "query": "pool", "kind": "spike" }))
+        .ok(
+            "search_tasks",
+            json!({ "query": "pool", "kind": "research" }),
+        )
         .await?;
-    let lone = fixture.ok("create_task", spike("Try the cache")).await?;
+    let lone = fixture
+        .ok("create_task", research("Try the cache", "spike branch"))
+        .await?;
     let lone_finished = fixture
         .ok(
             "finish_task",
@@ -2772,8 +2782,8 @@ async fn an_agent_finishes_a_spike_with_its_outcome_findings_and_the_follow_ups_
     assert!(unknown.0, "{unknown:?}");
     assert!(
         finished.starts_with(
-            "Finished #1 Try the pool. Its claim has ended.\nOutcome: confirmed.\nSpike branch: \
-             https://github.com/acme/app/tree/spike-pool\nIt produced #2."
+            "Finished #1 Try the pool. Its claim has ended.\nOutcome: confirmed.\nResearch branch: \
+             https://github.com/acme/app/tree/research-pool\nIt produced #2."
         ),
         "{finished}"
     );
@@ -2787,13 +2797,14 @@ async fn an_agent_finishes_a_spike_with_its_outcome_findings_and_the_follow_ups_
         "{read}"
     );
     assert!(
-        found.contains("#1 [done, spike, confirmed, M1] Try the pool"),
+        found.contains("#1 [done, research, confirmed, M1] Try the pool"),
         "{found}"
     );
     assert!(
         lone_finished.contains("Outcome: inconclusive.")
-            && lone_finished.contains("It produced no follow-up task."),
-        "{lone_finished}"
+            && lone_finished.contains("It produced no follow-up task.")
+            && lone_finished.contains("\nResearch branch: https://github.com/acme/app/tree/"),
+        "a branch linked under the label of before is listed alike: {lone_finished}"
     );
 
     Ok(())
@@ -4631,7 +4642,7 @@ async fn move_milestone_places_before_or_after_skips_noops_and_refuses_invalid()
 }
 
 #[tokio::test]
-async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_lists_it()
+async fn a_refuted_research_task_ranks_for_its_words_with_its_outcome_and_a_close_task_lists_it()
 -> TestResult {
     // Arrange
     let fixture = Fixture::new().await?;
@@ -4642,7 +4653,7 @@ async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_l
     let created = fixture
         .ok(
             "create_task",
-            json!({ "title": "Pool the relay connections", "brief": "Does one pool of relay connections halve the latency?", "milestone": 1, "claim": true, "kind": "spike", "human_input": { "level": "none" }, "spike": { "hypothesis": "A pool of relay connections halves the latency", "signal": "The median latency drops by half", "time_box_hours": 4 } }),
+            json!({ "title": "Pool the relay connections", "brief": "Does one pool of relay connections halve the latency?", "milestone": 1, "claim": true, "kind": "research", "human_input": { "level": "none" }, "research": { "hypothesis": "A pool of relay connections halves the latency", "signal": "The median latency drops by half", "time_box_hours": 4 } }),
         )
         .await?;
     fixture
@@ -4669,7 +4680,9 @@ async fn a_refuted_spike_ranks_for_its_words_with_its_outcome_and_a_close_task_l
 
     // Assert
     assert!(
-        found.contains("#2 [done, spike, refuted, M1] Pool the relay connections\n\x20   matched"),
+        found.contains(
+            "#2 [done, research, refuted, M1] Pool the relay connections\n\x20   matched"
+        ),
         "{found}"
     );
     assert!(
@@ -4894,6 +4907,67 @@ async fn a_criterion_that_names_a_person_warns_when_filing_or_editing_and_refuse
         checkpoint.contains(&warning("criterion 1 names", 5)),
         "{checkpoint}"
     );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_sends_the_replaced_name_of_research_is_told_the_new_one() -> TestResult {
+    // Arrange
+    let fixture = Fixture::new().await?;
+    let experiment =
+        json!({ "hypothesis": "A pool helps", "signal": "It is faster", "time_box_hours": 2 });
+    let task = |fields: Value| {
+        let mut task =
+            json!({ "title": "Try the pool", "brief": "", "human_input": { "level": "none" } });
+        if let (Some(task), Value::Object(fields)) = (task.as_object_mut(), fields) {
+            task.extend(fields);
+        }
+
+        task
+    };
+    let calls = [
+        (
+            "create_task",
+            task(json!({ "milestone": 1, "claim": false, "kind": "spike" })),
+        ),
+        (
+            "create_task",
+            task(
+                json!({ "milestone": 1, "claim": false, "kind": "research", "spike": experiment }),
+            ),
+        ),
+        (
+            "create_tasks",
+            json!({ "milestone": 1, "tasks": [task(json!({ "kind": "spike", "spike": experiment }))] }),
+        ),
+        (
+            "edit_task",
+            json!({ "number": 1, "title": "Try it", "spike": { "time_box_hours": 4 } }),
+        ),
+        ("search_tasks", json!({ "query": "pool", "kind": "spike" })),
+    ];
+
+    for (tool, arguments) in calls {
+        // Act
+        let refused = fixture.call(&fixture.octocat, tool, arguments).await?;
+
+        // Assert
+        assert_eq!(
+            refused,
+            (
+                true,
+                format!(
+                    "The arguments of {tool} are not valid: spike is called research. Send kind \
+                     `research`, and its experiment as `research`, and call {tool} again."
+                )
+            )
+        );
+    }
+    let found = fixture
+        .ok("search_tasks", json!({ "query": "pool" }))
+        .await?;
+    assert!(!found.contains("Try the pool"), "{found}");
 
     Ok(())
 }

@@ -205,7 +205,7 @@ impl ClosedPullRequest {
         if !matches!(task.kind, TaskKind::Task | TaskKind::Bug) {
             return Some(format!(
                 "a merge alone does not finish a {}",
-                task.kind.as_str()
+                task.kind.noun()
             ));
         }
 

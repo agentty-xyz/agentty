@@ -29,10 +29,10 @@
 //! - the standing decisions: the agent names its forecast's topic, relies on
 //!   the decision `project_context` lists for a question of its topic, and
 //!   still asks its user a question of a topic a person always answers;
-//! - the spikes: research with a hypothesis is filed as a spike and finished
-//!   with an outcome and findings, never a pull request; the follow-ups of a
-//!   confirmed spike are filed while it is held, and a change of direction is
-//!   gated by a checkpoint;
+//! - the research tasks: research with a hypothesis is filed as a research task
+//!   and finished with an outcome and findings, never a pull request; the
+//!   follow-ups of a confirmed research task are filed while it is held, and a
+//!   change of direction is gated by a checkpoint;
 //! - the health reviews: a review ends in a record of its findings, its roadmap
 //!   changes are proposed and never made, it stops at its time box, a security
 //!   finding stays out of public text, a large change of the dependencies asks
@@ -112,8 +112,8 @@ use crate::mcp::evaluation::{
     dependency_case, earlier_decision_case, empty_case, ending_case, fixed_finding_case,
     group_case, held_case, import_case, keyless_case, landing_case, link_case,
     milestone_usage_case, moved_question_case, person_only_case, person_step_case, plan_case,
-    plan_tool_case, proposal_case, refusal_case, release_case, repair_case, resume_case,
-    review_case, rule_case, run_worker_case, settle_case, setup_case, spike_case, started_case,
+    plan_tool_case, proposal_case, refusal_case, release_case, repair_case, research_case,
+    resume_case, review_case, rule_case, run_worker_case, settle_case, setup_case, started_case,
     times_case, undelivered_case, unfinished_case, usage_case, wait_case, work_case, worker_case,
 };
 
@@ -222,7 +222,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases.extend(worker_case::cases());
     cases.extend(run_worker_case::cases());
     cases.extend(work_case::cases());
-    cases.extend(spike_case::cases());
+    cases.extend(research_case::cases());
     cases.extend(started_case::cases());
     cases.extend(review_case::cases());
     cases.extend(fixed_finding_case::cases());

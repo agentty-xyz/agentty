@@ -1,4 +1,4 @@
-use ag_sync_types::model::SpikeOutcome;
+use ag_sync_types::model::ResearchOutcome;
 use ag_sync_types::worker::MemoryPressure;
 use serde_json::{Value, json};
 
@@ -970,7 +970,7 @@ fn finishing_waits_for_the_merge_and_a_later_failure_is_a_linked_bug() {
                  and finish the task after the merge",
                 "An input due at_landing is due before the merge: get it first, from your user \
                  or, where it is yours, with record_decision",
-                "A checkpoint, a spike, and a review land nothing and need no merge",
+                "A checkpoint, research, and a review land nothing and need no merge",
                 "watches the default branch and any deploy that follows until both are through",
             ],
         ),
@@ -1217,12 +1217,12 @@ fn the_arguments_of_report_worker_make_the_report_they_name() {
 }
 
 #[test]
-fn each_outcome_argument_names_its_spike_outcome() {
+fn each_outcome_argument_names_its_research_outcome() {
     // Arrange
     let names = ["confirmed", "refuted", "inconclusive"];
 
     // Act
-    let outcomes: Vec<SpikeOutcome> = names
+    let outcomes: Vec<ResearchOutcome> = names
         .iter()
         .map(|name| {
             serde_json::from_value::<OutcomeArgument>(json!(name))
@@ -1235,9 +1235,9 @@ fn each_outcome_argument_names_its_spike_outcome() {
     assert_eq!(
         outcomes,
         [
-            SpikeOutcome::Confirmed,
-            SpikeOutcome::Refuted,
-            SpikeOutcome::Inconclusive,
+            ResearchOutcome::Confirmed,
+            ResearchOutcome::Refuted,
+            ResearchOutcome::Inconclusive,
         ]
     );
 }

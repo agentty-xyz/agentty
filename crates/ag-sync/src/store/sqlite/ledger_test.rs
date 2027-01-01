@@ -1,6 +1,6 @@
 //! Reading rows the store did not write is a malformed row, never a guess.
 
-use ag_sync_types::model::{Spike, SpikeOutcome, TaskKind};
+use ag_sync_types::model::{Research, ResearchOutcome, TaskKind};
 
 use super::{
     Row, TaskStatus, claims, closures, digests, invitations, notices, parse_status, project,
@@ -243,27 +243,27 @@ fn a_worker_row_with_a_value_the_domain_refuses_is_malformed() {
 }
 
 #[test]
-fn a_spike_and_its_outcome_are_stored_in_their_own_columns_and_read_back() -> Result<(), SqliteError>
-{
+fn a_research_task_and_its_outcome_are_stored_in_their_own_columns_and_read_back()
+-> Result<(), SqliteError> {
     // Arrange
-    let mut spike = open_task(1, "Try the pool");
-    spike.kind = TaskKind::Spike;
-    spike.spike = Some(Spike {
+    let mut research = open_task(1, "Try the pool");
+    research.kind = TaskKind::Research;
+    research.research = Some(Research {
         hypothesis: "A fixed pool halves the build time".to_owned(),
         out_of_scope: vec!["Windows".to_owned()],
         signal: "The cold build takes under ten minutes".to_owned(),
         time_box_hours: 8,
     });
-    spike.status = TaskStatus::Done;
-    spike.spike_outcome = Some(SpikeOutcome::Inconclusive);
+    research.status = TaskStatus::Done;
+    research.research_outcome = Some(ResearchOutcome::Inconclusive);
     let plain = open_task(2, "Plain");
-    let rows = [task_row("acme", &spike)?, task_row("acme", &plain)?];
+    let rows = [task_row("acme", &research)?, task_row("acme", &plain)?];
 
     // Act
     let read = tasks(&rows)?;
 
     // Assert
-    assert_eq!(read, [spike, plain]);
+    assert_eq!(read, [research, plain]);
 
     Ok(())
 }
