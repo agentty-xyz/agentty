@@ -1,0 +1,38 @@
+
+      # The container brings only the C toolchain and glibc that the binaries
+      # link against. Rust is the runner's own toolchain, and the checkout is
+      # read-only. `ag-release` is built again inside, because the one built on
+      # the runner needs the runner's newer glibc.
+      - name: Build archives in the container
+        if: ${{ matrix.container }}
+        env:
+          CONTAINER: ${{ matrix.container }}
+[%- if let Some(tool) = tool %]
+          AG_RELEASE_GIT: [= tool.git =]
+          AG_RELEASE_REV: [= tool.rev =]
+[%- endif %]
+          CONTAINER_SCRIPT: |
+            set -eu
+            export PATH="/toolchain/bin:$PATH"
+[%- if tool.is_some() %]
+            cargo install --locked --quiet --git "$AG_RELEASE_GIT" --rev "$AG_RELEASE_REV" \
+              --root /tmp/ag-release ag-release
+            ag_release=/tmp/ag-release/bin/ag-release
+[%- else %]
+            cargo build --locked --quiet --package ag-release
+            ag_release="$CARGO_TARGET_DIR/debug/ag-release"
+[%- endif %]
+            "$ag_release" build --target "$TARGET" [= container_arguments =]--out-dir /artifacts
+        run: |
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          toolchain="$(rustc --print sysroot)"
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          docker run --rm --user "$(id -u):$(id -g)" --workdir /workspace \
+            --volume "$PWD:/workspace:ro" --volume "$toolchain:/toolchain:ro" \
+            --volume "$RUNNER_TEMP/artifacts:/artifacts" \
+            --env HOME=/tmp --env CARGO_HOME=/tmp/cargo --env CARGO_TARGET_DIR=/tmp/target \
+            --env CARGO_TERM_COLOR --env "TARGET=$target" \
+[%- if tool.is_some() %]
+            --env AG_RELEASE_GIT --env AG_RELEASE_REV \
+[%- endif %]
+            "$CONTAINER" sh -c "$CONTAINER_SCRIPT"

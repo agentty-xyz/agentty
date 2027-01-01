@@ -339,7 +339,11 @@ fn plan_narrows_to_the_requested_configured_targets() {
     let plan: Value = serde_json::from_str(&stdout).expect("plan JSON");
     assert_eq!(
         plan["matrix"]["include"],
-        serde_json::json!([{"runner": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu"}])
+        serde_json::json!([{
+            "container": null,
+            "runner": "ubuntu-22.04",
+            "target": "x86_64-unknown-linux-gnu",
+        }])
     );
     assert_eq!(
         plan["apps"][0]["archives"][0]["target"],

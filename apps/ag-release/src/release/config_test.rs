@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
-use crate::release::config::{AppConfig, GlibcVersion, HomebrewTap, Installer, ReleaseConfig};
+use crate::release::config::{
+    AppConfig, GlibcVersion, HomebrewTap, Installer, ReleaseConfig, TargetConfig,
+};
 use crate::release::target::Target;
 use crate::release::workflow_config::WorkflowConfig;
 
@@ -14,6 +16,18 @@ const RELEASE: &str = "$";
 /// One invalid configuration: the `release.<pointer>` value to set (or
 /// remove with `None`) and the expected error with [`RELEASE`] placeholders.
 type RejectedCase<'case> = (&'case str, Option<Value>, &'case str);
+
+/// A container image pinned by digest.
+const IMAGE: &str = "registry.example.com:5000/demo/build-os:22.04@sha256:\
+                     0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// Returns the settings of a target that builds on `runner` itself.
+fn on_runner(runner: &str) -> TargetConfig {
+    TargetConfig {
+        container: None,
+        runner: runner.to_string(),
+    }
+}
 
 /// Workspace metadata with every release key set.
 fn full_metadata() -> Value {
@@ -114,8 +128,8 @@ fn parse_reads_every_release_key() {
             }),
             profile: "dist".to_string(),
             targets: BTreeMap::from([
-                (Target::Aarch64AppleDarwin, "macos-latest".to_string()),
-                (Target::X8664UnknownLinuxGnu, "ubuntu-22.04".to_string()),
+                (Target::Aarch64AppleDarwin, on_runner("macos-latest")),
+                (Target::X8664UnknownLinuxGnu, on_runner("ubuntu-22.04")),
             ]),
             workflow: WorkflowConfig {
                 node_version: Some("24.x".to_string()),
@@ -206,12 +220,14 @@ fn parse_rejects_unknown_keys_and_invalid_tables() {
         (
             "/targets/aarch64-apple-darwin",
             Some(json!("")),
-            "`$.targets.aarch64-apple-darwin` must be a nonempty runner label string",
+            "`$.targets.aarch64-apple-darwin` must be a nonempty runner label string or a table \
+             with a `runner`",
         ),
         (
             "/targets/aarch64-apple-darwin",
             Some(json!(["macos-latest"])),
-            "`$.targets.aarch64-apple-darwin` must be a nonempty runner label string",
+            "`$.targets.aarch64-apple-darwin` must be a nonempty runner label string or a table \
+             with a `runner`",
         ),
     ];
     let scope_cases = ["demo-org", "@Demo", "@-demo"]
@@ -387,6 +403,88 @@ fn parse_requires_the_release_table() {
 }
 
 #[test]
+fn parse_reads_a_target_that_builds_in_a_container() {
+    // Arrange
+    let pointer = "/targets/x86_64-unknown-linux-gnu";
+    let contained = metadata_with(
+        pointer,
+        Some(json!({"runner": "ubuntu-26.04", "container": IMAGE})),
+    );
+    let plain = metadata_with(pointer, Some(json!({"runner": "ubuntu-26.04"})));
+
+    // Act
+    let [contained, plain] = [contained, plain].map(|metadata| {
+        ReleaseConfig::parse(Some(&metadata))
+            .expect("configuration")
+            .targets
+            .remove(&Target::X8664UnknownLinuxGnu)
+    });
+
+    // Assert
+    assert_eq!(
+        contained,
+        Some(TargetConfig {
+            container: Some(IMAGE.to_string()),
+            runner: "ubuntu-26.04".to_string(),
+        })
+    );
+    assert_eq!(plain, Some(on_runner("ubuntu-26.04")));
+}
+
+#[test]
+fn parse_rejects_invalid_target_tables() {
+    // Arrange
+    let linux = "/targets/x86_64-unknown-linux-gnu";
+    let digest = IMAGE.split_once('@').expect("digest").1;
+    let cases = vec![
+        (
+            linux,
+            Some(json!({"container": IMAGE})),
+            "missing `$.targets.x86_64-unknown-linux-gnu.runner`",
+        ),
+        (
+            linux,
+            Some(json!({"runner": "ubuntu-26.04", "image": IMAGE})),
+            "unknown key `$.targets.x86_64-unknown-linux-gnu.image`; expected one of: container, \
+             runner",
+        ),
+        (
+            "/targets/x86_64-unknown-linux-musl",
+            Some(json!({"runner": "ubuntu-26.04", "container": IMAGE})),
+            "`$.targets.x86_64-unknown-linux-musl.container` is set, but only `*-linux-gnu` \
+             targets build in a container",
+        ),
+    ];
+    let unpinned = [
+        "ubuntu:22.04".to_string(),
+        "ubuntu@sha256:0123".to_string(),
+        format!("ubuntu@{}", digest.replace('a', "A")),
+        format!("--privileged@{digest}"),
+        format!("ubuntu {{x}}@{digest}"),
+    ]
+    .map(|image| {
+        let expected = format!(
+            "`$.targets.x86_64-unknown-linux-gnu.container` must be a container image pinned by \
+             digest, `<image>@sha256:<64 hexadecimal digits>`, found `{image}`"
+        );
+
+        (
+            json!({"runner": "ubuntu-26.04", "container": image}),
+            expected,
+        )
+    });
+
+    // Act & Assert
+    assert_rejected(cases);
+    assert_rejected(
+        unpinned
+            .iter()
+            .map(|(target, expected)| (linux, Some(target.clone()), expected.as_str()))
+            .collect(),
+    );
+}
+
+#[test]
 fn select_targets_keeps_the_named_configured_targets() {
     // Arrange
     let metadata = full_metadata();
@@ -406,7 +504,7 @@ fn select_targets_keeps_the_named_configured_targets() {
     assert_eq!(selected_result, Ok(()));
     assert_eq!(
         selected.targets,
-        BTreeMap::from([(Target::X8664UnknownLinuxGnu, "ubuntu-22.04".to_string())])
+        BTreeMap::from([(Target::X8664UnknownLinuxGnu, on_runner("ubuntu-22.04"))])
     );
     assert_eq!(
         unconfigured_result,

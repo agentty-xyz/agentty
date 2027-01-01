@@ -38,8 +38,11 @@ include = ["README.md", "LICENSE"]   # files added to every archive
 
 [workspace.metadata.release.targets] # target triple -> GitHub Actions runner label
 aarch64-apple-darwin = "macos-latest"
-x86_64-unknown-linux-gnu = "ubuntu-22.04"
-x86_64-unknown-linux-musl = "ubuntu-22.04"
+x86_64-unknown-linux-musl = "ubuntu-26.04"
+
+[workspace.metadata.release.targets.x86_64-unknown-linux-gnu]  # or a table
+runner = "ubuntu-26.04"
+container = "buildpack-deps:22.04@sha256:<digest>"  # optional image to build in
 
 [workspace.metadata.release.apps.my-app]   # key = workspace package name
 [workspace.metadata.release.apps.my-tool]
@@ -55,7 +58,7 @@ installers = ["shell", "homebrew"]          # optional subset of `installers`
 | `installers`           | no              | `[]`                | Unique entries from `"shell"`, `"homebrew"`, `"npm"`, and `"binstall"` |
 | `homebrew-tap`         | with `homebrew` | none                | `<owner>/<name>` of the tap repository `<owner>/homebrew-<name>`       |
 | `include`              | no              | `[]`                | Unique relative paths to files                                         |
-| `targets`              | yes             |                     | At least one supported target, each with a runner label                |
+| `targets`              | yes             |                     | At least one supported target, each with a runner label or a table     |
 | `apps`                 | yes             |                     | At least one workspace package with a `bin` target                     |
 | `npm-scope`            | no              | none                | Per app: `@` and a lowercase npm scope name                            |
 | `homebrew-description` | no              | package description | Per app: the Homebrew formula's `desc`                                 |
@@ -67,6 +70,12 @@ and `x86_64-unknown-linux-musl`. The `*-linux-musl` targets link statically and 
 any Linux of their architecture, so installers fall back to them on systems whose glibc
 is missing or older than `min-glibc`; they build on Linux runners of their architecture
 with `musl-gcc` (see [Release Workflow](#release-workflow)).
+
+A `*-linux-gnu` target may name a `container` that the release workflow builds it in, so
+that its binaries run on an older glibc than the runner's. The image must be pinned by
+digest, run on the runner's architecture, which must be the target's, and hold a C
+toolchain with `readelf`, CA certificates, and what the apps' build scripts need;
+`buildpack-deps` is one. `ag-release build` itself never starts a container.
 
 The `homebrew` installer requires `homebrew-tap`, which is the `<owner>/<name>` that
 `brew install <owner>/<name>/<app>` takes, without the `homebrew-` repository prefix;
@@ -181,7 +190,7 @@ status.
 | `profile`, `min_glibc`  | Configured values; `min_glibc` is `null` when unset                                   |
 | `installers`, `include` | Configured lists                                                                      |
 | `homebrew_tap`          | `name` (`<owner>/<name>`) and `repository` (`<owner>/homebrew-<name>`), or `null`     |
-| `matrix`                | GitHub Actions matrix: `{"include": [{"runner", "target"}]}`                          |
+| `matrix`                | GitHub Actions matrix: `{"include": [{"container", "runner", "target"}]}`             |
 | `artifacts`             | Release-wide file names: `checksums`, `manifest`, `source_archive`, `source_checksum` |
 | `apps[]`                | Per app, in name order; see below                                                     |
 
@@ -211,7 +220,7 @@ With `min-glibc` set, a `*-linux-gnu` build fails, before it writes an archive, 
 dynamic loader would refuse a binary on that glibc. The error names the newer versions
 the binary needs. The check runs `readelf`, which every Linux C toolchain includes. A
 binary needs up to the glibc of the system that built it, so build on one no newer than
-`min-glibc`.
+`min-glibc`, or in a `container` that is (see [Configuration](#configuration)).
 
 ### `assemble --tag <tag> --artifacts-dir <dir> [--target <triple>]...`
 
@@ -307,7 +316,11 @@ publishes nothing. Each job gets only the token permissions it needs and checks 
 without persisted credentials. Jobs install the toolchain that a `rust-toolchain.toml`
 pins, or use the runner's. With a musl target configured, `build` installs `musl-tools`
 with `apt-get` on that target's runner, which must be an Ubuntu runner of the target's
-architecture, and compiles C dependencies with `musl-gcc` through `CC_<target>`.
+architecture, and compiles C dependencies with `musl-gcc` through `CC_<target>`. For a
+target with a `container`, `build` and `smoke` run `ag-release build` in it with
+`docker`, as the runner's user, with the runner's Rust toolchain and the checkout
+mounted read-only. They build `ag-release` there again from the same source, and every
+other step runs on the runner.
 
 Configured `jobs` call reusable workflows at one of two stages:
 
