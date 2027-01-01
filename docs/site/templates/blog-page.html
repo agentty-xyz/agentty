@@ -24,7 +24,12 @@
         </nav>
         <h1 class="docs-page-title">{{ page.title }}</h1>
         {% if page.date %}
-            <p class="docs-section-intro">{{ page.date | date(format="%B %d, %Y") }}</p>
+            <p class="docs-section-intro">
+                {{ page.date | date(format="%B %d, %Y") }}
+                {% if page.authors %}
+                    · By <a href="{{ page.extra.author_url }}" rel="author">{{ page.authors | first }}</a>
+                {% endif %}
+            </p>
         {% endif %}
         <div class="docs-content prose">{{ page.content | safe }}</div>
     </article>

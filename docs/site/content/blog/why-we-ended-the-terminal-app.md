@@ -2,6 +2,9 @@
 title = "Why We Ended the Agentty Terminal App"
 description = "Agentty ADE, the agentty terminal app, has ended with v0.26.0. Why we stopped, what its usage looked like, and which agent tools we work on now."
 date = 2026-12-31
+authors = [ "Vladimir Minev"]
+[extra]
+author_url = "https://github.com/minev-dev"
 +++
 
 <a id="blog-terminal-app-intro"></a> We have ended development of Agentty ADE, the
