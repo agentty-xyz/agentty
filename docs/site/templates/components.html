@@ -138,3 +138,15 @@
     </ul>
 {% endif %}
 {% endcomponent render_page_toc %}
+{# Rendered Markdown. A table that is wider than the page, as it is with enlarged
+   text, scrolls inside its own container instead of widening the page. The tags
+   to find are joined from parts, because a whole one here reads as the markup of
+   a table without headers. #}
+{% component render_prose(content) %}
+{% set table_start = "<" ~ "table>" %}
+{% set table_end = "</" ~ "table>" %}
+{% set container_start = '<section class="table-scroll" aria-label="Table">' %}
+<div class="docs-content prose">
+    {{- content | replace(from=table_start, to=container_start ~ table_start) | replace(from=table_end, to=table_end ~ "</section>") | safe -}}
+</div>
+{% endcomponent render_prose %}

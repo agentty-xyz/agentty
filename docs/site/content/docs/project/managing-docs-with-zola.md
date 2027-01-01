@@ -85,11 +85,14 @@ documentation maintainable as it grows.
   components. The shared foundations and components it describes live in
   `design/base.css`, which reaches the site as the generated `sass/_base.scss`, and
   `design/gallery.html` shows each of them in every state. Use their class names in
-  templates and mark rendered Markdown with `prose`; `sass/site.scss` may place a shared
-  component, its margins, position, and width, but not restyle it. The `design-gallery`
-  hook builds the site and fails when the compiled stylesheet renders a component
-  differently from the gallery; it needs a Chromium-based browser, found through
-  `CHROME_PATH` or the usual install paths.
+  templates, and render Markdown through the `render_prose` component, which marks it
+  with `prose` and lets a wide table scroll inside itself; `sass/site.scss` may place a
+  shared component, its margins, position, and width, but not restyle it. The
+  `design-gallery` hook builds the site and fails when the compiled stylesheet renders a
+  component differently from the gallery; it needs a Chromium-based browser, found
+  through `CHROME_PATH` or the usual install paths.
+- Write the widths where the header changes its layout in `em`, so that it also wraps
+  when a reader enlarges the browser's text. The `docs-site-tests` hook checks this.
 
 ## Scale with Nested Sections
 

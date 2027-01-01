@@ -86,7 +86,10 @@ svg {
     margin-left: auto;
 }
 
-@media (min-width: 821px) {
+/* The header's widths are in `em`, which a media query takes from the
+   browser's font size, so larger text moves the header to its wrapped rows
+   before its one row outgrows the page. */
+@media (width > 51.25em) {
     .site-nav-left,
     .site-nav-actions {
         flex: 1 1 0;
@@ -1015,6 +1018,62 @@ svg {
 
     .scene-release {
         --scene-branch: calc(var(--space-3xl) / 2);
+    }
+}
+
+/* Narrower than any phone at the default font size, so only enlarged text gets
+   here: labels stand over their values, and the release file over its outputs.
+   The outputs may wrap to different heights, so each draws the trunk from the
+   box above it down to its own middle, and on to its own foot. */
+@media (width < 20em) {
+    .site-nav-actions {
+        white-space: normal;
+    }
+
+    .docs-page-title,
+    .docs-content {
+        hyphens: auto;
+        overflow-wrap: break-word;
+    }
+
+    .home-layout .section-link {
+        flex-shrink: 1;
+    }
+
+    .scene-task {
+        padding-inline: var(--space-sm);
+    }
+
+    .scene-row {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0;
+    }
+
+    .scene-release {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-md);
+    }
+
+    .scene-source {
+        justify-self: start;
+    }
+
+    .scene-source::after {
+        display: none;
+    }
+
+    .scene-outputs {
+        margin-left: calc(2 * var(--scene-branch));
+    }
+
+    .scene-outputs > .scene-box::before {
+        top: calc(-1 * var(--space-md) - 1px);
+        height: calc(50% + var(--space-md) + 1px);
+        border-width: 0 0 1px 1px;
+    }
+
+    .scene-outputs > .scene-box:not(:last-child)::after {
+        height: calc(50% + 1px);
     }
 }
 
@@ -2333,7 +2392,7 @@ svg {
 /* Just above the width where the header wraps, its one row has room for the
    repository widget's mark alone: the lines stay in the link's name for screen
    readers but leave the layout. */
-@media (min-width: 821px) and (max-width: 900px) {
+@media (width > 51.25em) and (max-width: 56.25em) {
     .github-repo-body {
         position: absolute;
         width: 1px;
@@ -2347,7 +2406,7 @@ svg {
 /* Below this width the header's groups no longer fit one row: the brand and
    links, the search, and the actions each take a row of their own, and the
    offset that clears the header grows with them. */
-@media (max-width: 820px) {
+@media (max-width: 51.25em) {
     :root {
         --site-header-offset: calc(var(--space-5xl) * 3 + var(--space-sm));
     }
