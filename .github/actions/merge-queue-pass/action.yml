@@ -1,0 +1,18 @@
+name: Find merge queue pass
+description: Find the merge queue job that already passed on the commit a push put on `main`.
+inputs:
+  workflow:
+    description: File name of the workflow whose merge queue run held the job.
+    required: true
+  job:
+    description: Full name of the job's check.
+    required: true
+  token:
+    description: Token that may read workflow runs (`actions` read access).
+    default: ${{ github.token }}
+outputs:
+  url:
+    description: Address of the job that ran and passed, or empty when the checks must run.
+runs:
+  using: node24
+  main: index.mjs

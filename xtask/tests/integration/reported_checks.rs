@@ -71,7 +71,10 @@ fn reduced_feature_job_skips_its_build_only_on_an_unrelated_pull_request()
     let steps = job["steps"].as_sequence().ok_or("steps")?;
 
     // Assert
-    assert_eq!(job["needs"].as_str(), Some("changes"));
+    assert_eq!(
+        job["needs"],
+        serde_yaml_ng::from_str::<Yaml>("[changes, merge-queue]")?
+    );
     // The output is empty when `changes` fails, which then differs from
     // `false`.
     assert_eq!(
@@ -85,7 +88,12 @@ fn reduced_feature_job_skips_its_build_only_on_an_unrelated_pull_request()
         assert!(
             [
                 "${{ env.RUN_CHECKS == 'true' }}",
-                "${{ always() && env.RUN_CHECKS == 'true' }}",
+                // Only a push to `main` reuses a pass, as `merge_queue_pass`
+                // tests.
+                "${{ needs.merge-queue.outputs.minimal != '' && \
+                 steps.rust-setup.outputs.exact-cache-hit == 'true' }}",
+                "${{ env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}",
+                "${{ always() && env.RUN_CHECKS == 'true' && steps.reuse.outcome != 'success' }}",
             ]
             .contains(&condition),
             "{condition}"

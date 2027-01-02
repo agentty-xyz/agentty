@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      passed-job:
+        description: Address of the merge queue job that already passed these checks on this commit.
+        required: false
+        type: string
+        default: ""
       workspace-tests:
         description: Run the full workspace source test suite hook.
         required: false
@@ -57,12 +62,36 @@ jobs:
           zola: "true"
           llvm-tools-preview: ${{ inputs['llvm-tools-preview'] && 'true' || 'false' }}
 
+      # The merge queue already passed the checks that depend only on the
+      # checked-out tree and the runner image, whose Google Chrome the
+      # `design-gallery` hook uses, so the steps that ask for this one's outcome
+      # are left out. To check a newer image, run all jobs of the `main` run
+      # again: a repeated run reuses nothing. The other steps run every time:
+      # the advisory audit reads a database that changes, and the migration
+      # check and the documentation examples compare with the parent commit.
+      # Only `main` saves the Rust cache, from what these steps build, so they
+      # also run while its entry is missing.
+      - name: Reuse the merge queue's pass
+        id: reuse
+        if: ${{ inputs['passed-job'] != '' && steps.rust-setup.outputs.exact-cache-hit == 'true' }}
+        env:
+          PASSED_JOB: ${{ inputs['passed-job'] }}
+        run: echo "The merge queue passed these checks on this commit in $PASSED_JOB" | tee -a "$GITHUB_STEP_SUMMARY"
+
       # With every file selected, the `clippy` hook lints all workspace targets
       # and features, so it also type-checks them.
       - name: Default validation hooks
+        if: ${{ steps.reuse.outcome != 'success' }}
         env:
           AGENTTY_MIGRATION_BASE: HEAD^1
         run: prek run --all-files
+
+      # One of the default hooks.
+      - name: Migration edits
+        if: ${{ steps.reuse.outcome == 'success' }}
+        env:
+          AGENTTY_MIGRATION_BASE: HEAD^1
+        run: prek run check-migrations --all-files
 
       # Nextest runs no doctests, so rustdoc and README examples run here:
       # for pull requests and `main` only when the last commit touches a path
@@ -84,6 +113,7 @@ jobs:
 
       # The published library APIs must match their reviewed snapshots.
       - name: Public API snapshots
+        if: ${{ steps.reuse.outcome != 'success' }}
         run: prek run public-api --hook-stage manual --all-files
 
       - name: Dependency advisory audit
@@ -91,7 +121,7 @@ jobs:
         run: prek run cargo-audit --all-files --hook-stage manual
 
       - name: Unused dependency check
-        if: ${{ inputs['cargo-machete'] }}
+        if: ${{ inputs['cargo-machete'] && steps.reuse.outcome != 'success' }}
         run: prek run cargo-machete --all-files --hook-stage manual
 
       - name: Install native sandbox test dependency

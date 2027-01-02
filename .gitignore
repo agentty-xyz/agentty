@@ -1,6 +1,7 @@
 /target
 /coverage.lcov
 /timing-action.lcov
+/merge-queue-pass.lcov
 /design-gallery-check.lcov
 /vision-smoke-fakes.lcov
 .coverage

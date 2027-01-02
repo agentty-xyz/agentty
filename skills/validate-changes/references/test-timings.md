@@ -9,7 +9,8 @@ workspace, source, coverage, and native sandbox jobs, including after failures. 
 names include the run ID, attempt, and job; each `metadata.json` identifies the source
 SHA, suite, runner environment, cache-hit status, hook outcome and time, and report
 hashes. Only reports from the prepared invocation are accepted, and missing ones stay
-explicit. Cancelled jobs may have no artifact.
+explicit. Cancelled jobs may have no artifact, and a `main` job that reuses the merge
+queue's pass has none.
 
 ## Compare Two Revisions
 

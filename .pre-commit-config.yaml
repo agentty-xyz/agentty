@@ -79,6 +79,21 @@ repos:
         language: system
         files: ^(\.github/actions/test-timing/|\.pre-commit-config\.yaml$)
         pass_filenames: false
+      - id: test-merge-queue-pass
+        name: test merge queue pass lookup
+        description: Test the action that finds the merge queue job a `main` run may reuse, on Bun with complete JavaScript line and function coverage, and write its LCOV report for SonarQube.
+        entry: >-
+          bash -eu -o pipefail -c 'rm -f merge-queue-pass.lcov;
+          coverage="$(mktemp -d)"; trap "rm -rf \"$coverage\"" EXIT;
+          bun --no-install --config=.github/actions/merge-queue-pass/bunfig.toml test --timeout=30000
+          --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir="$coverage"
+          ./.github/actions/merge-queue-pass/pass.test.mjs;
+          mv "$coverage/lcov.info" merge-queue-pass.lcov;
+          for file in index.mjs pass.mjs; do grep -qx "SF:.github/actions/merge-queue-pass/$file" merge-queue-pass.lcov
+          || { echo "Bun measured no coverage of $file: a test must import it" >&2; exit 1; }; done'
+        language: system
+        files: ^(\.github/actions/merge-queue-pass/|\.pre-commit-config\.yaml$)
+        pass_filenames: false
       - id: design-gallery-check-test
         name: design gallery check tests
         description: Test the exported design gallery check on Bun against a fake page and browser process, with complete JavaScript line and function coverage, and write its LCOV report for SonarQube.
